@@ -41,6 +41,30 @@ extension URL {
     }
 }
 
+/// What a file may claim before it is believed. Audio can come from outside the
+/// app, and every size in it is only what its author wrote there.
+enum AudioFileLimit {
+    /// The sample rates of real PCM and AAC files, with room on both sides.
+    static let sampleRates = 1_000...384_000
+    /// The most frames one `read` returns, 22 seconds at 48 kHz.
+    static let framesPerRead: Int64 = 1 << 20
+}
+
+/// Reads at `offset` until `bytes` is full or the file ends. Returns the count.
+func readFully(_ fd: Int32, into bytes: UnsafeMutableRawBufferPointer, at offset: Int64, name: String) throws -> Int {
+    var done = 0
+    while done < bytes.count {
+        let count = pread(fd, bytes.baseAddress! + done, bytes.count - done, off_t(offset) + off_t(done))
+        if count < 0 {
+            if errno == EINTR { continue }
+            throw AudioFileError.readFailed(name: name, errno: errno)
+        }
+        if count == 0 { break }
+        done += count
+    }
+    return done
+}
+
 /// Writes all bytes at the current position of `fd`. Returns 0 or the `errno`.
 func writeAll(_ fd: Int32, _ bytes: UnsafeRawBufferPointer) -> Int32 {
     var offset = 0

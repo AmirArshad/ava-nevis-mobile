@@ -29,18 +29,35 @@ final class OpusFileReader: AudioFileReader {
     /// the samples were the same as when reading through, in the tests' signals.
     private static let seekRunUp: Int64 = 24_000
 
+    /// A week. The file size alone would let a forged file of some megabytes
+    /// stand for many days of silence.
+    private static let maxFrames: Int64 = 7 * 86_400 * 48_000
+
+    /// The most audio a file of this many bytes can hold: a packet takes at least
+    /// one byte and one more in the page's table.
+    static func maxFrames(inFileOf byteCount: Int64) -> Int64 {
+        min(max(byteCount, 0) / 2, maxFrames / Int64(maxPacketFrames)) * Int64(maxPacketFrames)
+    }
+
     init(url: URL) throws {
         name = url.lastPathComponent
         var error: Int32 = 0
         // opusfile without its URL part: this opens local paths only.
         guard let file = try url.withPath({ op_open_file($0, &error) }) else {
-            throw Self.error(error, name: name)
+            // Nothing was opened, so the reason is the system's.
+            throw error == OP_EFAULT ? AudioFileError.cannotOpen(name: name, errno: errno) : Self.error(error, name: name)
         }
         // Total by the position stamps in the file, which are exact to the frame.
         let total = op_pcm_total(file, -1)
         guard total >= 0 else {
             op_free(file)
-            throw Self.error(Int32(total), name: name)
+            throw Self.error(Int32(clamping: total), name: name)
+        }
+        // The stamps are whatever the file says. A gap between them is read as
+        // silence, so a few bytes could otherwise ask for years of it.
+        guard total <= Self.maxFrames(inFileOf: op_raw_total(file, -1)) else {
+            op_free(file)
+            throw AudioFileError.damaged(name: name, detail: "it claims to be longer than it can be")
         }
         // Without dither the same file always gives the same samples.
         op_set_dither_enabled(file, 0)
@@ -70,7 +87,7 @@ final class OpusFileReader: AudioFileReader {
 
     func read(maxFrames: Int) throws -> [Int16] {
         guard let file else { throw AudioFileError.closed }
-        let wanted = Int(min(Int64(max(maxFrames, 0)), frameCount - position))
+        let wanted = Int(min(Int64(max(maxFrames, 0)), frameCount - position, AudioFileLimit.framesPerRead))
         guard wanted > 0 else { return [] }
         if needsSeek {
             try moveDecoder(file)
@@ -146,7 +163,7 @@ final class OpusFileReader: AudioFileReader {
     private static func error(_ code: Int32, name: String) -> AudioFileError {
         switch code {
         case OP_EREAD: .readFailed(name: name, errno: EIO)
-        case OP_EFAULT: .cannotOpen(name: name, errno: errno)
+        case OP_EFAULT: .codecFailed("opusfile ran out of memory")
         case OP_ENOTFORMAT: .unsupportedFormat("\(name) is not an Ogg Opus file")
         case OP_EVERSION, OP_EIMPL: .unsupportedFormat("\(name) uses an Opus feature that is not supported")
         case OP_EBADHEADER: .damaged(name: name, detail: "the header is invalid")

@@ -71,6 +71,8 @@ public final class SpeechAudioReader {
     /// Converted frames to throw away before `position`.
     private var framesToSkip: Int64 = 0
     private var ended = false
+    /// Set while the source and the converter may not stand at `position`.
+    private var needsSeek = false
 
     /// Audio converted ahead of a seek target so the filter has settled.
     private static let prerollFrames: Int64 = 1_600
@@ -78,7 +80,8 @@ public final class SpeechAudioReader {
     /// Takes over `source`, from its first frame.
     public init(_ source: any AudioFileReader) throws {
         let rate = source.format.sampleRate
-        guard let input = AVAudioFormat(standardFormatWithSampleRate: Double(rate), channels: 1),
+        guard rate > 0,
+              let input = AVAudioFormat(standardFormatWithSampleRate: Double(rate), channels: 1),
               let speech = AVAudioFormat(standardFormatWithSampleRate: Double(Self.sampleRate), channels: 1),
               let converter = AVAudioConverter(from: input, to: speech),
               let output = AVAudioPCMBuffer(pcmFormat: speech, frameCapacity: 1_600),
@@ -92,7 +95,13 @@ public final class SpeechAudioReader {
         self.converter = converter
         self.output = output
         feed = Feed(source: source, buffer: buffer)
-        frameCount = (source.frameCount * Int64(Self.sampleRate) + Int64(rate) - 1) / Int64(rate)
+        // Rounded up. This product is the largest number here, `seek` included.
+        let (product, overflow) = source.frameCount.multipliedReportingOverflow(by: Int64(Self.sampleRate))
+        let (sum, sumOverflow) = product.addingReportingOverflow(Int64(rate) - 1)
+        guard source.frameCount >= 0, !overflow, !sumOverflow else {
+            throw AudioFileError.unsupportedFormat("\(source.frameCount) frames are too many for speech recognition")
+        }
+        frameCount = sum / Int64(rate)
         try source.seek(toFrame: 0)
     }
 
@@ -104,6 +113,7 @@ public final class SpeechAudioReader {
         let rate = Int64(feed.source.format.sampleRate)
         let step = Int64(Self.sampleRate) / Self.greatestCommonDivisor(rate, Int64(Self.sampleRate))
         let start = max(0, frame - Self.prerollFrames) / step * step
+        needsSeek = true
         try feed.source.seek(toFrame: min(start * rate / Int64(Self.sampleRate), feed.source.frameCount))
         converter.reset()
         feed.error = nil
@@ -112,12 +122,15 @@ public final class SpeechAudioReader {
         ended = false
         framesToSkip = frame - start
         position = frame
+        needsSeek = false
     }
 
     /// Up to `maxFrames` frames, fewer only at the end. Empty at the end.
     public func read(maxFrames: Int) throws -> [Float] {
         let wanted = Int(min(Int64(max(maxFrames, 0)), frameCount - position))
         guard wanted > 0 else { return [] }
+        // What was converted before an error is gone, so go back for it.
+        if needsSeek { try seek(toFrame: position) }
         var result: [Float] = []
         result.reserveCapacity(wanted)
         while result.count < wanted {
@@ -133,7 +146,10 @@ public final class SpeechAudioReader {
                 // The filter may stop a few frames short of the exact length.
                 result.append(contentsOf: repeatElement(0, count: wanted - result.count))
             } else {
-                try convert()
+                do { try convert() } catch {
+                    needsSeek = true
+                    throw error
+                }
             }
         }
         position += Int64(result.count)

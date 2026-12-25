@@ -112,4 +112,43 @@ import Testing
             try WAVHeader.make(format: PCMFormat(sampleRate: 48_000, channels: 2), frames: 1 << 30)
         }
     }
+
+    @Test func pieceSizeDoesNotFollowTheSampleRate() async throws {
+        final class Fast: AudioFileReader {
+            let format = PCMFormat(sampleRate: 2_000_000_000, channels: 1)
+            let frameCount: Int64 = 100_000
+            var left = 100_000
+            func seek(toFrame frame: Int64) {}
+            func close() {}
+            func read(maxFrames: Int) -> [Int16] {
+                #expect(maxFrames <= 48_000)
+                let count = min(left, maxFrames)
+                left -= count
+                return Signal.silence(frames: count)
+            }
+        }
+        struct FastDecoder: AudioFileDecoding {
+            func openReader(for url: URL) -> any AudioFileReader { Fast() }
+        }
+        try await AudioExporter(decoder: FastDecoder()).export(folder.file("x"), to: folder.file("a.wav"), as: .wav)
+        #expect(try folder.names == ["a.wav"])
+    }
+
+    /// The file system allows 255 bytes.
+    @Test(arguments: AudioExporter.Format.allCases)
+    func longestFileNameCanBeExported(format: AudioExporter.Format) async throws {
+        let opus = folder.file("a.opus")
+        try encode(Signal.silence(frames: 4_800), to: opus)
+        let name = String(repeating: "n", count: 251) + "." + format.fileExtension
+        try await AudioExporter().export(opus, to: folder.file(name), as: format)
+        #expect(try folder.names == ["a.opus", name])
+    }
+
+    /// The system reports a full disk in more than one way.
+    @Test func fullDiskIsToldApartInM4AExport() {
+        for status in [ENOSPC, -ENOSPC, -34] {
+            #expect(AudioFileError(writingM4A: "a.m4a", status: status) == .writeFailed(name: "a.m4a", errno: ENOSPC))
+        }
+        #expect(AudioFileError(writingM4A: "a.m4a", status: -50) == .codecFailed("M4A writing failed (-50)"))
+    }
 }

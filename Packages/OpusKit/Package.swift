@@ -3,7 +3,7 @@ import PackageDescription
 
 // OpusKit: the C libraries that write and read Ogg Opus files, vendored from
 // pinned commits (see README.md and VENDORED.json). Upstream files are
-// unmodified; all build configuration is here.
+// unmodified except for the patches listed there; all build configuration is here.
 
 // `-O2`: the codec is far too slow unoptimized, also in debug builds.
 // `-w`: warnings in upstream code are not ours to fix.

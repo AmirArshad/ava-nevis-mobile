@@ -73,4 +73,55 @@ import Testing
         #expect(reader.frameCount == 0)
         #expect(try reader.read(maxFrames: 100).isEmpty)
     }
+
+    /// Hands out `samples` and fails where it is told to, each time once.
+    private final class Flaky: AudioFileReader {
+        let format = PCMFormat.capture
+        let frameCount: Int64
+        private let samples: [Int16]
+        private var failures: Set<Int>
+        private var position = 0
+
+        init(_ samples: [Int16], failingFrom failures: Set<Int>, frameCount: Int64? = nil) {
+            self.samples = samples
+            self.failures = failures
+            self.frameCount = frameCount ?? Int64(samples.count)
+        }
+
+        func seek(toFrame frame: Int64) { position = Int(frame) }
+        func close() {}
+        func read(maxFrames: Int) throws -> [Int16] {
+            if let failure = failures.first(where: { $0 <= position }) {
+                failures.remove(failure)
+                throw AudioFileError.readFailed(name: "flaky", errno: EIO)
+            }
+            defer { position = min(position + maxFrames, samples.count) }
+            return Array(samples[position..<min(position + maxFrames, samples.count)])
+        }
+    }
+
+    @Test func readingAgainAfterAnErrorLosesNothing() throws {
+        let samples = Signal.sweep(frames: 240_000, top: 6_000)
+        let expected = try readAll(try SpeechAudioReader(try wav(samples, .capture)), chunk: 8_000)
+        let reader = try SpeechAudioReader(Flaky(samples, failingFrom: [0, 60_000, 150_000]))
+        var all: [Float] = []
+        var errors = 0
+        while all.count < expected.count, errors < 10 {
+            do {
+                let part = try reader.read(maxFrames: 8_000)
+                #expect(!part.isEmpty)
+                all += part
+            } catch { errors += 1 }
+            #expect(reader.position == Int64(all.count))
+        }
+        #expect(errors == 3)
+        #expect(all.count == expected.count)
+        #expect(zip(all, expected).allSatisfy { abs($0 - $1) < 0.002 })
+    }
+
+    @Test func lengthThatCannotBeCountedIsRefused() {
+        for frames in [Int64.max, Int64.max / 16_000 + 1, -1] {
+            #expect(throws: AudioFileError.self) { try SpeechAudioReader(Flaky([], failingFrom: [], frameCount: frames)) }
+        }
+    }
 }
