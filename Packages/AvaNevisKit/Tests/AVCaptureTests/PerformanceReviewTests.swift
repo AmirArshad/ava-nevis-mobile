@@ -130,10 +130,7 @@ import Testing
 
     /// All audio is committed and only the manifest's count is old. Recovery does not need
     /// that count, so having no room for it for a moment says nothing about the recording.
-    @Test(
-        .disabled("Not fixed yet: a full disk at the write of the count alone ends the recording and calls it storageFull, although all audio is safe."),
-        arguments: Way.allCases
-    ) func noRoomForTheCountAloneEndsNothing(_ way: Way) async throws {
+    @Test(arguments: Way.allCases) func noRoomForTheCountAloneEndsNothing(_ way: Way) async throws {
         let bench = Bench()
         let recorder = bench.recorder(configure: { $0.commitInterval = 0 })
         _ = try await recorder.start(RecordingOptions())

@@ -1364,10 +1364,21 @@ public actor CaptureRecorder: Recorder {
 
     /// Before a stretch without new audio, or the end: the manifest then also has the
     /// exact count.
+    ///
+    /// Only the count is new here: whatever else the manifest had to say went out with
+    /// the commit or goes out with the write that follows. Recovery does not need the
+    /// count, since it reads the open piece to its last whole frame. So a failure, also
+    /// a full disk, ends nothing and warns of nothing; the next manifest carries it.
     private func commitAndCount(_ s: Session) {
         commit(s)
         guard !s.storageRanOut, s.writer.manifestLacksFrames else { return }
-        watchingTheDisk { writeManifest(s) }
+        watchingTheDisk {
+            do {
+                try s.writer.writeManifest()
+            } catch {
+                log.error("Manifest not written for the count alone: \(error)")
+            }
+        }
     }
 
     /// Everything that writes while recording goes through here. See `StatusBoard`.
