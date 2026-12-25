@@ -143,6 +143,23 @@ import Testing
             #expect(capture.gaps.count == 1)
         }
     }
+
+    /// A link named like a capture must not lead the clean-up out of the folder.
+    @Test func aLinkIsNotACapture() async throws {
+        let bench = Bench()
+        let outside = bench.root.appendingPathComponent("outside")
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: bench.directories.captures, withIntermediateDirectories: true)
+        try Data("abcd".utf8).write(to: outside.appendingPathComponent("piece-000001.pcm"))
+        var manifest = CaptureManifest(sessionID: .init(rawValue: "x"), startedAt: ManualClock.start, audioOnly: false)
+        manifest.state = .saved
+        try manifest.data().write(to: outside.appendingPathComponent("manifest.json"))
+        try FileManager.default.createSymbolicLink(
+            at: bench.directories.captures.appendingPathComponent("x.capture"), withDestinationURL: outside
+        )
+        await bench.recorder().housekeeping()
+        #expect(try FileManager.default.contentsOfDirectory(atPath: outside.path).count == 2)
+    }
 }
 
 private final class Flag: @unchecked Sendable {

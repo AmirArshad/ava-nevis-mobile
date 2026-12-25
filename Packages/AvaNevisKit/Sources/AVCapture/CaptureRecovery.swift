@@ -43,9 +43,10 @@ extension CaptureFolder {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: captures.path)) ?? []
         return names.sorted().compactMap { name in
             let url = captures.appendingPathComponent(name, isDirectory: true)
-            var isDirectory: ObjCBool = false
+            // A link is not followed: cleaning up would empty the folder it points to.
+            var info = stat()
             guard url.pathExtension == pathExtension,
-                  FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue
+                  lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR
             else { return nil }
             return CaptureFolder(url: url, files: files)
         }
