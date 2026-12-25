@@ -153,6 +153,7 @@ final class LiveServices {
                 alerts.start()
                 self.alerts = alerts
             },
+            purgeRecentlyDeleted: { _ = try await self.library.purgeExpiredRecentlyDeleted() },
             tidyModels: { await self.models.performHousekeeping() },
             resumeTranscriptions: { await self.transcription.resumePending() }
         ))

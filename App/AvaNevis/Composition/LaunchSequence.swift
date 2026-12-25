@@ -15,6 +15,9 @@ final class LaunchSequence {
         /// The Live Activity and the alerts. Before a recording can be started from
         /// outside: what is shown now belongs to an earlier process.
         var followRecorder: @MainActor () async -> Void
+        /// Removes for good what is past its time in Recently Deleted. After everything
+        /// a recording needs, and a failure stops nothing: the next check tries again.
+        var purgeRecentlyDeleted: @MainActor () async throws -> Void
         var tidyModels: @MainActor () async -> Void
         /// Last. It may load a model, and that must not hold up a recording.
         var resumeTranscriptions: @MainActor () async -> Void
@@ -32,6 +35,7 @@ final class LaunchSequence {
         await steps.settleCaptures()
         await steps.followRecorder()
         isReadyToRecord = true
+        try? await steps.purgeRecentlyDeleted()
         await steps.tidyModels()
         await steps.resumeTranscriptions()
     }
