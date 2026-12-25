@@ -104,7 +104,7 @@ final class LiveServices {
             modelDetails: models,
             speech: speechAssets,
             backup: backup,
-            storage: DeviceStorage(directories: directories),
+            storage: DeviceStorage(directories: directories, library: library),
             appLock: appLock
         )
     }
@@ -153,6 +153,7 @@ final class LiveServices {
                 alerts.start()
                 self.alerts = alerts
             },
+            purgeRecentlyDeleted: { _ = try await self.library.purgeExpiredRecentlyDeleted() },
             tidyModels: { await self.models.performHousekeeping() },
             resumeTranscriptions: { await self.transcription.resumePending() }
         ))

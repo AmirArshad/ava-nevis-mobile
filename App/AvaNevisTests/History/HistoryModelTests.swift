@@ -154,15 +154,30 @@ import Testing
         #expect(message.contains("200"))
     }
 
-    @Test func deleteStopsTheJobFirstAndReportsFailure() async {
+    @Test func deleteMovesTheRecordingBeforeTheQueueDropsItsJob() async {
+        let log = CallLog()
+        await library.set(log: log)
+        await jobs.set(log: log)
         let actions = actions()
         await actions.delete(sample("a"))
-        #expect(await jobs.calls == ["cancel a"])
-        #expect(await library.calls == ["delete a"])
+        #expect(await log.calls == ["library delete a", "queue cancel a"])
+        #expect(await library.items.isEmpty)
+        #expect(await library.entries.map(\.recording.id.rawValue) == ["a"])
         #expect(actions.question == nil)
+    }
 
+    @Test func deletingWhatIsAlreadyGoneIsQuiet() async {
+        let actions = actions()
+        await actions.delete(sample("gone"))
+        #expect(await jobs.calls == ["cancel gone"])
+        #expect(actions.question == nil)
+    }
+
+    @Test func aFailedDeleteIsReportedAndLeavesTheJobAlone() async {
+        let actions = actions()
         await library.set(failure: .writeFailed("Full"))
         await actions.delete(sample("a"))
+        #expect(await jobs.calls.isEmpty)
         guard case .problem(_, "Full") = actions.question else { Issue.record("no message"); return }
     }
 

@@ -9,13 +9,28 @@ func sample(_ id: String, title: String = "Title", status: TranscriptionStatus =
               audioOnly: audioOnly, transcription: status, transcriptionRequest: request)
 }
 
+func deletedSample(_ id: String, title: String = "Title", at deletedAt: Date = .now, isDue: Bool = false, bytes: Int64 = 1_000) -> DeletedRecording {
+    DeletedRecording(id: DeletedRecordingID("entry-\(id)"), recording: sample(id, title: title), deletedAt: deletedAt,
+                     removalDate: deletedAt.addingTimeInterval(RecentlyDeleted.keepingTime), isDue: isDue, byteCount: bytes)
+}
+
+/// What several doubles were asked, in one order.
+actor CallLog {
+    private(set) var calls: [String] = []
+    func add(_ call: String) { calls.append(call) }
+}
 
 actor LibraryDouble: RecordingLibrary {
     var items: [Recording]
+    var entries: [DeletedRecording] = []
     var transcripts: [RecordingID: Transcript] = [:]
     var hits: [SearchHit] = []
     var failure: LibraryError?
+    /// Only the purge fails.
+    var purgeFailure: LibraryError?
+    var log: CallLog?
     private(set) var calls: [String] = []
+    private(set) var purges = 0
     /// How often the whole list was read.
     private(set) var listReads = 0
     private var listeners: [AsyncStream<LibraryChange>.Continuation] = []
@@ -23,6 +38,9 @@ actor LibraryDouble: RecordingLibrary {
     init(_ items: [Recording] = []) { self.items = items }
 
     func set(items: [Recording]) { self.items = items }
+    func set(entries: [DeletedRecording]) { self.entries = entries }
+    func set(purgeFailure: LibraryError?) { self.purgeFailure = purgeFailure }
+    func set(log: CallLog) { self.log = log }
     func set(hits: [SearchHit]) { self.hits = hits }
     func set(failure: LibraryError?) { self.failure = failure }
     func set(_ transcript: Transcript, for id: RecordingID) { transcripts[id] = transcript }
@@ -44,18 +62,54 @@ actor LibraryDouble: RecordingLibrary {
         if let index = items.firstIndex(where: { $0.id == id }) { items[index].title = title }
         send(.updated(id))
     }
-    func delete(_ id: RecordingID) throws {
+    func delete(_ id: RecordingID) async throws {
         calls.append("delete \(id)")
+        await log?.add("library delete \(id)")
         try check()
-        items.removeAll { $0.id == id }
+        guard let index = items.firstIndex(where: { $0.id == id }) else { throw LibraryError.notFound(id) }
+        var entry = deletedSample(id.rawValue)
+        entry.recording = items.remove(at: index)
+        entries.insert(entry, at: 0)
         send(.deleted(id))
+        send(.recentlyDeletedChanged)
     }
-    func recentlyDeleted() throws -> [DeletedRecording] { [] }
-    func restore(_ id: DeletedRecordingID) throws -> RecordingID { throw LibraryError.notInRecentlyDeleted(id) }
-    func deletePermanently(_ id: DeletedRecordingID) throws { throw LibraryError.notInRecentlyDeleted(id) }
-    func deleteAllRecentlyDeleted() throws {}
-    func purgeExpiredRecentlyDeleted() throws -> Int { 0 }
-    func recentlyDeletedByteCount() throws -> Int64 { 0 }
+    func recentlyDeleted() throws -> [DeletedRecording] { try check(); return entries }
+    private func take(_ id: DeletedRecordingID) throws -> DeletedRecording {
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { throw LibraryError.notInRecentlyDeleted(id) }
+        return entries.remove(at: index)
+    }
+    func restore(_ id: DeletedRecordingID) async throws -> RecordingID {
+        calls.append("restore \(id)")
+        await log?.add("library restore \(id)")
+        try check()
+        let recording = try take(id).recording
+        items.append(recording)
+        send(.added(recording.id))
+        send(.recentlyDeletedChanged)
+        return recording.id
+    }
+    func deletePermanently(_ id: DeletedRecordingID) throws {
+        calls.append("delete now \(id)")
+        try check()
+        _ = try take(id)
+        send(.recentlyDeletedChanged)
+    }
+    func deleteAllRecentlyDeleted() throws {
+        calls.append("delete all")
+        try check()
+        entries = []
+        send(.recentlyDeletedChanged)
+    }
+    func purgeExpiredRecentlyDeleted() throws -> Int {
+        purges += 1
+        if let purgeFailure { throw purgeFailure }
+        let due = entries.filter(\.isDue).count
+        guard due > 0 else { return 0 }
+        entries.removeAll(where: \.isDue)
+        send(.recentlyDeletedChanged)
+        return due
+    }
+    func recentlyDeletedByteCount() throws -> Int64 { try check(); return entries.reduce(0) { $0 + $1.byteCount } }
     func setTag(_ tag: String?, for id: RecordingID) {}
     func audioURL(for id: RecordingID) throws -> URL { throw LibraryError.audioMissing(id) }
     func transcript(for id: RecordingID) -> Transcript? { transcripts[id] }
@@ -72,6 +126,8 @@ actor TranscriptionDouble: TranscriptionService {
     var descriptors: [EngineDescriptor] = []
     var availabilities: [EngineID: EngineAvailability] = [:]
     var failure: TranscriptionError?
+    var log: CallLog?
+    private(set) var resumes = 0
     private(set) var calls: [String] = []
     private var listeners: [AsyncStream<TranscriptionJobUpdate>.Continuation] = []
 
@@ -79,6 +135,7 @@ actor TranscriptionDouble: TranscriptionService {
         states[id] = state
         listeners.forEach { $0.yield(TranscriptionJobUpdate(recordingID: id, engine: .parakeetV3, state: state)) }
     }
+    func set(log: CallLog) { self.log = log }
     func set(failure: TranscriptionError?) { self.failure = failure }
     func set(engines: [(EngineDescriptor, EngineAvailability)]) {
         descriptors = engines.map(\.0)
@@ -91,8 +148,8 @@ actor TranscriptionDouble: TranscriptionService {
         calls.append("enqueue \(id) \(request.engine)")
         if let failure { throw failure }
     }
-    func cancel(_ id: RecordingID) { calls.append("cancel \(id)") }
-    func resumePending() {}
+    func cancel(_ id: RecordingID) async { calls.append("cancel \(id)"); await log?.add("queue cancel \(id)") }
+    func resumePending() async { resumes += 1; await log?.add("queue resume") }
     func setAppActive(_ active: Bool) {}
     func jobState(for id: RecordingID) -> TranscriptionJobState? { states[id] }
     func jobUpdates() -> AsyncStream<TranscriptionJobUpdate> {

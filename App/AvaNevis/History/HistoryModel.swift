@@ -60,6 +60,9 @@ final class HistoryModel {
     private(set) var search = SearchState.idle
     private var recordings: [Recording] = []
     private var jobs: [RecordingID: TranscriptionJobState] = [:]
+    /// How many recordings are in Recently Deleted. `nil` when that could not be
+    /// read; the way there is then shown without a number.
+    private(set) var deletedCount: Int? = 0
     /// Counts what can change search results, for the view to search again.
     private(set) var revision = 0
 
@@ -84,7 +87,11 @@ final class HistoryModel {
         // The list stops listening while another screen covers it. What it knew of
         // the queue may be long over, so it is asked again.
         await reload(askingAgain: true)
+        await countDeleted()
         await withTaskGroup(of: Void.self) { group in
+            // Each time History opens. The user asked for nothing here, so a failure
+            // is not shown; the next check tries again.
+            group.addTask { _ = try? await self.library.purgeExpiredRecentlyDeleted() }
             group.addTask { for await change in changes { await self.apply(change) } }
             group.addTask { for await update in updates { await self.apply(update) } }
         }
@@ -111,9 +118,12 @@ final class HistoryModel {
 
     func apply(_ change: LibraryChange) async {
         switch change {
-        case .added, .reloaded:
+        case .added:
             // A new recording has its place by date; the library knows it.
             await reload()
+        case .reloaded:
+            await reload()
+            await countDeleted()
         case .updated(let id):
             do {
                 guard let recording = try await library.recording(id) else { return remove(id) }
@@ -124,12 +134,16 @@ final class HistoryModel {
                 await reload()
             }
         case .deleted(let id): remove(id)
-        case .recentlyDeletedChanged: break
+        case .recentlyDeletedChanged: await countDeleted()
         }
     }
 
     func apply(_ update: TranscriptionJobUpdate) {
         jobs[update.recordingID] = update.state
+    }
+
+    private func countDeleted() async {
+        do { deletedCount = try await library.recentlyDeleted().count } catch { deletedCount = nil }
     }
 
     private func remove(_ id: RecordingID) {

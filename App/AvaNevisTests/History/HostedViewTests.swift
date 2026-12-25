@@ -68,6 +68,31 @@ private final class Page {
         withExtendedLifetime(hosted) {}
     }
 
+    /// The lock's window stands above the list and above its question.
+    @Test func theLockCoversRecentlyDeleted() async throws {
+        let library = LibraryDouble()
+        await library.set(entries: [deletedSample("a", title: "Private")])
+        let bench = RecordBench(library: library)
+        let script = SettingsScript { $0.appLockEnabled = true }
+        let model = RecentlyDeletedModel(library: library, transcription: TranscriptionDouble())
+        let hosted = try Hosted(
+            NavigationStack { RecentlyDeletedScreen() }
+                .recentlyDeletedQuestions(model)
+                .appLock()
+                .environment(bench.services)
+                .environment(script.dependencies)
+        )
+        let scene = try #require(hosted.window.windowScene)
+        func cover() -> UIWindow? { scene.windows.first { $0 !== hosted.window && !$0.isHidden && $0.windowLevel > .alert } }
+        #expect(script.dependencies.appLock.isLocked)
+        #expect(await eventually { cover() != nil })
+        await model.askDeleteAll()
+        #expect(model.question == .deleteAll(1))
+        #expect(await eventually { hosted.window.rootViewController?.presentedViewController != nil })
+        #expect(cover()?.isKeyWindow == true)
+        #expect(cover()?.isOpaque == true)
+    }
+
     @Test(arguments: [nil, "b"] as [String?])
     func aNameBeingEditedIsKeptWhenThePageGoesAway(next: String?) async throws {
         let library = LibraryDouble([sample("a", title: "Old"), sample("b", title: "Other")])

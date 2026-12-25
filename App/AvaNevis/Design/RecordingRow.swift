@@ -10,11 +10,7 @@ struct RecordingRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: AvaTheme.gap) {
             Text(recording.title).font(.headline).foregroundStyle(AvaTheme.ink)
-            ViewThatFits(in: .horizontal) {
-                HStack { date; Spacer(minLength: 4); DurationText(seconds: recording.duration) }
-                VStack(alignment: .leading) { date; DurationText(seconds: recording.duration) }
-            }
-            .foregroundStyle(AvaTheme.secondary)
+            RecordingFacts(recording: recording)
             if let reason = recording.endReason?.earlyEndText {
                 StatusLine(text: reason, tone: .warning)
             }
@@ -29,10 +25,6 @@ struct RecordingRow: View {
         .font(AvaTheme.metadata)
         .padding(.vertical, AvaTheme.gap)
         .accessibilityElement(children: .combine)
-    }
-
-    private var date: some View {
-        Text(recording.date, format: .dateTime.month().day().year().hour().minute())
     }
 
     @ViewBuilder private var status: some View {
@@ -65,6 +57,23 @@ struct RecordingRow: View {
         case .completed: .completed
         case .failed(let code, let message): .failed(code: code, message: message)
         }
+    }
+}
+
+/// Date and length, the same in every list of recordings.
+struct RecordingFacts: View {
+    let recording: Recording
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack { date; Spacer(minLength: 4); DurationText(seconds: recording.duration) }
+            VStack(alignment: .leading) { date; DurationText(seconds: recording.duration) }
+        }
+        .foregroundStyle(AvaTheme.secondary)
+    }
+
+    private var date: some View {
+        Text(recording.date, format: .dateTime.month().day().year().hour().minute())
     }
 }
 

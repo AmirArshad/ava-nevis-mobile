@@ -1,6 +1,50 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "%lld days left" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld day left"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld days left"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld recordings" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld recording"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld recordings"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "“%@”." : {
 
     },
@@ -155,6 +199,9 @@
 
     },
     "A licence text is missing from this build." : {
+
+    },
+    "A recording you delete in History is kept here for %lld days. After that it is deleted for good." : {
 
     },
     "A room, a lecture, an interview or your own notes." : {
@@ -347,6 +394,9 @@
     "Continue download" : {
 
     },
+    "Could not be measured" : {
+
+    },
     "Current line" : {
 
     },
@@ -369,10 +419,22 @@
     "Delete" : {
 
     },
+    "Delete all" : {
+
+    },
+    "Delete everything in Recently Deleted?" : {
+
+    },
     "Delete exported files" : {
 
     },
     "Delete exported files?" : {
+
+    },
+    "Delete now" : {
+
+    },
+    "Delete “%@” now?" : {
 
     },
     "Delete “%@”?" : {
@@ -439,6 +501,9 @@
 
     },
     "Downloaded models" : {
+
+    },
+    "Due to be deleted" : {
 
     },
     "Edits the name of this recording" : {
@@ -812,6 +877,9 @@
     "Not transcribed. %@" : {
 
     },
+    "Nothing in Recently Deleted" : {
+
+    },
     "Nothing is being recorded." : {
 
     },
@@ -947,6 +1015,12 @@
     "Ready to record" : {
 
     },
+    "Recently Deleted" : {
+
+    },
+    "Recently Deleted could not be read" : {
+
+    },
     "Record" : {
 
     },
@@ -1046,6 +1120,16 @@
     "Recordings and transcripts stay. iOS deletes the pack later, when no other app uses it." : {
 
     },
+    "Recordings are kept here for %lld days and then deleted for good. Until then they still use storage: %@ in total." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Recordings are kept here for %1$lld days and then deleted for good. Until then they still use storage: %2$@ in total."
+          }
+        }
+      }
+    },
     "Recordings are kept only on this %@. If it is lost, they are lost too." : {
 
     },
@@ -1095,6 +1179,9 @@
 
     },
     "Rename recording" : {
+
+    },
+    "Restore" : {
 
     },
     "Resume" : {
@@ -1178,6 +1265,9 @@
     "Some exported files could not be deleted. Try again." : {
 
     },
+    "Some recordings were not deleted" : {
+
+    },
     "Speaker, %@" : {
 
     },
@@ -1251,7 +1341,7 @@
     "That was not possible" : {
 
     },
-    "The audio and transcript are deleted from this %@. This cannot be undone." : {
+    "The audio and transcript are deleted from this %@ for good. This cannot be undone." : {
 
     },
     "The audio could not be converted." : {
@@ -1387,6 +1477,9 @@
     "The recording is still open, but nothing is being recorded. Check the microphone." : {
 
     },
+    "The recording moves to Recently Deleted and is kept there for %lld days. It still uses storage until it is deleted for good." : {
+
+    },
     "The recording was cut off before you stopped it, so it ended early." : {
 
     },
@@ -1397,6 +1490,9 @@
 
     },
     "The recording was not renamed" : {
+
+    },
+    "The recording was not restored" : {
 
     },
     "The saved file, not converted" : {
@@ -1463,6 +1559,28 @@
                 "stringUnit" : {
                   "state" : "translated",
                   "value" : "This deletes %1$lld files (%2$@) in the Exports folder. Recordings and transcripts in AvaNevis stay."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "This deletes %lld recordings for good. This cannot be undone." : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "This deletes %lld recording for good. This cannot be undone."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "This deletes %lld recordings for good. This cannot be undone."
                 }
               }
             }

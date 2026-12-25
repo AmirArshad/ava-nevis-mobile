@@ -26,6 +26,12 @@ final class HistoryHost {
     func preferredRequest() async -> TranscriptionRequest? { await preferred() }
 }
 
+/// What History shows beside or on top of its list.
+enum HistoryPage: Hashable, Sendable {
+    case recording(HistorySelection)
+    case recentlyDeleted
+}
+
 /// A recording to show and, from a search hit, the place in it.
 struct HistorySelection: Hashable, Sendable {
     var id: RecordingID

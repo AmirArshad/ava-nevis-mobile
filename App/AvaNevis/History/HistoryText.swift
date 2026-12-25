@@ -67,6 +67,31 @@ enum HistoryText {
     }
 }
 
+// MARK: - Recently Deleted
+
+extension HistoryText {
+    /// What Delete does in History.
+    static var deleteMessage: String {
+        String(localized: "The recording moves to Recently Deleted and is kept there for \(RecentlyDeleted.keepingDays) days. It still uses storage until it is deleted for good.")
+    }
+
+    static func recentlyDeletedRule(bytes: Int64) -> String {
+        let size = bytes.formatted(.byteCount(style: .file))
+        return String(localized: "Recordings are kept here for \(RecentlyDeleted.keepingDays) days and then deleted for good. Until then they still use storage: \(size) in total.")
+    }
+
+    static func deleteAllMessage(count: Int) -> String {
+        String(localized: "This deletes \(count) recordings for good. This cannot be undone.")
+    }
+
+    /// Names no moment: a recording past its date goes with one of the next checks.
+    static func timeLeft(for entry: DeletedRecording, now: Date) -> String {
+        let days = RecentlyDeleted.daysLeft(until: entry.removalDate, now: now)
+        guard !entry.isDue, days > 0 else { return String(localized: "Due to be deleted") }
+        return String(localized: "\(days) days left")
+    }
+}
+
 /// The stored engine facts, one row each. What was not stored says so.
 struct EngineFact: Hashable, Identifiable {
     let label: String

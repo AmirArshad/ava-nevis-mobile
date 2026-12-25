@@ -181,6 +181,13 @@ private struct SettingsForm: View {
             .disabled(backup.isApplying)
             if let problem = backup.problem { StatusLine(text: problem, tone: .error) }
             size("Recordings", usage?.recordings)
+            NavigationLink { RecentlyDeletedScreen() } label: {
+                if let usage, usage.recentlyDeleted == nil {
+                    LabeledContent("Recently Deleted") { Text("Could not be measured").foregroundStyle(AvaTheme.secondary) }
+                } else {
+                    size("Recently Deleted", usage?.recentlyDeleted)
+                }
+            }
             size("Downloaded models", usage?.models)
             size("Exports", usage?.exports)
             VStack(alignment: .leading, spacing: AvaTheme.small) {
