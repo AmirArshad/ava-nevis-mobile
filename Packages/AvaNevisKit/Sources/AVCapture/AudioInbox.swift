@@ -1,0 +1,92 @@
+import AVCore
+import Foundation
+
+/// Hands events from the audio thread to the recorder, in order. It only appends
+/// under a short lock, so the audio thread never waits for the disk or encoder.
+final class AudioInbox: @unchecked Sendable {
+    struct Item: Sendable {
+        var event: AudioSourceEvent
+        /// When the event was delivered, not when the recorder got to it.
+        var arrival: TimeInterval
+    }
+
+    private let lock = NSLock()
+    private var items: [Item] = []
+    private var head = 0
+    private var bufferedSamples = 0
+    private var isClosed = false
+    private let sampleLimit: Int
+    private let clock: any CaptureClock
+    private let wake: AsyncStream<Void>.Continuation
+    /// Fires after a delivery. Several deliveries may share one signal.
+    let signals: AsyncStream<Void>
+
+    /// `sampleLimit` bounds memory when the disk hangs. Audio beyond it is dropped;
+    /// the recorder then sees the jump between arrival times and marks a gap.
+    init(clock: any CaptureClock, sampleLimit: Int = 60 * PCMFormat.capture.sampleRate) {
+        self.clock = clock
+        self.sampleLimit = sampleLimit
+        (signals, wake) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
+    }
+
+    func deliver(_ event: AudioSourceEvent) {
+        let arrival = clock.seconds()
+        lock.lock()
+        defer { lock.unlock() }
+        guard !isClosed else { return }
+        if case .audio(let samples) = event {
+            guard !samples.isEmpty, bufferedSamples + samples.count <= sampleLimit else { return }
+            bufferedSamples += samples.count
+        }
+        items.append(Item(event: event, arrival: arrival))
+        wake.yield()
+    }
+
+    func next() -> Item? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard head < items.count else { return nil }
+        let item = items[head]
+        head += 1
+        if head == items.count {
+            items.removeAll(keepingCapacity: true)
+            head = 0
+        } else if head >= 256 {
+            items.removeFirst(head)
+            head = 0
+        }
+        if case .audio(let samples) = item.event { bufferedSamples -= samples.count }
+        return item
+    }
+
+    /// Drops what is left and ignores everything from now on.
+    func close() {
+        lock.lock()
+        isClosed = true
+        items.removeAll()
+        head = 0
+        lock.unlock()
+        wake.finish()
+    }
+}
+
+/// Cuts incoming audio into 50 ms blocks, 20 levels per second.
+struct LevelMeter {
+    private let blockSize = PCMFormat.capture.sampleRate / 20
+    private var count = 0
+    private var peak: Float = 0
+    private var sumOfSquares: Double = 0
+
+    mutating func add(_ samples: [Int16], _ emit: (AudioLevel) -> Void) {
+        for sample in samples {
+            let value = Float(sample) / 32_768
+            peak = max(peak, abs(value))
+            sumOfSquares += Double(value) * Double(value)
+            count += 1
+            if count == blockSize {
+                emit(AudioLevel(peak: peak, rms: Float((sumOfSquares / Double(count)).squareRoot())))
+                self = LevelMeter()
+            }
+        }
+    }
+}

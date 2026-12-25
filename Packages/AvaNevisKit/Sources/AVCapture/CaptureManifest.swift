@@ -1,0 +1,141 @@
+import AVCore
+import Foundation
+
+/// `manifest.json` in a capture folder. See `CaptureRecorder` for the format as a
+/// whole.
+struct CaptureManifest: Codable, Hashable, Sendable {
+    static let currentSchemaVersion = 1
+
+    enum State: String, Codable, Sendable {
+        /// Audio is being written, or was when the app died.
+        case recording
+        /// The encoded file is complete and on disk. Whether the library has it is
+        /// not known; asking again is safe.
+        case encoded
+        /// The library has the recording. Only the folder is left to delete.
+        case saved
+        /// The user discarded it. Only the folder is left to delete.
+        case discarded
+    }
+
+    struct Piece: Codable, Hashable, Sendable {
+        enum State: String, Codable, Sendable {
+            /// The file being written. It may hold more frames than committed.
+            case open
+            /// Finished, or given up after a failed write: exactly the committed
+            /// frames count.
+            case closed
+        }
+
+        var index: Int
+        /// Frames known to be on disk.
+        var frames: Int64
+        var state: State
+
+        var fileName: String { Self.fileName(index) }
+
+        static func fileName(_ index: Int) -> String {
+            "piece-\(String(format: "%06d", index)).pcm"
+        }
+
+        static func index(ofFile name: String) -> Int? {
+            guard name.hasPrefix("piece-"), name.hasSuffix(".pcm") else { return nil }
+            let digits = name.dropFirst(6).dropLast(4)
+            guard digits.count >= 6, digits.allSatisfy(\.isASCII), let index = Int(digits), index > 0,
+                  fileName(index) == name
+            else { return nil }
+            return index
+        }
+    }
+
+    struct Encoded: Codable, Hashable, Sendable {
+        var fileName: String
+        var frames: Int64
+        var bytes: Int64
+    }
+
+    var schemaVersion = currentSchemaVersion
+    var sessionID: CaptureSessionID
+    var startedAt: Date
+    var format = PCMFormat.capture
+    /// "Record audio only", fixed at start.
+    var audioOnly: Bool
+    var transcription: TranscriptionRequest?
+    var state = State.recording
+    var pieces: [Piece] = []
+    var gaps: [CaptureGap] = []
+    /// Seconds into the captured audio.
+    var markers: [TimeInterval] = []
+    var input: AudioInputDescriptor?
+    /// Set together with state `encoded`.
+    var endReason: CaptureEndReason?
+    /// Set together with state `encoded`.
+    var encoded: Encoded?
+    /// Set together with state `saved`.
+    var recordingID: RecordingID?
+
+    var frames: Int64 { pieces.reduce(0) { $0 + $1.frames } }
+    var duration: TimeInterval { format.duration(ofFrames: frames) }
+
+    /// Positions can lie past the end when the last second never reached the disk.
+    mutating func clampPositions() {
+        let end = duration
+        gaps = gaps.map { CaptureGap(position: min($0.position, end), duration: $0.duration, reason: $0.reason) }
+        markers = markers.map { min($0, end) }
+    }
+
+    /// Removes a stretch of lost audio at `position` and moves everything after it.
+    mutating func removeStretch(at position: TimeInterval, lasting length: TimeInterval) {
+        func moved(_ value: TimeInterval) -> TimeInterval {
+            value <= position ? value : max(position, value - length)
+        }
+        gaps = gaps.map { CaptureGap(position: moved($0.position), duration: $0.duration, reason: $0.reason) }
+        markers = markers.map(moved)
+        let gap = CaptureGap(position: position, duration: length, reason: .unknown)
+        gaps.insert(gap, at: gaps.firstIndex { $0.position > position } ?? gaps.count)
+    }
+
+    func data() throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .prettyPrinted]
+        encoder.dateEncodingStrategy = .secondsSince1970
+        return try encoder.encode(self)
+    }
+}
+
+/// What is left of a manifest after a crash or damage.
+enum ManifestReading {
+    case valid(CaptureManifest)
+    /// Written by a newer version of the app. Hands off.
+    case newer
+    /// The text is damaged or a value is invalid. These fields could still be read.
+    case damaged(Remains)
+
+    struct Remains {
+        var state: CaptureManifest.State?
+        var startedAt: Date?
+        var audioOnly: Bool?
+    }
+
+    init(_ data: Data) {
+        let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        if let version = object?["schemaVersion"] as? Int, version > CaptureManifest.currentSchemaVersion {
+            self = .newer
+            return
+        }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .secondsSince1970
+        if let manifest = try? decoder.decode(CaptureManifest.self, from: data),
+           manifest.format == .capture,
+           manifest.pieces.allSatisfy({ $0.index > 0 && $0.frames >= 0 }),
+           Set(manifest.pieces.map(\.index)).count == manifest.pieces.count {
+            self = .valid(manifest)
+            return
+        }
+        self = .damaged(Remains(
+            state: (object?["state"] as? String).flatMap(CaptureManifest.State.init(rawValue:)),
+            startedAt: (object?["startedAt"] as? Double).map(Date.init(timeIntervalSince1970:)),
+            audioOnly: object?["audioOnly"] as? Bool
+        ))
+    }
+}

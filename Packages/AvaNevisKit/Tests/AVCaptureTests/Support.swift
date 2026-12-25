@@ -1,0 +1,288 @@
+import AVCore
+import Foundation
+import Testing
+@testable import AVCapture
+
+/// Time that moves only when a test moves it. `sleep` ends only by cancellation or
+/// when the time has been reached.
+final class ManualClock: CaptureClock, @unchecked Sendable {
+    private let lock = NSLock()
+    private var now: TimeInterval = 0
+    static let start = Date(timeIntervalSince1970: 1_790_000_000)
+
+    func date() -> Date { Self.start.addingTimeInterval(seconds()) }
+    func seconds() -> TimeInterval { lock.withLock { now } }
+    func advance(_ seconds: TimeInterval) { lock.withLock { now += seconds } }
+    func sleep(for seconds: TimeInterval) async throws {
+        let end = self.seconds() + seconds
+        while self.seconds() < end { try await Task.sleep(for: .milliseconds(2)) }
+    }
+}
+
+struct TestFailure: Error {}
+
+/// "Encodes" by writing the raw bytes, so tests can compare every sample.
+final class RawEncoderFactory: AudioEncoderFactory, @unchecked Sendable {
+    let fileExtension = "raw"
+    private let lock = NSLock()
+    private var made = 0
+    private var appendsLeft: Int?
+    private var finishFails = false
+    private var dropsFrames = false
+
+    var encodersMade: Int { lock.withLock { made } }
+    /// The encoder made next fails after this many appends. Later ones work.
+    func failOnce(afterAppends count: Int) { lock.withLock { appendsLeft = count } }
+    func failNextFinish() { lock.withLock { finishFails = true } }
+    /// The next encoder claims success for a file that misses audio.
+    func loseAudioOnce() { lock.withLock { dropsFrames = true } }
+
+    func makeEncoder(at url: URL, format: PCMFormat) throws -> any IncrementalAudioEncoder {
+        try lock.withLock {
+            made += 1
+            defer { appendsLeft = nil; finishFails = false; dropsFrames = false }
+            return try RawEncoder(url, format, appendsLeft: appendsLeft, finishFails: finishFails, dropsFrames: dropsFrames)
+        }
+    }
+}
+
+final class RawEncoder: IncrementalAudioEncoder {
+    let url: URL, format: PCMFormat, finishFails: Bool, dropsFrames: Bool
+    var appendsLeft: Int?
+    var fd: Int32
+    var frames: Int64 = 0
+
+    init(_ url: URL, _ format: PCMFormat, appendsLeft: Int?, finishFails: Bool, dropsFrames: Bool) throws {
+        self.url = url
+        self.format = format
+        self.appendsLeft = appendsLeft
+        self.finishFails = finishFails
+        self.dropsFrames = dropsFrames
+        fd = open(url.path, O_WRONLY | O_CREAT | O_EXCL, 0o644)
+        guard fd >= 0 else { throw TestFailure() }
+    }
+
+    func append(_ samples: UnsafeBufferPointer<Int16>) throws {
+        if let left = appendsLeft {
+            if left == 0 { throw TestFailure() }
+            appendsLeft = left - 1
+        }
+        let bytes = UnsafeRawBufferPointer(samples)
+        guard write(fd, bytes.baseAddress, bytes.count) == bytes.count else { throw TestFailure() }
+        frames += Int64(samples.count)
+    }
+
+    func finish() throws -> EncodedAudioFile {
+        if finishFails { throw TestFailure() }
+        try DurableFile.sync(fileDescriptor: fd)
+        close(fd)
+        fd = -1
+        let count = dropsFrames ? frames - 1 : frames
+        return EncodedAudioFile(url: url, frameCount: count, duration: format.duration(ofFrames: count), byteCount: frames * 2)
+    }
+
+    func abandon() {
+        if fd >= 0 { close(fd); fd = -1 }
+        unlink(url.path)
+    }
+
+    deinit { if fd >= 0 { close(fd) } }
+}
+
+/// The library's side: copies the audio, idempotent by session ID.
+final class TestLibrary: FinishedCaptureSink, @unchecked Sendable {
+    struct Entry { var id: RecordingID; var capture: FinishedCapture; var samples: [Int16] }
+    private let lock = NSLock()
+    private var entries: [CaptureSessionID: Entry] = [:]
+    private var callCount = 0
+    private var failuresLeft = 0
+    private var folderExisted = true
+
+    var calls: Int { lock.withLock { callCount } }
+    var saved: [Entry] { lock.withLock { Array(entries.values) } }
+    /// Whether the capture folder still had its raw audio at every commit.
+    var rawAudioWasThere: Bool { lock.withLock { folderExisted } }
+    func failNext(_ count: Int = 1) { lock.withLock { failuresLeft = count } }
+
+    func commit(_ capture: FinishedCapture) async throws -> RecordingID {
+        try lock.withLock {
+            callCount += 1
+            if failuresLeft > 0 { failuresLeft -= 1; throw TestFailure() }
+            if let known = entries[capture.sessionID] { return known.id }
+            let folder = capture.audioFile.deletingLastPathComponent()
+            let names = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+            folderExisted = folderExisted && names.contains { $0.hasSuffix(".pcm") }
+            let data = try Data(contentsOf: capture.audioFile)
+            let samples = data.withUnsafeBytes { Array($0.bindMemory(to: Int16.self)) }
+            let id = RecordingID("20261225_00000\(entries.count)")
+            entries[capture.sessionID] = Entry(id: id, capture: capture, samples: samples)
+            return id
+        }
+    }
+}
+
+final class TestStorage: FreeStorageProvider, @unchecked Sendable {
+    private let lock = NSLock()
+    private var bytes: Int64? = 100_000_000_000
+    func set(_ value: Int64?) { lock.withLock { bytes = value } }
+    func freeBytes(at url: URL) -> Int64? { lock.withLock { bytes } }
+}
+
+/// A disk that can be told to fail.
+final class TestDisk: @unchecked Sendable {
+    private let lock = NSLock()
+    private var writeErrors: [Int32] = []
+    private var manifestErrors: [Int32] = []
+    private var writeAlwaysFails: Int32?
+    private var badReads: Set<Int> = []
+    private var removeAllowed = true
+    private var attempts = 0
+
+    var writeAttempts: Int { lock.withLock { attempts } }
+    func failWrites(_ errors: [Int32]) { lock.withLock { writeErrors = errors } }
+    func failAllWrites(_ error: Int32?) { lock.withLock { writeAlwaysFails = error } }
+    /// 0 lets one write through.
+    func failManifests(_ errors: [Int32]) { lock.withLock { manifestErrors = errors } }
+    /// This read, counted from 1, fails with EIO.
+    func failRead(call: Int) { _ = lock.withLock { badReads.insert(call) } }
+    func forbidRemoving(_ forbid: Bool) { lock.withLock { removeAllowed = !forbid } }
+    private var reads = 0
+    private var armed = false
+    /// True the first time only.
+    func armOnce() -> Bool { lock.withLock { defer { armed = true }; return !armed } }
+
+    var operations: CaptureFileOperations {
+        var files = CaptureFileOperations.live
+        files.write = { [self] fd, bytes in
+            let error: Int32? = lock.withLock {
+                attempts += 1
+                return writeAlwaysFails ?? (writeErrors.isEmpty ? nil : writeErrors.removeFirst())
+            }
+            if let error {
+                // A failing disk may take part of the data first.
+                _ = Darwin.write(fd, bytes.baseAddress, min(1001, bytes.count))
+                throw CaptureFileOperations.posixError(error)
+            }
+            // Short writes are legal and must be continued.
+            return try CaptureFileOperations.live.write(fd, UnsafeRawBufferPointer(rebasing: bytes.prefix(60_001)))
+        }
+        // Forcing to the drive is slow and shows nothing in a test; the test in real
+        // time uses the live operations.
+        files.sync = { _ in }
+        files.writeManifest = { [self] data, url in
+            let error: Int32? = lock.withLock { manifestErrors.isEmpty ? nil : manifestErrors.removeFirst() }
+            if let error, error != 0 { throw CaptureFileOperations.posixError(error) }
+            try data.write(to: url, options: .atomic)
+        }
+        files.read = { [self] fd, bytes in
+            let fails = lock.withLock { reads += 1; return badReads.contains(reads) }
+            if fails { throw CaptureFileOperations.posixError(EIO) }
+            return try CaptureFileOperations.live.read(fd, bytes)
+        }
+        files.remove = { [self] url in
+            guard lock.withLock({ removeAllowed }) else { throw TestFailure() }
+            try CaptureFileOperations.live.remove(url)
+        }
+        return files
+    }
+}
+
+/// Stops a recorder for good at one step, like a crash: it never gets further.
+final class CrashPoint: @unchecked Sendable {
+    private let step: CaptureStep
+    private let reached: AsyncStream<Void>
+    private let signal: AsyncStream<Void>.Continuation
+
+    init(_ step: CaptureStep) {
+        self.step = step
+        (reached, signal) = AsyncStream.makeStream()
+    }
+
+    var hook: @Sendable (CaptureStep) async -> Void {
+        { [self] step in
+            guard step == self.step else { return }
+            signal.finish()
+            await withUnsafeContinuation { (_: UnsafeContinuation<Void, Never>) in }
+        }
+    }
+
+    func wait() async { for await _ in reached {} }
+}
+
+/// One set of folders and doubles; several recorders can live on it in turn.
+final class Bench: Sendable {
+    let root: URL
+    let clock = ManualClock()
+    let encoders = RawEncoderFactory()
+    let library = TestLibrary()
+    let storage = TestStorage()
+    let disk = TestDisk()
+    let source: SyntheticAudioSource
+
+    init(source: SyntheticAudioSource = SyntheticAudioSource()) {
+        self.source = source
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("capture-tests-\(UUID().uuidString)")
+    }
+
+    deinit { try? FileManager.default.removeItem(at: root) }
+
+    var directories: AppDirectories { AppDirectories(root: root, exports: root.appendingPathComponent("exports")) }
+
+    func recorder(
+        source: (any AudioSource)? = nil,
+        configure: (inout CaptureConfiguration) -> Void = { _ in },
+        hook: (@Sendable (CaptureStep) async -> Void)? = nil
+    ) -> CaptureRecorder {
+        var configuration = CaptureConfiguration()
+        // Tests call `tick` themselves.
+        configuration.tickInterval = 1_000_000_000
+        configure(&configuration)
+        let source = source ?? self.source
+        return CaptureRecorder(
+            directories: directories, encoders: encoders, library: library, makeSource: { source },
+            clock: clock, storage: storage, configuration: configuration, files: disk.operations, hook: hook
+        )
+    }
+
+    /// Lets time pass with audio arriving, 100 ms at a time.
+    func record(_ recorder: CaptureRecorder, seconds: TimeInterval) async {
+        for _ in 0..<Int((seconds * 10).rounded()) {
+            clock.advance(0.1)
+            source.deliver(seconds: 0.1)
+            await recorder.tick()
+        }
+        await recorder.settle()
+    }
+
+    /// Lets time pass without audio.
+    func pass(_ recorder: CaptureRecorder, seconds: TimeInterval) async {
+        clock.advance(seconds)
+        await recorder.tick()
+        await recorder.settle()
+    }
+
+    func folder(_ id: CaptureSessionID) -> URL { directories.captures.appendingPathComponent("\(id).capture") }
+    func files(_ id: CaptureSessionID) -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: folder(id).path)) ?? []).sorted()
+    }
+    func exists(_ id: CaptureSessionID) -> Bool { FileManager.default.fileExists(atPath: folder(id).path) }
+    func manifest(_ id: CaptureSessionID) throws -> CaptureManifest {
+        guard case .valid(let manifest) = ManifestReading(try Data(contentsOf: folder(id).appendingPathComponent("manifest.json")))
+        else { throw TestFailure() }
+        return manifest
+    }
+    func pieceURL(_ id: CaptureSessionID, _ index: Int) -> URL {
+        folder(id).appendingPathComponent(CaptureManifest.Piece.fileName(index))
+    }
+}
+
+func pattern(seconds: TimeInterval) -> [Int16] { SyntheticAudioSource.samples(0..<PCMFormat.capture.frames(in: seconds)) }
+
+/// Compares without printing a million numbers.
+func isPattern(_ samples: [Int16]?, seconds: TimeInterval) -> Bool { samples == pattern(seconds: seconds) }
+
+func near(_ a: TimeInterval?, _ b: TimeInterval) -> Bool { a.map { abs($0 - b) < 0.001 } ?? false }
+
+func failure<T>(_ work: () async throws(RecorderError) -> T) async -> RecorderError? {
+    do { _ = try await work(); return nil } catch { return error }
+}

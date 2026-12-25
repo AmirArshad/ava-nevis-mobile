@@ -1,0 +1,227 @@
+import AVCore
+import Foundation
+
+/// The file calls that can fail while recording. Tests replace them to fill the
+/// disk or break a write.
+struct CaptureFileOperations: Sendable {
+    /// Writes some of the bytes and returns how many, like `write(2)`.
+    var write: @Sendable (_ fd: Int32, _ bytes: UnsafeRawBufferPointer) throws -> Int
+    var sync: @Sendable (_ fd: Int32) throws -> Void
+    var writeManifest: @Sendable (_ data: Data, _ url: URL) throws -> Void
+    var read: @Sendable (_ fd: Int32, _ bytes: UnsafeMutableRawBufferPointer) throws -> Int
+    var remove: @Sendable (_ url: URL) throws -> Void
+
+    static let live = CaptureFileOperations(
+        write: { fd, bytes in
+            while true {
+                let count = Darwin.write(fd, bytes.baseAddress, bytes.count)
+                if count >= 0 { return count }
+                if errno != EINTR { throw posixError() }
+            }
+        },
+        sync: { fd in try DurableFile.sync(fileDescriptor: fd) },
+        writeManifest: { data, url in try DurableFile.writeAtomically(data, to: url) },
+        read: { fd, bytes in
+            while true {
+                let count = Darwin.read(fd, bytes.baseAddress, bytes.count)
+                if count >= 0 { return count }
+                if errno != EINTR { throw posixError() }
+            }
+        },
+        remove: { url in try FileManager.default.removeItem(at: url) }
+    )
+
+    static func posixError(_ code: Int32 = errno) -> POSIXError {
+        POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+    }
+}
+
+/// The `errno` behind an error, however it was wrapped.
+func underlyingErrno(_ error: any Error) -> Int32? {
+    if let error = error as? POSIXError { return error.code.rawValue }
+    if let error = error as? DurableFile.Failure {
+        switch error {
+        case .open(_, let code), .sync(_, let code): return code
+        }
+    }
+    let error = error as NSError
+    if error.domain == NSPOSIXErrorDomain { return Int32(error.code) }
+    if let underlying = error.userInfo[NSUnderlyingErrorKey] as? any Error { return underlyingErrno(underlying) }
+    if error.domain == NSCocoaErrorDomain, error.code == CocoaError.fileWriteOutOfSpace.rawValue { return ENOSPC }
+    return nil
+}
+
+func isOutOfSpace(_ error: any Error) -> Bool {
+    let code = underlyingErrno(error)
+    return code == ENOSPC || code == EDQUOT
+}
+
+/// One `<sessionID>.capture` folder.
+struct CaptureFolder: Sendable {
+    static let pathExtension = "capture"
+    static let manifestName = "manifest.json"
+
+    let url: URL
+    let files: CaptureFileOperations
+
+    init(url: URL, files: CaptureFileOperations) {
+        self.url = url
+        self.files = files
+    }
+
+    init(captures: URL, id: CaptureSessionID, files: CaptureFileOperations) {
+        self.init(
+            url: captures.appendingPathComponent("\(id.rawValue).\(Self.pathExtension)", isDirectory: true),
+            files: files
+        )
+    }
+
+    var id: CaptureSessionID { CaptureSessionID(rawValue: url.deletingPathExtension().lastPathComponent) }
+    var manifestURL: URL { url.appendingPathComponent(Self.manifestName) }
+    func pieceURL(_ index: Int) -> URL { url.appendingPathComponent(CaptureManifest.Piece.fileName(index)) }
+
+    /// Makes the folder and forces it to disk.
+    func create() throws {
+        let captures = url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: captures, withIntermediateDirectories: true)
+        Self.allowWritingWhileLocked(captures)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+        Self.allowWritingWhileLocked(url)
+        try DurableFile.syncDirectory(captures)
+    }
+
+    func write(_ manifest: CaptureManifest) throws {
+        try files.writeManifest(manifest.data(), manifestURL)
+        // The atomic write made a new file.
+        Self.allowWritingWhileLocked(manifestURL)
+    }
+
+    /// Deletes the folder so that a crash halfway never leaves audio without its
+    /// manifest: such a folder would look like a recoverable capture. Audio goes
+    /// first and is forced out, the manifest goes last.
+    func delete() throws {
+        let names = try FileManager.default.contentsOfDirectory(atPath: url.path)
+        for name in names where name != Self.manifestName {
+            try files.remove(url.appendingPathComponent(name))
+        }
+        try DurableFile.syncDirectory(url)
+        try files.remove(url)
+        try? DurableFile.syncDirectory(url.deletingLastPathComponent())
+    }
+
+    /// Protection class "complete until first user authentication": readable and
+    /// writable while the device is locked, once it has been unlocked after a
+    /// restart. It is the system's default for app files (Apple, "Encrypting Your
+    /// App's Files"); it is set here so that a stricter default in the app's
+    /// entitlements cannot stop a recording when the screen locks.
+    ///
+    /// A failure is not an error: the file then has the default class, and losing
+    /// audio over it would be worse.
+    static func allowWritingWhileLocked(_ url: URL) {
+        #if os(iOS)
+        try? FileManager.default.setAttributes(
+            [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+            ofItemAtPath: url.path
+        )
+        #endif
+    }
+}
+
+/// Writes raw audio into the pieces of one capture and keeps its manifest.
+///
+/// Not thread safe; the recorder owns it.
+final class CaptureWriter {
+    let folder: CaptureFolder
+    var manifest: CaptureManifest
+    /// The manifest on disk is older than the one in memory.
+    private(set) var manifestIsStale = false
+
+    private let framesPerPiece: Int64
+    private var fd: Int32 = -1
+    private var nextIndex = 1
+
+    init(folder: CaptureFolder, manifest: CaptureManifest, pieceDuration: TimeInterval) {
+        self.folder = folder
+        self.manifest = manifest
+        framesPerPiece = max(1, manifest.format.frames(in: pieceDuration))
+    }
+
+    deinit { if fd >= 0 { close(fd) } }
+
+    /// Writes, forces to disk, then counts. When it throws, nothing was counted and
+    /// the piece is closed for good; the next call starts a new one.
+    ///
+    /// The manifest is not written here: the frames are safe without it, because
+    /// recovery reads whatever whole frames the last piece holds.
+    func append(_ samples: [Int16]) throws {
+        let isNewPiece = fd < 0
+        do {
+            if isNewPiece { try openPiece() }
+            try samples.withUnsafeBytes { bytes in
+                // Every Apple platform is little-endian, as the format asks.
+                var rest = bytes[...]
+                while !rest.isEmpty {
+                    let count = try folder.files.write(fd, UnsafeRawBufferPointer(rebasing: rest))
+                    guard count > 0 else { throw POSIXError(.EIO) }
+                    rest = rest.dropFirst(count)
+                }
+            }
+            try folder.files.sync(fd)
+            if isNewPiece { try DurableFile.syncDirectory(folder.url) }
+        } catch {
+            abandonPiece()
+            throw error
+        }
+        if isNewPiece {
+            manifest.pieces.append(.init(index: nextIndex - 1, frames: 0, state: .open))
+        }
+        manifest.pieces[manifest.pieces.count - 1].frames += Int64(samples.count / manifest.format.channels)
+        manifestIsStale = true
+    }
+
+    func writeManifest() throws {
+        manifestIsStale = true
+        try folder.write(manifest)
+        manifestIsStale = false
+    }
+
+    /// Starts a new piece at the next append when this one is long enough. Only
+    /// with an up-to-date manifest: recovery trusts the manifest's count for every
+    /// piece but the last.
+    func rollIfNeeded() {
+        guard !manifestIsStale, let last = manifest.pieces.last, last.state == .open, last.frames >= framesPerPiece else { return }
+        closePiece()
+    }
+
+    func closePiece() {
+        guard fd >= 0 else { return }
+        close(fd)
+        fd = -1
+        if let last = manifest.pieces.indices.last { manifest.pieces[last].state = .closed }
+        manifestIsStale = true
+    }
+
+    private func openPiece() throws {
+        let url = folder.pieceURL(nextIndex)
+        fd = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_APPEND | O_CLOEXEC, 0o644)
+        guard fd >= 0 else { throw CaptureFileOperations.posixError() }
+        nextIndex += 1
+        CaptureFolder.allowWritingWhileLocked(url)
+    }
+
+    /// Cuts a failed piece back to what was committed, so that audio written again
+    /// into the next piece is not found twice.
+    private func abandonPiece() {
+        guard fd >= 0 else { return }
+        let index = nextIndex - 1
+        if manifest.pieces.last?.index == index {
+            let frames = manifest.pieces[manifest.pieces.count - 1].frames
+            ftruncate(fd, off_t(frames) * off_t(manifest.format.bytesPerFrame))
+            closePiece()
+        } else {
+            close(fd)
+            fd = -1
+            unlink(folder.pieceURL(index).path)
+        }
+    }
+}
