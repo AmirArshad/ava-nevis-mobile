@@ -104,7 +104,7 @@ final class LiveServices {
             modelDetails: models,
             speech: speechAssets,
             backup: backup,
-            storage: DeviceStorage(directories: directories),
+            storage: DeviceStorage(directories: directories, library: library),
             appLock: appLock
         )
     }

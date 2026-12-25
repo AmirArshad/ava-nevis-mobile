@@ -16,7 +16,7 @@ import Testing
 
     @Test func deletingEmptiesTheFolderAndNothingElse() async throws {
         defer { directories.remove() }
-        let storage = DeviceStorage(directories: directories)
+        let storage = DeviceStorage(directories: directories, library: EmptyLibrary())
         #expect(await storage.exportedFiles() == ExportedFiles())
         try await storage.deleteExportedFiles()
 
@@ -44,7 +44,7 @@ import Testing
         defer { directories.remove() }
         try write("meeting_1.opus", in: directories.recordings)
         try files.createSymbolicLink(at: directories.exports, withDestinationURL: directories.recordings)
-        await #expect(throws: (any Error).self) { try await DeviceStorage(directories: directories).deleteExportedFiles() }
+        await #expect(throws: (any Error).self) { try await DeviceStorage(directories: directories, library: EmptyLibrary()).deleteExportedFiles() }
         #expect(files.fileExists(atPath: directories.recordings.appendingPathComponent("meeting_1.opus").path))
     }
 
@@ -58,7 +58,7 @@ import Testing
         let words = [TranscriptSegment(start: 0, end: 1, text: "Quince")]
         try await library.saveTranscript(Transcript(segments: words, language: "en", duration: 1, engineRun: run), for: id)
         let url = try await library.exportTranscript(id, as: .markdown)
-        let storage = DeviceStorage(directories: directories)
+        let storage = DeviceStorage(directories: directories, library: EmptyLibrary())
         #expect(await storage.exportedFiles().count == 1)
         try await storage.deleteExportedFiles()
         #expect(!files.fileExists(atPath: url.path))

@@ -54,7 +54,7 @@ import Testing
 
     @Test func storageIsMeasuredFromTheFolders() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
-        let storage = DeviceStorage(directories: directories)
+        let storage = DeviceStorage(directories: directories, library: EmptyLibrary())
         #expect(await storage.usage().recordings == 0)
         try await storage.prepareExports()
         try FileManager.default.createDirectory(at: directories.recordings, withIntermediateDirectories: true)
@@ -62,6 +62,23 @@ import Testing
         let usage = await storage.usage()
         #expect(usage.recordings >= 100_000)
         #expect(usage.exports == 0)
+    }
+
+    @Test func recentlyDeletedIsItsOwnFigureAndCountedOnce() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LibraryDouble()
+        await library.set(entries: [deletedSample("a", bytes: 70_000), deletedSample("b", bytes: 30_000)])
+        let storage = DeviceStorage(directories: directories, library: library)
+        let deleted = directories.root.appendingPathComponent("recently-deleted/entry", isDirectory: true)
+        try FileManager.default.createDirectory(at: deleted, withIntermediateDirectories: true)
+        try Data(count: 100_000).write(to: deleted.appendingPathComponent("meeting_1.opus"))
+        let usage = await storage.usage()
+        #expect(usage.recentlyDeleted == 100_000)
+        #expect(usage.recordings == 0)
+        #expect(usage.models == 0)
+
+        await library.set(failure: .writeFailed("No access"))
+        #expect(await storage.usage().recentlyDeleted == nil, "unknown is not nothing")
     }
 }
 

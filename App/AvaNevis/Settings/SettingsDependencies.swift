@@ -55,7 +55,10 @@ protocol BackupSettingApplying: Sendable {
 }
 
 struct StorageUsage: Hashable, Sendable {
+    /// Saved and unfinished recordings, without what was deleted.
     var recordings: Int64
+    /// What Recently Deleted still holds. `nil` when it could not be read.
+    var recentlyDeleted: Int64?
     var models: Int64
     var exports: Int64
     /// `nil` when the system does not say.
@@ -140,10 +143,13 @@ struct DeviceBackupSetting: BackupSettingApplying {
 /// Sizes of the app's own folders, read from disk when asked.
 struct DeviceStorage: StorageReporting {
     let directories: AppDirectories
+    let library: any RecordingLibrary
 
     @concurrent func usage() async -> StorageUsage {
         StorageUsage(
             recordings: Self.size(of: directories.recordings) + Self.size(of: directories.captures),
+            // It lies beside the recordings folder, so nothing is counted twice.
+            recentlyDeleted: try? await library.recentlyDeletedByteCount(),
             models: Self.size(of: directories.models) + Self.size(of: directories.modelStaging),
             exports: Self.files(in: directories.exports).bytes,
             free: Self.free(at: directories)
