@@ -4,7 +4,9 @@ import Foundation
 /// change to it wins, so playback that starts at the wrong moment would take the
 /// microphone away from a recording.
 ///
-/// A recording always wins: it never asks, it only says when it begins and ends.
+/// A recording wins: it never asks, it only says when it begins and ends. Its
+/// first open can still wait for a change by playback that is under way, so a
+/// system call that hangs there delays that start until the start's own limit.
 /// Playback makes each change through `ifNotRecording`, which checks and changes in
 /// one step. Asking the recorder for its status first is not enough, because a
 /// recording can begin between the answer and the change.
