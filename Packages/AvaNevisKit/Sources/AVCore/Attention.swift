@@ -45,9 +45,13 @@ public struct KeptCapture: Hashable, Identifiable, Sendable {
 
     public var id: CaptureSessionID
     public var condition: Condition
-    /// `nil` when the capture does not say.
+    /// The start that `recoverableCaptures()` shows and that recovery saves. When the record
+    /// of the capture is lost, this is the date its folder was made. `nil` when not known.
     public var startedAt: Date?
-    /// Audio that could be read out of the raw pieces now. `nil` when not known.
+    /// What `recover` would save: the same as `recoverableDuration` in
+    /// `recoverableCaptures()`. An export can hold less, because it is made from the raw
+    /// pieces only and leaves out what it cannot open; `RawAudioExport.duration` says how
+    /// much it has. `nil` when not known.
     public var audioDuration: TimeInterval?
     /// Everything in the capture folder. `nil` when it could not be measured.
     public var byteCount: Int64?
@@ -55,7 +59,8 @@ public struct KeptCapture: Hashable, Identifiable, Sendable {
     public var audioOnly: Bool?
     /// `recover` would save it as a recording.
     public var canRecover: Bool
-    /// `exportRawAudio` would write a playable file from the raw pieces.
+    /// There are raw pieces with audio, and at least one can be opened now, so that
+    /// `exportRawAudio` can write a playable file.
     public var canExportRawAudio: Bool
     public var deletion: Deletion
     /// Where the folder is, below the app's private storage, for example
@@ -180,8 +185,9 @@ public enum LibraryAttentionItem: Hashable, Identifiable, Sendable {
     case libraryUnreadable(reason: String)
     /// The list of recordings (`meetings.json`) was damaged. Its sound entries are
     /// kept. `backupName` is the byte-exact copy of the damaged file in the
-    /// recordings folder; `nil` means the copy could not be written, the damaged
-    /// file was left alone, and nothing can be saved until that changes.
+    /// recordings folder. `nil` means that there is no copy: it could not be written, or
+    /// the damage is new and nothing has used the library since. The damaged file is
+    /// then left alone, and nothing is saved before its copy is on disk.
     case listDamaged(problem: String, backupName: String?, recordingsKept: Int)
     /// A listed recording whose audio file is gone, empty, or not complete: it has
     /// another size than when it was saved.
@@ -190,7 +196,8 @@ public enum LibraryAttentionItem: Hashable, Identifiable, Sendable {
     /// capture and to nothing in Recently Deleted, and that are not added as recordings
     /// either: files that were set aside and that no list can account for (the list was
     /// damaged, empty or lost when they were judged), the copy of a capture that is gone,
-    /// and files of a kind the library does not import. They are kept.
+    /// files of a kind the library does not import, and audio that is never added because
+    /// a listed transcript has its name. They are kept.
     case filesKeptInDoubt(count: Int, byteCount: Int64)
     /// Byte-exact copies of damaged lists from earlier starts, in the recordings folder.
     /// The library goes on without them and never removes them. The copy of this

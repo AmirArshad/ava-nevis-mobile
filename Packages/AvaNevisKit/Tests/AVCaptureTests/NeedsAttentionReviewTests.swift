@@ -194,19 +194,25 @@ private struct Dice: RandomNumberGenerator {
         let kept = try #require(await recorder.keptCaptures().captures.first)
         #expect(await exportFailure { () async throws(RawAudioExportError) in try await recorder.exportRawAudio(of: id, to: bench.out) } == .noReadableAudio)
         #expect(!kept.canExportRawAudio)
-        #expect((kept.audioDuration ?? 0) == 0)
+        // `audioDuration` is what recovery would save once the files can be read, not what an
+        // export would hold now. See `theDurationIsThatOfTheRecovery`.
+        #expect(await recorder.recoverableCaptures().map(\.recoverableDuration) == [kept.audioDuration])
     }
 
     /// The finished file is whole and one raw piece is gone. `audioDuration` is documented as
-    /// what can be read out of the raw pieces.
-    @Test func theDurationIsThatOfTheRawPieces() async throws {
+    /// what recovery would save; how much an export holds, the export says itself. (This test
+    /// first asked for the duration of the raw pieces. Then the two lists would have shown
+    /// different lengths for one capture.)
+    @Test func theDurationIsThatOfTheRecovery() async throws {
         let bench = Bench()
         let id = try await bench.saveFailed()
         try FileManager.default.removeItem(at: bench.pieceURL(id, 1))
         let recorder = bench.recorder()
         let kept = try #require(await recorder.keptCaptures().captures.first)
         let export = try await recorder.exportRawAudio(of: id, to: bench.out)
-        #expect(near(kept.audioDuration, export.duration), "\(kept.audioDuration ?? -1) shown, \(export.duration) exported")
+        #expect(await recorder.recoverableCaptures().map(\.recoverableDuration) == [kept.audioDuration])
+        #expect(near(export.duration, 1) && export.unreadablePieces == 1)
+        #expect(near(kept.audioDuration, try await recorder.recover(id).duration) && near(kept.audioDuration, 2))
     }
 
     // MARK: Leaving the list
@@ -232,10 +238,10 @@ private struct Dice: RandomNumberGenerator {
         let recorder = bench.recorder()
         #expect(await recorder.keptCaptures().captures.first?.condition == .unreadable)
         chmod(bench.manifestURL(id).path, 0o644)
-        for _ in 0..<2 {
-            #expect(await recorder.recoverableCaptures().map(\.id) == [id])
-            #expect(await failure { () async throws(RecorderError) in try await recorder.discardRecoverable(id) } == nil)
-        }
+        // Once, and not in a loop: after the first Delete there is nothing left to offer.
+        #expect(await recorder.recoverableCaptures().map(\.id) == [id])
+        #expect(await failure { () async throws(RecorderError) in try await recorder.discardRecoverable(id) } == nil)
+        #expect(!bench.exists(id))
     }
 
     // MARK: Delete

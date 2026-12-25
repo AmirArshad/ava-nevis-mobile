@@ -94,7 +94,10 @@ extension CaptureFolder {
     func inspect() -> CaptureFinding { examine().finding }
 
     /// The same look, with everything the capture says.
-    func examine() -> CaptureExamination {
+    ///
+    /// - Parameter trustsBareSavedMark: a mark "saved" that does not name the recording is
+    ///   enough. Otherwise such a capture is one that the library has to be asked about.
+    func examine(trustsBareSavedMark: Bool = true) -> CaptureExamination {
         let names: [String]
         var framesOnDisk: [Int: Int64] = [:]
         do {
@@ -139,7 +142,7 @@ extension CaptureFolder {
             return .init(finding: .damaged(.newerVersion, mayBeSaved: true))
         case .damaged(let remains):
             if remains.state == .discarded { return .init(finding: .discarded) }
-            if remains.state == .saved { return .init(finding: .saved(remains.recordingID)) }
+            if remains.state == .saved, trustsBareSavedMark || remains.recordingID != nil { return .init(finding: .saved(remains.recordingID)) }
             let mayBeSaved = remains.state != .recording
             if hasAudio { return rebuilt(remains, mayBeSaved: mayBeSaved) }
             return .init(
@@ -148,8 +151,8 @@ extension CaptureFolder {
             )
         case .valid(let manifest):
             if manifest.state == .discarded { return .init(finding: .discarded) }
-            if manifest.state == .saved { return .init(finding: .saved(manifest.recordingID)) }
-            let mayBeSaved = manifest.state == .encoded
+            if manifest.state == .saved, trustsBareSavedMark || manifest.recordingID != nil { return .init(finding: .saved(manifest.recordingID)) }
+            let mayBeSaved = manifest.state != .recording
             let corrected = correct(manifest, framesOnDisk: framesOnDisk)
             let finding: CaptureFinding = if let file = completeEncodedFile(of: manifest) {
                 .recoverable(manifest, encodedFile: file, mayBeSaved: mayBeSaved)
@@ -166,6 +169,15 @@ extension CaptureFolder {
                     incomplete: Set(manifest.pieces.filter { $0.frames > found[$0.index, default: 0] }.map(\.index))
                 )
             )
+        }
+    }
+
+    /// Whether a piece with audio can be opened now. Its bytes may still be unreadable.
+    func canRead(_ raw: CaptureExamination.RawAudio) -> Bool {
+        raw.manifest.pieces.contains { piece in
+            let fd = open(pieceURL(piece.index).path, O_RDONLY | O_CLOEXEC)
+            if fd >= 0 { close(fd) }
+            return fd >= 0 && piece.frames > 0
         }
     }
 

@@ -5,6 +5,7 @@ import os
 /// The raw pieces of a capture as one WAV file somewhere else.
 extension CaptureFolder {
     static let waveHeaderSize: Int64 = 44
+    private static let unfinishedPrefix = ".raw-audio.tmp-"
 
     /// How large the file gets, or `nil` when the format cannot hold so much: its sizes
     /// have 32 bits.
@@ -30,6 +31,38 @@ extension CaptureFolder {
         return header
     }
 
+    /// The folder itself, or the first one above it that is there.
+    static func nearestExisting(_ folder: URL) -> URL {
+        var url = folder.standardizedFileURL
+        while url.path != "/", !FileManager.default.fileExists(atPath: url.path) { url.deleteLastPathComponent() }
+        return url
+    }
+
+    /// Whether `directory`, there or not, is `folder` or somewhere below it. Compares the
+    /// folders themselves and not their names, so a link or another spelling does not hide it.
+    static func isInside(_ directory: URL, _ folder: URL) -> Bool {
+        func number(_ path: String) -> [UInt64]? {
+            var info = stat()
+            return stat(path, &info) == 0 ? [UInt64(bitPattern: Int64(info.st_dev)), UInt64(info.st_ino)] : nil
+        }
+        guard let wanted = number(folder.path), let resolved = realpath(nearestExisting(directory).path, nil) else { return false }
+        defer { free(resolved) }
+        var path = String(cString: resolved)
+        while number(path) != wanted {
+            if path == "/" { return false }
+            path = (path as NSString).deletingLastPathComponent
+        }
+        return true
+    }
+
+    /// Only while no export into this folder is running.
+    static func removeUnfinishedExports(in directory: URL) {
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        where name.hasPrefix(unfinishedPrefix) && UUID(uuidString: String(name.dropFirst(unfinishedPrefix.count))) != nil {
+            unlink(directory.appendingPathComponent(name).path)
+        }
+    }
+
     static func rawAudioName(startedAt: Date?, id: CaptureSessionID) -> String {
         var name = String(id.rawValue.prefix(8))
         if let startedAt {
@@ -50,7 +83,7 @@ extension CaptureFolder {
     ) throws -> RawAudioExport {
         let format = raw.manifest.format
         try DurableFile.createDirectory(directory)
-        let temporary = directory.appendingPathComponent(".raw-audio.tmp-\(UUID().uuidString)")
+        let temporary = directory.appendingPathComponent("\(Self.unfinishedPrefix)\(UUID().uuidString)")
         let fd = open(temporary.path, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0o644)
         guard fd >= 0 else { throw CaptureFileOperations.posixError() }
         var isOpen = true

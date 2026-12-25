@@ -100,9 +100,11 @@ public actor CaptureRecorder: Recorder {
     private var deletedRecordings: Set<CaptureSessionID> = []
     /// Kept captures whose raw audio is being copied out. They are also in `busy`.
     private var exporting: Set<CaptureSessionID> = []
-    /// What `keptCaptures()` last said about each capture, and what became of those that
-    /// left it. Both only grow while the process lives.
+    /// What the user was last told about each capture, by whichever list.
     private var shown: [CaptureSessionID: KeptCapture.Condition] = [:]
+    /// Those that `keptCaptures()` had, and what became of the ones that left it. Both only
+    /// grow while the process lives.
+    private var listed: Set<CaptureSessionID> = []
     private var settled: [SettledCapture] = []
 
     private nonisolated let queue = DispatchSerialQueue(label: "AvaNevis.capture", qos: .userInitiated)
@@ -427,7 +429,7 @@ public actor CaptureRecorder: Recorder {
         s.encoder?.abandon()
         s.encoder = nil
         s.writer.closePiece()
-        let result = await discard(s.writer.folder, s.writer.manifest)
+        let result = await discard(s.writer.folder, s.writer.manifest, running: true)
         await waitForMicrophone()
         end(s)
         return result
@@ -437,20 +439,35 @@ public actor CaptureRecorder: Recorder {
     ///
     /// Success means that the capture can never come back. When something could not be
     /// removed now, its marker makes the next housekeeping try again.
-    private func discard(_ folder: CaptureFolder, _ manifest: CaptureManifest) async -> Result<Void, RecorderError> {
+    ///
+    /// Without the marker, only a full disk is no reason to stop: removing makes room. What
+    /// else keeps the marker from being written most likely keeps the folder from being
+    /// removed too, so a kept capture then stays whole, with the library's copy, and the
+    /// user can try again. The recording that is `running` goes in any case. It was never
+    /// handed to the library, so there is nothing to guess, and a capture left behind would
+    /// come back after its Discard.
+    private func discard(
+        _ folder: CaptureFolder, _ manifest: CaptureManifest, running: Bool
+    ) async -> Result<Void, RecorderError> {
         await hook?(.willMarkDiscarded)
         var manifest = manifest
         manifest.state = .discarded
+        var markerFailure: (any Error)?
         func mark() -> Bool {
             do {
                 try folder.write(manifest)
                 return true
             } catch {
                 log.error("Discard marker not written: \(error)")
+                markerFailure = error
                 return false
             }
         }
         var isMarked = mark()
+        if !running, let error = markerFailure, !isOutOfSpace(error) {
+            // It can be in place and only its flush have failed. Then the discard has begun.
+            guard case .discarded = folder.inspect() else { return Self.notDiscarded(error) }
+        }
         if isMarked { await hook?(.markedDiscarded) }
         var isForgotten = true
         do {
@@ -468,12 +485,16 @@ public actor CaptureRecorder: Recorder {
             }
             return .success(())
         }
+        // The library may have the recording by now. Without its answer nothing goes.
+        if !running, !isForgotten, let markerFailure { return Self.notDiscarded(markerFailure) }
         // Deleting outright also makes the capture impossible to bring back: the
         // library does not import a copy whose capture is gone.
-        do { try folder.delete() } catch {
-            return .failure(.saveFailed("The capture could not be discarded: \(error)"))
-        }
+        do { try folder.delete() } catch { return Self.notDiscarded(error) }
         return isForgotten ? .success(()) : .failure(.saveFailed("The capture was removed, but not its copy in the library."))
+    }
+
+    private static func notDiscarded(_ error: any Error) -> Result<Void, RecorderError> {
+        .failure(.saveFailed("The capture could not be discarded: \(error)"))
     }
 
     /// Ends a recording without the user.
@@ -645,7 +666,7 @@ public actor CaptureRecorder: Recorder {
     private func removeSavedAndEmpty() {
         for folder in idleFolders() {
             holding(folder) {
-                switch folder.inspect() {
+                switch examine(folder).finding {
                 case .saved(let recordingID):
                     if let recordingID { settleIfShown(folder.id, .saved(recordingID)) }
                     do { try folder.delete() } catch { log.error("Capture folder not deleted: \(error)") }
@@ -675,7 +696,7 @@ public actor CaptureRecorder: Recorder {
 
     /// The ordinary clean-up at launch is not worth a word. A row that was on screen is.
     private func settleIfShown(_ id: CaptureSessionID, _ outcome: SettledCapture.Outcome) {
-        if shown[id] != nil { settle(id, outcome) }
+        if listed.contains(id) { settle(id, outcome) }
     }
 
     /// The second half of a discard that was cut short.
@@ -726,7 +747,7 @@ public actor CaptureRecorder: Recorder {
         holding(folder) {
             var manifest: CaptureManifest
             var isOurs = true
-            switch folder.inspect() {
+            switch examine(folder).finding {
             case .recoverable(let found, _, mayBeSaved: true): manifest = found
             case .damaged(.newerVersion, _):
                 manifest = CaptureManifest(sessionID: folder.id, startedAt: clock.date(), audioOnly: false)
@@ -757,6 +778,7 @@ public actor CaptureRecorder: Recorder {
         await housekeeping()
         return lookAtAll().compactMap { found in
             guard found.capture.condition == .cutOff || found.capture.condition == .saveFailed, let manifest = found.manifest else { return nil }
+            shown[found.capture.id] = found.capture.condition
             return RecoverableCapture(
                 id: found.capture.id, startedAt: manifest.startedAt,
                 recoverableDuration: manifest.duration, audioOnly: manifest.audioOnly
@@ -778,6 +800,7 @@ public actor CaptureRecorder: Recorder {
             case .newerVersion: reason = .newerVersion
             case .libraryUnavailable: reason = .libraryUnavailable
             }
+            shown[found.capture.id] = found.capture.condition
             return DamagedCapture(id: found.capture.id, reason: reason)
         }
     }
@@ -790,7 +813,10 @@ public actor CaptureRecorder: Recorder {
         let captures = lookAtAll().map(\.capture).sorted {
             ($0.startedAt ?? .distantFuture, $0.id.rawValue) < ($1.startedAt ?? .distantFuture, $1.id.rawValue)
         }
-        for capture in captures { shown[capture.id] = capture.condition }
+        for capture in captures {
+            shown[capture.id] = capture.condition
+            listed.insert(capture.id)
+        }
         // One that was settled and is kept again, because the library lost its audio.
         settled.removeAll { old in captures.contains { $0.id == old.id } }
         return KeptCaptures(captures: captures, settled: settled)
@@ -810,7 +836,7 @@ public actor CaptureRecorder: Recorder {
             let id = folder.id
             guard savedCaptures[id] == nil, !deletedRecordings.contains(id) else { return nil }
             // This recorder holds the lock while it exports, and nothing else can change.
-            let seen = exporting.contains(id) ? folder.examine() : isIdle(id) ? look(folder) : nil
+            let seen = exporting.contains(id) ? examine(folder) : isIdle(id) ? look(folder) : nil
             return seen.flatMap { found(folder, $0) }
         }
     }
@@ -818,7 +844,7 @@ public actor CaptureRecorder: Recorder {
     private func found(_ folder: CaptureFolder, _ seen: CaptureExamination) -> Found? {
         var capture = KeptCapture(
             id: folder.id, condition: .unreadable, startedAt: seen.startedAt, audioOnly: seen.audioOnly,
-            canExportRawAudio: seen.raw != nil,
+            canExportRawAudio: seen.raw.map(folder.canRead) ?? false,
             location: "\(captures.lastPathComponent)/\(folder.url.lastPathComponent)"
         )
         var manifest: CaptureManifest?
@@ -875,10 +901,17 @@ public actor CaptureRecorder: Recorder {
         switch locks.take(folder) {
         case .held:
             defer { locks.release(folder.id) }
-            return folder.examine()
+            return examine(folder)
         case .inUse, .gone: return nil
         case .failed: return CaptureExamination(finding: .damaged(.unreadable, mayBeSaved: true))
         }
+    }
+
+    /// A capture that was listed and turns out to be marked saved, without saying as which
+    /// recording, must not leave the list without a word. The library is asked about it, and
+    /// what it does not have stays.
+    private func examine(_ folder: CaptureFolder) -> CaptureExamination {
+        folder.examine(trustsBareSavedMark: !listed.contains(folder.id))
     }
 
     /// Opens a capture from an earlier run. The caller ends it with `letGo`.
@@ -916,7 +949,7 @@ public actor CaptureRecorder: Recorder {
         defer { letGo(id) }
         var manifest: CaptureManifest
         var file: EncodedAudioFile?
-        switch folder.inspect() {
+        switch examine(folder).finding {
         case .recoverable(_, _, mayBeSaved: true) where !unsavedCaptures.contains(id),
              .damaged(_, mayBeSaved: true) where !unsavedCaptures.contains(id):
             throw Self.libraryDidNotAnswer
@@ -950,7 +983,7 @@ public actor CaptureRecorder: Recorder {
         guard let folder = try open(id) else { return }
         defer { letGo(id) }
         let manifest: CaptureManifest
-        switch folder.inspect() {
+        switch examine(folder).finding {
         case .recoverable(_, _, mayBeSaved: true) where !unsavedCaptures.contains(id),
              .damaged(_, mayBeSaved: true) where !unsavedCaptures.contains(id):
             throw Self.libraryDidNotAnswer
@@ -961,7 +994,7 @@ public actor CaptureRecorder: Recorder {
         default:
             manifest = CaptureManifest(sessionID: id, startedAt: clock.date(), audioOnly: false)
         }
-        let result = await discard(folder, manifest)
+        let result = await discard(folder, manifest, running: false)
         // Without its folder it cannot come back, whatever else went wrong.
         if (try? result.get()) != nil || !folder.exists { settle(id, .discarded) }
         try result.get()
@@ -970,6 +1003,12 @@ public actor CaptureRecorder: Recorder {
     /// Does not begin with the housekeeping, so that this alone changes nothing in the
     /// captures folder.
     public func exportRawAudio(of id: CaptureSessionID, to directory: URL) async throws(RawAudioExportError) -> RawAudioExport {
+        // What is checked here is also where the file goes.
+        let directory = directory.standardizedFileURL
+        // Nothing may ever be added to a capture, or look like one.
+        guard !CaptureFolder.isInside(directory, captures) else {
+            throw .failed("The audio cannot be exported into the captures folder.")
+        }
         // A question to the library about this capture would find it in use, and its
         // answer would be lost.
         await settling?.value
@@ -987,16 +1026,19 @@ public actor CaptureRecorder: Recorder {
             exporting.remove(id)
             letGo(id)
         }
-        let seen = folder.examine()
+        let seen = examine(folder)
         switch seen.finding {
         case .saved, .discarded: throw .notFound
         default: break
         }
         guard let raw = seen.raw else { throw .noReadableAudio }
         guard let size = CaptureFolder.waveSize(frames: raw.manifest.frames, format: raw.manifest.format) else { throw .tooLong }
-        // An export must not end a recording that is running.
+        // Left by an export during which the app died. Another one that runs now has its own.
+        if exporting.count == 1 { CaptureFolder.removeUnfinishedExports(in: directory) }
+        // An export must not end a recording that is running. A folder that is not there yet
+        // has no volume to ask.
         let reserve = current == nil ? 0 : configuration.storageReserve
-        if let free = storage.freeBytes(at: directory), free - reserve < size { throw .storageFull(needed: size) }
+        if let free = storage.freeBytes(at: CaptureFolder.nearestExisting(directory)), free - reserve < size { throw .storageFull(needed: size) }
         await hook?(.exportBegan)
 
         let name = CaptureFolder.rawAudioName(startedAt: seen.startedAt, id: id)
