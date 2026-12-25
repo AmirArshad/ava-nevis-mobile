@@ -35,9 +35,13 @@ struct InfoCard<Actions: View>: View {
     }
 }
 
-struct ConsentCard: View {
+/// `facts` holds whatever else must be read before the button, and stands above it.
+struct ConsentCard<Facts: View>: View {
     let model: ModelDescriptor
+    var buttonTitle = String(localized: "Download")
+    var isEnabled = true
     let download: () -> Void
+    @ViewBuilder let facts: () -> Facts
 
     var body: some View {
         InfoCard(title: model.name, purpose: model.purpose) {
@@ -47,21 +51,29 @@ struct ConsentCard: View {
             if let bytes = model.downloadSize {
                 Text("Download size: \(bytes, format: .byteCount(style: .file))").font(.headline)
             } else if model.kind == .systemAsset {
-                Text("Apple doesn’t provide the download size. The system may update this language pack automatically.")
+                Text("Apple doesn’t report the download size. After you install it, iOS keeps this language pack up to date by itself.")
             } else {
                 StatusLine(text: "Download unavailable until the size is known.", tone: .warning)
             }
+            facts()
             if model.downloadSize != nil || model.kind == .systemAsset {
                 Button(action: download) {
-                    Label("Download", systemImage: "arrow.down.circle")
+                    Label(buttonTitle, systemImage: "arrow.down.circle")
                         .frame(maxWidth: .infinity, minHeight: AvaTheme.target)
                         .foregroundStyle(AvaTheme.background)
                 }
                 .buttonStyle(.borderedProminent).tint(AvaTheme.accent)
-                .accessibilityLabel("Download \(model.name)")
+                .disabled(!isEnabled)
+                .accessibilityLabel("\(buttonTitle), \(model.name)")
                 .accessibilityHint(model.purpose)
             }
         }
+    }
+}
+
+extension ConsentCard where Facts == EmptyView {
+    init(model: ModelDescriptor, download: @escaping () -> Void) {
+        self.init(model: model, download: download) { EmptyView() }
     }
 }
 
