@@ -4,6 +4,8 @@ import SwiftUI
 
 /// The Settings tab, with its own navigation.
 struct SettingsScreen: View {
+    /// Opens what is folded away, for a look at the whole page.
+    var startsUnfolded = false
     @Environment(AppServices.self) private var services
     @Environment(SettingsDependencies.self) private var dependencies
     @Environment(AppPreferences.self) private var preferences
@@ -16,7 +18,8 @@ struct SettingsScreen: View {
                 parakeet: ModelSetupModel(services: services, dependencies: dependencies, preferences: preferences),
                 speech: SpeechLanguageModel(speech: dependencies.speech, deviceName: device),
                 backup: BackupChoiceModel(backup: dependencies.backup, preferences: preferences),
-                exports: ExportsModel(storage: dependencies.storage)
+                exports: ExportsModel(storage: dependencies.storage),
+                showsExports: startsUnfolded, showsPrivacy: startsUnfolded
             )
             .navigationTitle("Settings")
             .centredTitleWhenWide()
@@ -62,6 +65,8 @@ private struct SettingsForm: View {
     @State var exports: ExportsModel
     @State private var usage: StorageUsage?
     @State private var exportsProblem = false
+    @State var showsExports = false
+    @State var showsPrivacy = false
     @Environment(SettingsDependencies.self) private var dependencies
     @Environment(AppPreferences.self) private var preferences
 
@@ -72,6 +77,7 @@ private struct SettingsForm: View {
             Group {
                 transcription
                 models
+                deviceBackup
                 storage
                 privacy
                 about
@@ -82,6 +88,9 @@ private struct SettingsForm: View {
         .task(id: [preferences.transcriptionEngine?.rawValue, preferences.transcriptionLanguage]) { await engines.load() }
         .task { await parakeet.observe() }
         .task(id: preferences.transcriptionLanguage) { await speech.observe(preferences.transcriptionLanguage) }
+        .onChange(of: exportsProblem || exports.problem != nil) { _, failed in
+            if failed { showsExports = true }
+        }
         .onChange(of: parakeet.state?.isBusy) { refresh() }
         .onChange(of: speech.state?.isBusy) { refresh() }
         .task {
@@ -103,6 +112,7 @@ private struct SettingsForm: View {
     private var transcription: some View {
         @Bindable var preferences = preferences
         return Section {
+            Toggle("Record audio only", isOn: $preferences.recordAudioOnly).tint(AvaTheme.deep)
             NavigationLink { EngineChoiceScreen() } label: {
                 LabeledContent("Engine") {
                     Text(engines.chosen?.name ?? preferences.transcriptionEngine?.rawValue ?? String(localized: "Not chosen"))
@@ -113,7 +123,6 @@ private struct SettingsForm: View {
                 LabeledContent("Language") { Text(languageValue).foregroundStyle(AvaTheme.secondary) }
             }
             if let message = engines.unsupportedLanguageMessage { StatusLine(text: message, tone: .warning) }
-            Toggle("Record audio only", isOn: $preferences.recordAudioOnly).tint(AvaTheme.deep)
         } header: { Text("Transcription").foregroundStyle(AvaTheme.secondary) } footer: {
             Text(engines.summary).foregroundStyle(AvaTheme.secondary)
         }
@@ -134,7 +143,7 @@ private struct SettingsForm: View {
                 if parakeet.presentation?.title != nil, parakeet.state == .notInstalled {
                     statusRow(String(localized: "Parakeet v3"), String(localized: "Partly downloaded"), symbol: "arrow.down.circle.dotted")
                 } else if let state = parakeet.state {
-                    ProgressRow(name: String(localized: "Parakeet v3"), state: state)
+                    ModelRow(name: String(localized: "Parakeet v3"), state: state)
                 } else {
                     statusRow(String(localized: "Parakeet v3"), String(localized: "Checking"), symbol: "hourglass")
                 }
@@ -151,7 +160,7 @@ private struct SettingsForm: View {
             if speech.isUnsupported {
                 statusRow(String(localized: "Apple Speech"), String(localized: "Doesn’t support \(LanguageNames.name(language))"), symbol: "xmark.circle")
             } else if let state = speech.state {
-                ProgressRow(name: speech.descriptor?.name ?? String(localized: "Apple Speech"), state: state)
+                ModelRow(name: speech.descriptor?.name ?? String(localized: "Apple Speech"), state: state)
             } else {
                 statusRow(String(localized: "Apple Speech"), String(localized: "Checking"), symbol: "hourglass")
             }
@@ -161,16 +170,12 @@ private struct SettingsForm: View {
     }
 
     private func statusRow(_ name: String, _ status: String, symbol: String) -> some View {
-        VStack(alignment: .leading, spacing: AvaTheme.gap) {
-            Text(name).font(.headline).foregroundStyle(AvaTheme.ink)
-            StatusLine(text: status, symbol: symbol).font(AvaTheme.metadata)
-        }
-        .accessibilityElement(children: .combine)
+        ModelRow(name: name) { StatusLine(text: status, symbol: symbol).font(AvaTheme.metadata) }
     }
 
-    // MARK: Storage
+    // MARK: Device backup
 
-    private var storage: some View {
+    private var deviceBackup: some View {
         Section {
             Toggle("Include recordings in device backup", isOn: Binding {
                 backup.isIncluded
@@ -180,6 +185,19 @@ private struct SettingsForm: View {
             .tint(AvaTheme.deep)
             .disabled(backup.isApplying)
             if let problem = backup.problem { StatusLine(text: problem, tone: .error) }
+        } header: { Text("Device backup").foregroundStyle(AvaTheme.secondary) } footer: {
+            VStack(alignment: .leading, spacing: AvaTheme.gap) {
+                Text(backup.isAnswered ? BackupWording.short(included: backup.isIncluded, device: device) : BackupWording.unanswered)
+                Text(BackupWording.neverIncluded)
+            }
+            .foregroundStyle(AvaTheme.secondary)
+        }
+    }
+
+    // MARK: Storage
+
+    private var storage: some View {
+        Section {
             size("Recordings", usage?.recordings)
             NavigationLink { RecentlyDeletedScreen() } label: {
                 if let usage, usage.recentlyDeleted == nil {
@@ -188,39 +206,46 @@ private struct SettingsForm: View {
                     size("Recently Deleted", usage?.recentlyDeleted)
                 }
             }
-            size("Downloaded models", usage?.models)
-            size("Exports", usage?.exports)
             VStack(alignment: .leading, spacing: AvaTheme.small) {
-                Text("Find your exports")
-                Text("Open the Files app, then On My \(device), AvaNevis, Exports.")
-                    .font(.subheadline).foregroundStyle(AvaTheme.secondary)
-                Text("Anyone who can use this \(device) can open them there. The app lock doesn’t cover them, and they follow this \(device)’s own backup, not the choice above.")
-                    .font(.subheadline).foregroundStyle(AvaTheme.secondary)
-                if exportsProblem {
-                    StatusLine(text: String(localized: "The Exports folder could not be made. It appears with your first export."), tone: .warning)
+                size("Downloaded models", usage?.models)
+                explanation(Text("iOS stores Apple Speech language packs. They are not counted here."))
+            }
+            DisclosureGroup(isExpanded: $showsExports) { exportsContent } label: {
+                // Who can open them is said here, so that it is read without unfolding anything.
+                VStack(alignment: .leading, spacing: AvaTheme.small) {
+                    size("Exports", usage?.exports)
+                    explanation(Text("Anyone who can use this \(device) can open them there. The app lock doesn’t cover them, and they follow this \(device)’s own backup, not the choice above."))
                 }
             }
-            if exports.canDelete {
-                Button("Delete exported files", role: .destructive) { Task { await exports.ask() } }
-                    .foregroundStyle(AvaTheme.recording)
-                    .confirmationDialog("Delete exported files?", isPresented: $exports.isAsking, titleVisibility: .visible) {
-                        Button("Delete exported files", role: .destructive) {
-                            Task {
-                                await exports.delete()
-                                usage = await dependencies.storage.usage()
-                            }
-                        }
-                    } message: { Text(exports.question) }
+            if exportsProblem {
+                StatusLine(text: String(localized: "The Exports folder could not be made. It appears with your first export."), tone: .warning)
             }
             if let problem = exports.problem { StatusLine(text: problem, tone: .error) }
-        } header: { Text("Recordings and storage").foregroundStyle(AvaTheme.secondary) } footer: {
-            VStack(alignment: .leading, spacing: AvaTheme.gap) {
-                Text(backup.isAnswered ? BackupWording.short(included: backup.isIncluded, device: device) : BackupWording.unanswered)
-                Text(BackupWording.neverIncluded)
-                Text("iOS stores Apple Speech language packs. They are not counted here.")
-            }
-            .foregroundStyle(AvaTheme.secondary)
+        } header: { Text("Recordings and storage").foregroundStyle(AvaTheme.secondary) }
+    }
+
+    @ViewBuilder private var exportsContent: some View {
+        VStack(alignment: .leading, spacing: AvaTheme.small) {
+            Text("Find your exports")
+            Text("Open the Files app, then On My \(device), AvaNevis, Exports.")
+                .font(.subheadline).foregroundStyle(AvaTheme.secondary)
         }
+        if exports.canDelete {
+            Button("Delete exported files", role: .destructive) { Task { await exports.ask() } }
+                .foregroundStyle(AvaTheme.recording)
+                .confirmationDialog("Delete exported files?", isPresented: $exports.isAsking, titleVisibility: .visible) {
+                    Button("Delete exported files", role: .destructive) {
+                        Task {
+                            await exports.delete()
+                            usage = await dependencies.storage.usage()
+                        }
+                    }
+                } message: { Text(exports.question) }
+        }
+    }
+
+    private func explanation(_ text: Text) -> some View {
+        text.font(.footnote).foregroundStyle(AvaTheme.secondary).fixedSize(horizontal: false, vertical: true)
     }
 
     private func size(_ label: LocalizedStringKey, _ bytes: Int64?) -> some View {
@@ -234,18 +259,14 @@ private struct SettingsForm: View {
 
     private var privacy: some View {
         Section {
-            VStack(alignment: .leading, spacing: AvaTheme.gap) {
-                Text("What happens to your recordings").font(.headline)
+            AppLockSetting(lock: dependencies.appLock)
+            explanation(Text("When the lock is on, AvaNevis asks again after \(Int(AppLockController.gracePeriod.components.seconds)) seconds away. A recording continues while the app is locked."))
+            DisclosureGroup("What happens to your recordings", isExpanded: $showsPrivacy) {
                 ForEach(PrivacyWording.lines(device: device), id: \.self) { line in
                     Label(line, systemImage: "checkmark").foregroundStyle(AvaTheme.secondary)
                 }
             }
-            .padding(.vertical, AvaTheme.small)
-            AppLockSetting(lock: dependencies.appLock)
-        } header: { Text("Privacy").foregroundStyle(AvaTheme.secondary) } footer: {
-            Text("When the lock is on, AvaNevis asks again after \(Int(AppLockController.gracePeriod.components.seconds)) seconds away. A recording continues while the app is locked.")
-                .foregroundStyle(AvaTheme.secondary)
-        }
+        } header: { Text("Privacy").foregroundStyle(AvaTheme.secondary) }
     }
 
     private var about: some View {
@@ -318,5 +339,51 @@ struct AppLockSetting: View {
                 .font(.footnote).foregroundStyle(AvaTheme.secondary)
         }
         if let message = lock.message { StatusLine(text: message, tone: .warning) }
+    }
+}
+
+/// A model and its state on one line where both fit, and below each other otherwise.
+private struct ModelRow<Status: View>: View {
+    let name: String
+    var isTall = false
+    @ViewBuilder let status: () -> Status
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        Group {
+            if isTall || typeSize.isAccessibilitySize {
+                stacked
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: AvaTheme.gap) {
+                        Text(name)
+                        Spacer(minLength: AvaTheme.gap)
+                        status()
+                    }
+                    stacked
+                }
+            }
+        }
+        .foregroundStyle(AvaTheme.ink)
+        .font(.body)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var stacked: some View {
+        VStack(alignment: .leading, spacing: AvaTheme.small) {
+            Text(name)
+            status()
+        }
+    }
+}
+
+extension ModelRow where Status == ModelStatus {
+    init(name: String, state: ModelSetupState) {
+        // A bar needs the width, and a failure is a sentence.
+        let isTall = switch state {
+        case .downloading, .failed: true
+        default: false
+        }
+        self.init(name: name, isTall: isTall) { ModelStatus(state: state) }
     }
 }

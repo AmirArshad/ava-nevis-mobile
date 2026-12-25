@@ -48,11 +48,14 @@ struct ConsentCard<Facts: View>: View {
     let model: ModelDescriptor
     var buttonTitle = String(localized: "Download")
     var isEnabled = true
+    /// What the last attempt came to, when it has no card of its own.
+    var status: ModelSetupState?
     let download: () -> Void
     @ViewBuilder let facts: () -> Facts
 
     var body: some View {
         InfoCard(title: model.name, purpose: model.purpose) {
+            if let status { ProgressRow(name: String(localized: "Status"), state: status) }
             if let source = model.source {
                 Text("From \(source)").font(.footnote).foregroundStyle(AvaTheme.secondary)
             }
@@ -90,6 +93,18 @@ struct ProgressRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: AvaTheme.gap) {
             Text(name).font(.headline).foregroundStyle(AvaTheme.ink)
+            ModelStatus(state: state)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The state of a model in a line, or its progress.
+struct ModelStatus: View {
+    let state: ModelSetupState
+
+    var body: some View {
+        Group {
             switch state {
             case .notInstalled: StatusLine(text: "Not installed", symbol: "arrow.down.circle")
             case .waiting(let reason):
@@ -104,6 +119,5 @@ struct ProgressRow: View {
             }
         }
         .font(AvaTheme.metadata)
-        .accessibilityElement(children: .combine)
     }
 }

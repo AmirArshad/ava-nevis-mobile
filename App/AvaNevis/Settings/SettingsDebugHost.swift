@@ -7,6 +7,10 @@ import SwiftUI
 struct SettingsDebugHost: View {
     enum Page: String, CaseIterable {
         case settings, engines, languages, persian, licences
+        /// Settings further down.
+        case settingsmiddle, settingsend
+        /// The end, with everything unfolded.
+        case settingsopen
         case consent, storage, waiting, downloading, verifying, preparing, failed, partial, ready, update, updatepartial
         case speech, speechlanguage, speechprogress, speechready
         case firstlaunch, firstbackup, firstchoice
@@ -41,11 +45,15 @@ struct SettingsDebugHost: View {
 
     @ViewBuilder private var content: some View {
         switch page {
-        case .settings, .persian:
+        case .settings, .persian, .settingsmiddle, .settingsend, .settingsopen:
             TabView(selection: .constant(2)) {
                 Tab("Record", systemImage: "mic", value: 0) { Color(.background) }
                 Tab("History", systemImage: "clock.arrow.circlepath", value: 1) { Color(.background) }
-                Tab("Settings", systemImage: "gearshape", value: 2) { SettingsScreen() }
+                Tab("Settings", systemImage: "gearshape", value: 2) { SettingsScreen(startsUnfolded: page == .settingsopen) }
+            }
+            .task {
+                if page == .settingsmiddle { await Self.scroll(to: 0.5) }
+                if page == .settingsend || page == .settingsopen { await Self.scroll(to: 1) }
             }
         case .engines: NavigationStack { ModelSetupScreen() }
         case .languages: NavigationStack { LanguageScreen(engine: nil) }
@@ -67,11 +75,24 @@ struct SettingsDebugHost: View {
         }
     }
 
+    /// Rows get their heights as they come into view, so it takes a few goes.
+    private static func scroll(to part: CGFloat) async {
+        func list(in view: UIView) -> UICollectionView? { view as? UICollectionView ?? view.subviews.lazy.compactMap(list).first }
+        for _ in 0..<8 {
+            try? await Task.sleep(for: .milliseconds(200))
+            let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+            guard let list = windows.lazy.compactMap(list).first else { continue }
+            let insets = list.adjustedContentInset
+            let range = max(0, list.contentSize.height + insets.top + insets.bottom - list.bounds.height)
+            list.contentOffset.y = range * part - insets.top
+        }
+    }
+
     private static func script(_ page: Page) -> SettingsScript {
         let total: Int64 = 632_169_729
         let received: Int64 = 187_400_000
         switch page {
-        case .settings, .engines, .languages, .licences, .firstlaunch, .firstbackup:
+        case .settings, .settingsmiddle, .settingsend, .settingsopen, .engines, .languages, .licences, .firstlaunch, .firstbackup:
             return SettingsScript()
         case .firstchoice:
             return SettingsScript { $0.transcriptionLanguage = "en-GB" }
