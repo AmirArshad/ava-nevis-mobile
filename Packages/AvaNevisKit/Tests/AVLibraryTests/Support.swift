@@ -24,11 +24,22 @@ final class Switch: @unchecked Sendable {
     }
 }
 
-/// A library in its own temporary folder, in Berlin time, with a fixed clock.
+/// A clock that stands still until a test moves it.
+final class TestTime: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = TestLibrary.clock
+    var now: Date {
+        get { lock.withLock { value } }
+        set { lock.withLock { value = newValue } }
+    }
+}
+
+/// A library in its own temporary folder, in Berlin time, with a clock of its own.
 final class TestLibrary: Sendable {
     let base: URL
     let directories: AppDirectories
     let failures = Switch()
+    let time = TestTime()
     static let zone = TimeZone(identifier: "Europe/Berlin")!
     /// 2026-12-25 15:30:00 in Berlin.
     static let clock = Date(timeIntervalSince1970: 1_798_209_000)
@@ -45,7 +56,7 @@ final class TestLibrary: Sendable {
     /// A fresh actor over the same folder: the app after a launch. Its clock
     /// keeps this object, and with it the folder, alive.
     func open() -> FileRecordingLibrary {
-        FileRecordingLibrary(directories: directories, hooks: failures.hooks, timeZone: { Self.zone }, now: { withExtendedLifetime(self) { Self.clock } })
+        FileRecordingLibrary(directories: directories, hooks: failures.hooks, timeZone: { Self.zone }, now: { withExtendedLifetime(self) { self.time.now } })
     }
 
     subscript(_ name: String) -> URL { directories.recordings.appendingPathComponent(name) }
@@ -213,5 +224,22 @@ extension TestLibrary {
         for suffix in ["captions.json", "speakers.json", "summary.json", "summary.md", "transcript-old.captions.json"] {
             try write("{}", to: "\(stem).\(suffix)")
         }
+    }
+}
+
+extension TestLibrary {
+    /// What an earlier version left when its delete, which removed files for good, was cut
+    /// off: the files set aside and the note. With `saved` the list was written already.
+    func leaveOldDelete(_ id: RecordingID, saved: Bool) throws {
+        let left = LibraryContents.serialize(try rows().filter { RecordMapping.id($0) != id.rawValue })
+        var aside: [String] = []
+        for name in try names({ $0.hasPrefix("meeting_\(id).") }) {
+            let tombstone = ".\(name).deleting.4711"
+            try FileManager.default.moveItem(at: self[name], to: self[tombstone])
+            aside.append(tombstone)
+        }
+        let note = DeletionNote(libraryHash: DeletionNote.hash(left), files: aside)
+        try JSONEncoder().encode(note).write(to: self[DeletionNote.name])
+        if saved { try left.write(to: self["meetings.json"]) }
     }
 }

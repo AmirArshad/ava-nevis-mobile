@@ -3,6 +3,9 @@ import AVCore
 import Foundation
 import Testing
 
+/// Deleting as the recordings folder sees it, and what an earlier version left there: it
+/// removed files for good, and its delete could be cut off on the way. Recently Deleted
+/// itself is in RecentlyDeletedTests.swift.
 @Suite struct DeleteTests {
     let id = RecordingID("20260302_101500")
     let other = "20260302_101500_1"
@@ -41,10 +44,8 @@ import Testing
     @Test func aCutBeforeTheSavePutsTheFilesBack() async throws {
         let files = try seeded()
         let names = try files.names()
-        files.failures.cut(at: .filesSetAside)
-        await #expect(throws: PowerCut.self) { try await files.open().delete(id) }
+        try files.leaveOldDelete(id, saved: false)
         #expect(!files.exists("meeting_\(id).opus"))
-        files.failures.cut(at: nil)
         let library = files.open()
         #expect(try await library.start().restoredFiles.count == 7)
         #expect(try files.names() == names)
@@ -53,10 +54,8 @@ import Testing
 
     @Test func aCutAfterTheSaveRemovesTheFiles() async throws {
         let files = try seeded()
-        files.failures.cut(at: .metadataSaved)
-        await #expect(throws: PowerCut.self) { try await files.open().delete(id) }
+        try files.leaveOldDelete(id, saved: true)
         #expect(try files.names { $0.contains(".deleting.") }.count == 7)
-        files.failures.cut(at: nil)
         #expect(try await files.open().recordings().count == 1)
         #expect(try files.hidden().isEmpty)
     }
@@ -65,9 +64,7 @@ import Testing
     @Test func aCutAfterTheSaveOfTheLastDeleteRemovesTheFiles() async throws {
         let files = try TestLibrary()
         try files.seedDesktop()
-        files.failures.cut(at: .metadataSaved)
-        await #expect(throws: PowerCut.self) { try await files.open().delete(id) }
-        files.failures.cut(at: nil)
+        try files.leaveOldDelete(id, saved: true)
         #expect(try files.names { $0.contains(".deleting.") }.count == 7)
         #expect(try await files.open().start().restoredFiles.isEmpty)
         #expect(try files.names() == ["meetings.json"])
@@ -77,9 +74,7 @@ import Testing
     @Test func aFileThatCannotBeRemovedYetIsRemovedLater() async throws {
         let files = try TestLibrary()
         try files.seedDesktop()
-        files.failures.cut(at: .metadataSaved)
-        await #expect(throws: PowerCut.self) { try await files.open().delete(id) }
-        files.failures.cut(at: nil)
+        try files.leaveOldDelete(id, saved: true)
         let audio = files[try #require(files.names { $0.hasPrefix(".meeting_\(id).opus.deleting.") }.first)]
         #expect(chflags(audio.path, UInt32(UF_IMMUTABLE)) == 0)
         defer { chflags(audio.path, 0) }
@@ -97,9 +92,7 @@ import Testing
         let files = try TestLibrary()
         try files.seedDesktop()
         let names = try files.names()
-        files.failures.cut(at: .filesSetAside)
-        await #expect(throws: PowerCut.self) { try await files.open().delete(id) }
-        files.failures.cut(at: nil)
+        try files.leaveOldDelete(id, saved: false)
         switch list {
         case "missing": try FileManager.default.removeItem(at: files["meetings.json"])
         case "damaged": try files.write("[1", to: "meetings.json")
@@ -128,22 +121,19 @@ import Testing
         try files.seedDesktop()
         let names = try files.names()
         let list = try Data(contentsOf: files["meetings.json"])
-        files.failures.cut(at: .metadataSaved)
-        await #expect(throws: PowerCut.self) { try await files.open().delete(id) }
-        files.failures.cut(at: nil)
+        try files.leaveOldDelete(id, saved: true)
         try list.write(to: files["meetings.json"])
         #expect(try await files.open().start().restoredFiles.count == 7)
         #expect(try files.names() == names)
     }
 
-    /// Two deletes cut short in a row, with no launch between that emptied the list.
+    /// With no launch between, and the next delete empties the list.
     @Test func anEarlierInterruptedDeleteIsFinishedByTheNextOne() async throws {
         let files = try seeded()
         let library = files.open()
-        files.failures.cut(at: .metadataSaved)
-        await #expect(throws: PowerCut.self) { try await library.delete(id) }
-        await #expect(throws: PowerCut.self) { try await library.delete(RecordingID(other)) }
-        files.failures.cut(at: nil)
+        try await library.start()
+        try files.leaveOldDelete(id, saved: true)
+        try await library.delete(RecordingID(other))
         try await files.open().start()
         #expect(try files.names() == ["meetings.json"])
     }
@@ -155,9 +145,8 @@ import Testing
     func aFileThatCouldNotBeRemovedIsRemovedAfterAnotherDelete(listChangedBetween: Bool) async throws {
         let files = try seeded()
         let library = files.open()
-        files.failures.cut(at: .metadataSaved)
-        await #expect(throws: PowerCut.self) { try await library.delete(id) }
-        files.failures.cut(at: nil)
+        try await library.start()
+        try files.leaveOldDelete(id, saved: true)
         let audio = files[try #require(files.names { $0.hasPrefix(".meeting_\(id).opus.deleting.") }.first)]
         #expect(chflags(audio.path, UInt32(UF_IMMUTABLE)) == 0)
         defer { chflags(audio.path, 0) }
@@ -176,9 +165,8 @@ import Testing
     @Test func aDeleteThatFailsLeavesTheNoteOfTheEarlierOne() async throws {
         let files = try seeded()
         let library = files.open()
-        files.failures.cut(at: .metadataSaved)
-        await #expect(throws: PowerCut.self) { try await library.delete(id) }
-        files.failures.cut(at: nil)
+        try await library.start()
+        try files.leaveOldDelete(id, saved: true)
         let audio = files[try #require(files.names { $0.hasPrefix(".meeting_\(id).opus.deleting.") }.first)]
         #expect(chflags(audio.path, UInt32(UF_IMMUTABLE)) == 0)
         defer { chflags(audio.path, 0) }
@@ -202,9 +190,7 @@ import Testing
     func aProofThatCannotBeReadYetIsKept(_ name: String, saveBetween: Bool) async throws {
         let files = try TestLibrary()
         try files.seedDesktop()
-        files.failures.cut(at: .metadataSaved)
-        await #expect(throws: PowerCut.self) { try await files.open().delete(id) }
-        files.failures.cut(at: nil)
+        try files.leaveOldDelete(id, saved: true)
         if name != Self.note { try files.write("[]", to: name) }
         chmod(files[name].path, 0)
         let library = files.open()
@@ -223,9 +209,7 @@ import Testing
     @Test func withoutAReadableNoteALostListCostsNoFiles() async throws {
         let files = try TestLibrary()
         try files.seedDesktop()
-        files.failures.cut(at: .filesSetAside)
-        await #expect(throws: PowerCut.self) { try await files.open().delete(id) }
-        files.failures.cut(at: nil)
+        try files.leaveOldDelete(id, saved: false)
         try files.write("[ ]", to: "meetings.json")
         chmod(files[Self.note].path, 0)
         _ = try await files.open().commit(files.capture())
@@ -241,9 +225,7 @@ import Testing
     private func cutBeforeTheSave() async throws -> TestLibrary {
         let files = try TestLibrary()
         try files.seedDesktop()
-        files.failures.cut(at: .filesSetAside)
-        await #expect(throws: PowerCut.self) { try await files.open().delete(id) }
-        files.failures.cut(at: nil)
+        try files.leaveOldDelete(id, saved: false)
         return files
     }
 
@@ -271,9 +253,7 @@ import Testing
         try await library.start()
         files.failures.refuse { _ in false }
         let new = try await library.commit(files.capture())
-        files.failures.cut(at: .metadataSaved)
-        await #expect(throws: PowerCut.self) { try await library.delete(new) }
-        files.failures.cut(at: nil)
+        try files.leaveOldDelete(new, saved: true)
         try await files.open().start()
         let aside = try files.names { $0.contains(".deleting.") }
         #expect(aside.count == 7 && aside.allSatisfy { $0.hasPrefix(".meeting_\(id).") })
@@ -309,9 +289,7 @@ import Testing
         let files = try TestLibrary()
         try files.seedDesktop()
         let list = try Data(contentsOf: files["meetings.json"])
-        files.failures.cut(at: .filesSetAside)
-        await #expect(throws: PowerCut.self) { try await files.open().delete(id) }
-        files.failures.cut(at: nil)
+        try files.leaveOldDelete(id, saved: false)
         try files.write("[]", to: Self.doubt)
         chmod(files[Self.doubt].path, 0)
         for round in 0..<3 {

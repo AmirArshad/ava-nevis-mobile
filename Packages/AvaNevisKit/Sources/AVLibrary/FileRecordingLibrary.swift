@@ -39,7 +39,7 @@ public actor FileRecordingLibrary: RecordingLibrary {
     let naming: DesktopNaming
     let mapping: RecordMapping
     let now: @Sendable () -> Date
-    private let broadcaster = Broadcaster<LibraryChange>()
+    let broadcaster = Broadcaster<LibraryChange>()
 
     private var startup: LibraryStartupReport?
     private var cache: (info: LibraryFolder.Info, rows: [JSONObject])?
@@ -50,7 +50,7 @@ public actor FileRecordingLibrary: RecordingLibrary {
     /// not noted yet. That has to happen before a list with recordings replaces it.
     var leftoversAreUnjudged = false
     private var index: SearchIndex?
-    private var includedInBackup: Bool?
+    var includedInBackup: Bool?
 
     public init(directories: AppDirectories) {
         self.init(directories: directories, hooks: LibraryHooks())
@@ -99,7 +99,7 @@ public actor FileRecordingLibrary: RecordingLibrary {
         try? Self.setExcludedFromBackup(true, directories.search)
     }
 
-    private func makeFolder(_ url: URL) throws {
+    func makeFolder(_ url: URL) throws {
         do {
             try DurableFile.createDirectory(url)
         } catch {
@@ -200,7 +200,7 @@ public actor FileRecordingLibrary: RecordingLibrary {
             throw .notSaved(failure)
         }
         if let info = folder.info(LibraryFolder.libraryName) { cache = (info, rows) }
-        if let includedInBackup { try? Self.setExcludedFromBackup(!includedInBackup, directories.recordings) }
+        repeatBackupChoice(directories.recordings)
     }
 
     private func saveReporting(_ rows: [JSONObject]) throws {
@@ -233,7 +233,7 @@ public actor FileRecordingLibrary: RecordingLibrary {
     }
 
     /// Of one date, the one that comes first in the list stays first.
-    private static func newestFirst<Item>(_ items: [Item], date: (Item) -> Date) -> [Item] {
+    static func newestFirst<Item>(_ items: [Item], date: (Item) -> Date) -> [Item] {
         items.map { (item: $0, date: date($0)) }
             .enumerated()
             .sorted { ($1.element.date, $0.offset) < ($0.element.date, $1.offset) }
@@ -245,10 +245,13 @@ public actor FileRecordingLibrary: RecordingLibrary {
         return try load().first { RecordMapping.id($0) == id.rawValue }.map(recording)
     }
 
-    private func recording(_ row: JSONObject) -> Recording {
+    private func recording(_ row: JSONObject) -> Recording { recording(row, in: folder) }
+
+    /// - Parameter folder: where the files of the recording are.
+    func recording(_ row: JSONObject, in folder: LibraryFolder) -> Recording {
         let size = RecordMapping.fileName(row, "audioPath").flatMap { folder.info($0)?.size }
         // A new attempt that waits or failed leaves the earlier transcript in place.
-        let hasTranscript = RecordMapping.status(row) == .completed || transcriptText(row) != nil
+        let hasTranscript = RecordMapping.status(row) == .completed || transcriptText(row, in: folder) != nil
         return mapping.recording(row, hasTranscript: hasTranscript, audioByteCount: size)
     }
 
@@ -263,7 +266,8 @@ public actor FileRecordingLibrary: RecordingLibrary {
     }
 
     /// The saved Markdown, or `nil` when there is only the note.
-    func transcriptText(_ row: JSONObject) -> String? {
+    func transcriptText(_ row: JSONObject, in place: LibraryFolder? = nil) -> String? {
+        let folder = place ?? self.folder
         guard let name = RecordMapping.fileName(row, "transcriptPath"), name.lowercased().hasSuffix(".md"),
               let text = folder.text(name), !TextRules.trimmed(text).isEmpty, TranscriptMarkdown.note(in: text) == nil
         else { return nil }
@@ -353,11 +357,11 @@ public actor FileRecordingLibrary: RecordingLibrary {
             return id
         }
         // Deletion is the user's last word.
-        let deleted: [String]
-        do { deleted = try deletedCaptures() } catch {
+        let isDeleted: Bool
+        do { isDeleted = try isDeletedCapture(session) } catch {
             throw LibraryError.writeFailed("The recording could not be saved: \(error.localizedDescription)")
         }
-        guard !deleted.contains(session) else {
+        guard !isDeleted else {
             throw LibraryError.writeFailed("This recording was deleted.")
         }
 
@@ -443,7 +447,7 @@ public actor FileRecordingLibrary: RecordingLibrary {
             try completeCommit(of: session, audioName: audio)
             return .saved(RecordingID(RecordMapping.id(row)))
         }
-        return try deletedCaptures().contains(session) ? .deleted : .notSaved
+        return try isDeletedCapture(session) ? .deleted : .notSaved
     }
 
     public func forgetUnfinishedCommit(of sessionID: CaptureSessionID) throws {
@@ -522,11 +526,14 @@ public actor FileRecordingLibrary: RecordingLibrary {
     }
 
     /// The ID itself or the next free `_N`. A number is also taken when any file
-    /// carries it, listed or not.
+    /// carries it, listed or not, and while it is in Recently Deleted: a new recording
+    /// must not take the place that a restore gives back.
     func freeID(_ base: String, taken: Set<String>) throws -> String {
+        let deleted = storedEntries()
+        let taken = taken.union(deleted.flatMap { [RecordMapping.id($0.row), $0.plan?.id].compactMap(\.self) })
         let names = try folder.names().map { name in
             LibraryFolder.originalName(ofTombstone: name) ?? name
-        }
+        } + deleted.flatMap { $0.files.map(\.name) }
         let intents = names.filter { $0.hasPrefix(CommitIntent.prefix) }.compactMap { intent($0)?.recordingID }
         var candidate = base
         var counter = 1
@@ -635,7 +642,7 @@ public actor FileRecordingLibrary: RecordingLibrary {
         broadcaster.send(.updated(id))
     }
 
-    // MARK: - Deleting
+    // MARK: - Deleting (the rest is in RecentlyDeletedFolder.swift)
 
     private static let ownSuffix = TextPattern(
         #"(?:opus|wav|m4a|mp3|flac|md|captions\.json|speakers\.json|summary\.json|summary\.md|transcript-[^/]+\.(?:md|json)|captions-[^/]+\.json)"#
@@ -643,7 +650,7 @@ public actor FileRecordingLibrary: RecordingLibrary {
 
     /// The files that go with a recording: those its record names, and those
     /// that carry its ID. Files another recording refers to are left out.
-    private func ownedFiles(of row: JSONObject, others: [JSONObject]) throws -> [String] {
+    func ownedFiles(of row: JSONObject, others: [JSONObject]) throws -> [String] {
         let used = FileReferences(others)
         let named = FileReferences([row])
         let stem = RecordMapping.fileName(row, "audioPath").map(DesktopNaming.stem)
@@ -655,81 +662,11 @@ public actor FileRecordingLibrary: RecordingLibrary {
         }
     }
 
-    /// Deletes for good. There is no "recently deleted" yet.
-    public func delete(_ id: RecordingID) throws {
-        try start()
-        var rows = try load()
-        guard let index = rows.firstIndex(where: { RecordMapping.id($0) == id.rawValue }) else { throw LibraryError.notFound(id) }
-        let row = rows.remove(at: index)
-        let session = RecordMapping.sessionID(row)
-        let stuck = settleEarlierDeletes(try load())
-        let earlierNote = try? folder.contents(DeletionNote.name)
-        var isNoteReplaced = false
-        var aside: [(tombstone: String, original: String)] = []
-        func putBack() {
-            for file in aside.reversed() { try? folder.rename(file.tombstone, to: file.original) }
-            if isNoteReplaced {
-                // The list is the one that the earlier note is about.
-                if let earlierNote { try? folder.write(earlierNote, to: DeletionNote.name) } else { try? folder.remove(DeletionNote.name) }
-            }
-            try? folder.sync()
-            if let session { forgetDeletedCapture(session) }
-        }
-        // A leftover capture of this recording must never bring it back.
-        do { if let session { try rememberDeletedCapture(session) } } catch {
-            putBack()
-            throw LibraryError.writeFailed("The recording could not be deleted: \(error.localizedDescription)")
-        }
-        try folder.hooks.cut(.deletionNoted)
-        do {
-            for name in try ownedFiles(of: row, others: rows) {
-                let tombstone = folder.tombstoneName(for: name)
-                try folder.rename(name, to: tombstone)
-                aside.append((tombstone, name))
-            }
-            try folder.sync()
-            let note = DeletionNote(
-                libraryHash: DeletionNote.hash(LibraryContents.serialize(rows)), files: aside.map(\.tombstone) + stuck.sorted()
-            )
-            isNoteReplaced = true
-            try folder.write(JSONEncoder().encode(note), to: DeletionNote.name)
-        } catch {
-            putBack()
-            throw LibraryError.writeFailed("The recording could not be deleted: \(error.localizedDescription)")
-        }
-        try folder.hooks.cut(.filesSetAside)
-        do throws(SaveFailure) {
-            try save(rows)
-        } catch {
-            // In doubt the next start decides by what the library says then.
-            if case .notSaved = error { putBack() }
-            throw error.reported
-        }
-        try folder.hooks.cut(.metadataSaved)
-        for file in aside { try? folder.remove(file.tombstone) }
-        // The note goes last. While a file is left, it tells the next start to remove it.
-        if !(aside.map(\.tombstone) + stuck).contains(where: folder.exists), (try? folder.sync()) != nil {
-            try? folder.remove(DeletionNote.name)
-        }
-        if let session { try? folder.remove(CommitIntent.fileName(sessionID: session)) }
-        do { try openIndex().remove(id.rawValue) } catch { discardIndex() }
-        broadcaster.send(.deleted(id))
-    }
-
-    // MARK: - Recently Deleted (not built yet: the interface only)
-
-    public func recentlyDeleted() throws -> [DeletedRecording] { [] }
-    public func restore(_ id: DeletedRecordingID) throws -> RecordingID { throw LibraryError.notInRecentlyDeleted(id) }
-    public func deletePermanently(_ id: DeletedRecordingID) throws { throw LibraryError.notInRecentlyDeleted(id) }
-    public func deleteAllRecentlyDeleted() throws {}
-    public func purgeExpiredRecentlyDeleted() throws -> Int { 0 }
-    public func recentlyDeletedByteCount() throws -> Int64 { 0 }
-
     // MARK: - Search
 
     private var indexURL: URL { directories.search.appendingPathComponent("library-index.sqlite", isDirectory: false) }
 
-    private func openIndex() throws -> SearchIndex {
+    func openIndex() throws -> SearchIndex {
         // An index file that was deleted under an open connection would be written to unseen.
         if let index, FileManager.default.fileExists(atPath: indexURL.path) { return index }
         index = nil
@@ -740,7 +677,7 @@ public actor FileRecordingLibrary: RecordingLibrary {
         return opened
     }
 
-    private func discardIndex() {
+    func discardIndex() {
         index = nil
         for suffix in ["", "-journal", "-wal", "-shm"] {
             try? FileManager.default.removeItem(atPath: indexURL.path + suffix)
@@ -850,20 +787,25 @@ public actor FileRecordingLibrary: RecordingLibrary {
 
     /// Applies the user's choice whether recordings go into the device backup.
     ///
-    /// The flag sits on the recordings folder and covers what is in it. Apple
-    /// calls it guidance, not a guarantee, and warns that file operations can
-    /// reset it. The library never replaces the folder and sets the flag again
-    /// after each save, but only while it knows the choice: call this at every
+    /// The flag sits on the recordings folder and on the one of Recently Deleted, and
+    /// covers what is in them. Apple calls it guidance, not a guarantee, and warns that file operations can
+    /// reset it. The library never replaces the folders and sets the flag again
+    /// after each change, but only while it knows the choice: call this at every
     /// launch. The search index is always left out. Exported files are in
     /// Documents and are not covered.
     public func setIncludedInDeviceBackup(_ included: Bool) throws {
-        try makeFolder(directories.recordings)
+        let folders = [directories.recordings, directories.recentlyDeleted]
+        for folder in folders { try makeFolder(folder) }
         do {
-            try Self.setExcludedFromBackup(!included, directories.recordings)
+            for folder in folders { try Self.setExcludedFromBackup(!included, folder) }
         } catch {
             throw LibraryError.writeFailed("The backup choice could not be applied: \(error.localizedDescription)")
         }
         includedInBackup = included
+    }
+
+    func repeatBackupChoice(_ folder: URL) {
+        if let includedInBackup { try? Self.setExcludedFromBackup(!includedInBackup, folder) }
     }
 
     private static func setExcludedFromBackup(_ excluded: Bool, _ url: URL) throws {
