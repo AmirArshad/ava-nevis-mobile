@@ -4,6 +4,18 @@ import SwiftUI
 /// model has qualified, so it is not here.
 struct RootView: View {
     var body: some View {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-DesignGallery") {
+            DesignGallery()
+        } else {
+            tabs
+        }
+        #else
+        tabs
+        #endif
+    }
+
+    private var tabs: some View {
         TabView {
             Tab("Record", systemImage: "waveform") {
                 NotBuiltYetView(name: "Record")

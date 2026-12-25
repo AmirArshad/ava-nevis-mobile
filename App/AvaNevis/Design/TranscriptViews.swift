@@ -36,6 +36,18 @@ struct TranscriptLine: View {
     let seek: () -> Void
     @ScaledMetric(relativeTo: .body) private var spacing = 5
 
+    @Environment(\.layoutDirection) private var layout
+
+    // SwiftUI aligns wrapped lines inside Text. A short line also needs
+    // its entire intrinsic frame placed against the first strong edge.
+    private var edge: Alignment {
+        guard let first = segment.text.range(
+            of: #"[\p{bc=L}\p{bc=R}\p{bc=AL}]"#, options: .regularExpression
+        ) else { return .leading }
+        let rtl = segment.text[first].range(of: #"[\p{bc=R}\p{bc=AL}]"#, options: .regularExpression) != nil
+        return rtl == (layout == .rightToLeft) ? .leading : .trailing
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: AvaTheme.small) {
             ViewThatFits(in: .horizontal) {
@@ -50,6 +62,7 @@ struct TranscriptLine: View {
                 .foregroundStyle(AvaTheme.ink)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: edge)
                 .accessibilityAddTraits(state == .active ? .isSelected : [])
         }
         .padding(.horizontal, AvaTheme.inset).padding(.vertical, AvaTheme.gap)

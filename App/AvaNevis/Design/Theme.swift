@@ -20,7 +20,7 @@ enum AvaTheme {
     static let warning = Color(.warning)
     static let companion = Color(.companion)
 
-    static let timer = Font.largeTitle.weight(.medium).monospacedDigit()
+    static let timer = Font.largeTitle.scaled(by: 1.5).weight(.medium).monospacedDigit()
     static let timestamp = Font.subheadline.monospaced().weight(.medium)
     static let transcript = Font.body
     static let metadata = Font.subheadline.monospacedDigit()
@@ -113,8 +113,8 @@ enum RecordingHaptic {
 
     var feedback: SensoryFeedback {
         switch self {
-        case .start: .start
-        case .stop: .stop
+        case .start: .impact(weight: .medium)
+        case .stop: .impact(weight: .light)
         case .mark: .selection
         case .warning: .warning
         }
