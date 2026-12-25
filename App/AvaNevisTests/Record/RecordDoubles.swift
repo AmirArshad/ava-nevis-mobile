@@ -3,12 +3,13 @@ import AVCore
 import AVEncoding
 import AVLibrary
 import Foundation
+import Testing
 @testable import AvaNevis
 
 /// A recorder that does what the test says and remembers what it was asked.
 actor ScriptedRecorder: Recorder {
     nonisolated let statuses = Broadcaster<RecorderStatus>()
-    nonisolated let levels = Broadcaster<AudioLevel>()
+    nonisolated let levels = LevelFeed()
     nonisolated let events = Broadcaster<RecorderEvent>()
     private var current = RecorderStatus.idle
     private(set) var calls: [String] = []
@@ -18,10 +19,9 @@ actor ScriptedRecorder: Recorder {
     private var exportResult: Result<RawAudioExport, RawAudioExportError> = .failure(.noReadableAudio)
     private(set) var exportFolders: [URL] = []
     private(set) var statusStreams = 0
-    private(set) var levelStreams = 0
     private(set) var eventStreams = 0
-    /// Somebody listens to all three streams: nothing that is sent now gets lost.
-    var isFollowed: Bool { statusStreams > 0 && levelStreams > 0 && eventStreams > 0 }
+    /// Somebody listens to the status and the events: nothing that is sent now gets lost.
+    var isFollowed: Bool { statusStreams > 0 && eventStreams > 0 }
 
     private var startError: RecorderError?
     private var stopResult: Result<StoppedRecording, RecorderError> =
@@ -69,10 +69,9 @@ actor ScriptedRecorder: Recorder {
         statusStreams += 1
         return statuses.stream(initial: current)
     }
-    func levelStream() -> AsyncStream<AudioLevel> {
-        levelStreams += 1
-        return levels.stream()
-    }
+    func levelStream() -> AsyncStream<AudioLevel> { levels.follow().stream }
+    func recentLevels() -> RecentAudioLevels { levels.recent() }
+    func followLevels() -> (recent: RecentAudioLevels, stream: AsyncStream<AudioLevel>) { levels.follow() }
     func eventStream() -> AsyncStream<RecorderEvent> {
         eventStreams += 1
         return events.stream()
@@ -218,6 +217,18 @@ final class PermissionDouble {
     init(_ permission: RecordEnvironment.Permission) { self.permission = permission }
 }
 
+/// What the Record screen does with the levels while it can be seen.
+@MainActor
+final class LevelScreen {
+    private let task: Task<Void, Never>
+    init(_ model: RecordModel) { task = Task { await model.followLevels() } }
+    func leave() async {
+        task.cancel()
+        await task.value
+    }
+    isolated deinit { task.cancel() }
+}
+
 /// A model on a scripted recorder and a real library in a temporary directory.
 @MainActor
 struct RecordBench {
@@ -290,6 +301,13 @@ struct RecordBench {
     func follow() async {
         await model.activate()
         _ = await eventually { await recorder.isFollowed }
+    }
+
+    /// The waveform comes into view and follows the levels until it leaves again.
+    func showLevels() async -> LevelScreen {
+        let screen = LevelScreen(model)
+        #expect(await eventually { model.levelsDrawn != nil })
+        return screen
     }
 
     /// A model that is subscribed, with a running recording.

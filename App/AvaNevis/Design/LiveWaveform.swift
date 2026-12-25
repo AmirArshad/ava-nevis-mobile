@@ -1,7 +1,7 @@
 import AVCore
 import SwiftUI
 
-/// Reset for each session. Only append from levelStream, never a timer.
+/// Reset for each session. Only append levels of the recorder, never from a timer.
 struct WaveformBuffer {
     private var levels = Array(repeating: Float.zero, count: 100)
     private var next = 0
