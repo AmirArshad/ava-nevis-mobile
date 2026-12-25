@@ -8,6 +8,9 @@ import SwiftUI
 /// Shows History on a library made for looking at it.
 ///
 /// Launch with `-HistoryPreview list|detail|rtl|empty|states|search|failed|audio|share|engine|rename|delete|transcribe`,
+/// `replace` (the detail of a recording whose speakers have names, with the question before it is
+/// transcribed again), `replacemany` (the same with more names and changed text), `needsanswer` (without
+/// the question), `older` (its older transcripts), `oldertext` (one of them open), `olderdelete`,
 /// or, for Recently Deleted, `deleted|deletednone|deletedunread|deletednow|deletedall`: the list, its
 /// empty state, one entry that cannot be read, and its two questions; `short|onlydeleted`: the way there from a History with two
 /// recordings, and from one with none left.
@@ -25,9 +28,12 @@ import SwiftUI
 struct HistoryDebugHost: View {
     enum Page: String {
         case list, detail, rtl, empty, states, search, failed, audio, share, engine, rename, delete, transcribe
+        case replace, replacemany, needsanswer, older, oldertext, olderdelete
         case deleted, deletednone, deletedunread, deletednow, deletedall, short, onlydeleted
         case attention, attentionend, attentionlast, attentionsingle, attentiondelete, attentionexport, attentionexported, attentionnotices
         case attentionreal, attentionshare, attentionfailed, attentionsheet, attentionentry, attentionremove, deletedentry, deletedremove
+
+        var isHandmade: Bool { [.replace, .replacemany, .needsanswer, .older, .oldertext, .olderdelete].contains(self) }
 
         var kept: AttentionFixture.Kept {
             switch self {
@@ -77,10 +83,11 @@ struct HistoryDebugHost: View {
             do {
                 fixture = try await HistoryFixture.make(
                     empty: [.empty, .onlydeleted, .deletednone, .deletedunread].contains(page),
-                    short: page == .short || page.kept != .nothing,
+                    short: page == .short || page.isHandmade || page.kept != .nothing,
                     deleted: [.empty, .deletednone, .deletedunread].contains(page) ? [] : HistoryFixture.deletedEntries(),
                     unreadable: page == .deletedunread ? 1 : 0,
-                    kept: page.kept, listFails: page == .attentionfailed, exportHangs: page == .attentionexport
+                    kept: page.kept, listFails: page == .attentionfailed, exportHangs: page == .attentionexport,
+                    handmade: page.isHandmade
                 )
             } catch { problem = "\(error)" }
         }
@@ -108,6 +115,27 @@ struct HistoryDebugHost: View {
                 case .rename: asking.askRename(recording)
                 case .delete: asking.question = .delete(recording)
                 default: await asking.startTranscription(recording)
+                }
+            }
+        case .needsanswer: HistoryScreen(selection: fixture.garden.map { HistorySelection($0) })
+        case .replace, .replacemany:
+            let asking = fixture.actions
+            HistoryScreen(selection: fixture.garden.map { HistorySelection($0) }).recordingActions(asking).task {
+                guard let recording = fixture.gardenRecording else { return }
+                if page == .replacemany { await fixture.preview.changeMore(recording.id) }
+                await asking.startTranscription(recording)
+            }
+        case .older, .oldertext, .olderdelete:
+            if let recording = fixture.gardenRecording {
+                let version = HistoryFixture.olderVersions[0].0
+                HistoryScreen(selection: HistorySelection(recording.id)).sheet(isPresented: .constant(true)) {
+                    if page == .olderdelete {
+                        let model = OlderTranscriptsModel(id: recording.id, library: fixture.services.library)
+                        OlderTranscriptsSheet(recording: recording).olderTranscriptQuestions(model)
+                            .task { model.question = .delete(version) }
+                    } else {
+                        OlderTranscriptsSheet(recording: recording, opening: page == .oldertext ? version.id : nil)
+                    }
                 }
             }
         case .deleted, .deletednone, .deletedunread: HistoryScreen(page: .recentlyDeleted)
@@ -144,6 +172,7 @@ struct HistoryFixture {
     let actions: RecordingActions
     let deleted: RecentlyDeletedModel
     let attention: NeedsAttentionModel
+    let preview: PreviewLibrary
     var garden: RecordingID?
     var gardenRecording: Recording?
     var persian: RecordingID?
@@ -151,7 +180,8 @@ struct HistoryFixture {
     var audioOnly: RecordingID?
 
     static func make(empty: Bool, short: Bool = false, deleted: [DeletedRecording] = [], unreadable: Int = 0,
-                     kept: AttentionFixture.Kept = .nothing, listFails: Bool = false, exportHangs: Bool = false) async throws -> HistoryFixture {
+                     kept: AttentionFixture.Kept = .nothing, listFails: Bool = false, exportHangs: Bool = false,
+                     handmade: Bool = false) async throws -> HistoryFixture {
         let root = FileManager.default.temporaryDirectory.appending(path: "HistoryPreview", directoryHint: .isDirectory)
         // Written by an earlier run of this preview only.
         try? FileManager.default.removeItem(at: root)
@@ -171,7 +201,8 @@ struct HistoryFixture {
         )
         var fixture = HistoryFixture(
             services: services, actions: RecordingActions(library: library, transcription: jobs),
-            deleted: RecentlyDeletedModel(library: library, transcription: jobs), attention: NeedsAttentionModel(services: services)
+            deleted: RecentlyDeletedModel(library: library, transcription: jobs), attention: NeedsAttentionModel(services: services),
+            preview: preview
         )
         guard !empty else { return fixture }
 
@@ -206,6 +237,12 @@ struct HistoryFixture {
             TranscriptSegment(start: 52, end: 61, text: "The hedge was a mistake. We learned to leave the wind a way through.", speaker: "Speaker 2"),
         ], language: "en", duration: 62, engineRun: run), for: garden)
         fixture.garden = garden
+        if handmade {
+            await preview.keep(olderVersions, names: ["Speaker 1": "Sara", "Speaker 2": "Robin"], for: garden)
+            // As the queue leaves it when a second transcription had no answer.
+            try await library.markTranscriptionPending(garden, request: request)
+            try await library.markTranscriptionFailed(garden, code: HistoryText.replacementNotConfirmedCode, message: nil)
+        }
         fixture.gardenRecording = try await library.recording(garden)
 
         let persian = try await add("جلسه برنامه‌ریزی", hoursAgo: 3, seconds: 30)
@@ -242,6 +279,35 @@ struct HistoryFixture {
         try await library.markTranscriptionFailed(failed, code: "ENGINE_FAILED", message: "The model could not be loaded.")
         fixture.failed = failed
         return fixture
+    }
+
+    /// Two transcripts of the garden interview, by different engines and from different days.
+    static let olderVersions = makeOlderVersions()
+
+    private static func makeOlderVersions() -> [(TranscriptVersion, Transcript)] {
+        func version(_ id: String, _ engine: EngineID, _ label: String, _ model: String, madeDaysAgo: Double, keptDaysAgo: Double,
+                     names: [String], _ lines: [TranscriptSegment]) -> (TranscriptVersion, Transcript) {
+            var made = run
+            made.engine = engine
+            made.engineLabel = label
+            made.model = model
+            made.completedAt = .now.addingTimeInterval(-madeDaysAgo * 86_400)
+            return (TranscriptVersion(id: TranscriptVersionID(id), engineRun: made, keptAt: .now.addingTimeInterval(-keptDaysAgo * 86_400),
+                                      speakerNames: names, textEdited: false, isReadable: true),
+                    Transcript(segments: lines, language: "en", duration: 62, engineRun: made))
+        }
+        return [
+            version("older-2", .parakeetV3, "Parakeet v3 on this iPhone", run.model, madeDaysAgo: 6, keptDaysAgo: 1.2, names: ["سارا", "Robin"], [
+                TranscriptSegment(start: 0, end: 9, text: "Can you take me back to the first spring you spent here?", speaker: "سارا"),
+                TranscriptSegment(start: 9, end: 18, text: "We planted the pairs in March. By May the whole wall was covered in white flowers.", speaker: "Robin"),
+                TranscriptSegment(start: 26, end: 33, text: "What would you plant again?", speaker: "سارا"),
+                TranscriptSegment(start: 33, end: 41, text: "The quince, without a doubt.", speaker: "Robin"),
+            ]),
+            version("older-1", .appleSpeech, "Apple Speech (on this iPhone)", "en-US", madeDaysAgo: 21, keptDaysAgo: 6, names: [], [
+                TranscriptSegment(start: 0, end: 18, text: "Can you take me back to the first spring we planted the pears in March"),
+                TranscriptSegment(start: 18, end: 41, text: "I remember the bees more than anything"),
+            ]),
+        ]
     }
 
     /// Most recently deleted first. The ages cannot be made with the real library.
@@ -298,10 +364,46 @@ actor PreviewLibrary: RecordingLibrary {
     private var restored: [Recording] = []
     private var listeners: [AsyncStream<LibraryChange>.Continuation] = []
 
+    private var speakers: [RecordingID: [String: String]] = [:]
+    private var edited: Set<RecordingID> = []
+    private var older: [RecordingID: [(TranscriptVersion, Transcript)]] = [:]
+
     init(base: FileRecordingLibrary, entries: [DeletedRecording], unreadable: Int) {
         self.base = base
         self.unreadable = unreadable
         self.entries = entries
+    }
+
+    // Speakers cannot be renamed in the app, and versions cannot be days old. Both live here.
+    func keep(_ versions: [(TranscriptVersion, Transcript)], names: [String: String], for id: RecordingID) {
+        older[id] = versions
+        speakers[id] = names
+    }
+    func changeMore(_ id: RecordingID) {
+        for (index, name) in ["Mina", "Jonas", "Leila"].enumerated() { speakers[id, default: [:]]["Speaker \(index + 3)"] = name }
+        edited.insert(id)
+    }
+    func transcriptHandwork(for id: RecordingID) async throws -> TranscriptHandwork? {
+        guard let names = speakers[id] else { return try await base.transcriptHandwork(for: id) }
+        return TranscriptHandwork(speakerNames: names.sorted { $0.key < $1.key }.map(\.value), textEdited: edited.contains(id), stamp: "preview")
+    }
+    func transcriptVersions(for id: RecordingID) async throws -> [TranscriptVersion] {
+        if let kept = older[id] { return kept.map(\.0) }
+        return try await base.transcriptVersions(for: id)
+    }
+    func transcript(for id: RecordingID, version: TranscriptVersionID) async throws -> Transcript {
+        if let kept = older[id]?.first(where: { $0.0.id == version }) { return kept.1 }
+        return try await base.transcript(for: id, version: version)
+    }
+    func exportTranscript(_ id: RecordingID, version: TranscriptVersionID, as format: TranscriptExportFormat) async throws -> URL {
+        try await base.exportTranscript(id, version: version, as: format)
+    }
+    func deleteTranscriptVersion(_ version: TranscriptVersionID, for id: RecordingID) async throws {
+        guard let index = older[id]?.firstIndex(where: { $0.0.id == version }) else {
+            return try await base.deleteTranscriptVersion(version, for: id)
+        }
+        older[id]?.remove(at: index)
+        send(.updated(id))
     }
 
     private func send(_ changes: LibraryChange...) {
@@ -382,7 +484,16 @@ actor PreviewLibrary: RecordingLibrary {
     func rename(_ id: RecordingID, to title: String) async throws { try await base.rename(id, to: title) }
     func setTag(_ tag: String?, for id: RecordingID) async throws { try await base.setTag(tag, for: id) }
     func audioURL(for id: RecordingID) async throws -> URL { try await base.audioURL(for: id) }
-    func transcript(for id: RecordingID) async throws -> Transcript? { try await base.transcript(for: id) }
+    func transcript(for id: RecordingID) async throws -> Transcript? {
+        var transcript = try await base.transcript(for: id)
+        guard let names = speakers[id], let lines = transcript?.segments else { return transcript }
+        transcript?.segments = lines.map { line in
+            var line = line
+            line.speaker = line.speaker.map { names[$0] ?? $0 }
+            return line
+        }
+        return transcript
+    }
     func saveTranscript(_ transcript: Transcript, for id: RecordingID) async throws { try await base.saveTranscript(transcript, for: id) }
     func markTranscriptionPending(_ id: RecordingID, request: TranscriptionRequest) async throws {
         try await base.markTranscriptionPending(id, request: request)
