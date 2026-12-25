@@ -1,0 +1,219 @@
+import AVCore
+import Foundation
+
+/// What the library settles when it opens. The rule is the desktop's: the
+/// library file decides, and in any doubt files stay.
+extension FileRecordingLibrary {
+    /// Never throws: a recording must be possible even when old files are stuck.
+    func settleLeftovers(_ report: inout LibraryStartupReport) {
+        do {
+            let isLibraryPresent = folder.exists(LibraryFolder.libraryName)
+            let rows = try load()
+            for name in try folder.names() where LibraryFolder.isOwnTemporary(name) { try? folder.remove(name) }
+            // An empty list can be a lost one: the file does not tell which.
+            let canJudge = isLibraryPresent && damage == nil && !rows.isEmpty
+                && rows.allSatisfy { RecordMapping.fileName($0, "audioPath") != nil }
+            if rows.isEmpty { try rememberLeftoversInDoubt() }
+            settleInterruptedDeletes(rows, canRemove: canJudge, &report)
+            let waiting = settleInterruptedCommits(rows, canRemove: canJudge, &report)
+            try importUnlisted(rows, waiting: waiting, &report)
+            // Write the sound rows back, now that the damaged file has its copy.
+            if damage?.backupName != nil, report.imported.isEmpty { try save(rows) }
+        } catch {
+            let reason = (error as? SaveFailure)?.reported ?? error
+            report.problems.append("Unfinished work could not be settled: \(reason)")
+        }
+    }
+
+    // MARK: Interrupted deletes
+
+    /// Names of leftovers that a damaged, empty or lost library could not
+    /// account for. The file and its form are the desktop's. `nil`: unreadable,
+    /// so everything is in doubt.
+    private func leftoversInDoubt() -> Set<String>? {
+        guard folder.exists(LibraryFolder.doubtName) else { return [] }
+        guard folder.info(LibraryFolder.doubtName) != nil,
+              let data = try? Data(contentsOf: folder[LibraryFolder.doubtName]),
+              let names = (try? JSONValue.parse(data))?.value.arrayValue
+        else { return nil }
+        return Set(names.compactMap(\.stringValue))
+    }
+
+    func rememberLeftoversInDoubt() throws {
+        let current = Set(try folder.names().filter { LibraryFolder.originalName(ofTombstone: $0) != nil })
+        guard !current.isEmpty, let known = leftoversInDoubt(), !current.isSubset(of: known) else { return }
+        let names = JSONValue.array(known.union(current).sorted().map(JSONValue.string))
+        try folder.write(names.serialized(), to: LibraryFolder.doubtName)
+    }
+
+    private func settleInterruptedDeletes(_ rows: [JSONObject], canRemove: Bool, _ report: inout LibraryStartupReport) {
+        let references = FileReferences(rows)
+        let doubt = leftoversInDoubt()
+        let names = (try? folder.names()) ?? []
+        var changed = false
+        for name in names {
+            guard let original = LibraryFolder.originalName(ofTombstone: name), folder.info(name) != nil else { continue }
+            do {
+                if references.contains(original) || isAttachedToListedAudio(original, rows) {
+                    // Never over an existing file.
+                    guard !folder.exists(original) else { continue }
+                    try folder.rename(name, to: original)
+                    report.restoredFiles.append(original)
+                    changed = true
+                } else if canRemove, let doubt, !doubt.contains(name) {
+                    try folder.remove(name)
+                    changed = true
+                }
+            } catch {
+                report.problems.append("\(original) could not be settled: \(error.localizedDescription)")
+            }
+        }
+        if changed { try? folder.sync() }
+    }
+
+    /// A file that carries the ID of a listed recording was set aside with it,
+    /// although the record does not name it.
+    private func isAttachedToListedAudio(_ name: String, _ rows: [JSONObject]) -> Bool {
+        rows.contains { row in
+            RecordMapping.fileName(row, "audioPath").map { name.lowercased().hasPrefix(DesktopNaming.stem($0).lowercased() + ".") } ?? false
+        }
+    }
+
+    // MARK: Interrupted commits
+
+    /// Returns the audio names that belong to a capture and are not imported.
+    ///
+    /// Without its metadata a copy is not a recording yet. While the capture is
+    /// there, the recorder saves or discards it. When the capture is gone and
+    /// was never listed, it was discarded, and a discarded recording must not
+    /// come back through its copy.
+    private func settleInterruptedCommits(_ rows: [JSONObject], canRemove: Bool, _ report: inout LibraryStartupReport) -> Set<String> {
+        let sessions = Set(rows.compactMap(RecordMapping.sessionID))
+        let references = FileReferences(rows)
+        var waiting: Set<String> = []
+        for name in (try? folder.names()) ?? [] where name.hasPrefix(CommitIntent.prefix) {
+            guard let intent = intent(name) else { continue }
+            if sessions.contains(intent.sessionID) || references.contains(intent.audioName) {
+                try? folder.remove(name)
+                continue
+            }
+            let capture = directories.captures.appendingPathComponent("\(intent.sessionID).capture")
+            let captureIsGone = FileManager.default.fileExists(atPath: directories.captures.path)
+                && !FileManager.default.fileExists(atPath: capture.path)
+            if canRemove, captureIsGone {
+                do {
+                    try folder.remove(intent.audioName)
+                    try folder.remove("\(DesktopNaming.stem(intent.audioName)).md")
+                    try folder.sync()
+                    try folder.remove(name)
+                    continue
+                } catch {
+                    report.problems.append("\(intent.audioName) could not be settled: \(error.localizedDescription)")
+                }
+            }
+            waiting.insert(intent.audioName)
+        }
+        return waiting
+    }
+
+    // MARK: Audio that no recording lists
+
+    private func importUnlisted(_ rows: [JSONObject], waiting: Set<String>, _ report: inout LibraryStartupReport) throws {
+        let listed = Set(rows.flatMap { row in
+            ["audioPath", "transcriptPath"].compactMap { RecordMapping.fileName(row, $0) }.map { DesktopNaming.stem($0).lowercased() }
+        } + waiting.map { DesktopNaming.stem($0).lowercased() })
+
+        // By name without extension. Of a WAV and an Opus file with one name the WAV is taken, as on desktop.
+        var candidates: [String: String] = [:]
+        for name in try folder.names() where isImportable(name) {
+            let stem = DesktopNaming.stem(name)
+            guard !listed.contains(stem.lowercased()) else { continue }
+            if candidates[stem] == nil || name.lowercased().hasSuffix(".wav") { candidates[stem] = name }
+        }
+        guard !candidates.isEmpty else { return }
+
+        var taken = Set(rows.map(RecordMapping.id))
+        var added: [JSONObject] = []
+        var notes: [String] = []
+        for (stem, audioName) in candidates.sorted(by: { $0.key < $1.key }) {
+            let scanned = naming.scannedName(stem: stem, now: now())
+            var id = scanned.id
+            if taken.contains(id) {
+                let base = id.split(separator: "_").prefix(2).joined(separator: "_")
+                id = try freeID(base, taken: taken)
+            }
+            taken.insert(id)
+            guard let row = try importedRow(id: id, scanned: scanned, stem: stem, audioName: audioName, notes: &notes) else { continue }
+            added.append(row)
+        }
+        guard !added.isEmpty else { return }
+        do throws(SaveFailure) {
+            try save(added.reversed() + rows)
+        } catch {
+            if case .notSaved = error { for note in notes { try? folder.remove(note) } }
+            throw error
+        }
+        report.imported = added.map { RecordingID(RecordMapping.id($0)) }
+    }
+
+    /// Finished audio only: no hidden or temporary names, no recorder or
+    /// recovery pieces, no empty files, nothing with an open capture beside it.
+    private func isImportable(_ name: String) -> Bool {
+        let lower = name.lowercased()
+        guard !name.hasPrefix("."), lower.hasSuffix(".opus") || lower.hasSuffix(".wav"),
+              ![".temp.wav", "_temp.wav", ".recovering.opus", ".recovering.wav"].contains(where: lower.hasSuffix),
+              let info = folder.info(name), info.size > 0
+        else { return false }
+        return !folder.exists("\(DesktopNaming.stem(name)).capture")
+    }
+
+    private func importedRow(
+        id: String, scanned: DesktopNaming.ScannedName, stem: String, audioName: String, notes: inout [String]
+    ) throws -> JSONObject? {
+        let transcriptName = "\(stem).md"
+        if folder.exists(transcriptName), folder.info(transcriptName) == nil { return nil }
+        let existing = folder.text(transcriptName)
+        let note = existing.flatMap(TranscriptMarkdown.note(in:))
+        let audioOnly = note == .audioOnly || hasAudioOnlyHandoff(stem: stem, audioName: audioName)
+        let isTranscript = existing != nil && note == nil && !audioOnly
+        let duration = (isTranscript ? existing.flatMap(TranscriptMarkdown.duration(in:)) : nil)
+            ?? AudioProbe.duration(of: folder[audioName])
+            ?? existing.flatMap(TranscriptMarkdown.duration(in:)) ?? 0
+
+        if existing == nil {
+            let text = TranscriptMarkdown.note(
+                audioFileName: audioName, stamp: naming.headerStamp(now()), duration: duration, audioOnly: audioOnly
+            )
+            try folder.write(Data(text.utf8), to: transcriptName)
+            notes.append(transcriptName)
+        }
+        var row = mapping.newRow(
+            id: id, title: scanned.title, date: scanned.date, duration: duration,
+            audioPath: folder[audioName].path, transcriptPath: folder[transcriptName].path,
+            language: "en", model: "unknown",
+            status: audioOnly ? "failed" : isTranscript ? "completed" : "pending",
+            error: audioOnly ? TranscriptionStatus.audioOnlyCode : nil
+        )
+        if isTranscript, let existing {
+            row["transcriptionResult"] = RecordMapping.unknownResult
+            let captionsName = "\(stem).captions.json"
+            let hash = TextRules.transcriptHash(existing)
+            if folder.info(captionsName) != nil, let data = try? Data(contentsOf: folder[captionsName]),
+               let sidecar = try? CaptionSidecar(data: data, transcriptHash: hash), !sidecar.cues.isEmpty {
+                row["captionsPath"] = .string(folder[captionsName].path)
+                row["captionsSourceTranscriptHash"] = .string(hash)
+            }
+        }
+        return row
+    }
+
+    /// The desktop's recovery leaves this file for a capture that was "audio only".
+    private func hasAudioOnlyHandoff(stem: String, audioName: String) -> Bool {
+        let name = "\(stem).recovery-request.json"
+        guard folder.info(name) != nil, let data = try? Data(contentsOf: folder[name]),
+              let object = (try? JSONValue.parse(data))?.value.objectValue
+        else { return false }
+        return object["audioOnly"]?.boolValue == true
+            && object["audioPath"]?.stringValue.flatMap(DesktopNaming.fileName(inPath:)) == audioName
+    }
+}

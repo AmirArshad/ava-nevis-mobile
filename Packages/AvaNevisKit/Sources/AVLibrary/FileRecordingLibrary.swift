@@ -1,0 +1,736 @@
+import AVCore
+import Foundation
+
+/// What the library found and did when it was opened.
+public struct LibraryStartupReport: Hashable, Sendable {
+    public struct Damage: Hashable, Sendable {
+        /// What was wrong with `meetings.json`.
+        public var problem: String
+        /// The byte-exact copy inside the recordings folder. `nil` when it could
+        /// not be written; the damaged file is then left alone and nothing can be saved.
+        public var backupName: String?
+        public var recordingsKept: Int
+    }
+
+    public var damage: Damage?
+    /// Audio files that no recording listed and that were added.
+    public var imported: [RecordingID] = []
+    /// Files of interrupted deletes that were put back because their recording is still listed.
+    public var restoredFiles: [String] = []
+    /// Things that could not be done now and are tried again at the next start.
+    public var problems: [String] = []
+}
+
+/// The recordings library in the desktop app's file formats: `meetings.json`,
+/// `meeting_<id>.*`, Markdown transcripts and caption timing files.
+///
+/// There is one process and one writer, so there are no lock files. Every
+/// function runs without giving up the actor, so no two changes can mix.
+/// `meetings.json` is the truth: a file belongs to the library when a record
+/// lists it, and each change becomes real with one atomic write of that file.
+///
+/// The library opens itself at the first use. Call `start()` at launch to have
+/// interrupted work settled early and to learn about damage.
+public actor FileRecordingLibrary: RecordingLibrary {
+    public static let maximumTitleLength = 200
+
+    let directories: AppDirectories
+    let folder: LibraryFolder
+    let naming: DesktopNaming
+    let mapping: RecordMapping
+    let now: @Sendable () -> Date
+    private let broadcaster = Broadcaster<LibraryChange>()
+
+    private var startup: LibraryStartupReport?
+    private var cache: (info: LibraryFolder.Info, rows: [JSONObject])?
+    /// The bytes of a damaged library file until a copy of them is on disk.
+    private var unsecuredDamage: Data?
+    private(set) var damage: LibraryStartupReport.Damage?
+    private var index: SearchIndex?
+    private var includedInBackup: Bool?
+
+    public init(directories: AppDirectories) {
+        self.init(directories: directories, hooks: LibraryHooks())
+    }
+
+    init(
+        directories: AppDirectories,
+        hooks: LibraryHooks,
+        timeZone: @escaping @Sendable () -> TimeZone = { .autoupdatingCurrent },
+        now: @escaping @Sendable () -> Date = { Date() }
+    ) {
+        self.directories = directories
+        folder = LibraryFolder(url: directories.recordings, hooks: hooks)
+        naming = DesktopNaming(timeZone: timeZone)
+        mapping = RecordMapping(naming: naming)
+        self.now = now
+    }
+
+    // MARK: - Opening
+
+    /// Opens the library and settles what an earlier run left unfinished. Later
+    /// calls return the first report.
+    @discardableResult
+    public func start() throws -> LibraryStartupReport {
+        if let startup { return startup }
+        try makeFolder(directories.recordings)
+        try makeFolder(directories.search)
+        // The index holds transcript text and can always be made again.
+        try? Self.setExcludedFromBackup(true, directories.search)
+        // Fails when the file cannot be read, for example before the first unlock.
+        // An unreadable library must never be taken for an empty one.
+        _ = try load()
+        var report = LibraryStartupReport()
+        settleLeftovers(&report)
+        report.damage = damage
+        startup = report
+        if damage != nil { broadcaster.send(.reloaded) }
+        for id in report.imported { broadcaster.send(.added(id)) }
+        return report
+    }
+
+    /// What was wrong with the library file, if it was damaged since launch.
+    public func damageReport() -> LibraryStartupReport.Damage? { damage }
+
+    private func makeFolder(_ url: URL) throws {
+        do {
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        } catch {
+            throw LibraryError.writeFailed("The folder \(url.lastPathComponent) could not be made: \(error.localizedDescription)")
+        }
+        LibraryFolder.protect(url)
+    }
+
+    // MARK: - The library file
+
+    /// The rows of `meetings.json`. A damaged file gives its sound rows, after
+    /// its bytes were copied aside.
+    func load() throws -> [JSONObject] {
+        guard let info = folder.info(LibraryFolder.libraryName) else {
+            guard !folder.exists(LibraryFolder.libraryName) else { throw LibraryError.damaged("meetings.json is not a file") }
+            cache = nil
+            return []
+        }
+        if let cache, cache.info == info { return cache.rows }
+        let data = try Data(contentsOf: folder[LibraryFolder.libraryName])
+        let contents = LibraryContents.parse(data)
+        unsecuredDamage = nil
+        if let problem = contents.problem {
+            unsecuredDamage = data
+            let backup = try? secureDamage()
+            damage = .init(problem: problem, backupName: backup, recordingsKept: contents.rows.count)
+            if startup != nil { broadcaster.send(.reloaded) }
+        }
+        cache = (info, contents.rows)
+        return contents.rows
+    }
+
+    /// Puts an exact copy of the damaged file on disk, once. Only then may the
+    /// file be overwritten.
+    @discardableResult
+    private func secureDamage() throws -> String? {
+        guard let bytes = unsecuredDamage else { return nil }
+        let existing = try folder.names().first { name in
+            name.hasPrefix("meetings.corrupt.") && name.hasSuffix(".json")
+                && folder.info(name)?.size == Int64(bytes.count)
+                && (try? Data(contentsOf: folder[name])) == bytes
+        }
+        let name: String
+        if let existing {
+            name = existing
+            try DurableFile.sync(folder[existing])
+        } else {
+            let stamp = naming.baseID(for: now())
+            var candidate = "meetings.corrupt.\(stamp).json"
+            var counter = 1
+            while folder.exists(candidate) {
+                candidate = "meetings.corrupt.\(stamp)_\(counter).json"
+                counter += 1
+            }
+            name = candidate
+            try folder.write(bytes, to: name)
+        }
+        try rememberLeftoversInDoubt()
+        unsecuredDamage = nil
+        return name
+    }
+
+    enum SaveFailure: Error {
+        /// The old library is still in place.
+        case notSaved(LibraryError)
+        /// The new library is in place, or may be, but is not known to be on disk.
+        case inDoubt(LibraryError)
+
+        var reported: LibraryError {
+            switch self { case .notSaved(let error), .inDoubt(let error): error }
+        }
+    }
+
+    /// The one atomic write that makes a change real.
+    func save(_ rows: [JSONObject]) throws(SaveFailure) {
+        if unsecuredDamage != nil {
+            do {
+                let backup = try secureDamage()
+                damage?.backupName = backup
+            } catch {
+                throw .notSaved(.damaged("The library file is damaged and could not be backed up, so it was not changed: \(error.localizedDescription)"))
+            }
+        } else if !folder.exists(LibraryFolder.libraryName) {
+            // The list was lost, or this is a new library. Old leftovers cannot be judged by it.
+            do { try rememberLeftoversInDoubt() } catch { throw .notSaved(.writeFailed(error.localizedDescription)) }
+        }
+        let data = LibraryContents.serialize(rows)
+        cache = nil
+        do {
+            try folder.write(data, to: LibraryFolder.libraryName)
+        } catch {
+            let failure = LibraryError.writeFailed("The library could not be saved: \(error.localizedDescription)")
+            // The write can fail after its rename. Then the new list is the library already.
+            let present = try? Data(contentsOf: folder[LibraryFolder.libraryName])
+            if present == data || (present == nil && folder.exists(LibraryFolder.libraryName)) { throw .inDoubt(failure) }
+            throw .notSaved(failure)
+        }
+        if let info = folder.info(LibraryFolder.libraryName) { cache = (info, rows) }
+        if let includedInBackup { try? Self.setExcludedFromBackup(!includedInBackup, directories.recordings) }
+    }
+
+    private func saveReporting(_ rows: [JSONObject]) throws {
+        do throws(SaveFailure) { try save(rows) } catch { throw error.reported }
+    }
+
+    /// Changes one record with one write. Nothing is written when nothing changed.
+    private func update(_ id: RecordingID, _ change: (inout JSONObject) throws -> Void) throws {
+        try start()
+        var rows = try load()
+        guard let index = rows.firstIndex(where: { RecordMapping.id($0) == id.rawValue }) else { throw LibraryError.notFound(id) }
+        let before = rows[index]
+        try change(&rows[index])
+        guard rows[index] != before else { return }
+        try saveReporting(rows)
+        broadcaster.send(.updated(id))
+    }
+
+    private func row(_ id: RecordingID) throws -> JSONObject {
+        try start()
+        guard let row = try load().first(where: { RecordMapping.id($0) == id.rawValue }) else { throw LibraryError.notFound(id) }
+        return row
+    }
+
+    // MARK: - Reading
+
+    public func recordings() throws -> [Recording] {
+        try start()
+        return try load().map(recording)
+            .enumerated()
+            .sorted { ($1.element.date, $0.offset) < ($0.element.date, $1.offset) }
+            .map(\.element)
+    }
+
+    public func recording(_ id: RecordingID) throws -> Recording? {
+        try start()
+        return try load().first { RecordMapping.id($0) == id.rawValue }.map(recording)
+    }
+
+    private func recording(_ row: JSONObject) -> Recording {
+        let size = RecordMapping.fileName(row, "audioPath").flatMap { folder.info($0)?.size }
+        // A new attempt that waits or failed leaves the earlier transcript in place.
+        let hasTranscript = RecordMapping.status(row) == .completed || transcriptText(row) != nil
+        return mapping.recording(row, hasTranscript: hasTranscript, audioByteCount: size)
+    }
+
+    /// Starts with `.reloaded`, so a list that subscribes first and then reads misses nothing.
+    public func changes() -> AsyncStream<LibraryChange> { broadcaster.stream(initial: .reloaded) }
+
+    public func audioURL(for id: RecordingID) throws -> URL {
+        guard let name = RecordMapping.fileName(try row(id), "audioPath"), folder.info(name) != nil else {
+            throw LibraryError.audioMissing(id)
+        }
+        return folder[name]
+    }
+
+    /// The saved Markdown, or `nil` when there is only the note.
+    func transcriptText(_ row: JSONObject) -> String? {
+        guard let name = RecordMapping.fileName(row, "transcriptPath"), name.lowercased().hasSuffix(".md"),
+              let text = folder.text(name), !TextRules.trimmed(text).isEmpty, TranscriptMarkdown.note(in: text) == nil
+        else { return nil }
+        return text
+    }
+
+    private func captionsName(_ row: JSONObject) -> String? {
+        let name = RecordMapping.fileName(row, "captionsPath")
+            ?? RecordMapping.fileName(row, "audioPath").map { DesktopNaming.stem($0) + ".captions.json" }
+        return name.flatMap { $0.lowercased().hasSuffix(".json") ? $0 : nil }
+    }
+
+    /// The timings that belong to exactly this transcript text.
+    private func captions(_ row: JSONObject, for markdown: String) throws(TranscriptExportError) -> CaptionSidecar {
+        guard let name = captionsName(row), folder.info(name) != nil, let data = try? Data(contentsOf: folder[name]) else {
+            throw .subtitleTimingsMissing
+        }
+        do throws(CaptionSidecar.Problem) {
+            return try CaptionSidecar(data: data, transcriptHash: TextRules.transcriptHash(markdown))
+        } catch {
+            throw error == .stale ? .subtitleTimingsStale : .subtitleTimingsInvalid
+        }
+    }
+
+    private func segments(_ row: JSONObject, markdown: String) -> [TranscriptSegment] {
+        let names = SpeakerNames(record: row)
+        let sidecar = try? captions(row, for: markdown)
+        var segments = sidecar?.transcriptSegments ?? []
+        if segments.isEmpty { segments = TranscriptMarkdown.segments(markdown) }
+        return segments.map { segment in
+            var named = segment
+            named.speaker = names.display(segment.speaker)
+            return named
+        }
+    }
+
+    public func transcript(for id: RecordingID) throws -> Transcript? {
+        let row = try row(id)
+        guard let markdown = transcriptText(row) else { return nil }
+        let run = RecordMapping.currentRun(row)
+        let language = run.map { $0["language"]?.stringValue }
+            ?? TranscriptMarkdown.primaryLanguage(row["detectedLanguage"]?.stringValue ?? row["language"]?.stringValue)
+        return Transcript(
+            segments: segments(row, markdown: markdown),
+            language: language,
+            duration: run?["duration"]?.doubleValue ?? RecordMapping.duration(row),
+            engineRun: mapping.engineRun(
+                row,
+                headerLabel: TranscriptMarkdown.headerValue("Transcribed with", in: markdown),
+                transcriptDate: TranscriptMarkdown.headerValue("Date", in: markdown).flatMap(naming.parse)
+            )
+        )
+    }
+
+    // MARK: - Adding a capture
+
+    public func commit(_ capture: FinishedCapture) throws -> RecordingID {
+        try start()
+        let rows = try load()
+        let session = capture.sessionID.rawValue
+        let source = LibraryFolder(url: capture.audioFile.deletingLastPathComponent())
+        let sourceSize = source.info(capture.audioFile.lastPathComponent)?.size ?? 0
+        let intentName = CommitIntent.fileName(sessionID: session)
+
+        if let known = rows.first(where: { RecordMapping.sessionID($0) == session }) {
+            let id = RecordingID(RecordMapping.id(known))
+            guard let audio = RecordMapping.fileName(known, "audioPath") else { throw LibraryError.audioMissing(id) }
+            do {
+                if folder.info(audio)?.size ?? 0 == 0 {
+                    // Listed, but its audio is gone. The capture still has it.
+                    guard sourceSize > 0 else { throw LibraryError.audioMissing(id) }
+                    try copyAudio(from: capture.audioFile, size: sourceSize, to: audio)
+                }
+                // The first call may have failed between the rename and the flush.
+                try DurableFile.sync(folder[audio])
+                try DurableFile.sync(folder[LibraryFolder.libraryName])
+                try folder.sync()
+            } catch let error as LibraryError {
+                throw error
+            } catch {
+                throw LibraryError.writeFailed("The recording could not be saved: \(error.localizedDescription)")
+            }
+            try? folder.remove(intentName)
+            return id
+        }
+
+        guard sourceSize > 0 else {
+            throw LibraryError.writeFailed("The finished audio file is missing or empty.")
+        }
+        let fileExtension = capture.audioFile.pathExtension.lowercased()
+        guard !fileExtension.isEmpty, fileExtension.utf8.allSatisfy({ isalnum(Int32($0)) != 0 }) else {
+            throw LibraryError.writeFailed("The finished audio file has no usable file extension.")
+        }
+
+        let id: String
+        let audioName: String
+        do {
+            // An earlier attempt that never reached the metadata: its copy is replaced, not doubled.
+            let earlier = intent(intentName).flatMap { $0.sessionID == session ? $0 : nil }
+            let taken = Set(rows.map(RecordMapping.id))
+            if let earlier, !taken.contains(earlier.recordingID), !FileReferences(rows).contains(earlier.audioName),
+               earlier.audioName == "meeting_\(earlier.recordingID).\(fileExtension)" {
+                id = earlier.recordingID
+            } else {
+                id = try freeID(naming.baseID(for: capture.startedAt), taken: taken)
+            }
+            audioName = "meeting_\(id).\(fileExtension)"
+            let intent = CommitIntent(sessionID: session, recordingID: id, audioName: audioName)
+            try folder.write(JSONEncoder().encode(intent), to: intentName)
+        } catch {
+            throw LibraryError.writeFailed("The recording could not be saved: \(error.localizedDescription)")
+        }
+        try folder.hooks.cut(.commitStarted)
+
+        let noteName = "meeting_\(id).md"
+        do {
+            try copyAudio(from: capture.audioFile, size: sourceSize, to: audioName)
+            try folder.hooks.cut(.audioInPlace)
+            // The desktop keeps a note beside every recording that has no transcript yet.
+            let note = TranscriptMarkdown.note(
+                audioFileName: audioName, stamp: naming.headerStamp(now()), duration: capture.duration, audioOnly: capture.audioOnly
+            )
+            try folder.write(Data(note.utf8), to: noteName)
+        } catch let error where error is CocoaError || error is POSIXError || error is DurableFile.Failure {
+            throw LibraryError.writeFailed("The recording could not be saved: \(error.localizedDescription)")
+        }
+        try folder.hooks.cut(.noteWritten)
+
+        // On failure the copy and its intent stay: the next call takes them up again.
+        let row = mapping.row(for: capture, id: id, audioPath: folder[audioName].path, notePath: folder[noteName].path)
+        try saveReporting([row] + rows)
+        try folder.hooks.cut(.metadataSaved)
+        try? folder.remove(intentName)
+        broadcaster.send(.added(RecordingID(id)))
+        return RecordingID(id)
+    }
+
+    /// Copies under a temporary name, forces the copy to disk, checks it, and
+    /// only then gives it its name.
+    private func copyAudio(from source: URL, size: Int64, to name: String) throws {
+        let temporary = ".\(name).copying"
+        try folder.remove(temporary)
+        do {
+            try folder.hooks.willWrite(temporary)
+            try FileManager.default.copyItem(at: source, to: folder[temporary])
+            guard folder.info(temporary)?.size == size else {
+                throw LibraryError.writeFailed("The copy of the audio is not complete.")
+            }
+            LibraryFolder.protect(folder[temporary])
+            try DurableFile.sync(folder[temporary])
+        } catch {
+            // A large half copy must not keep a full disk full.
+            try? folder.remove(temporary)
+            throw error
+        }
+        try folder.hooks.cut(.audioCopied)
+        try folder.rename(temporary, to: name, replacing: true)
+        try folder.sync()
+    }
+
+    func intent(_ name: String) -> CommitIntent? {
+        guard folder.info(name) != nil, let data = try? Data(contentsOf: folder[name]),
+              let intent = try? JSONDecoder().decode(CommitIntent.self, from: data),
+              DesktopNaming.fileName(inPath: intent.audioName) == intent.audioName
+        else { return nil }
+        return intent
+    }
+
+    /// The ID itself or the next free `_N`. A number is also taken when any file
+    /// carries it, listed or not.
+    func freeID(_ base: String, taken: Set<String>) throws -> String {
+        let names = try folder.names().map { name in
+            LibraryFolder.originalName(ofTombstone: name) ?? name
+        }
+        let intents = names.filter { $0.hasPrefix(CommitIntent.prefix) }.compactMap { intent($0)?.recordingID }
+        var candidate = base
+        var counter = 1
+        while taken.contains(candidate) || intents.contains(candidate) || names.contains(where: { $0.hasPrefix("meeting_\(candidate).") }) {
+            candidate = "\(base)_\(counter)"
+            counter += 1
+        }
+        return candidate
+    }
+
+    // MARK: - Changing
+
+    public func rename(_ id: RecordingID, to title: String) throws {
+        let clean = TextRules.collapsed(String(String.UnicodeScalarView(
+            title.unicodeScalars.filter { $0.properties.generalCategory != .control || TextRules.isSpace($0) }
+        )))
+        let isVisible = clean.unicodeScalars.contains { $0.properties.generalCategory != .format }
+        guard isVisible, clean.count <= Self.maximumTitleLength else { throw LibraryError.invalidTitle }
+        try update(id) { $0["title"] = .string(clean) }
+    }
+
+    /// Takes a slug, label or alias from the desktop's list; `nil` or an empty text clears the tag.
+    public func setTag(_ tag: String?, for id: RecordingID) throws {
+        let wanted = TextRules.trimmed(tag ?? "")
+        var slug: String?
+        if !wanted.isEmpty {
+            slug = RecordingTag.normalized(wanted)
+            if slug == nil { throw InvalidRecordingTag(value: wanted) }
+        }
+        try update(id) { row in
+            if slug != nil || row["tag"] != nil { row["tag"] = .optional(slug) }
+        }
+    }
+
+    public func markTranscriptionPending(_ id: RecordingID, request: TranscriptionRequest) throws {
+        try update(id) { RecordMapping.markPending(&$0, request: request) }
+    }
+
+    public func markTranscriptionFailed(_ id: RecordingID, code: String, message: String?) throws {
+        try update(id) { RecordMapping.markFailed(&$0, code: code, message: message) }
+    }
+
+    public func saveTranscript(_ transcript: Transcript, for id: RecordingID) throws {
+        try start()
+        var rows = try load()
+        guard let index = rows.firstIndex(where: { RecordMapping.id($0) == id.rawValue }) else { throw LibraryError.notFound(id) }
+        let before = rows[index]
+        guard let audioName = RecordMapping.fileName(before, "audioPath") else { throw LibraryError.audioMissing(id) }
+
+        var clean = transcript
+        clean.segments = TranscriptMarkdown.writable(transcript.segments)
+        clean.duration = transcript.duration.isFinite ? max(0, transcript.duration) : 0
+        let markdown = TranscriptMarkdown.build(
+            audioFileName: audioName,
+            datedAt: naming.headerStamp(transcript.engineRun.completedAt),
+            duration: clean.duration,
+            languageLabel: TranscriptMarkdown.languageLabel(clean.language),
+            engineLabel: clean.engineRun.engineLabel,
+            segments: clean.segments
+        )
+        let hash = TextRules.transcriptHash(markdown)
+        let sidecar = CaptionSidecar(
+            sourceTranscriptHash: hash, engine: RecordMapping.desktopEngine(clean.engineRun.engine),
+            segments: clean.segments, duration: clean.duration
+        )
+        let attempt = UUID().uuidString.lowercased()
+        let transcriptName = RecordMapping.transcriptName(audioName: audioName, attemptID: attempt)
+        let captionsName = RecordMapping.captionsName(audioName: audioName, attemptID: attempt)
+        func removeNewFiles() {
+            try? folder.remove(transcriptName)
+            try? folder.remove(captionsName)
+        }
+        do {
+            try folder.write(Data(markdown.utf8), to: transcriptName)
+            try folder.write(sidecar.serialized(), to: captionsName)
+        } catch {
+            removeNewFiles()
+            throw LibraryError.writeFailed("The transcript could not be saved: \(error.localizedDescription)")
+        }
+        try folder.hooks.cut(.transcriptWritten)
+
+        mapping.markCompleted(
+            &rows[index], transcript: clean, attemptID: attempt,
+            transcriptPath: folder[transcriptName].path, captionsPath: folder[captionsName].path, transcriptHash: hash
+        )
+        do throws(SaveFailure) {
+            try save(rows)
+        } catch {
+            // In doubt the new files stay: the library on disk may list them.
+            if case .notSaved = error { removeNewFiles() }
+            throw error.reported
+        }
+        try folder.hooks.cut(.metadataSaved)
+
+        let used = FileReferences(rows)
+        let stem = DesktopNaming.stem(audioName)
+        let replaced = [
+            RecordMapping.fileName(before, "transcriptPath").flatMap { $0.lowercased().hasSuffix(".md") ? $0 : nil },
+            RecordMapping.fileName(before, "captionsPath").flatMap { $0.lowercased().hasSuffix(".json") ? $0 : nil },
+        ].compactMap { $0 }.filter { !used.contains($0) }
+        for name in replaced where folder.info(name) != nil { try? folder.remove(name) }
+        // The unnumbered timing file of older versions. The record itself always counts as naming it.
+        let others = FileReferences(rows.filter { RecordMapping.id($0) != id.rawValue })
+        let legacy = "\(stem).captions.json"
+        if !others.contains(legacy), folder.info(legacy) != nil { try? folder.remove(legacy) }
+        broadcaster.send(.updated(id))
+    }
+
+    // MARK: - Deleting
+
+    private static let ownSuffix = TextPattern(
+        #"(?:opus|wav|m4a|mp3|flac|md|captions\.json|speakers\.json|summary\.json|summary\.md|transcript-[^/]+\.(?:md|json)|captions-[^/]+\.json)"#
+    )
+
+    /// The files that go with a recording: those its record names, and those
+    /// that carry its ID. Files another recording refers to are left out.
+    private func ownedFiles(of row: JSONObject, others: [JSONObject]) throws -> [String] {
+        let used = FileReferences(others)
+        let named = FileReferences([row])
+        let stem = RecordMapping.fileName(row, "audioPath").map(DesktopNaming.stem)
+        let prefix = stem.flatMap { DesktopNaming.id(fromStem: $0) != nil ? "\($0)." : nil }
+        return try folder.names().filter { name in
+            guard !name.hasPrefix("."), !name.hasPrefix("meetings."), !used.contains(name), folder.info(name) != nil else { return false }
+            if named.contains(name) { return true }
+            return prefix.map { name.hasPrefix($0) && Self.ownSuffix.wholeMatch(in: String(name.dropFirst($0.count))) != nil } ?? false
+        }
+    }
+
+    /// Deletes for good. There is no "recently deleted" yet.
+    public func delete(_ id: RecordingID) throws {
+        try start()
+        var rows = try load()
+        guard let index = rows.firstIndex(where: { RecordMapping.id($0) == id.rawValue }) else { throw LibraryError.notFound(id) }
+        let row = rows.remove(at: index)
+        var aside: [(tombstone: String, original: String)] = []
+        func putBack() {
+            for file in aside.reversed() { try? folder.rename(file.tombstone, to: file.original) }
+            try? folder.sync()
+        }
+        do {
+            for name in try ownedFiles(of: row, others: rows) {
+                let tombstone = folder.tombstoneName(for: name)
+                try folder.rename(name, to: tombstone)
+                aside.append((tombstone, name))
+            }
+            try folder.sync()
+        } catch {
+            putBack()
+            throw LibraryError.writeFailed("The recording could not be deleted: \(error.localizedDescription)")
+        }
+        try folder.hooks.cut(.filesSetAside)
+        do throws(SaveFailure) {
+            try save(rows)
+        } catch {
+            // In doubt the next start decides by what the library says then.
+            if case .notSaved = error { putBack() }
+            throw error.reported
+        }
+        try folder.hooks.cut(.metadataSaved)
+        for file in aside { try? folder.remove(file.tombstone) }
+        if let session = RecordMapping.sessionID(row) { try? folder.remove(CommitIntent.fileName(sessionID: session)) }
+        do { try openIndex().remove(id.rawValue) } catch { discardIndex() }
+        broadcaster.send(.deleted(id))
+    }
+
+    // MARK: - Search
+
+    private var indexURL: URL { directories.search.appendingPathComponent("library-index.sqlite", isDirectory: false) }
+
+    private func openIndex() throws -> SearchIndex {
+        // An index file that was deleted under an open connection would be written to unseen.
+        if let index, FileManager.default.fileExists(atPath: indexURL.path) { return index }
+        index = nil
+        try FileManager.default.createDirectory(at: directories.search, withIntermediateDirectories: true)
+        let opened = try SearchIndex(url: indexURL)
+        LibraryFolder.protect(indexURL)
+        index = opened
+        return opened
+    }
+
+    private func discardIndex() {
+        index = nil
+        for suffix in ["", "-journal", "-wal", "-shm"] {
+            try? FileManager.default.removeItem(atPath: indexURL.path + suffix)
+        }
+    }
+
+    /// Changes whenever the words of a recording can have changed.
+    private func signature(_ row: JSONObject) -> String {
+        func file(_ name: String?) -> String {
+            guard let name else { return "-" }
+            return "\(name)|" + (folder.info(name).map { "\($0.size),\($0.modified),\($0.inode)" } ?? "-")
+        }
+        return [
+            RecordMapping.title(row), file(RecordMapping.fileName(row, "transcriptPath")), file(captionsName(row)),
+            SpeakerNames(record: row).fingerprint,
+        ].joined(separator: "\n")
+    }
+
+    private func searchableLines(_ row: JSONObject) -> [SearchableLine] {
+        let title = SearchableLine(position: nil, text: RecordMapping.title(row))
+        guard let markdown = transcriptText(row) else { return [title] }
+        return [title] + segments(row, markdown: markdown).map { SearchableLine(position: $0.start, text: $0.text) }
+    }
+
+    /// Recordings newest first; in each, the title and then the lines by time.
+    /// A line matches when it holds every word of the query, also as part of a word.
+    public func search(_ query: String) throws -> [SearchHit] {
+        let words = SearchText.words(query)
+        guard !words.isEmpty else { return [] }
+        try start()
+        let rows = Dictionary(try load().map { (RecordMapping.id($0), $0) }, uniquingKeysWith: { first, _ in first })
+        let signatures = rows.mapValues(signature)
+        var found: [String: [SearchableLine]]?
+        for _ in 0..<2 where found == nil {
+            do {
+                let index = try openIndex()
+                try index.update(signatures: signatures) { id in rows[id].map(searchableLines) ?? [] }
+                found = try index.search(words)
+            } catch {
+                discardIndex()
+            }
+        }
+        // No usable index even after a rebuild (a full disk, for example): read the files.
+        let lines = found ?? rows.mapValues { searchableLines($0).filter { SearchText.matches($0.text, words: words) } }
+        return try recordings().flatMap { recording -> [SearchHit] in
+            var seen = Set<String>()
+            return (lines[recording.id.rawValue] ?? [])
+                .map { SearchHit(recordingID: recording.id, position: $0.position, snippet: $0.text) }
+                // Hits are identified by their position; two lines at one position are one place to jump to.
+                .filter { seen.insert($0.id).inserted }
+        }
+    }
+
+    // MARK: - Exports
+
+    /// Makes the Exports folder, which the Files app shows, and returns it.
+    @discardableResult
+    public func prepareExportsDirectory() throws -> URL {
+        try makeFolder(directories.exports)
+        return directories.exports
+    }
+
+    public func exportTranscript(_ id: RecordingID, as format: TranscriptExportFormat) throws -> URL {
+        let row = try row(id)
+        guard let markdown = transcriptText(row) else { throw TranscriptExportError.noTranscript }
+        let names = SpeakerNames(record: row)
+        let text: String
+        switch format {
+        case .markdown: text = names.applied(toMarkdown: markdown)
+        case .plainText: text = TranscriptExport.plainText(names.applied(toMarkdown: markdown))
+        case .srt, .vtt:
+            let cues = try captions(row, for: markdown).cues
+            guard !cues.isEmpty else { throw TranscriptExportError.subtitleTimingsMissing }
+            text = format == .srt ? TranscriptExport.srt(cues, names: names) : TranscriptExport.vtt(cues, names: names)
+        }
+        try prepareExportsDirectory()
+        let base = TranscriptExport.fileBaseName(title: RecordMapping.title(row))
+        var counter = 1
+        while true {
+            let name = (counter == 1 ? base : "\(base) \(counter)") + "." + format.fileExtension
+            let url = directories.exports.appendingPathComponent(name, isDirectory: false)
+            // Taking the name first makes sure that no existing file is replaced.
+            let descriptor = open(url.path, O_WRONLY | O_CREAT | O_EXCL, 0o644)
+            guard descriptor >= 0 else {
+                if errno == EEXIST {
+                    counter += 1
+                    continue
+                }
+                throw LibraryError.writeFailed("The export could not be written: \(String(cString: strerror(errno)))")
+            }
+            close(descriptor)
+            do {
+                try DurableFile.writeAtomically(Data(text.utf8), to: url)
+                LibraryFolder.protect(url)
+                return url
+            } catch {
+                unlink(url.path)
+                throw LibraryError.writeFailed("The export could not be written: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    // MARK: - Device backup
+
+    /// Applies the user's choice whether recordings go into the device backup.
+    ///
+    /// The flag sits on the recordings folder and covers what is in it. Apple
+    /// calls it guidance, not a guarantee, and warns that file operations can
+    /// reset it. The library never replaces the folder and sets the flag again
+    /// after each save, but only while it knows the choice: call this at every
+    /// launch. The search index is always left out. Exported files are in
+    /// Documents and are not covered.
+    public func setIncludedInDeviceBackup(_ included: Bool) throws {
+        try makeFolder(directories.recordings)
+        do {
+            try Self.setExcludedFromBackup(!included, directories.recordings)
+        } catch {
+            throw LibraryError.writeFailed("The backup choice could not be applied: \(error.localizedDescription)")
+        }
+        includedInBackup = included
+    }
+
+    private static func setExcludedFromBackup(_ excluded: Bool, _ url: URL) throws {
+        var url = url
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = excluded
+        try url.setResourceValues(values)
+    }
+}
