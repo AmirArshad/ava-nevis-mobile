@@ -10,7 +10,7 @@ struct EmptyState: View {
         ContentUnavailableView {
             Label(title, systemImage: symbol).accessibilityAddTraits(.isHeader)
         } description: {
-            Text(message)
+            Text(message).foregroundStyle(AvaTheme.secondary)
         }
     }
 }
