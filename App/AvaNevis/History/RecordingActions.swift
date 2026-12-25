@@ -66,13 +66,23 @@ final class RecordingActions {
         } catch LibraryError.notFound {
             // Already gone, which is what was asked for.
         } catch {
-            // Still in the library, so its job goes on.
-            report(String(localized: "The recording was not deleted"), error)
-            return
+            // The list can have been changed, and only making sure of it failed. Then the
+            // recording is in Recently Deleted, and "not deleted" would not be true.
+            if await isListed(recording.id) {
+                // Its job goes on.
+                report(String(localized: "The recording was not deleted"), error)
+                return
+            }
         }
         // After it has left the list: the queue drops the job, and what is kept in
-        // Recently Deleted is still waiting when it is restored. Without a job this does nothing.
-        await transcription.cancel(recording.id)
+        // Recently Deleted is still waiting when it is restored. When it has been restored
+        // by now, the job goes on.
+        await transcription.dropJobIfDeleted(recording.id)
+    }
+
+    /// Also when that cannot be told.
+    private func isListed(_ id: RecordingID) async -> Bool {
+        do { return try await library.recording(id) != nil } catch { return true }
     }
 
     // MARK: - Transcribing

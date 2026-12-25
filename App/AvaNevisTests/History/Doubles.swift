@@ -157,6 +157,7 @@ actor TranscriptionDouble: TranscriptionService {
         listeners.append(continuation)
         return stream
     }
+    func dropJobIfDeleted(_ id: RecordingID) async { calls.append("drop \(id)"); await log?.add("queue drop \(id)") }
 }
 
 actor RecorderDouble: Recorder {

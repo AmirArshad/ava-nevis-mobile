@@ -160,6 +160,7 @@ actor ScriptedTranscription: TranscriptionService {
 
     func enqueue(_ id: RecordingID, request: TranscriptionRequest) async throws(TranscriptionError) { enqueued += 1 }
     func cancel(_ id: RecordingID) {}
+    func dropJobIfDeleted(_ id: RecordingID) {}
     func resumePending() {}
     func setAppActive(_ active: Bool) {}
     func jobState(for id: RecordingID) -> TranscriptionJobState? { nil }

@@ -90,6 +90,11 @@ public protocol TranscriptionService: Sendable {
 
     func cancel(_ id: RecordingID) async
 
+    /// Drops the job of a recording that the library no longer lists. Nothing is
+    /// written about it, and the job of a listed recording goes on: a restore can
+    /// have come first. To be called after a delete.
+    func dropJobIfDeleted(_ id: RecordingID) async
+
     /// Queues every `pending` recording that has a stored request. Called at launch.
     func resumePending() async
 

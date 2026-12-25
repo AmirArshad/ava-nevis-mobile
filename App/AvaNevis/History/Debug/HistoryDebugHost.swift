@@ -327,6 +327,7 @@ private actor PreviewTranscription: TranscriptionService {
     func setAppActive(_ active: Bool) {}
     func jobState(for id: RecordingID) -> TranscriptionJobState? { states[id] }
     func jobUpdates() -> AsyncStream<TranscriptionJobUpdate> {
+    func dropJobIfDeleted(_ id: RecordingID) { states[id] = nil }
         let (stream, continuation) = AsyncStream.makeStream(of: TranscriptionJobUpdate.self)
         listeners.append(continuation)
         return stream

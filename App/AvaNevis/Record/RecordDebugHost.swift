@@ -152,6 +152,7 @@ private struct NoTranscription: TranscriptionService {
         throw .engineUnavailable(request.engine, .needsSetup)
     }
     func cancel(_ id: RecordingID) async {}
+    func dropJobIfDeleted(_ id: RecordingID) async {}
     func resumePending() async {}
     func setAppActive(_ active: Bool) async {}
     func jobState(for id: RecordingID) async -> TranscriptionJobState? { nil }
