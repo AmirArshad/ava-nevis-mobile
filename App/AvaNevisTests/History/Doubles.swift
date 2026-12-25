@@ -35,6 +35,8 @@ actor LibraryDouble: RecordingLibrary {
     func send(_ change: LibraryChange) { listeners.forEach { $0.yield(change) } }
     private func check() throws { if let failure { throw failure } }
 
+    func recordingID(forCapture sessionID: CaptureSessionID) -> CaptureSaveState { .notSaved }
+    func forgetUnfinishedCommit(of sessionID: CaptureSessionID) {}
     func recordings() throws -> [Recording] { try check(); return items }
     func recording(_ id: RecordingID) throws -> Recording? { try check(); return items.first { $0.id == id } }
     func changes() -> AsyncStream<LibraryChange> {

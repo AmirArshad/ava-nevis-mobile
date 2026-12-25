@@ -110,15 +110,23 @@ extension CaptureGap {
         case .interruption: String(localized: "Interrupted")
         case .routeChange: String(localized: "Microphone changed")
         case .appRelaunch: String(localized: "App reopened")
+        case .storageStall: String(localized: "Storage too slow, audio lost")
         case .unknown: String(localized: "Audio gap")
         }
     }
 
+    /// A gap of zero length is one whose length is not known.
     @MainActor var text: String {
-        String(localized: "\(name) at \(formatTranscriptTimestamp(position)) · \(DurationText.spoken(duration))")
+        if duration <= 0 {
+            return String(localized: "\(name) at \(formatTranscriptTimestamp(position)) · length unknown")
+        }
+        return String(localized: "\(name) at \(formatTranscriptTimestamp(position)) · \(DurationText.spoken(duration))")
     }
 
     @MainActor var spokenText: String {
-        String(localized: "\(name) at \(DurationText.spoken(position)), gap of \(DurationText.spoken(duration))")
+        if duration <= 0 {
+            return String(localized: "\(name) at \(DurationText.spoken(position)), length unknown")
+        }
+        return String(localized: "\(name) at \(DurationText.spoken(position)), gap of \(DurationText.spoken(duration))")
     }
 }
