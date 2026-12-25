@@ -235,7 +235,7 @@ final class CaptureWriter {
 
     func writeManifest() throws {
         written = nil
-        try folder.write(manifest)
+        try Signposts.interval("capture.writeManifest") { try folder.write(manifest) }
         written = manifest
         needsManifestBeforeAudio = false
     }

@@ -533,6 +533,8 @@ public actor CaptureRecorder: Recorder {
     }
 
     private func finish(_ s: Session, _ reason: CaptureEndReason) async -> Result<StoppedRecording, RecorderError> {
+        let interval = Signposts.begin("capture.stopSave")
+        defer { Signposts.end("capture.stopSave", interval) }
         await waitForMicrophone()
         await hook?(.microphoneClosed)
         drain()
@@ -1375,8 +1377,10 @@ public actor CaptureRecorder: Recorder {
     }
 
     private func write(_ samples: [Int16], _ s: Session) {
+        let interval = Signposts.begin("capture.commit")
+        defer { Signposts.end("capture.commit", interval) }
         do {
-            try s.writer.append(samples)
+            try Signposts.interval("capture.writePiece") { try s.writer.append(samples) }
         } catch {
             s.warnings.insert(.writeFailed)
             log.error("Audio not written: \(error)")
@@ -1385,7 +1389,7 @@ public actor CaptureRecorder: Recorder {
             // gets one chance in a new piece. If that fails too, the disk is broken.
             try? s.writer.writeManifest()
             do {
-                try s.writer.append(samples)
+                try Signposts.interval("capture.writePiece") { try s.writer.append(samples) }
             } catch {
                 log.error("Audio not written to a new piece either: \(error)")
                 return stopWriting(s)
@@ -1431,7 +1435,9 @@ public actor CaptureRecorder: Recorder {
                 s.encoder = try encoders.makeEncoder(at: url, format: .capture)
                 CaptureFolder.allowWritingWhileLocked(url)
             }
-            try samples.withUnsafeBufferPointer { try s.encoder?.append($0) }
+            try Signposts.interval("capture.opusAppend") {
+                try samples.withUnsafeBufferPointer { try s.encoder?.append($0) }
+            }
         } catch {
             s.encoder?.abandon()
             s.encoder = nil
