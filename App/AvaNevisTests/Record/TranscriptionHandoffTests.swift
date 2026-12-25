@@ -33,6 +33,13 @@ import Testing
         #expect(await queue.requests == [parakeet])
     }
 
+    @Test func aTranscriptWithHandmadeChangesIsNeverReplacedFromHere() async {
+        await queue.fail(.replacementNeedsAnswer(TranscriptHandwork(speakerNames: ["Sara"], textEdited: false, stamp: "s")))
+        guard case .notQueued(let why) = await run(sample("a", request: parakeet)) else { Issue.record("something was queued"); return }
+        #expect(why.contains("It was kept."))
+        #expect(await queue.enqueued.isEmpty)
+    }
+
     @Test func withNeitherTheUserIsToldToTryAgain() async {
         guard case .notQueued(let why) = await run(nil) else { Issue.record("something was queued"); return }
         #expect(why.contains("History"))

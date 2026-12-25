@@ -38,6 +38,13 @@ actor LibraryDouble: RecordingLibrary {
     /// Only the purge fails.
     var purgeFailure: LibraryError?
     var log: CallLog?
+    /// What is hand-made on the transcripts.
+    var handwork: [RecordingID: TranscriptHandwork] = [:]
+    var handworkFailure: LibraryError?
+    var versions: [TranscriptVersion] = []
+    var versionsFailure: LibraryError?
+    var versionTranscripts: [TranscriptVersionID: Transcript] = [:]
+    var versionDeletionFailure: LibraryError?
     private(set) var calls: [String] = []
     private(set) var purges = 0
     /// How often the whole list was read.
@@ -59,6 +66,12 @@ actor LibraryDouble: RecordingLibrary {
     func set(hits: [SearchHit]) { self.hits = hits }
     func set(failure: LibraryError?) { self.failure = failure }
     func set(_ transcript: Transcript, for id: RecordingID) { transcripts[id] = transcript }
+    func set(_ handwork: TranscriptHandwork?, for id: RecordingID) { self.handwork[id] = handwork }
+    func set(handworkFailure: LibraryError?) { self.handworkFailure = handworkFailure }
+    func set(versions: [TranscriptVersion]) { self.versions = versions }
+    func set(versionsFailure: LibraryError?) { self.versionsFailure = versionsFailure }
+    func set(_ transcript: Transcript, for version: TranscriptVersionID) { versionTranscripts[version] = transcript }
+    func set(versionDeletionFailure: LibraryError?) { self.versionDeletionFailure = versionDeletionFailure }
     func send(_ change: LibraryChange) { listeners.forEach { $0.yield(change) } }
     private func check() throws { if let failure { throw failure } }
 
@@ -150,6 +163,31 @@ actor LibraryDouble: RecordingLibrary {
     func search(_ query: String) throws -> [SearchHit] { calls.append("search \(query)"); try check(); return hits }
     func exportTranscript(_ id: RecordingID, as format: TranscriptExportFormat) throws -> URL { throw LibraryError.notFound(id) }
     func commit(_ capture: FinishedCapture) throws -> RecordingID { throw LibraryError.writeFailed("double") }
+
+    func transcriptHandwork(for id: RecordingID) throws -> TranscriptHandwork? {
+        if let handworkFailure { throw handworkFailure }
+        return handwork[id]
+    }
+    func transcriptVersions(for id: RecordingID) throws -> [TranscriptVersion] {
+        if let versionsFailure { throw versionsFailure }
+        return versions
+    }
+    func transcript(for id: RecordingID, version: TranscriptVersionID) throws -> Transcript {
+        guard let transcript = versionTranscripts[version] else { throw LibraryError.versionNotFound(id, version) }
+        return transcript
+    }
+    func exportTranscript(_ id: RecordingID, version: TranscriptVersionID, as format: TranscriptExportFormat) throws -> URL {
+        calls.append("export \(id) \(version) \(format.fileExtension)")
+        guard versionTranscripts[version] != nil else { throw LibraryError.versionNotFound(id, version) }
+        return URL(filePath: "/exports/\(version).\(format.fileExtension)")
+    }
+    func deleteTranscriptVersion(_ version: TranscriptVersionID, for id: RecordingID) throws {
+        calls.append("delete version \(id) \(version)")
+        if let versionDeletionFailure { throw versionDeletionFailure }
+        guard versions.contains(where: { $0.id == version }) else { throw LibraryError.versionNotFound(id, version) }
+        versions.removeAll { $0.id == version }
+        send(.updated(id))
+    }
 }
 
 actor TranscriptionDouble: TranscriptionService {
@@ -159,6 +197,7 @@ actor TranscriptionDouble: TranscriptionService {
     var failure: TranscriptionError?
     var log: CallLog?
     private(set) var resumes = 0
+    private(set) var requests: [TranscriptionRequest] = []
     private(set) var calls: [String] = []
     private var listeners: [AsyncStream<TranscriptionJobUpdate>.Continuation] = []
 
@@ -177,6 +216,7 @@ actor TranscriptionDouble: TranscriptionService {
     func availability(of engine: EngineID, language: String?) -> EngineAvailability { availabilities[engine] ?? .ready }
     func enqueue(_ id: RecordingID, request: TranscriptionRequest) throws(TranscriptionError) {
         calls.append("enqueue \(id) \(request.engine)")
+        requests.append(request)
         if let failure { throw failure }
     }
     func cancel(_ id: RecordingID) async { calls.append("cancel \(id)"); await log?.add("queue cancel \(id)") }

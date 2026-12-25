@@ -30,6 +30,9 @@ final class RecordingDetailModel {
     private(set) var transcript: Transcript?
     /// Why a transcript that should be there cannot be read.
     private(set) var transcriptProblem: String?
+    /// How many older transcripts are kept. `nil` when that could not be read; the way
+    /// there is then shown without a number.
+    private(set) var olderCount: Int? = 0
     private(set) var timeline = ReadingTimeline(segments: [], gaps: [], markers: [])
     private var job: TranscriptionJobState?
 
@@ -75,7 +78,9 @@ final class RecordingDetailModel {
             var text: Transcript?
             var problem: String?
             do { text = try await library.transcript(for: id) } catch { problem = HistoryText.message(for: error) }
+            let older = try? await library.transcriptVersions(for: id).count
             recording = loaded
+            if olderCount != older { olderCount = older }
             if transcript != text { transcript = text }
             transcriptProblem = problem
             let next = ReadingTimeline(segments: text?.segments ?? [], gaps: loaded.gaps, markers: loaded.markers)
@@ -142,6 +147,13 @@ private struct RecordingDetailContent: View {
             RecordingHeader(row: row, timeline: model.timeline, actions: actions, player: player, editing: $editingTitle)
                 .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).minY < -40 } action: { titleHidden = $0 }
             TranscriptStatus(row: row, transcript: model.transcript, problem: model.transcriptProblem, actions: actions)
+            if model.olderCount != 0 {
+                OlderTranscriptsButton(count: model.olderCount) {
+                    // The sheet has a player of its own.
+                    player.pause()
+                    actions.sheet = .olderTranscripts(row.recording)
+                }
+            }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { PlayerBar(player: player, markers: model.timeline.markers) }
         .toolbar {
@@ -311,6 +323,8 @@ private struct TranscriptStatus: View {
         case .preparing: StatusLine(text: String(localized: "Preparing to transcribe"), symbol: "hourglass")
         case .running(let fraction): FractionProgress(title: String(localized: "Transcribing"), fraction: fraction)
         case .failed: StatusLine(text: String(localized: "Transcription failed"), tone: .error)
+        case .needsAnswer:
+            StatusLine(text: HistoryText.failure(code: HistoryText.replacementNotConfirmedCode, message: nil), tone: .warning)
         case .unreadable: StatusLine(text: String(localized: "Transcript could not be read"), tone: .error)
         }
     }
@@ -324,6 +338,8 @@ enum TranscriptState: Hashable {
     case queued, paused, needsSetup, deviceBusy, preparing
     case running(Double)
     case failed(String?)
+    /// The transcript has hand-made changes, and the queue had no answer about them.
+    case needsAnswer
     case unreadable(String)
 
     init(row: HistoryRow, transcript: Transcript?, problem: String?) {
@@ -334,12 +350,12 @@ enum TranscriptState: Hashable {
         case .waiting(.deviceBusy): self = .deviceBusy
         case .preparing: self = .preparing
         case .running(let fraction): self = .running(fraction)
-        case .failed(_, let message): self = .failed(message)
+        case .failed(let code, let message): self = Self.failed(code, message)
         case .completed, nil:
             if row.recording.audioOnly { self = .audioOnly; return }
             switch row.recording.transcription {
             case .failed(TranscriptionStatus.audioOnlyCode, _): self = .audioOnly
-            case .failed(_, let message): self = .failed(message)
+            case .failed(let code, let message): self = Self.failed(code, message)
             case .pending: self = .notStarted
             case .completed:
                 if let problem {
@@ -351,6 +367,10 @@ enum TranscriptState: Hashable {
                 }
             }
         }
+    }
+
+    private static func failed(_ code: String, _ message: String?) -> TranscriptState {
+        code == HistoryText.replacementNotConfirmedCode ? .needsAnswer : .failed(message)
     }
 
     /// A sentence under the state. An earlier transcript stays readable below a new attempt.
@@ -365,6 +385,7 @@ enum TranscriptState: Hashable {
         case .preparing: String(localized: "The model is loading. The first time can take more than a minute.")
         case .running: earlier ?? String(localized: "Transcribing on this \(HistoryText.device). Keep AvaNevis on screen.")
         case .failed(let message): [message, earlier].compactMap(\.self).joined(separator: "\n").nilIfEmpty
+        case .needsAnswer: String(localized: "The transcript below has speaker names or text that were changed by hand. No new transcript was saved, and this one was kept as it is. Retry to choose what happens to it.")
         case .unreadable(let message): message
         }
     }
