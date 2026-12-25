@@ -52,6 +52,45 @@ import Testing
         #expect(index.range(of: Data("something".utf8)) == nil)
     }
 
+    /// The Markdown has whole seconds only, so short lines often share a time.
+    @Test func linesAtOneTimeAreAllFound() async throws {
+        let (_, library, id) = try await seeded()
+        try await library.saveTranscript(transcript([(0, 0, "budget one"), (0, 0, "budget two"), (0, 0, "budget two"), (3, 4, "budget three")]), for: id)
+        let hits = try await library.search("budget")
+        #expect(hits.map(\.snippet) == ["budget one", "budget two", "budget three"])
+        #expect(Set(hits.map(\.id)).count == 3)
+    }
+
+    @Test func aLineWithANullCharacterIsShownWhole() async throws {
+        let (_, library, id) = try await seeded()
+        try await library.saveTranscript(transcript([(1, 2, "before\u{0}after")]), for: id)
+        #expect(try await library.search("after").map(\.snippet) == ["before\u{0}after"])
+    }
+
+    @Test func recordingsWithHitsAreNewestFirst() async throws {
+        let files = try TestLibrary()
+        let library = files.open()
+        var ids: [RecordingID] = []
+        for offset in [0.0, 200, -100, 200] {
+            let id = try await library.commit(files.capture("s\(ids.count)", at: TestLibrary.clock + offset))
+            try await library.saveTranscript(transcript([(0, 1, ids.count == 0 ? "nothing" : "budget")]), for: id)
+            ids.append(id)
+        }
+        let all = try await library.recordings().map(\.id)
+        #expect(try await library.search("budget").map(\.recordingID) == all.filter { $0 != ids[0] })
+    }
+
+    /// The flag sits on the folder, so a folder made again has to get it again.
+    @Test func aSearchFolderMadeAgainStaysOutOfTheBackup() async throws {
+        let (files, library, _) = try await seeded()
+        #expect(try await library.search("naive").count == 1)
+        try FileManager.default.removeItem(at: files.directories.search)
+        #expect(try await library.search("naive").count == 1)
+        var folder = files.directories.search
+        folder.removeAllCachedResourceValues()
+        #expect(try folder.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
+    }
+
     @Test func aMissingOrBrokenIndexIsMadeAgain() async throws {
         let (files, library, _) = try await seeded()
         let index = files.directories.search.appendingPathComponent("library-index.sqlite")

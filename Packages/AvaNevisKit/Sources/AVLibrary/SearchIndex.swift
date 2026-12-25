@@ -95,9 +95,20 @@ final class SearchIndex {
     }
 
     private func query(_ sql: String, _ values: [Any?] = [], row: (OpaquePointer) -> Void = { _ in }) throws {
+        try prepared(sql) { try run($0, values, row: row) }
+    }
+
+    /// For a statement that runs many times: it is compiled once.
+    private func prepared(_ sql: String, _ body: (OpaquePointer) throws -> Void) throws {
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK, let statement else { throw error() }
         defer { sqlite3_finalize(statement) }
+        try body(statement)
+    }
+
+    /// `values` has one entry for each parameter, so nothing of an earlier run is left.
+    private func run(_ statement: OpaquePointer, _ values: [Any?], row: (OpaquePointer) -> Void = { _ in }) throws {
+        defer { sqlite3_reset(statement) }
         for (offset, value) in values.enumerated() {
             let index = Int32(offset + 1)
             let status = switch value {
@@ -117,7 +128,10 @@ final class SearchIndex {
     }
 
     private static func text(_ statement: OpaquePointer, _ column: Int32) -> String {
-        sqlite3_column_text(statement, column).map { String(cString: $0) } ?? ""
+        guard let bytes = sqlite3_column_text(statement, column) else { return "" }
+        // By its length: a text can hold a null character.
+        let count = Int(sqlite3_column_bytes(statement, column))
+        return String(decoding: UnsafeBufferPointer(start: bytes, count: count), as: UTF8.self)
     }
 
     private func prepareTables() throws {
@@ -165,13 +179,12 @@ final class SearchIndex {
         guard !gone.isEmpty || !changed.isEmpty else { return }
         try transaction {
             for id in gone { try removeRows(id) }
-            for (id, signature) in changed {
-                try removeRows(id)
-                for line in lines(id) {
-                    try query("INSERT INTO lines(recording, position, text, folded) VALUES (?, ?, ?, ?)",
-                              [id, line.position, line.text, SearchText.folded(line.text)])
+            try prepared("INSERT INTO lines(recording, position, text, folded) VALUES (?, ?, ?, ?)") { insert in
+                for (id, signature) in changed {
+                    try removeRows(id)
+                    for line in lines(id) { try run(insert, [id, line.position, line.text, SearchText.folded(line.text)]) }
+                    try query("INSERT INTO recordings(id, signature) VALUES (?, ?)", [id, signature])
                 }
-                try query("INSERT INTO recordings(id, signature) VALUES (?, ?)", [id, signature])
             }
         }
     }
