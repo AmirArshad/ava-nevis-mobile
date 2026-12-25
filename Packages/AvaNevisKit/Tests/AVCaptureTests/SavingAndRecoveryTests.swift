@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import AVCapture
 
-@Suite struct SavingAndRecoveryTests {
+@Suite(.timeLimit(.minutes(5))) struct SavingAndRecoveryTests {
     // MARK: Crashes
 
     @Test func crashWhileRecordingIsRecovered() async throws {
@@ -149,8 +149,48 @@ import Testing
         await crash.wait()
         try Data([1, 2, 3]).write(to: bench.folder(id).appendingPathComponent("recording.raw"))
 
-        _ = try await bench.recorder().recover(id)
+        // The recording had been stopped; only its file is made again.
+        #expect(try await bench.recorder().recover(id).endReason == .stopped)
         #expect(isPattern(bench.library.saved.first?.samples, seconds: 2))
+    }
+
+    /// The library may have this recording, or may have had it until the user deleted
+    /// it, and cannot say. It is not offered then, and a late Recover changes nothing.
+    @Test(arguments: [true, false]) func nothingIsRecoveredWhileTheLibraryCannotAnswer(fileIsWhole: Bool) async throws {
+        let bench = Bench()
+        let crash = CrashPoint(.markedEncoded)
+        let recorder = bench.recorder(hook: crash.hook)
+        let id = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        Task { _ = try? await recorder.stop() }
+        await crash.wait()
+        if !fileIsWhole { try Data([1]).write(to: bench.folder(id).appendingPathComponent("recording.raw")) }
+
+        bench.library.refuseToAnswer(true)
+        let next = bench.recorder()
+        guard case .saveFailed = await failure({ () async throws(RecorderError) in try await next.recover(id) })
+        else { Issue.record("recovered?"); return }
+        #expect(bench.library.calls == 0 && bench.encoders.encodersMade == 1)
+        #expect(bench.exists(id))
+
+        bench.library.refuseToAnswer(false)
+        _ = try await next.recover(id)
+        #expect(isPattern(bench.library.saved.first?.samples, seconds: 1))
+    }
+
+    /// Saved, but the folder could not be removed and has lost its manifest since. Then
+    /// the library's audio is lost: the raw pieces are the only copy.
+    @Test func theLastCopyIsOfferedAlsoWithoutItsManifest() async throws {
+        let bench = Bench()
+        let recorder = bench.recorder(hook: { step in if step == .libraryCommitted { bench.disk.failManifests([EIO]) } })
+        let id = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        _ = try await recorder.stop()
+        try FileManager.default.removeItem(at: bench.folder(id).appendingPathComponent("manifest.json"))
+        bench.library.lose(id)
+        #expect(await recorder.recoverableCaptures().map(\.id) == [id])
+        _ = try await recorder.recover(id)
+        #expect(isPattern(bench.library.saved.first?.samples, seconds: 1))
     }
 
     @Test func aFailedSaveKeepsTheCaptureAndRecoversLater() async throws {
@@ -349,6 +389,27 @@ import Testing
         ])
         try await recorder.discardRecoverable(.init(rawValue: "damaged"))
         #expect(await recorder.damagedCaptures().count == 2)
+    }
+
+    /// Only an encoded file is left, and the library cannot say whether it has the
+    /// recording. "No audio" would be untrue, and discarding would be a guess.
+    @Test(arguments: [nil, "?"]) func aDamagedCaptureIsKeptWhileTheLibraryCannotAnswer(manifest: String?) async throws {
+        let bench = Bench()
+        let id = CaptureSessionID(rawValue: "x")
+        try FileManager.default.createDirectory(at: bench.folder(id), withIntermediateDirectories: true)
+        try Data("abcd".utf8).write(to: bench.folder(id).appendingPathComponent("recording.opus"))
+        if let manifest { try Data(manifest.utf8).write(to: bench.folder(id).appendingPathComponent("manifest.json")) }
+        bench.library.refuseToAnswer(true)
+        let recorder = bench.recorder()
+        #expect(await recorder.damagedCaptures() == [DamagedCapture(id: id, reason: .libraryUnavailable)])
+        guard case .saveFailed = await failure({ () async throws(RecorderError) in try await recorder.discardRecoverable(id) })
+        else { Issue.record("discarded?"); return }
+        #expect(bench.files(id).contains("recording.opus"))
+
+        bench.library.refuseToAnswer(false)
+        #expect(await recorder.damagedCaptures() == [DamagedCapture(id: id, reason: .noAudioFound)])
+        try await recorder.discardRecoverable(id)
+        #expect(!bench.exists(id))
     }
 
     @Test func aManifestThatCannotBeReadNowIsNotTakenForDamaged() async throws {
@@ -556,9 +617,11 @@ import Testing
         _ = try await recorder.start(RecordingOptions())
         await bench.record(recorder, seconds: 1)
         let first = Task { try await recorder.stop() }
-        while await recorder.status().phase != .stopping { await Task.yield() }
-        let second = Task { try await recorder.stop() }
-        try await Task.sleep(for: .milliseconds(5))
+        try await until("the first stop") { await recorder.status().phase == .stopping }
+        // Runs up to the recorder's queue before the next line, so the answer to
+        // `status` comes after the second Stop has begun to wait.
+        let second = Task.immediate { try await recorder.stop() }
+        _ = await recorder.status()
         gate.continuation.finish()
         #expect(try await first.value == second.value)
         #expect(bench.library.calls == 1)

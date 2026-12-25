@@ -79,7 +79,7 @@ public struct CaptureConfiguration: Hashable, Sendable {
     public var memoryLimit: TimeInterval = 60
 
     /// The start is answered with an error when the microphone has not opened by
-    /// then. The desktop allows 15 s for the first start.
+    /// then, and so is Resume. The desktop allows 15 s for the first start.
     public var startLimit: TimeInterval = 15
     /// Stop does not wait longer than this for the microphone to close. The audio
     /// it delivered is saved either way.

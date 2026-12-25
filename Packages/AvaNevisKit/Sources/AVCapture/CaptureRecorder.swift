@@ -328,9 +328,21 @@ public actor CaptureRecorder: Recorder {
         guard let s = current else { throw .invalidState(.idle) }
         guard s.phase == .paused || s.phase == .interrupted else { throw .invalidState(s.phase) }
         s.outage?.mayReopen = true
+        s.resumeAskedAt = s.resumeAskedAt ?? clock.seconds()
         requestOpen(s)
         let answer: Result<Void, RecorderError> = await withCheckedContinuation { s.resumeAnswers.append($0) }
         try answer.get()
+    }
+
+    /// The microphone hangs while opening. The phase stays what it was, and the user can
+    /// try again. The microphone is closed as soon as it answers, and what it picks up
+    /// until then is not recorded: nobody was told that the recording goes on.
+    private func giveUpResuming(_ s: Session) {
+        answerResume(s, .failure(.startFailed("The microphone did not open in time.")))
+        newPlan(s)
+        s.refusesAudio = true
+        s.outage?.nextAttempt = clock.seconds() + configuration.reopenInterval
+        enqueue(.close(s.source))
     }
 
     /// The app is on screen again. The system does not promise to say when an
@@ -349,7 +361,9 @@ public actor CaptureRecorder: Recorder {
         drain()
         guard let s = current, [.recording, .paused, .interrupted].contains(s.phase) else { return }
         s.writer.manifest.markers.append(s.position)
-        watchingTheDisk { writeManifest(s) }
+        // The audio that waits goes first: when there is no room for the manifest,
+        // nothing is written any more, and the open piece may still have taken it.
+        watchingTheDisk { if s.pending.isEmpty { writeManifest(s) } else { write(s.pending, s) } }
         publish()
     }
 
@@ -660,7 +674,8 @@ public actor CaptureRecorder: Recorder {
         case .notSaved:
             unsavedCaptures.insert(folder.id)
             // Saved once, but the library's audio is gone since: this is the only copy.
-            if FileManager.default.fileExists(atPath: folder.manifestURL.path) { savedCaptures[folder.id] = nil }
+            // Without the folder, the earlier answer still stands for a late Recover.
+            if FileManager.default.fileExists(atPath: folder.url.path) { savedCaptures[folder.id] = nil }
         case .saved(let id): remove(folder, as: .saved, id)
         case .deleted:
             savedCaptures[folder.id] = nil
@@ -716,10 +731,11 @@ public actor CaptureRecorder: Recorder {
         return idleFolders().compactMap { folder in
             guard savedCaptures[folder.id] == nil else { return nil }
             switch look(folder) {
+            case .recoverable(_, _, mayBeSaved: true) where !unsavedCaptures.contains(folder.id),
+                 .damaged(_, mayBeSaved: true) where !unsavedCaptures.contains(folder.id):
+                return DamagedCapture(id: folder.id, reason: .libraryUnavailable)
             case .damaged(let reason, _):
                 return DamagedCapture(id: folder.id, reason: reason)
-            case .recoverable(_, _, mayBeSaved: true) where !unsavedCaptures.contains(folder.id):
-                return DamagedCapture(id: folder.id, reason: .libraryUnavailable)
             default:
                 return nil
             }
@@ -790,11 +806,13 @@ public actor CaptureRecorder: Recorder {
         }
         guard let folder = try open(id) else { throw .noAudio }
         defer { letGo(id) }
-        guard case .recoverable(var manifest, var file, _) = folder.inspect() else { throw .noAudio }
+        guard case .recoverable(var manifest, var file, let mayBeSaved) = folder.inspect() else { throw .noAudio }
+        guard !mayBeSaved || unsavedCaptures.contains(id) else { throw Self.libraryDidNotAnswer }
         do {
             // A capture that got as far as `encoded` was ended properly and only its
-            // save is missing, so it keeps the reason it ended with.
-            let reason = file == nil ? .recoveredAfterInterruption : manifest.endReason ?? .recoveredAfterInterruption
+            // save is missing, so it keeps the reason it ended with, also when its
+            // encoded file has to be made again.
+            let reason = manifest.endReason ?? .recoveredAfterInterruption
             if file == nil {
                 (file, manifest) = try await encodeAgain(folder, manifest)
                 await hook?(.encoded)
@@ -813,16 +831,23 @@ public actor CaptureRecorder: Recorder {
         guard let folder = try open(id) else { return }
         defer { letGo(id) }
         let manifest: CaptureManifest
-        if case .recoverable(let found, _, let mayBeSaved) = folder.inspect() {
-            guard !mayBeSaved || unsavedCaptures.contains(id) else {
-                throw .saveFailed("The library could not be asked whether it has this recording.")
-            }
+        switch folder.inspect() {
+        case .recoverable(_, _, mayBeSaved: true) where !unsavedCaptures.contains(id),
+             .damaged(_, mayBeSaved: true) where !unsavedCaptures.contains(id):
+            throw Self.libraryDidNotAnswer
+        case .recoverable(let found, _, _):
             manifest = found
-        } else {
+        default:
             manifest = CaptureManifest(sessionID: id, startedAt: clock.date(), audioOnly: false)
         }
         try await discard(folder, manifest).get()
     }
+
+    /// The library may have the recording, or the user may have deleted it there.
+    /// Recovering or discarding the capture would be a guess.
+    private static let libraryDidNotAnswer = RecorderError.saveFailed(
+        "The library could not be asked whether it has this recording."
+    )
 
     // MARK: - The microphone's jobs
 
@@ -853,6 +878,7 @@ public actor CaptureRecorder: Recorder {
             // Everything heard before is counted by now, so the next audio follows the gap.
             drain()
             guard s.epoch == epoch else { return }
+            s.refusesAudio = false
             s.gapToMark = s.gapToMark ?? s.comingGap
             s.comingGap = nil
             s.isInsideOpen = true
@@ -972,7 +998,7 @@ public actor CaptureRecorder: Recorder {
     }
 
     private func take(_ samples: [Int16], arrival: TimeInterval, _ s: Session) {
-        guard !s.storageRanOut else { return }
+        guard !s.storageRanOut, !s.refusesAudio else { return }
         let start = arrival - PCMFormat.capture.duration(ofFrames: Int64(samples.count))
         let missing = start - s.audioEnd
         // Chunks arrive a little early or late. Below these limits nothing was lost.
@@ -1186,6 +1212,7 @@ public actor CaptureRecorder: Recorder {
         guard let s = current else { return }
         let now = clock.seconds()
         if now - s.phaseBegan >= 1 { announcePhase(s) }
+        if let asked = s.resumeAskedAt, now - asked >= configuration.startLimit { giveUpResuming(s) }
         switch s.phase {
         case .starting:
             if now - s.createdAt >= configuration.startLimit {
@@ -1229,7 +1256,10 @@ public actor CaptureRecorder: Recorder {
 
     // MARK: - Session
 
+    /// Says nothing while a pause or an interruption is not announced yet: that phase
+    /// promises that the last audio is on disk. `announcePhase` publishes then.
     private func publish() {
+        if current?.phaseIsUnannounced == true { return }
         current?.publishedAt = clock.seconds()
         board.publish(currentStatus())
     }
@@ -1255,6 +1285,7 @@ public actor CaptureRecorder: Recorder {
     private func answerResume(_ s: Session, _ answer: Result<Void, RecorderError>) {
         let waiting = s.resumeAnswers
         s.resumeAnswers = []
+        s.resumeAskedAt = nil
         for continuation in waiting { continuation.resume(returning: answer) }
     }
 
@@ -1319,6 +1350,10 @@ private final class Session {
     var outage: Outage?
     var startAnswer: CheckedContinuation<Result<CaptureSessionID, RecorderError>, Never>?
     var resumeAnswers: [CheckedContinuation<Result<Void, RecorderError>, Never>] = []
+    /// When the first of `resumeAnswers` was asked for.
+    var resumeAskedAt: TimeInterval?
+    /// The microphone may open after nobody waits for it any more. See `giveUpResuming`.
+    var refusesAudio = false
     var saving: Task<Result<StoppedRecording, RecorderError>, Never>?
     var discarding: Task<Result<Void, RecorderError>, Never>?
     var tasks: [Task<Void, Never>] = []

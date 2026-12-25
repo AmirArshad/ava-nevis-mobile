@@ -79,20 +79,33 @@ final class PCMConverter {
     private func mixToMono(_ buffer: AVAudioPCMBuffer) throws -> AVAudioPCMBuffer {
         let channels = Int(buffer.format.channelCount)
         if channels == 1 { return buffer }
-        guard let source = buffer.floatChannelData,
-              let format = AVAudioFormat(
+        guard let format = AVAudioFormat(
                   commonFormat: .pcmFormatFloat32, sampleRate: buffer.format.sampleRate, channels: 1, interleaved: false
               ),
               let mono = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: buffer.frameLength),
               let target = mono.floatChannelData?[0]
         else { throw UnsupportedFormat() }
         mono.frameLength = buffer.frameLength
-        let stride = buffer.stride
-        for frame in 0..<Int(buffer.frameLength) {
-            var sum: Float = 0
-            for channel in 0..<channels { sum += source[channel][frame * stride] }
-            target[frame] = sum / Float(channels)
+        // Apple documents the rate and the channel count of what the input node delivers,
+        // not the sample type. Giving up on whole numbers would end the recording.
+        if let source = buffer.floatChannelData {
+            mix(buffer, into: target) { source[$0][$1] }
+        } else if let source = buffer.int16ChannelData {
+            mix(buffer, into: target) { Float(source[$0][$1]) / 32_768 }
+        } else if let source = buffer.int32ChannelData {
+            mix(buffer, into: target) { Float(source[$0][$1]) / 2_147_483_648 }
+        } else {
+            throw UnsupportedFormat()
         }
         return mono
+    }
+
+    private func mix(_ buffer: AVAudioPCMBuffer, into target: UnsafeMutablePointer<Float>, _ sample: (_ channel: Int, _ at: Int) -> Float) {
+        let channels = Int(buffer.format.channelCount), stride = buffer.stride
+        for frame in 0..<Int(buffer.frameLength) {
+            var sum: Float = 0
+            for channel in 0..<channels { sum += sample(channel, frame * stride) }
+            target[frame] = sum / Float(channels)
+        }
     }
 }

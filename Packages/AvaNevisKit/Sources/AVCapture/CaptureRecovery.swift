@@ -12,8 +12,8 @@ public struct DamagedCapture: Hashable, Identifiable, Sendable {
         case noAudioFound
         /// Written by a newer version of the app.
         case newerVersion
-        /// The audio is complete and was being saved, but the library could not be
-        /// asked whether it has the recording. Perhaps it does, so the capture is
+        /// The capture may have been saved, but the library could not be asked whether
+        /// it has the recording. Perhaps it does, so the capture is
         /// not offered as unsaved. The next look asks again.
         case libraryUnavailable
     }
@@ -143,8 +143,9 @@ extension CaptureFolder {
     ///   app died they are all good. After a power cut the last second may be
     ///   incomplete, which is better than leaving it out.
     /// - So does an earlier piece that the manifest still calls open: the manifest
-    ///   could not be written for a while. A failed write was cut off the file, so
-    ///   what it holds beyond the old count was committed.
+    ///   could not be written for a while. A failed write was cut off the file, or no
+    ///   later piece was begun before a manifest had closed this one. So what it holds
+    ///   beyond the old count is in no other piece.
     /// - A closed piece counts with the committed frames only.
     /// - Audio that was committed and is gone becomes a gap at its place.
     private func correct(_ manifest: CaptureManifest, framesOnDisk: [Int: Int64]) -> CaptureManifest {

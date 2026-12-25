@@ -99,17 +99,7 @@ public enum DurableFile {
         let fd = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL, 0o644)
         guard fd >= 0 else { throw Failure.open(path: temporary.lastPathComponent, errno: errno) }
         do {
-            try data.withUnsafeBytes { buffer in
-                var offset = 0
-                while offset < buffer.count {
-                    let written = write(fd, buffer.baseAddress! + offset, buffer.count - offset)
-                    if written < 0 {
-                        if errno == EINTR { continue }
-                        throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: temporary.path, NSUnderlyingErrorKey: POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)])
-                    }
-                    offset += written
-                }
-            }
+            try writeAll(data, path: temporary.path) { write(fd, $0.baseAddress, $0.count) }
             try sync(fileDescriptor: fd, path: temporary.lastPathComponent)
             close(fd)
         } catch {
@@ -123,6 +113,26 @@ public enum DurableFile {
             throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path, NSUnderlyingErrorKey: POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)])
         }
         try syncDirectory(directory)
+    }
+
+    /// The loop around `write(2)` without the system call, for tests. `write` answers
+    /// like the system call, with the error in `errno`.
+    static func writeAll(_ data: Data, path: String, write: (UnsafeRawBufferPointer) -> Int) throws {
+        try data.withUnsafeBytes { buffer in
+            var rest = buffer[...]
+            while !rest.isEmpty {
+                let written = write(UnsafeRawBufferPointer(rebasing: rest))
+                if written < 0 {
+                    if errno == EINTR { continue }
+                    throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: path, NSUnderlyingErrorKey: POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)])
+                }
+                // No error, and no progress either: trying again could go on for ever.
+                guard written > 0 else {
+                    throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: path, NSUnderlyingErrorKey: POSIXError(.EIO)])
+                }
+                rest = rest.dropFirst(written)
+            }
+        }
     }
 }
 

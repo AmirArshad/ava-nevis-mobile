@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import AVCapture
 
-@Suite struct PCMConverterTests {
+@Suite(.timeLimit(.minutes(5))) struct PCMConverterTests {
     private func buffer(rate: Double, channels: UInt32, frames: Range<Int>, _ value: (Int, Int) -> Float) throws -> AVAudioPCMBuffer {
         let format = try #require(AVAudioFormat(standardFormatWithSampleRate: rate, channels: channels))
         let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames.count)))
@@ -37,6 +37,31 @@ import Testing
         let output = try PCMConverter().convert(buffer(rate: 48_000, channels: 2, frames: 0..<4_800) { channel, _ in channel == 1 ? 0.5 : 0 })
         #expect(output.count == 4_800)
         #expect(output.allSatisfy { abs(Int($0) - 8_192) <= 1 })
+    }
+
+    /// Apple documents the rate and the channel count of the input node's format, not
+    /// its sample type.
+    @Test(arguments: [AVAudioCommonFormat.pcmFormatInt16, .pcmFormatInt32], [true, false])
+    func integerSamplesAreMixedToo(type: AVAudioCommonFormat, interleaved: Bool) throws {
+        for channels in [1, 2, 4] {
+            let layout = try #require(AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | UInt32(channels)))
+            let format = AVAudioFormat(commonFormat: type, sampleRate: 48_000, interleaved: interleaved, channelLayout: layout)
+            let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4_800))
+            buffer.frameLength = 4_800
+            // Half of full height on the last channel, silence on the others.
+            for channel in 0..<channels {
+                for frame in 0..<4_800 {
+                    let at = frame * buffer.stride
+                    let isLast = channel == channels - 1
+                    if let data = buffer.int16ChannelData { data[channel][at] = isLast ? 1 << 14 : 0 }
+                    if let data = buffer.int32ChannelData { data[channel][at] = isLast ? 1 << 30 : 0 }
+                }
+            }
+            let converter = PCMConverter()
+            let output = try converter.convert(buffer) + converter.flush()
+            #expect(output.count == 4_800)
+            #expect(output.allSatisfy { abs(Int($0) - 16_384 / channels) <= 1 })
+        }
     }
 
     @Test func loudAudioIsCutOffNotWrappedAround() throws {

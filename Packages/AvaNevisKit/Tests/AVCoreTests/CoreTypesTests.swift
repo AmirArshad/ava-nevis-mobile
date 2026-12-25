@@ -72,6 +72,30 @@ import Testing
         #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == ["state.json"])
     }
 
+    /// `write(2)` may take part of the data, may be interrupted, and on a broken volume
+    /// may take nothing without an error. The last must not be repeated for ever.
+    @Test func aWriteThatTakesNothingIsAnError() throws {
+        let data = Data("some bytes".utf8)
+        var calls = 0
+        #expect(throws: CocoaError.self) {
+            try DurableFile.writeAll(data, path: "f") { rest in
+                calls += 1
+                // Lets a loop that goes on come to an end.
+                return calls > 5 ? rest.count : 0
+            }
+        }
+        #expect(calls == 1)
+
+        var taken = Data()
+        var interruptions = 1
+        try DurableFile.writeAll(data, path: "f") { rest in
+            if interruptions > 0 { interruptions -= 1; errno = EINTR; return -1 }
+            taken += rest.prefix(3)
+            return min(3, rest.count)
+        }
+        #expect(taken == data)
+    }
+
     @Test func aBroadcasterDeliversToEverySubscriber() async {
         let broadcaster = Broadcaster<Int>()
         let first = broadcaster.stream(initial: 0)

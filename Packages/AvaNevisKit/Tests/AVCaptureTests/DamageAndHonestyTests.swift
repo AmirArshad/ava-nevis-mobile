@@ -4,7 +4,7 @@ import Testing
 @testable import AVCapture
 
 /// Rarer ways to lose audio, or to say something that is not true.
-@Suite struct DamageAndHonestyTests {
+@Suite(.timeLimit(.minutes(5))) struct DamageAndHonestyTests {
     /// Manifests cannot be written for a while, but audio can. Then one audio write
     /// fails, a new piece starts, and the app dies. The first piece holds more
     /// committed audio than the old manifest knows.
@@ -34,7 +34,7 @@ import Testing
         let stream = await recorder.statusStream()
         bench.disk.failAllWrites(error)
         await bench.record(recorder, seconds: 0.1)
-        while await recorder.status().phase != .idle { await Task.yield() }
+        try await until("the end") { await recorder.status().phase == .idle }
         var seen: [RecorderStatus] = []
         for await status in stream {
             seen.append(status)
@@ -60,8 +60,9 @@ import Testing
         await recorder.tick()
         #expect(await recorder.status().phase == .stopping)
         #expect(await failure { () async throws(RecorderError) in try await recorder.discard() } == .superseded)
-        let stop = Task { try await recorder.stop() }
-        try await Task.sleep(for: .milliseconds(5))
+        // Stop has begun to wait before the recorder answers `status`.
+        let stop = Task.immediate { try await recorder.stop() }
+        _ = await recorder.status()
         gate.continuation.finish()
         let stopped = try await stop.value
         #expect(stopped.endReason == .interruptionNotResumed)
@@ -77,6 +78,8 @@ import Testing
     @Test func aHangingDiskIsNoticed() async throws {
         let bench = Bench()
         let hang = DispatchSemaphore(value: 0)
+        // A test that fails half way must not leave the recorder's queue blocked.
+        defer { hang.signal() }
         let hangs = Flag()
         var files = CaptureFileOperations.live
         files.write = { fd, bytes in
@@ -95,12 +98,12 @@ import Testing
         let last = LastStatus()
         let stream = await recorder.statusStream()
         let listener = Task { for await status in stream { last.value = status } }
+        defer { listener.cancel() }
         _ = try await recorder.start(RecordingOptions())
-        while last.value?.audioArriving != true { try await Task.sleep(for: .milliseconds(5)) }
+        try await until("audio") { last.value?.audioArriving == true }
         hangs.isSet = true
-        try await Task.sleep(for: .seconds(1))
+        try await until("the warning") { last.value?.warnings == [.storageSlow] }
         #expect(last.value?.audioArriving == false)
-        #expect(last.value?.warnings == [.storageSlow])
         #expect(last.value?.phase == .recording)
         // Somebody who asks now, or looks for the first time, hears the same.
         let asked = await recorder.status()
@@ -110,10 +113,9 @@ import Testing
 
         // Writes flow again.
         hang.signal()
-        while last.value?.warnings != [] || last.value?.audioArriving != true { try await Task.sleep(for: .milliseconds(5)) }
+        try await until("the end of the warning") { last.value?.warnings == [] && last.value?.audioArriving == true }
         #expect(await recorder.status().warnings.isEmpty)
         #expect(await recorder.status().gaps.isEmpty)
-        listener.cancel()
         try await recorder.discard()
     }
 
@@ -143,6 +145,7 @@ import Testing
     @Test func audioDroppedWhileTheDiskHangsIsMarkedWithItsReasonAndLength() async throws {
         let bench = Bench()
         let hang = DispatchSemaphore(value: 0)
+        defer { hang.signal() }
         let hangs = Flag(), isHanging = Flag()
         var files = bench.disk.operations
         let write = files.write
@@ -165,7 +168,7 @@ import Testing
         }
         hangs.isSet = true
         deliver(0.1)
-        while !isHanging.isSet { try await Task.sleep(for: .milliseconds(2)) }
+        try await until("the hanging write") { isHanging.isSet }
         deliver(5)
         hang.signal()
         await recorder.settle()
@@ -204,6 +207,55 @@ import Testing
         _ = try await bench.recorder().recover(id)
         #expect(bench.library.saved.first?.capture.gaps == [])
         #expect(isPattern(bench.library.saved.first?.samples, seconds: 2))
+    }
+
+    enum FailedCut: CaseIterable { case refused, notSynced }
+
+    /// A write fails half way and the rest cannot be cut off the piece, or the cut does
+    /// not survive a power cut. The same audio goes into the next piece, and it must
+    /// not be found twice, also when the manifest cannot be written for a while.
+    @Test(arguments: FailedCut.allCases, [true, false])
+    func audioWrittenAgainIsNeverFoundTwice(_ cut: FailedCut, manifestsWork: Bool) async throws {
+        let bench = Bench()
+        let recorder = bench.recorder(configure: { $0.commitInterval = 0 })
+        let id = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        if cut == .refused { bench.disk.failTruncates(true) } else { bench.disk.loseUnsyncedTruncates() }
+        bench.disk.failWrites([EIO])
+        if !manifestsWork { bench.disk.failManifests(Array(repeating: EIO, count: 1_000)) }
+        await bench.record(recorder, seconds: 1)
+        let captured = await recorder.status().capturedDuration
+
+        // The app dies here.
+        bench.disk.failManifests([])
+        _ = try await bench.recorder().recover(id)
+        let samples = try #require(bench.library.saved.first?.samples)
+        #expect(samples == SyntheticAudioSource.samples(0..<Int64(samples.count)))
+        // Nobody can say what counts: rather an early end than a wrong recording.
+        if cut == .refused, !manifestsWork {
+            #expect(captured == 0 && samples.count >= 48_000)
+        } else {
+            #expect(near(captured, 2) && samples.count == 96_000)
+        }
+    }
+
+    /// The same for the first write of a new piece, whose file cannot be removed.
+    @Test(arguments: [true, false]) func aFailedNewPieceThatStaysIsNotCounted(truncateWorks: Bool) async throws {
+        let bench = Bench()
+        let recorder = bench.recorder(configure: { $0.pieceDuration = 1; $0.commitInterval = 0 })
+        let id = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        bench.disk.failTruncates(!truncateWorks)
+        bench.disk.forbidRemoving(true)
+        bench.disk.failWrites([EIO])
+        await bench.record(recorder, seconds: 1)
+        #expect(bench.files(id).filter { $0.hasSuffix(".pcm") }.count == 3)
+        #expect(near(await recorder.status().capturedDuration, 2))
+        bench.disk.forbidRemoving(false)
+        if truncateWorks { try FileManager.default.removeItem(at: bench.folder(id).appendingPathComponent("manifest.json")) }
+        _ = try await bench.recorder().recover(id)
+        #expect(isPattern(bench.library.saved.first?.samples, seconds: 2))
+        #expect(bench.library.saved.first?.capture.gaps == [])
     }
 
     /// A link named like a capture must not lead the clean-up out of the folder.

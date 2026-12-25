@@ -152,7 +152,7 @@ private final class Snapshots: @unchecked Sendable {
     }
 }
 
-@Suite struct RealPipelineTests {
+@Suite(.timeLimit(.minutes(5))) struct RealPipelineTests {
     // MARK: The straight way
 
     @Test func aRecordingArrivesCompleteInTheLibrary() async throws {
@@ -359,18 +359,22 @@ private final class Snapshots: @unchecked Sendable {
     @Test(arguments: ["damaged", "lost"]) func aSavedRecordingSurvivesALeftoverIntentAndALostList(_ list: String) async throws {
         let bench = try RealBench()
         let recordingsFolder = bench.directories.recordings
+        // The folders could not be cleaned up with a protected file in them.
+        defer { for name in bench.libraryFiles() { chflags(recordingsFolder.appendingPathComponent(name).path, 0) } }
         // Nothing can remove the intent while it is a file the system protects.
         let library = bench.library(LibraryHooks(cut: { step in
             guard step == .metadataSaved else { return }
             for name in try FileManager.default.contentsOfDirectory(atPath: recordingsFolder.path) where name.hasPrefix(CommitIntent.prefix) {
-                chflags(recordingsFolder.appendingPathComponent(name).path, UInt32(UF_IMMUTABLE))
+                #expect(chflags(recordingsFolder.appendingPathComponent(name).path, UInt32(UF_IMMUTABLE)) == 0)
             }
         }))
         let recorder = bench.recorder(library)
         let session = try await recorder.start(RecordingOptions())
         await bench.record(recorder, seconds: 1)
         _ = try? await recorder.stop()
-        for name in bench.libraryFiles() { chflags(recordingsFolder.appendingPathComponent(name).path, 0) }
+        // Without a protected intent the rest would show nothing.
+        #expect(bench.libraryFiles().contains { $0.hasPrefix(CommitIntent.prefix) })
+        for name in bench.libraryFiles() { #expect(chflags(recordingsFolder.appendingPathComponent(name).path, 0) == 0) }
 
         if list == "damaged" { try Data("[{".utf8).write(to: bench.libraryFile) } else { try FileManager.default.removeItem(at: bench.libraryFile) }
         try await bench.library().start()
@@ -679,7 +683,7 @@ private final class LateFailures: FinishedCaptureSink, @unchecked Sendable {
 }
 
 /// The seam between recorder and library, where one of them is wrong or cut short.
-@Suite struct SaveSeamTests {
+@Suite(.timeLimit(.minutes(5))) struct SaveSeamTests {
     /// A commit can fail after the new list is in place. Then the recording is saved,
     /// and "not saved" would be untrue.
     @Test func aCommitThatFailsAfterItSavedIsASuccess() async throws {
