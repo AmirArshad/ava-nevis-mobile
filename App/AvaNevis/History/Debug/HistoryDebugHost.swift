@@ -6,12 +6,18 @@ import SwiftUI
 
 /// Shows History on a library made for looking at it.
 ///
-/// Launch with `-HistoryPreview list|detail|rtl|empty|states|search|failed|audio|share|engine|rename|delete|transcribe`.
+/// Launch with `-HistoryPreview list|detail|rtl|empty|states|search|failed|audio|share|engine|rename|delete|transcribe`,
+/// or, for Recently Deleted, `deleted|deletednone|deletednow|deletedall`: the list, its empty
+/// state and its two questions; `short|onlydeleted`: the way there from a History with two
+/// recordings, and from one with none left.
 /// Everything is written to a temporary folder by the real library and the real
 /// encoder. Add `-HistoryAutoplay YES` to start playback (`detail`) and
 /// `-HistoryQuery <text>` to search (`list`).
 struct HistoryDebugHost: View {
-    enum Page: String { case list, detail, rtl, empty, states, search, failed, audio, share, engine, rename, delete, transcribe }
+    enum Page: String {
+        case list, detail, rtl, empty, states, search, failed, audio, share, engine, rename, delete, transcribe
+        case deleted, deletednone, deletednow, deletedall, short, onlydeleted
+    }
 
     static var isRequested: Bool { UserDefaults.standard.string(forKey: "HistoryPreview") != nil }
 
@@ -37,13 +43,16 @@ struct HistoryDebugHost: View {
             }
         }
         .task {
-            do { fixture = try await HistoryFixture.make(empty: page == .empty) } catch { problem = "\(error)" }
+            do { fixture = try await HistoryFixture.make(
+                empty: [.empty, .onlydeleted, .deletednone].contains(page), short: page == .short,
+                deleted: [.empty, .deletednone].contains(page) ? [] : HistoryFixture.deletedEntries()
+            ) } catch { problem = "\(error)" }
         }
     }
 
     @ViewBuilder private func screen(_ fixture: HistoryFixture) -> some View {
         switch page {
-        case .list, .empty, .states: HistoryScreen()
+        case .list, .empty, .states, .short, .onlydeleted: HistoryScreen()
         case .search: HistoryScreen(selection: fixture.garden.map { HistorySelection($0, at: 18) })
         case .detail: HistoryScreen(selection: fixture.garden.map { HistorySelection($0) })
         case .rtl: HistoryScreen(selection: fixture.persian.map { HistorySelection($0) })
@@ -65,6 +74,13 @@ struct HistoryDebugHost: View {
                 default: await asking.startTranscription(recording)
                 }
             }
+        case .deleted, .deletednone: HistoryScreen(page: .recentlyDeleted)
+        case .deletednow, .deletedall:
+            let asking = fixture.deleted
+            HistoryScreen(page: .recentlyDeleted).recentlyDeletedQuestions(asking).task {
+                await asking.load()
+                if page == .deletedall { await asking.askDeleteAll() } else { asking.question = asking.entries.first.map { .deleteNow($0) } }
+            }
         case .engine:
             if let run = fixture.gardenRecording?.engineRun {
                 Color.clear.sheet(isPresented: .constant(true)) { EngineInfoSheet(run: run) }
@@ -77,23 +93,25 @@ struct HistoryDebugHost: View {
 struct HistoryFixture {
     let services: AppServices
     let actions: RecordingActions
+    let deleted: RecentlyDeletedModel
     var garden: RecordingID?
     var gardenRecording: Recording?
     var persian: RecordingID?
     var failed: RecordingID?
     var audioOnly: RecordingID?
 
-    static func make(empty: Bool) async throws -> HistoryFixture {
+    static func make(empty: Bool, short: Bool = false, deleted: [DeletedRecording] = []) async throws -> HistoryFixture {
         let root = FileManager.default.temporaryDirectory.appending(path: "HistoryPreview", directoryHint: .isDirectory)
         // Written by an earlier run of this preview only.
         try? FileManager.default.removeItem(at: root)
         let directories = AppDirectories(root: root.appending(path: "Library"), exports: root.appending(path: "Exports"))
-        let library = FileRecordingLibrary(directories: directories)
+        let library = PreviewLibrary(base: FileRecordingLibrary(directories: directories), entries: deleted)
         let jobs = PreviewTranscription(library: library)
         var fixture = HistoryFixture(services: AppServices(
             recorder: PreviewRecorder(), library: library, transcription: jobs, models: PreviewModels(),
             audioDecoder: AudioFileDecoder(), directories: directories
-        ), actions: RecordingActions(library: library, transcription: jobs))
+        ), actions: RecordingActions(library: library, transcription: jobs),
+        deleted: RecentlyDeletedModel(library: library, transcription: jobs))
         guard !empty else { return fixture }
 
         let captures = root.appending(path: "Captures", directoryHint: .isDirectory)
@@ -137,6 +155,7 @@ struct HistoryFixture {
             TranscriptSegment(start: 22, end: 30, text: "پس از ناهار درباره‌ی بودجه و زمان‌بندی نسخه‌ی iPhone صحبت می‌کنیم و بعد تصمیم می‌گیریم."),
         ], language: "fa", duration: 30, engineRun: run), for: persian)
         fixture.persian = persian
+        guard !short else { return fixture }
 
         let states: [(String, TranscriptionJobState?)] = [
             ("Workshop notes", .running(fraction: 0.38)), ("Research planning", .waiting(.queued)),
@@ -152,6 +171,29 @@ struct HistoryFixture {
         try await library.markTranscriptionFailed(failed, code: "ENGINE_FAILED", message: "The model could not be loaded.")
         fixture.failed = failed
         return fixture
+    }
+
+    /// Most recently deleted first. The ages cannot be made with the real library.
+    static func deletedEntries(now: Date = .now) -> [DeletedRecording] {
+        func entry(_ title: String, daysAgo: Double, seconds: Double, bytes: Int64, isDue: Bool = false) -> DeletedRecording {
+            let deletedAt = now.addingTimeInterval(-daysAgo * 86_400)
+            let recording = Recording(
+                id: RecordingID("deleted-\(Int(daysAgo * 10))"), title: title, date: deletedAt.addingTimeInterval(-7_200),
+                duration: seconds, transcription: .completed, audioByteCount: bytes
+            )
+            return DeletedRecording(
+                id: DeletedRecordingID(recording.id.rawValue), recording: recording, deletedAt: deletedAt,
+                removalDate: deletedAt.addingTimeInterval(RecentlyDeleted.keepingTime), isDue: isDue, byteCount: bytes
+            )
+        }
+        return [
+            entry("Kitchen planning", daysAgo: 0.1, seconds: 754, bytes: 3_100_000),
+            entry("Conversation with the neighbours about the shared garden wall, the gate and who waters the pears in August",
+                  daysAgo: 12.5, seconds: 4_210, bytes: 17_400_000),
+            entry("Open day, whole afternoon", daysAgo: 26.5, seconds: 21_600, bytes: 1_240_000_000),
+            entry("Phone notes", daysAgo: 29.5, seconds: 48, bytes: 210_000),
+            entry("Old rehearsal", daysAgo: 30.6, seconds: 1_830, bytes: 7_600_000, isDue: true),
+        ]
     }
 
     static let run = EngineRun(
@@ -171,6 +213,90 @@ struct HistoryFixture {
         }
         try samples.withUnsafeBufferPointer { try encoder.append($0) }
         _ = try encoder.finish()
+    }
+}
+
+/// The real library with a Recently Deleted made for looking at it. It lives in
+/// memory, so that its entries can have any age.
+private actor PreviewLibrary: RecordingLibrary {
+    private let base: FileRecordingLibrary
+    private var entries: [DeletedRecording]
+    private var restored: [Recording] = []
+    private var listeners: [AsyncStream<LibraryChange>.Continuation] = []
+
+    init(base: FileRecordingLibrary, entries: [DeletedRecording]) {
+        self.base = base
+        self.entries = entries
+    }
+
+    private func send(_ changes: LibraryChange...) {
+        for change in changes { listeners.forEach { $0.yield(change) } }
+    }
+
+    private func take(_ id: DeletedRecordingID) throws -> DeletedRecording {
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { throw LibraryError.notInRecentlyDeleted(id) }
+        return entries.remove(at: index)
+    }
+
+    func recentlyDeleted() -> [DeletedRecording] { entries }
+    func recentlyDeletedByteCount() -> Int64 { entries.reduce(0) { $0 + $1.byteCount } }
+    /// Keeps the due entry on screen.
+    func purgeExpiredRecentlyDeleted() -> Int { 0 }
+    func restore(_ id: DeletedRecordingID) throws -> RecordingID {
+        let recording = try take(id).recording
+        restored.append(recording)
+        send(.added(recording.id), .recentlyDeletedChanged)
+        return recording.id
+    }
+    func deletePermanently(_ id: DeletedRecordingID) throws {
+        _ = try take(id)
+        send(.recentlyDeletedChanged)
+    }
+    func deleteAllRecentlyDeleted() {
+        entries = []
+        send(.recentlyDeletedChanged)
+    }
+    func delete(_ id: RecordingID) async throws {
+        guard let recording = try await recording(id) else { throw LibraryError.notFound(id) }
+        if restored.contains(where: { $0.id == id }) { restored.removeAll { $0.id == id } } else { try await base.delete(id) }
+        entries.insert(DeletedRecording(
+            id: DeletedRecordingID(id.rawValue), recording: recording, deletedAt: .now,
+            removalDate: .now.addingTimeInterval(RecentlyDeleted.keepingTime), isDue: false, byteCount: recording.audioByteCount ?? 0
+        ), at: 0)
+        send(.deleted(id), .recentlyDeletedChanged)
+    }
+
+    func recordings() async throws -> [Recording] { (try await base.recordings() + restored).sorted { $0.date > $1.date } }
+    func recording(_ id: RecordingID) async throws -> Recording? {
+        if let recording = restored.first(where: { $0.id == id }) { return recording }
+        return try await base.recording(id)
+    }
+    func changes() async -> AsyncStream<LibraryChange> {
+        let (stream, continuation) = AsyncStream.makeStream(of: LibraryChange.self)
+        listeners.append(continuation)
+        let changes = await base.changes()
+        let forwarding = Task { for await change in changes { continuation.yield(change) } }
+        continuation.onTermination = { _ in forwarding.cancel() }
+        return stream
+    }
+
+    func recordingID(forCapture sessionID: CaptureSessionID) async throws -> CaptureSaveState { try await base.recordingID(forCapture: sessionID) }
+    func forgetUnfinishedCommit(of sessionID: CaptureSessionID) async throws { try await base.forgetUnfinishedCommit(of: sessionID) }
+    func commit(_ capture: FinishedCapture) async throws -> RecordingID { try await base.commit(capture) }
+    func rename(_ id: RecordingID, to title: String) async throws { try await base.rename(id, to: title) }
+    func setTag(_ tag: String?, for id: RecordingID) async throws { try await base.setTag(tag, for: id) }
+    func audioURL(for id: RecordingID) async throws -> URL { try await base.audioURL(for: id) }
+    func transcript(for id: RecordingID) async throws -> Transcript? { try await base.transcript(for: id) }
+    func saveTranscript(_ transcript: Transcript, for id: RecordingID) async throws { try await base.saveTranscript(transcript, for: id) }
+    func markTranscriptionPending(_ id: RecordingID, request: TranscriptionRequest) async throws {
+        try await base.markTranscriptionPending(id, request: request)
+    }
+    func markTranscriptionFailed(_ id: RecordingID, code: String, message: String?) async throws {
+        try await base.markTranscriptionFailed(id, code: code, message: message)
+    }
+    func search(_ query: String) async throws -> [SearchHit] { try await base.search(query) }
+    func exportTranscript(_ id: RecordingID, as format: TranscriptExportFormat) async throws -> URL {
+        try await base.exportTranscript(id, as: format)
     }
 }
 

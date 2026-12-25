@@ -4,21 +4,21 @@ import SwiftUI
 /// The History tab. A compact window pushes the detail; a regular one shows it
 /// beside the list. For another shell, use `HistoryList` and `RecordingDetail` directly.
 struct HistoryScreen: View {
-    @State private var selection: HistorySelection?
+    @State private var page: HistoryPage?
     @Environment(\.horizontalSizeClass) private var width
 
-    init(selection: HistorySelection? = nil) {
-        _selection = State(initialValue: selection)
-    }
+    init(selection: HistorySelection? = nil) { self.init(page: selection.map(HistoryPage.recording)) }
+
+    init(page: HistoryPage?) { _page = State(initialValue: page) }
 
     var body: some View {
         if width == .regular {
             NavigationSplitView {
-                HistoryList(selection: $selection)
+                HistoryList(page: $page)
                     .navigationSplitViewColumnWidth(min: 300, ideal: 360, max: 440)
             } detail: {
-                if let selection {
-                    NavigationStack { RecordingDetail(id: selection.id, position: selection.position) }
+                if let page {
+                    NavigationStack { HistoryPageView(page: page) }
                 } else {
                     EmptyState(title: String(localized: "No recording selected"), symbol: "waveform",
                                message: String(localized: "Choose a recording to read its transcript or listen to it."))
@@ -29,40 +29,49 @@ struct HistoryScreen: View {
             .navigationSplitViewStyle(.balanced)
         } else {
             NavigationStack(path: path) {
-                HistoryList(selection: $selection)
-                    .navigationDestination(for: HistorySelection.self) { selection in
-                        RecordingDetail(id: selection.id, position: selection.position)
-                    }
+                HistoryList(page: $page)
+                    .navigationDestination(for: HistoryPage.self) { HistoryPageView(page: $0) }
             }
         }
     }
 
-    /// The selection as a path, so that it survives a change of window size.
-    private var path: Binding<[HistorySelection]> {
-        Binding { selection.map { [$0] } ?? [] } set: { selection = $0.last }
+    /// The page as a path, so that it survives a change of window size.
+    private var path: Binding<[HistoryPage]> {
+        Binding { page.map { [$0] } ?? [] } set: { page = $0.last }
+    }
+}
+
+private struct HistoryPageView: View {
+    let page: HistoryPage
+
+    var body: some View {
+        switch page {
+        case .recording(let selection): RecordingDetail(id: selection.id, position: selection.position)
+        case .recentlyDeleted: RecentlyDeletedScreen()
+        }
     }
 }
 
 /// The recordings, newest first, with search. Rows are navigation links that
-/// carry a `HistorySelection`; in a split view they set `selection`.
+/// carry a `HistoryPage`; in a split view they set `page`.
 struct HistoryList: View {
-    @Binding var selection: HistorySelection?
+    @Binding var page: HistoryPage?
     @Environment(AppServices.self) private var services
 
-    init(selection: Binding<HistorySelection?>) { _selection = selection }
+    init(page: Binding<HistoryPage?>) { _page = page }
 
-    var body: some View { HistoryListContent(services: services, selection: $selection) }
+    var body: some View { HistoryListContent(services: services, page: $page) }
 }
 
 private struct HistoryListContent: View {
-    @Binding var selection: HistorySelection?
+    @Binding var page: HistoryPage?
     @State private var model: HistoryModel
     @State private var actions: RecordingActions
     @State private var query = ""
     @Environment(HistoryHost.self) private var host: HistoryHost?
 
-    init(services: AppServices, selection: Binding<HistorySelection?>) {
-        _selection = selection
+    init(services: AppServices, page: Binding<HistoryPage?>) {
+        _page = page
         _model = State(initialValue: HistoryModel(library: services.library, transcription: services.transcription))
         _actions = State(initialValue: RecordingActions(library: services.library, transcription: services.transcription))
     }
@@ -75,7 +84,13 @@ private struct HistoryListContent: View {
     var body: some View {
         List(selection: listSelection) {
             if model.search == .idle {
+                if isEmptyBesideDeleted {
+                    noRecordings
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
                 ForEach(model.rows) { row($0) }
+                if showsDeleted { Section { recentlyDeleted } }
             } else if case .found(let groups) = model.search {
                 ForEach(groups) { group in
                     Section {
@@ -102,21 +117,51 @@ private struct HistoryListContent: View {
         }
         .onChange(of: model.revision) {
             guard model.phase == .ready, let id = selection?.id, !model.contains(id) else { return }
-            selection = nil
+            page = nil
         }
         .recordingActions(actions)
     }
 
+    /// The recording that is open.
+    private var selection: HistorySelection? {
+        if case .recording(let selection) = page { selection } else { nil }
+    }
+
     /// A search hit selects a place in a recording. Without the search, that
     /// recording's row is the selected one.
-    private var listSelection: Binding<HistorySelection?> {
+    private var listSelection: Binding<HistoryPage?> {
         Binding {
-            model.search == .idle ? selection.map { HistorySelection($0.id) } : selection
-        } set: { selection = $0 }
+            if model.search == .idle, let selection { .recording(HistorySelection(selection.id)) } else { page }
+        } set: { page = $0 }
+    }
+
+    /// Shown while it holds something, or when it could not be counted. Settings
+    /// always has the way there.
+    private var showsDeleted: Bool { model.phase == .ready && model.deletedCount != 0 }
+
+    private var isEmptyBesideDeleted: Bool { showsDeleted && model.rows.isEmpty }
+
+    private var recentlyDeleted: some View {
+        NavigationLink(value: HistoryPage.recentlyDeleted) {
+            LabeledContent {
+                if let count = model.deletedCount {
+                    Text(count, format: .number).monospacedDigit().foregroundStyle(AvaTheme.secondary)
+                        .accessibilityLabel("\(count) recordings")
+                }
+            } label: {
+                Label("Recently Deleted", systemImage: "trash").foregroundStyle(AvaTheme.secondary)
+            }
+        }
+        .listRowBackground(page == .recentlyDeleted ? AvaTheme.elevated : AvaTheme.surface)
+    }
+
+    private var noRecordings: some View {
+        EmptyState(title: String(localized: "No recordings yet"), symbol: "waveform",
+                   message: String(localized: "Start a recording in Record. Your audio and transcripts will appear here."))
     }
 
     private func row(_ row: HistoryRow) -> some View {
-        NavigationLink(value: HistorySelection(row.id)) {
+        NavigationLink(value: HistoryPage.recording(HistorySelection(row.id))) {
             RecordingRow(recording: row.recording, job: row.job)
         }
         .listRowBackground(selection?.id == row.id ? AvaTheme.elevated : AvaTheme.surface)
@@ -144,8 +189,8 @@ private struct HistoryListContent: View {
         case (.loading, _): ProgressView("Loading recordings")
         case (.failed(let message), _): failure(message) { await model.reload() }
         case (.ready, .idle) where model.rows.isEmpty:
-            EmptyState(title: String(localized: "No recordings yet"), symbol: "waveform",
-                       message: String(localized: "Start a recording in Record. Your audio and transcripts will appear here."))
+            // Beside the row for Recently Deleted it is part of the list, not on top of it.
+            if !isEmptyBesideDeleted { noRecordings }
         case (.ready, .found([])): ContentUnavailableView.search(text: query)
         case (.ready, .failed(let message)): failure(message) { await model.search(query) }
         case (.ready, _): EmptyView()
@@ -186,7 +231,7 @@ private struct SearchLine: View {
     let hit: SearchHit
 
     var body: some View {
-        NavigationLink(value: HistorySelection(hit.recordingID, at: hit.position)) {
+        NavigationLink(value: HistoryPage.recording(HistorySelection(hit.recordingID, at: hit.position))) {
             VStack(alignment: .leading, spacing: AvaTheme.small) {
                 DurationText(seconds: hit.position ?? 0)
                     .font(AvaTheme.timestamp).foregroundStyle(AvaTheme.secondary)

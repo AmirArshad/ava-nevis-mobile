@@ -59,16 +59,20 @@ final class RecordingActions {
         }
     }
 
+    /// Moves the recording to Recently Deleted.
     func delete(_ recording: Recording) async {
-        // The queue must not work on a file that is going away. Without a job this does nothing.
-        await transcription.cancel(recording.id)
         do {
             try await library.delete(recording.id)
         } catch LibraryError.notFound {
             // Already gone, which is what was asked for.
         } catch {
+            // Still in the library, so its job goes on.
             report(String(localized: "The recording was not deleted"), error)
+            return
         }
+        // After it has left the list: the queue drops the job, and what is kept in
+        // Recently Deleted is still waiting when it is restored. Without a job this does nothing.
+        await transcription.cancel(recording.id)
     }
 
     // MARK: - Transcribing
@@ -200,7 +204,7 @@ private struct RecordingActionsPresenter: ViewModifier {
     @ViewBuilder private func message(_ question: RecordingActions.Question) -> some View {
         switch question {
         case .rename: EmptyView()
-        case .delete: Text("The audio and transcript are deleted from this \(HistoryText.device). This cannot be undone.")
+        case .delete: Text(HistoryText.deleteMessage)
         case .transcribe(let recording, _):
             if recording.audioOnly {
                 Text("You saved this recording as audio only. Its audio is transcribed on this \(HistoryText.device) and stays here.")
