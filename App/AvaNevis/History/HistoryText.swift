@@ -26,6 +26,9 @@ enum HistoryText {
         case .writeFailed(let detail): detail
         case .audioMissing: String(localized: "The audio file of this recording is missing.")
         case .invalidTitle: String(localized: "Enter a name of up to 200 characters.")
+        case .replacementNotAnswered:
+            String(localized: "This transcript has changes you made, and AvaNevis has no answer about them. Nothing was replaced.")
+        case .versionNotFound: String(localized: "This older transcript is no longer kept.")
         }
     }
 
@@ -35,6 +38,8 @@ enum HistoryText {
         case .audioOnlyRecording: String(localized: "This recording was saved as audio only.")
         case .audioUnreadable(let detail), .modelLoadFailed(let detail), .engineFailed(let detail): detail
         case .cancelled: String(localized: "Transcription was cancelled.")
+        case .replacementNeedsAnswer:
+            String(localized: "This transcript has changes you made, and AvaNevis has no answer about them. Nothing was replaced.")
         }
     }
 

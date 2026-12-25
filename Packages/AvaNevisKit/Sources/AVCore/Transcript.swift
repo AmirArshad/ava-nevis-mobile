@@ -104,10 +104,93 @@ public struct TranscriptionRequest: Hashable, Codable, Sendable {
     /// BCP 47 code. For Parakeet it is only a label: the model detects the
     /// language itself. For Apple Speech it selects the language model.
     public var language: String?
+    /// The user's answer about a transcript that the new one would replace and
+    /// that carries hand-made things. `nil`: nobody was asked. See `TranscriptHandwork`.
+    public var replacement: ReplacementAnswer?
 
-    public init(engine: EngineID, language: String? = nil) {
+    public init(engine: EngineID, language: String? = nil, replacement: ReplacementAnswer? = nil) {
         self.engine = engine
         self.language = language
+        self.replacement = replacement
+    }
+}
+
+// MARK: - Transcribing again
+
+/// What the user made by hand on the current transcript of a recording and a new
+/// transcript cannot keep. A new transcript never inherits any of it by guessing.
+public struct TranscriptHandwork: Hashable, Codable, Sendable {
+    /// The names the user gave to speakers, in the order the speakers first
+    /// speak ("Sara", "Robin"). Only names that label at least one line or that
+    /// the record stores; never the engine's own labels ("Speaker 1").
+    public var speakerNames: [String]
+    /// The words of the transcript were changed after it was made, as far as the
+    /// library can tell (the text no longer matches the hash stored with it).
+    public var textEdited: Bool
+    /// Names exactly this transcript in exactly this state. An answer counts
+    /// only for the stamp it was given for.
+    public var stamp: String
+
+    public init(speakerNames: [String], textEdited: Bool, stamp: String) {
+        self.speakerNames = speakerNames
+        self.textEdited = textEdited
+        self.stamp = stamp
+    }
+
+    /// Nothing hand-made: nothing to ask.
+    public var isEmpty: Bool { speakerNames.isEmpty && !textEdited }
+}
+
+public enum ReplacedTranscriptChoice: String, Hashable, Codable, Sendable {
+    /// The old transcript, its timings and its speaker names stay as an older
+    /// version of the recording.
+    case keepAlongside
+    /// The old transcript and what was made by hand on it are removed.
+    case replace
+}
+
+/// The answer to "the names will be lost: keep the old transcript?", bound to
+/// the transcript it was given about.
+public struct ReplacementAnswer: Hashable, Codable, Sendable {
+    public var choice: ReplacedTranscriptChoice
+    /// `TranscriptHandwork.stamp` of what the user was shown.
+    public var stamp: String
+
+    public init(choice: ReplacedTranscriptChoice, stamp: String) {
+        self.choice = choice
+        self.stamp = stamp
+    }
+}
+
+public struct TranscriptVersionID: RawRepresentable, Hashable, Codable, Sendable, CustomStringConvertible {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public init(_ rawValue: String) { self.rawValue = rawValue }
+    public var description: String { rawValue }
+}
+
+/// An older transcript of a recording, kept when the user chose so. It is never
+/// the current one: a recording has exactly one current transcript.
+public struct TranscriptVersion: Hashable, Identifiable, Sendable {
+    public var id: TranscriptVersionID
+    /// What made it. Its `completedAt` is the date the transcript was made.
+    public var engineRun: EngineRun
+    /// When it stopped being the current transcript.
+    public var keptAt: Date
+    /// The names the user gave to its speakers, as in `TranscriptHandwork`.
+    public var speakerNames: [String]
+    /// Its words were changed by hand, as in `TranscriptHandwork`.
+    public var textEdited: Bool
+    /// Its files can be read. A version whose file is missing is still listed.
+    public var isReadable: Bool
+
+    public init(id: TranscriptVersionID, engineRun: EngineRun, keptAt: Date, speakerNames: [String], textEdited: Bool, isReadable: Bool) {
+        self.id = id
+        self.engineRun = engineRun
+        self.keptAt = keptAt
+        self.speakerNames = speakerNames
+        self.textEdited = textEdited
+        self.isReadable = isReadable
     }
 }
 

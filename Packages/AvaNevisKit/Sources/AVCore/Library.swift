@@ -163,6 +163,11 @@ public enum LibraryError: Error, Hashable, Sendable {
     case writeFailed(String)
     case audioMissing(RecordingID)
     case invalidTitle
+    /// The recording's transcript carries hand-made things and no answer was
+    /// given for exactly that transcript. Nothing was changed.
+    case replacementNotAnswered(RecordingID)
+    /// The older transcript is no longer kept.
+    case versionNotFound(RecordingID, TranscriptVersionID)
 }
 
 public enum TranscriptExportFormat: String, CaseIterable, Codable, Sendable {
@@ -265,6 +270,39 @@ public protocol RecordingLibrary: FinishedCaptureSink {
     /// until that write has succeeded.
     func saveTranscript(_ transcript: Transcript, for id: RecordingID) async throws
 
+    // MARK: Transcribing again
+
+    /// What is hand-made on the current transcript and a new one cannot keep.
+    /// `nil` without a transcript. A value whose `isEmpty` is true means there is a
+    /// transcript and nothing to ask about.
+    func transcriptHandwork(for id: RecordingID) async throws -> TranscriptHandwork?
+
+    /// `saveTranscript`, with the user's answer about the transcript it replaces.
+    ///
+    /// When the current transcript carries hand-made things, the answer must be
+    /// there and carry the stamp of that transcript as it is now; otherwise this
+    /// throws `replacementNotAnswered` and changes nothing. With `.keepAlongside`
+    /// the old transcript, its timings and its speaker data become an older
+    /// version in the same one metadata write that makes the new one current; none
+    /// of its files is removed. With `.replace`, and without hand-made things, the
+    /// old transcript is removed as before. The new transcript never gets the old
+    /// speaker names.
+    func saveTranscript(_ transcript: Transcript, for id: RecordingID, replacing answer: ReplacementAnswer?) async throws
+
+    /// The older transcripts that were kept, most recently kept first.
+    func transcriptVersions(for id: RecordingID) async throws -> [TranscriptVersion]
+
+    /// An older transcript with its timings and its own speaker names.
+    func transcript(for id: RecordingID, version: TranscriptVersionID) async throws -> Transcript
+
+    /// `exportTranscript` for an older transcript, with its own speaker names.
+    func exportTranscript(_ id: RecordingID, version: TranscriptVersionID, as format: TranscriptExportFormat) async throws -> URL
+
+    /// Removes one older transcript for good: its entry in one metadata write,
+    /// then its files that nothing else uses. It is not moved to Recently Deleted.
+    /// The current transcript cannot be removed with this. Sends `.updated`.
+    func deleteTranscriptVersion(_ version: TranscriptVersionID, for id: RecordingID) async throws
+
     /// Marks the recording `pending` with the engine asked for.
     func markTranscriptionPending(_ id: RecordingID, request: TranscriptionRequest) async throws
 
@@ -281,4 +319,28 @@ public protocol RecordingLibrary: FinishedCaptureSink {
     /// What the library holds that is not an ordinary listed recording, for "Needs
     /// attention". Never throws: a library that cannot be read is itself a finding.
     func attention() async -> LibraryAttention
+}
+
+/// Stand-ins while the library and its doubles learn about older transcripts.
+/// `FileRecordingLibrary` implements every one of these itself.
+public extension RecordingLibrary {
+    func transcriptHandwork(for id: RecordingID) async throws -> TranscriptHandwork? { nil }
+
+    func saveTranscript(_ transcript: Transcript, for id: RecordingID, replacing answer: ReplacementAnswer?) async throws {
+        try await saveTranscript(transcript, for: id)
+    }
+
+    func transcriptVersions(for id: RecordingID) async throws -> [TranscriptVersion] { [] }
+
+    func transcript(for id: RecordingID, version: TranscriptVersionID) async throws -> Transcript {
+        throw LibraryError.versionNotFound(id, version)
+    }
+
+    func exportTranscript(_ id: RecordingID, version: TranscriptVersionID, as format: TranscriptExportFormat) async throws -> URL {
+        throw LibraryError.versionNotFound(id, version)
+    }
+
+    func deleteTranscriptVersion(_ version: TranscriptVersionID, for id: RecordingID) async throws {
+        throw LibraryError.versionNotFound(id, version)
+    }
 }

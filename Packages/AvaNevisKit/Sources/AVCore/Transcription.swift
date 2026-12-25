@@ -77,6 +77,10 @@ public enum TranscriptionError: Error, Hashable, Sendable {
     case modelLoadFailed(String)
     case engineFailed(String)
     case cancelled
+    /// The recording's transcript carries hand-made things that a new transcript
+    /// cannot keep, and the request has no answer for it as it is now. Nothing was
+    /// queued or changed. Ask the user, then enqueue with `request.replacement`.
+    case replacementNeedsAnswer(TranscriptHandwork)
 }
 
 public protocol TranscriptionService: Sendable {
@@ -86,6 +90,10 @@ public protocol TranscriptionService: Sendable {
     /// Queues a recording. The job is saved to disk at once, runs in short
     /// windows with a checkpoint after each, and survives a relaunch. It never
     /// runs with another engine than the one asked for.
+    ///
+    /// Throws `replacementNeedsAnswer` when a transcript with hand-made things
+    /// would be replaced and `request.replacement` does not answer for it. No job,
+    /// queued or resumed, ever replaces such a transcript without that answer.
     func enqueue(_ id: RecordingID, request: TranscriptionRequest) async throws(TranscriptionError)
 
     func cancel(_ id: RecordingID) async
