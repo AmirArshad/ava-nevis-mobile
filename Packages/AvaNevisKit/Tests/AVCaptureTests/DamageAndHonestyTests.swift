@@ -239,8 +239,8 @@ import Testing
         }
     }
 
-    /// Only the manifest says that the end of the failed piece does not count. Without it
-    /// every whole frame on disk is taken, and the audio that was written again comes twice.
+    /// The manifest says that the end of the failed piece does not count. When it is lost
+    /// too, the note beside the piece still does.
     @Test func audioWrittenAgainIsNotFoundTwiceWithoutTheManifest() async throws {
         let bench = Bench()
         let recorder = bench.recorder(configure: { $0.commitInterval = 0 })
@@ -252,13 +252,45 @@ import Testing
         try FileManager.default.removeItem(at: bench.folder(id).appendingPathComponent("manifest.json"))
         _ = try await bench.recorder().recover(id)
         let samples = try #require(bench.library.saved.first?.samples)
-        withKnownIssue("A manifest rebuilt from the files counts what could not be cut off a failed piece") {
-            #expect(samples == SyntheticAudioSource.samples(0..<96_000))
-        }
+        #expect(samples == SyntheticAudioSource.samples(0..<96_000))
+    }
+
+    /// The audio could not be written again, so the end of the failed piece is its only
+    /// copy, and nothing may say that it does not count.
+    @Test func theEndOfAFailedPieceIsKeptWhenItIsTheOnlyCopy() async throws {
+        let bench = Bench()
+        bench.library.failNext()
+        let recorder = bench.recorder(configure: { $0.commitInterval = 0 })
+        let id = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        bench.disk.failTruncates(true)
+        bench.disk.failWrites([EIO, EIO])
+        await bench.record(recorder, seconds: 0.1)
+        try await until("the end") { await recorder.status().phase == .idle }
+        try FileManager.default.removeItem(at: bench.folder(id).appendingPathComponent("manifest.json"))
+        _ = try await bench.recorder().recover(id)
+        // The failing disk took 1001 bytes.
+        #expect(bench.library.saved.first?.samples == SyntheticAudioSource.samples(0..<48_500))
+    }
+
+    /// The same when it was written again, but the piece that has it is gone since.
+    @Test func theEndOfAFailedPieceCountsAgainWithoutTheNextPiece() async throws {
+        let bench = Bench()
+        let recorder = bench.recorder(configure: { $0.commitInterval = 0 })
+        let id = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        bench.disk.failTruncates(true)
+        bench.disk.failWrites([EIO])
+        await bench.record(recorder, seconds: 1)
+        try FileManager.default.removeItem(at: bench.folder(id).appendingPathComponent("manifest.json"))
+        try FileManager.default.removeItem(at: bench.pieceURL(id, 2))
+        _ = try await bench.recorder().recover(id)
+        #expect(bench.library.saved.first?.samples == SyntheticAudioSource.samples(0..<48_500))
     }
 
     /// The same for the first write of a new piece, whose file cannot be removed.
-    @Test(arguments: [true, false]) func aFailedNewPieceThatStaysIsNotCounted(truncateWorks: Bool) async throws {
+    @Test(arguments: [true, false], [true, false])
+    func aFailedNewPieceThatStaysIsNotCounted(truncateWorks: Bool, manifestIsLost: Bool) async throws {
         let bench = Bench()
         let recorder = bench.recorder(configure: { $0.pieceDuration = 1; $0.commitInterval = 0 })
         let id = try await recorder.start(RecordingOptions())
@@ -270,7 +302,7 @@ import Testing
         #expect(bench.files(id).filter { $0.hasSuffix(".pcm") }.count == 3)
         #expect(near(await recorder.status().capturedDuration, 2))
         bench.disk.forbidRemoving(false)
-        if truncateWorks { try FileManager.default.removeItem(at: bench.folder(id).appendingPathComponent("manifest.json")) }
+        if manifestIsLost { try FileManager.default.removeItem(at: bench.folder(id).appendingPathComponent("manifest.json")) }
         _ = try await bench.recorder().recover(id)
         #expect(isPattern(bench.library.saved.first?.samples, seconds: 2))
         #expect(bench.library.saved.first?.capture.gaps == [])

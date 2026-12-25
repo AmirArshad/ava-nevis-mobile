@@ -38,6 +38,17 @@ struct CaptureManifest: Codable, Hashable, Sendable {
             "piece-\(String(format: "%06d", index)).pcm"
         }
 
+        /// The name of the note that only `frames` of this piece count.
+        var countNoteName: String { "\(fileName.dropLast(4)).counts-\(frames)" }
+
+        static func counted(byNote name: String) -> (index: Int, frames: Int64)? {
+            let parts = name.components(separatedBy: ".counts-")
+            guard parts.count == 2, let index = index(ofFile: parts[0] + ".pcm"),
+                  let frames = Int64(parts[1]), frames >= 0
+            else { return nil }
+            return (index, frames)
+        }
+
         static func index(ofFile name: String) -> Int? {
             guard name.hasPrefix("piece-"), name.hasSuffix(".pcm") else { return nil }
             let digits = name.dropFirst(6).dropLast(4)

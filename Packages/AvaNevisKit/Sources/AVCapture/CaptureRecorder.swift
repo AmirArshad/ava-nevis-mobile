@@ -11,6 +11,9 @@ import os
 ///     manifest.json       CaptureManifest, replaced atomically
 ///     piece-000001.pcm    raw audio, Int16 little-endian, 48 kHz mono, no header
 ///     piece-000002.pcm    a new piece about every minute
+///     piece-000001.counts-<frames>
+///                         only after a failed write: the piece's later frames are
+///                         also in the next piece, see `CaptureFolder.noteRepeatedEnd`
 ///     recording.<ext>     the encoded file, worthless until the state is `encoded`
 ///     capture.lock        locked while a recorder has the capture open
 ///
@@ -806,8 +809,15 @@ public actor CaptureRecorder: Recorder {
         }
         guard let folder = try open(id) else { throw .noAudio }
         defer { letGo(id) }
-        guard case .recoverable(var manifest, var file, let mayBeSaved) = folder.inspect() else { throw .noAudio }
-        guard !mayBeSaved || unsavedCaptures.contains(id) else { throw Self.libraryDidNotAnswer }
+        var manifest: CaptureManifest
+        var file: EncodedAudioFile?
+        switch folder.inspect() {
+        case .recoverable(_, _, mayBeSaved: true) where !unsavedCaptures.contains(id),
+             .damaged(_, mayBeSaved: true) where !unsavedCaptures.contains(id):
+            throw Self.libraryDidNotAnswer
+        case .recoverable(let found, let encoded, _): (manifest, file) = (found, encoded)
+        default: throw .noAudio
+        }
         do {
             // A capture that got as far as `encoded` was ended properly and only its
             // save is missing, so it keeps the reason it ended with, also when its

@@ -92,7 +92,7 @@ extension CaptureFolder {
                 }
                 return known ? .empty : .damaged(.noAudioFound, mayBeSaved: true)
             }
-            return .recoverable(rebuild(from: framesOnDisk, remains: .init()), encodedFile: nil, mayBeSaved: true)
+            return .recoverable(rebuild(from: framesOnDisk, names: names, remains: .init()), encodedFile: nil, mayBeSaved: true)
         }
 
         // A file that cannot be read is not the same as a file with bad content:
@@ -107,7 +107,7 @@ extension CaptureFolder {
             if remains.state == .saved { return .saved }
             let mayBeSaved = remains.state != .recording
             guard framesOnDisk.values.contains(where: { $0 > 0 }) else { return .damaged(.noAudioFound, mayBeSaved: mayBeSaved) }
-            return .recoverable(rebuild(from: framesOnDisk, remains: remains), encodedFile: nil, mayBeSaved: mayBeSaved)
+            return .recoverable(rebuild(from: framesOnDisk, names: names, remains: remains), encodedFile: nil, mayBeSaved: mayBeSaved)
         case .valid(let manifest):
             if manifest.state == .discarded { return .discarded }
             if manifest.state == .saved { return .saved }
@@ -176,15 +176,23 @@ extension CaptureFolder {
 
     /// Without a manifest, only the numbers of the pieces tell that one is missing.
     /// Such a hole becomes a gap of length 0, "length not known".
-    private func rebuild(from framesOnDisk: [Int: Int64], remains: ManifestReading.Remains) -> CaptureManifest {
+    ///
+    /// A piece counts with every whole frame, unless a note says that its end is
+    /// repeated in the next piece and that piece is there and long enough to hold it.
+    private func rebuild(from framesOnDisk: [Int: Int64], names: [String], remains: ManifestReading.Remains) -> CaptureManifest {
         let created = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.creationDate] as? Date
         var manifest = CaptureManifest(
             sessionID: id,
             startedAt: remains.startedAt ?? created ?? Date(timeIntervalSince1970: 0),
             audioOnly: remains.audioOnly ?? false
         )
+        let counted = Dictionary(
+            names.compactMap(CaptureManifest.Piece.counted(byNote:)).map { ($0.index, $0.frames) }, uniquingKeysWith: max
+        )
         var next = 1
-        for (index, frames) in framesOnDisk.sorted(by: { $0.key < $1.key }) {
+        for (index, onDisk) in framesOnDisk.sorted(by: { $0.key < $1.key }) {
+            var frames = onDisk
+            if let count = counted[index], count < onDisk, framesOnDisk[index + 1, default: 0] >= onDisk - count { frames = count }
             if index > next { manifest.removeStretch(at: manifest.duration, lasting: 0) }
             next = index + 1
             if frames > 0 { manifest.pieces.append(.init(index: index, frames: frames, state: .closed)) }
