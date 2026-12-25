@@ -65,26 +65,20 @@ final class Rig: Sendable {
     static let correctedMil = "Encoder_v2.mlmodelc/model.mil"
 
     func publishCorrected() throws -> PinnedModel {
-        try publish(variant: "int8-v2", contents: Self.correctedContents(), gitBlobs: [Self.correctedMil])
+        try publish(variant: "int8-v2", contents: Self.correctedContents())
     }
 
-    static func gitBlobSHA1(_ data: Data) -> String {
-        Insecure.SHA1.hash(data: Data("blob \(data.count)\0".utf8) + data).hexString
-    }
-
-    /// Puts the files on the server and pins them, those in `gitBlobs` by blob ID.
+    /// Puts the files on the server and pins them.
     func publish(
         revision: String = revisionA, variant: String = "int8", seed: UInt64 = 1,
-        contents: [(path: String, data: Data)]? = nil, gitBlobs: Set<String> = []
+        contents: [(path: String, data: Data)]? = nil
     ) throws -> PinnedModel {
         let contents = contents ?? Self.contents(seed: seed)
         let model = try PinnedModel(
             id: Self.id, name: "Test", purpose: "Testing.", host: "huggingface.co", repository: "Test/model",
             revision: revision, license: "MIT", attribution: "Nobody", variant: variant,
             files: contents.map { path, data in
-                gitBlobs.contains(path)
-                    ? PinnedFile(path: path, sizeBytes: Int64(data.count), gitBlobSHA1: Self.gitBlobSHA1(data))
-                    : PinnedFile(path: path, sizeBytes: Int64(data.count), sha256: SHA256.hash(data: data).hexString)
+                PinnedFile(path: path, sizeBytes: Int64(data.count), sha256: SHA256.hash(data: data).hexString)
             }
         )
         for (path, data) in contents { server.serve(data, at: Self.address(path, revision)) }

@@ -485,8 +485,11 @@ public actor PinnedModelStore: ModelSetupService {
         case .unreadable:
             // Cannot be judged now, for example before the first unlock.
             return false
-        case .missing where files.hasAllSizes(model.files, in: folder):
-            // Killed after the move: finish it if every hash is right.
+        case .missing where files.hasAllSizes(model.files, in: folder),
+             .invalid where files.hasAllSizes(model.files, in: folder):
+            // Killed after the move, or installed when the lock file had no SHA-256
+            // for one file, so that its receipt no longer counts. The files may be
+            // the pinned ones all the same: finish it if every hash is right.
             // `complete` takes the folder back out if one is wrong.
             return (try? await complete(model)) != nil
         case .valid(let receipt) where receipt.manifestDigest != model.manifestDigest:

@@ -1,39 +1,36 @@
 import AVCore
 @testable import AVModels
+import CryptoKit
 import Foundation
 import Testing
 
-/// Files pinned by git blob ID, because the source publishes no SHA-256.
-@Suite(.timeLimit(.minutes(1))) struct GitBlobTests {
-    private func check(_ data: Data, size: Int? = nil, blobID: String) async throws -> FileCheck {
+/// The encoder's `model.mil` was once pinned by its git blob ID alone.
+@Suite(.timeLimit(.minutes(1))) struct PinnedHashTests {
+    /// The lock file still records a blob ID. It must not decide anything.
+    @Test func onlyTheSHA256Decides() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("AVModelsTests-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: url) }
-        try data.write(to: url)
-        let file = PinnedFile(path: "model.mil", sizeBytes: Int64(size ?? data.count), gitBlobSHA1: blobID)
-        return try await ModelFiles(directories: AppDirectories(root: url, exports: url)).check(file, at: url)
-    }
-
-    @Test func theBlobIDDecides() async throws {
-        // What `git hash-object` prints for this text.
-        let hello = "ce013625030ba8dba906f756967f9e9ca394464a"
-        #expect(try await check(Data("hello\n".utf8), blobID: hello) == .good)
-        #expect(try await check(Data("hellp\n".utf8), blobID: hello) == .wrong)
-        #expect(try await check(Data("hello\n".utf8), size: 7, blobID: hello) == .wrong)
-
+        let files = ModelFiles(directories: AppDirectories(root: url, exports: url))
         // Longer than one reading step.
-        var data = Rig.bytes(2_500_000, seed: 3)
-        let right = Rig.gitBlobSHA1(data)
-        #expect(try await check(data, blobID: right) == .good)
-        #expect(try await check(data, blobID: Rig.gitBlobSHA1(Rig.bytes(2_500_000, seed: 4))) == .wrong)
-        data[2_400_000] ^= 1
-        #expect(try await check(data, blobID: right) == .wrong)
+        let data = Rig.bytes(2_500_000, seed: 3)
+        try data.write(to: url)
+        func check(sha256: String, blobID: String) async throws -> FileCheck {
+            let entry = """
+            { "path": "model.mil", "sizeBytes": \(data.count), "sha256": "\(sha256)", "gitBlobSHA1": "\(blobID)" }
+            """
+            return try await files.check(JSONDecoder().decode(PinnedFile.self, from: Data(entry.utf8)), at: url)
+        }
+        let right = SHA256.hash(data: data).hexString
+        let wrong = SHA256.hash(data: Rig.bytes(2_500_000, seed: 4)).hexString
+        #expect(try await check(sha256: right, blobID: Self.gitBlobID(data)) == .good)
+        #expect(try await check(sha256: wrong, blobID: Self.gitBlobID(data)) == .wrong)
+        #expect(try await check(sha256: right, blobID: String(repeating: "0", count: 40)) == .good)
     }
 
-    @Test func aSetWithBothKindsOfHashInstalls() async throws {
+    @Test func aWrongFileOfTheRightSizeIsNotInstalled() async throws {
         let rig = try await Rig()
         let model = try rig.publishCorrected()
         let store = try rig.store(model)
-        // The right size, other contents.
         rig.server.plan([.body(Rig.bytes(6_000, seed: 9))], for: Rig.address(Rig.correctedMil))
         await #expect(throws: ModelSetupError.verificationFailed(file: Rig.correctedMil)) { try await store.install(Rig.id) }
         await rig.expectNotInstalled(store)
@@ -43,15 +40,65 @@ import Testing
         try await store.install(Rig.id)
         try await rig.expectInstalled(store, model, contents: Rig.correctedContents())
         #expect(rig.server.requests(for: Rig.address(Rig.correctedMil)).count == 2)
-
-        // The receipt keeps the blob ID, and the check in a later run uses it.
-        let later = try rig.store(model)
-        #expect(await later.verifiedLocation(of: Rig.id) == rig.installFolder())
-        try Rig.bytes(6_000, seed: 9).write(to: rig.installFolder().appendingPathComponent(Rig.correctedMil))
-        #expect(try await rig.store(model).verifiedLocation(of: Rig.id) == nil)
     }
 
-    /// The form every receipt had before there was a second kind of hash.
+    /// The set was installed while the lock file had no SHA-256 for one file. The
+    /// files are the pinned ones, so they are hashed where they lie and stay.
+    @Test func aSetRecordedWithoutASHA256IsCheckedAndKept() async throws {
+        let (rig, model) = try await rigWithEarlierRecord()
+        let store = try rig.store(model)
+        #expect(await store.stateStream(of: Rig.id).first { _ in true } == .ready)
+        try await rig.expectInstalled(store, model, contents: Rig.correctedContents())
+        #expect(await store.details(of: Rig.id)?.updateAvailable == false)
+        #expect(await store.verifiedLocation(of: Rig.id) == rig.installFolder())
+        // From now on it is recorded as any other set.
+        let files = ModelFiles(directories: rig.directories)
+        guard case .valid(let receipt) = files.receipt(in: rig.installFolder()) else {
+            Issue.record("no valid receipt")
+            return
+        }
+        #expect(receipt.files == model.files && receipt.manifestDigest == model.manifestDigest)
+        #expect(rig.server.requests.isEmpty)
+    }
+
+    /// The record is not believed, only the hashes are.
+    @Test func aSetRecordedWithoutASHA256LosesOnlyAWrongFile() async throws {
+        let (rig, model) = try await rigWithEarlierRecord()
+        try Rig.bytes(6_000, seed: 9).write(to: rig.installFolder().appendingPathComponent(Rig.correctedMil))
+        let store = try rig.store(model)
+        #expect(await store.state(of: Rig.id) == .notInstalled)
+        #expect(await store.details(of: Rig.id)?.stagedBytes == model.totalSizeBytes - 6_000)
+        #expect(rig.server.requests.isEmpty)
+        try await store.install(Rig.id)
+        try await rig.expectInstalled(store, model, contents: Rig.correctedContents())
+        #expect(rig.server.requests.map(\.path) == [Rig.address(Rig.correctedMil)])
+    }
+
+    /// The corrected set as an app with the earlier lock file left it.
+    private func rigWithEarlierRecord() async throws -> (Rig, PinnedModel) {
+        let rig = try await Rig()
+        let model = try rig.publishCorrected()
+        try await rig.store(model).install(Rig.id)
+        let url = rig.installFolder().appendingPathComponent("installed.json")
+        var record = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        var files = try #require(record["files"] as? [[String: Any]])
+        let index = try #require(files.firstIndex { $0["path"] as? String == Rig.correctedMil })
+        files[index]["sha256"] = nil
+        files[index]["gitBlobSHA1"] = Self.gitBlobID(Rig.correctedContents()[0].data)
+        record["files"] = files
+        // The digest covered the blob ID, so it was another one.
+        record["manifestDigest"] = String(repeating: "0", count: 64)
+        try JSONSerialization.data(withJSONObject: record).write(to: url)
+        rig.server.clearLog()
+        return (rig, model)
+    }
+
+    /// What `git hash-object` prints.
+    private static func gitBlobID(_ data: Data) -> String {
+        Insecure.SHA1.hash(data: Data("blob \(data.count)\0".utf8) + data).hexString
+    }
+
+    /// The form of every receipt so far, but for the one file.
     @Test func earlierReceiptsStillDecode() async throws {
         let rig = try await Rig()
         let old = try rig.publish()
@@ -77,7 +124,7 @@ import Testing
         #expect(receipt.files == [old.files[3]] && receipt.variant == "int8")
         #expect(try await rig.store(rig.publishCorrected()).state(of: Rig.id) == .updateRequired)
 
-        // Files with a SHA-256 are still written in that form.
+        // Receipts are still written in that form.
         let written = try JSONSerialization.jsonObject(with: JSONEncoder().encode(old.files[3])) as? [String: Any]
         #expect(written?.keys.sorted() == ["path", "sha256", "sizeBytes"])
     }
