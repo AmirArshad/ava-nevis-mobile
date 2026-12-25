@@ -5,6 +5,26 @@ import Testing
 
 /// Rarer ways to lose audio, or to say something that is not true.
 @Suite struct DamageAndHonestyTests {
+    /// Manifests cannot be written for a while, but audio can. Then one audio write
+    /// fails, a new piece starts, and the app dies. The first piece holds more
+    /// committed audio than the old manifest knows.
+    @Test func audioCommittedAfterTheLastManifestIsNotDropped() async throws {
+        let bench = Bench()
+        let recorder = bench.recorder(configure: { $0.commitInterval = 0 })
+        let id = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        bench.disk.failManifests(Array(repeating: EIO, count: 1_000))
+        await bench.record(recorder, seconds: 1)
+        bench.disk.failWrites([EIO])
+        await bench.record(recorder, seconds: 1)
+        #expect(await recorder.status().capturedDuration == 3)
+        #expect(bench.files(id).filter { $0.hasSuffix(".pcm") }.count == 2)
+
+        bench.disk.failManifests([])
+        _ = try await bench.recorder().recover(id)
+        #expect(isPattern(bench.library.saved.first?.samples, seconds: 3))
+    }
+
     /// The recording ends by itself, and the user presses Stop or Discard while it is
     /// being saved. The save goes on: Stop gets its result, Discard is told it lost.
     @Test func stopAndDiscardWhileARecordingEndsByItself() async throws {

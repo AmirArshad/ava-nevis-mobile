@@ -124,8 +124,10 @@ extension CaptureFolder {
     ///   writer, so those bytes are audio in the right order, and when only the
     ///   app died they are all good. After a power cut the last second may be
     ///   incomplete, which is better than leaving it out.
-    /// - Every other piece counts with the committed frames only. More bytes there
-    ///   come from a failed write whose audio went into the next piece.
+    /// - So does an earlier piece that the manifest still calls open: the manifest
+    ///   could not be written for a while. A failed write was cut off the file, so
+    ///   what it holds beyond the old count was committed.
+    /// - A closed piece counts with the committed frames only.
     /// - Audio that was committed and is gone becomes a gap at its place.
     private func correct(_ manifest: CaptureManifest, framesOnDisk: [Int: Int64]) -> CaptureManifest {
         var result = manifest
@@ -138,7 +140,7 @@ extension CaptureFolder {
         for index in indices {
             let onDisk = framesOnDisk[index] ?? 0
             let expected = recorded[index]?.frames ?? onDisk
-            let mayHoldMore = index == indices.last && recorded[index]?.state != .closed
+            let mayHoldMore = recorded[index]?.state != .closed
             let used = mayHoldMore ? onDisk : min(expected, onDisk)
             if used > 0 { result.pieces.append(.init(index: index, frames: used, state: .closed)) }
             position += used
