@@ -13,6 +13,8 @@
 		AA0000000000000000000104 /* AVLibrary in Frameworks */ = {isa = PBXBuildFile; productRef = AA0000000000000000000204 /* AVLibrary */; };
 		AA0000000000000000000105 /* AVTranscription in Frameworks */ = {isa = PBXBuildFile; productRef = AA0000000000000000000205 /* AVTranscription */; };
 		AA0000000000000000000106 /* AVModels in Frameworks */ = {isa = PBXBuildFile; productRef = AA0000000000000000000206 /* AVModels */; };
+		AA0000000000000000000107 /* AVCore in Frameworks */ = {isa = PBXBuildFile; productRef = AA0000000000000000000207 /* AVCore */; };
+		AA0000000000000000000108 /* AvaNevisWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000406 /* AvaNevisWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -23,7 +25,28 @@
 			remoteGlobalIDString = AA0000000000000000000010;
 			remoteInfo = AvaNevis;
 		};
+		AA0000000000000000000303 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = AA0000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = AA0000000000000000000012;
+			remoteInfo = AvaNevisWidgets;
+		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		AA0000000000000000000C01 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				AA0000000000000000000108 /* AvaNevisWidgets.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		AA0000000000000000000401 /* AvaNevis.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = AvaNevis.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -31,6 +54,8 @@
 		AA0000000000000000000403 /* Shared.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Shared.xcconfig; sourceTree = "<group>"; };
 		AA0000000000000000000404 /* AvaNevis-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "AvaNevis-Info.plist"; sourceTree = "<group>"; };
 		AA0000000000000000000405 /* AvaNevis.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = AvaNevis.entitlements; sourceTree = "<group>"; };
+		AA0000000000000000000406 /* AvaNevisWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = AvaNevisWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		AA0000000000000000000407 /* AvaNevisWidgets-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "AvaNevisWidgets-Info.plist"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -42,6 +67,11 @@
 		AA0000000000000000000502 /* AvaNevisTests */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = AvaNevisTests;
+			sourceTree = "<group>";
+		};
+		AA0000000000000000000503 /* AvaNevisWidgets */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = AvaNevisWidgets;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -67,6 +97,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		AA0000000000000000000603 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0000000000000000000107 /* AVCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -83,6 +121,7 @@
 			children = (
 				AA0000000000000000000401 /* AvaNevis.app */,
 				AA0000000000000000000402 /* AvaNevisTests.xctest */,
+				AA0000000000000000000406 /* AvaNevisWidgets.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -92,6 +131,7 @@
 			children = (
 				AA0000000000000000000501 /* AvaNevis */,
 				AA0000000000000000000502 /* AvaNevisTests */,
+				AA0000000000000000000503 /* AvaNevisWidgets */,
 				AA0000000000000000000704 /* Config */,
 			);
 			path = App;
@@ -103,6 +143,7 @@
 				AA0000000000000000000403 /* Shared.xcconfig */,
 				AA0000000000000000000404 /* AvaNevis-Info.plist */,
 				AA0000000000000000000405 /* AvaNevis.entitlements */,
+				AA0000000000000000000407 /* AvaNevisWidgets-Info.plist */,
 			);
 			path = Config;
 			sourceTree = "<group>";
@@ -117,10 +158,12 @@
 				AA0000000000000000000801 /* Sources */,
 				AA0000000000000000000601 /* Frameworks */,
 				AA0000000000000000000803 /* Resources */,
+				AA0000000000000000000C01 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				AA0000000000000000000304 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				AA0000000000000000000501 /* AvaNevis */,
@@ -158,6 +201,29 @@
 			productName = AvaNevisTests;
 			productReference = AA0000000000000000000402 /* AvaNevisTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		AA0000000000000000000012 /* AvaNevisWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = AA0000000000000000000904 /* Build configuration list for PBXNativeTarget "AvaNevisWidgets" */;
+			buildPhases = (
+				AA0000000000000000000805 /* Sources */,
+				AA0000000000000000000603 /* Frameworks */,
+				AA0000000000000000000806 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				AA0000000000000000000503 /* AvaNevisWidgets */,
+			);
+			name = AvaNevisWidgets;
+			packageProductDependencies = (
+				AA0000000000000000000207 /* AVCore */,
+			);
+			productName = AvaNevisWidgets;
+			productReference = AA0000000000000000000406 /* AvaNevisWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -197,6 +263,7 @@
 			targets = (
 				AA0000000000000000000010 /* AvaNevis */,
 				AA0000000000000000000011 /* AvaNevisTests */,
+				AA0000000000000000000012 /* AvaNevisWidgets */,
 			);
 		};
 /* End PBXProject section */
@@ -210,6 +277,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		AA0000000000000000000804 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AA0000000000000000000806 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -233,6 +307,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		AA0000000000000000000805 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -240,6 +321,11 @@
 			isa = PBXTargetDependency;
 			target = AA0000000000000000000010 /* AvaNevis */;
 			targetProxy = AA0000000000000000000301 /* PBXContainerItemProxy */;
+		};
+		AA0000000000000000000304 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = AA0000000000000000000012 /* AvaNevisWidgets */;
+			targetProxy = AA0000000000000000000303 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -367,6 +453,46 @@
 			};
 			name = Release;
 		};
+		AA0000000000000000000B07 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "App/Config/AvaNevisWidgets-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = AvaNevis;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(AVANEVIS_BUNDLE_ID).widgets";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		AA0000000000000000000B08 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "App/Config/AvaNevisWidgets-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = AvaNevis;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(AVANEVIS_BUNDLE_ID).widgets";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -393,6 +519,15 @@
 			buildConfigurations = (
 				AA0000000000000000000B05 /* Debug */,
 				AA0000000000000000000B06 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		AA0000000000000000000904 /* Build configuration list for PBXNativeTarget "AvaNevisWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AA0000000000000000000B07 /* Debug */,
+				AA0000000000000000000B08 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
@@ -430,6 +565,10 @@
 		AA0000000000000000000206 /* AVModels */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = AVModels;
+		};
+		AA0000000000000000000207 /* AVCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = AVCore;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};
