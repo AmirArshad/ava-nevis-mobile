@@ -13,8 +13,8 @@ struct ModelFacts: Hashable, Sendable {
     var purpose: String
     /// `nil` means the size is not known, and then nothing may be downloaded.
     var downloadBytes: Int64?
-    var sourceHost: String
-    var repository: String
+    /// Every place the files may come from, in words.
+    var source: String
     var revision: String
     var license: String
     var attribution: String
@@ -89,7 +89,7 @@ extension PinnedModelStore: ModelSetupDetailsProviding {
         guard let facts = consentFacts(for: model, deviceName: deviceName) else { return nil }
         return ModelFacts(
             name: facts.modelName, purpose: facts.purpose, downloadBytes: facts.downloadBytes,
-            sourceHost: facts.sourceHost, repository: facts.repository, revision: facts.revision,
+            source: facts.source, revision: facts.revision,
             license: facts.license, attribution: facts.attribution
         )
     }

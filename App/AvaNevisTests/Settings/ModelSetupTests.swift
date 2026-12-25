@@ -17,7 +17,7 @@ private let total: Int64 = 632_169_729
 
 @Suite @MainActor struct DownloadGateTests {
     private let facts = ModelFacts(
-        name: "Model", purpose: "Purpose", downloadBytes: 100, sourceHost: "host", repository: "repo",
+        name: "Model", purpose: "Purpose", downloadBytes: 100, source: "host/repo",
         revision: "abc", license: "licence", attribution: ""
     )
     private let details = ModelProgressDetails(
@@ -28,7 +28,7 @@ private let total: Int64 = 632_169_729
         #expect(DownloadGate(facts: facts, details: details, freeBytes: 300) == .allowed)
         #expect(DownloadGate(facts: nil, details: details, freeBytes: 300) == .factsMissing)
         #expect(DownloadGate(facts: facts, details: nil, freeBytes: 300) == .factsMissing)
-        for keyPath in [\ModelFacts.name, \.purpose, \.sourceHost, \.repository, \.revision, \.license] {
+        for keyPath in [\ModelFacts.name, \.purpose, \.source, \.revision, \.license] {
             var incomplete = facts
             incomplete[keyPath: keyPath] = ""
             #expect(DownloadGate(facts: incomplete, details: details, freeBytes: 300) == .factsMissing)

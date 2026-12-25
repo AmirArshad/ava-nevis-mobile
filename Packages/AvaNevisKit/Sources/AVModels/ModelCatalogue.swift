@@ -24,6 +24,36 @@ public enum ModelCatalogueError: Error, Hashable, Sendable {
     case invalid(String)
 }
 
+/// One place that serves a model's files, pinned to one commit. Install receipts
+/// store this type, so a new field must be optional.
+public struct ModelSource: Hashable, Codable, Sendable {
+    public var host: String
+    public var repository: String
+    /// A full commit hash, never a branch or tag.
+    public var revision: String
+
+    public init(host: String, repository: String, revision: String) {
+        self.host = host
+        self.repository = repository
+        self.revision = revision
+    }
+
+    /// For people: `huggingface.co/<repository>`.
+    var name: String { "\(host)/\(repository)" }
+
+    /// The path of a file's address: `/<repository>/resolve/<revision>/<path>`.
+    func urlPath(of file: PinnedFile) -> String {
+        "/\(repository)/resolve/\(revision)/\(file.path)"
+    }
+
+    fileprivate func check() throws(ModelCatalogueError) {
+        guard SafePath.isHex(revision, count: 40) else { throw .invalid("revision") }
+        guard DownloadPolicy.production.hosts.contains(host) else { throw .invalid("host \(host)") }
+        let parts = repository.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 2, parts.allSatisfy(SafePath.isComponent) else { throw .invalid("repository") }
+    }
+}
+
 /// A model set pinned by source, revision, size and hash. A value of this
 /// type has passed every check in `init`, so its paths are safe to join to a
 /// folder and its addresses always name the pinned commit.
@@ -31,10 +61,11 @@ public struct PinnedModel: Hashable, Sendable {
     public let id: ModelID
     public let name: String
     public let purpose: String
-    public let host: String
-    public let repository: String
-    /// A full commit hash, never a branch or tag.
-    public let revision: String
+    /// The original: whose files these are. Its repository and commit identify
+    /// the set on disk and in transcripts, wherever the bytes came from.
+    public let original: ModelSource
+    /// Our own unmodified copy, asked first. It never identifies the set.
+    public let mirror: ModelSource?
     public let license: String
     public let attribution: String
     /// Which variant of the model this is, for example `int8-v2`.
@@ -51,15 +82,13 @@ public struct PinnedModel: Hashable, Sendable {
         license: String,
         attribution: String,
         variant: String,
-        files: [PinnedFile]
+        files: [PinnedFile],
+        mirror: ModelSource? = nil
     ) throws(ModelCatalogueError) {
         guard SafePath.isComponent(id.rawValue) else { throw .invalid("model ID") }
-        guard SafePath.isHex(revision, count: 40) else { throw .invalid("revision") }
-        guard DownloadPolicy.production.hosts.contains(host) else { throw .invalid("host \(host)") }
-        let repositoryParts = repository.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
-        guard repositoryParts.count == 2, repositoryParts.allSatisfy(SafePath.isComponent) else {
-            throw .invalid("repository")
-        }
+        let original = ModelSource(host: host, repository: repository, revision: revision)
+        try original.check()
+        try mirror?.check()
         // A plain name, so that no two sets can have the same text for a digest.
         guard SafePath.isComponent(variant) else { throw .invalid("variant") }
         for text in [name, purpose, license, attribution] where text.isEmpty {
@@ -71,13 +100,25 @@ public struct PinnedModel: Hashable, Sendable {
         self.id = id
         self.name = name
         self.purpose = purpose
-        self.host = host
-        self.repository = repository
-        self.revision = revision
+        self.original = original
+        self.mirror = mirror
         self.license = license
         self.attribution = attribution
         self.variant = variant
         self.files = files
+    }
+
+    public var host: String { original.host }
+    public var repository: String { original.repository }
+    public var revision: String { original.revision }
+
+    /// Every place a file may come from, in the order they are asked.
+    public var sources: [ModelSource] { [mirror, original].compactMap(\.self) }
+
+    /// All of `sources` in words, for whoever is asked to agree to a download.
+    public var sourceDescription: String {
+        guard let mirror else { return original.name }
+        return "\(mirror.name), or from \(original.name) if that is not available"
     }
 
     /// Always summed from the files, never typed by hand.
@@ -90,7 +131,7 @@ public struct PinnedModel: Hashable, Sendable {
             purpose: purpose,
             kind: .pinnedDownload,
             downloadSize: totalSizeBytes,
-            source: "\(host)/\(repository)",
+            source: sourceDescription,
             revision: revision,
             variant: variant,
             license: license,
@@ -98,17 +139,13 @@ public struct PinnedModel: Hashable, Sendable {
         )
     }
 
-    /// Identifies the exact set of files. It covers what is downloaded and from
-    /// where, not the wording, so a corrected description needs no new download.
+    /// Identifies the exact set of files. It covers the files and the
+    /// original they are pinned to. It leaves out the wording and the mirror: the
+    /// bytes are the same from anywhere, so neither needs a new download.
     public var manifestDigest: String {
         var lines = [id.rawValue, host, repository, revision, variant]
         lines += files.sorted { $0.path < $1.path }.map { "\($0.path)\t\($0.sizeBytes)\t\($0.sha256)" }
         return SHA256.hash(data: Data(lines.joined(separator: "\n").utf8)).hexString
-    }
-
-    /// The path of a file's address: `/<repository>/resolve/<revision>/<path>`.
-    func urlPath(of file: PinnedFile) -> String {
-        "/\(repository)/resolve/\(revision)/\(file.path)"
     }
 }
 
@@ -154,6 +191,8 @@ struct ModelManifest: Codable, Hashable, Sendable {
         var host: String
         var repository: String
         var revision: String
+        /// Our own copy of the same files. The lines above name the original.
+        var mirror: ModelSource?
         var license: String
         var attribution: String
         var defaultVariant: String
@@ -196,7 +235,8 @@ struct ModelManifest: Codable, Hashable, Sendable {
             license: model.license,
             attribution: model.attribution,
             variant: variant.id,
-            files: variant.files
+            files: variant.files,
+            mirror: model.mirror
         )
         guard pinned.totalSizeBytes == variant.totalSizeBytes else {
             throw .invalid("totalSizeBytes does not match the files")

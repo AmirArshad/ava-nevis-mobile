@@ -51,8 +51,8 @@ public actor PinnedModelStore: ModelSetupService {
     /// The parts tests replace. The app always uses `.live`.
     struct Environment: Sendable {
         var policy = DownloadPolicy.production
-        /// Replaces `https://<host>` in tests.
-        var origin: URL?
+        /// Where a source is. Tests lead it to their own servers.
+        var origin: @Sendable (ModelSource) -> URL? = { URL(string: "https://\($0.host)") }
         var configuration: @Sendable (_ allowsCellular: Bool) -> URLSessionConfiguration = DownloadRules.configuration
         var freeBytes: @Sendable (URL) -> Int64? = PinnedModelStore.freeBytes
         /// Pauses before the second, third… attempt at a file after a lost
@@ -341,9 +341,10 @@ public actor PinnedModelStore: ModelSetupService {
         )
         defer { downloader.shutDown() }
 
+        var sources = model.sources
         for file in missing {
             try Task.checkCancellation()
-            try await fetch(file, of: model, with: downloader)
+            try await fetch(file, of: model, from: &sources, with: downloader)
             let partial = files.partial(file, of: model)
             switch try await files.check(file, at: partial) {
             case .good:
@@ -358,23 +359,58 @@ public actor PinnedModelStore: ModelSetupService {
         }
     }
 
-    /// Fetches one file, trying again after a lost connection. Each attempt goes
-    /// on from what is on disk.
-    private func fetch(_ file: PinnedFile, of model: PinnedModel, with downloader: FileDownloader) async throws {
+    /// One source cannot serve a file, and another may be asked. Nothing else
+    /// leads there: a file with the wrong size or hash, an address that is not
+    /// approved and a cancel end the install, whichever source it was.
+    private struct SourceUnavailable: Error {
+        var failure: SetupFailure
+        /// The source failed as a whole and not for this file. Finding that out
+        /// takes a while, so it is not asked again during this install.
+        var isForAllFiles: Bool
+    }
+
+    /// Fetches one file from the first of `sources` that has it. What one source
+    /// began, the next continues: the hash of the whole file decides.
+    private func fetch(
+        _ file: PinnedFile, of model: PinnedModel, from sources: inout [ModelSource], with downloader: FileDownloader
+    ) async throws {
+        for source in sources {
+            do {
+                return try await fetch(file, of: model, from: source, with: downloader)
+            } catch let unavailable as SourceUnavailable {
+                guard source != sources.last else { throw unavailable.failure }
+                if unavailable.isForAllFiles { sources.removeAll { $0 == source } }
+            }
+        }
+    }
+
+    /// Fetches one file from one source, trying again after a lost connection.
+    /// Each attempt goes on from what is on disk.
+    private func fetch(
+        _ file: PinnedFile, of model: PinnedModel, from source: ModelSource, with downloader: FileDownloader
+    ) async throws {
         let partial = files.partial(file, of: model)
         let total = model.totalSizeBytes
         let others = files.stagedBytes(model) - min(FileState.of(partial).size ?? 0, file.sizeBytes)
         let board = board
-        let url = try address(of: file, in: model)
+        let files = files
+        let url = try address(of: file, at: source)
         var delays = environment.retryDelays[...]
 
         while true {
             try Task.checkCancellation()
             let failure: TransferFailure
             do {
-                try await downloader.fetch(url, into: partial, size: file.sizeBytes) { received in
+                try await downloader.fetch(url, into: partial, size: file.sizeBytes, onFirstBytes: { start in
+                    do {
+                        try files.note(source, for: file, of: model, from: start)
+                        return nil
+                    } catch {
+                        return SetupFailure.meansFullStorage(error) ? .storageFull : .write(EIO)
+                    }
+                }, onProgress: { received in
                     board.progress(others + received, of: total, for: model.id)
-                }
+                })
                 return
             } catch {
                 failure = error
@@ -397,7 +433,9 @@ public actor PinnedModelStore: ModelSetupService {
                 throw SetupFailure.download(reason)
             case .server(let status):
                 guard DownloadRules.isTransient(httpStatus: status), !delays.isEmpty else {
-                    throw SetupFailure.download("the server answered \(status)")
+                    let failure = SetupFailure.download("the server answered \(status)")
+                    guard DownloadRules.meansUnavailable(httpStatus: status) else { throw failure }
+                    throw SourceUnavailable(failure: failure, isForAllFiles: status >= 500)
                 }
             case .unexpectedAnswer:
                 guard !delays.isEmpty else { throw SetupFailure.download("the source answered with something other than the file") }
@@ -408,7 +446,10 @@ public actor PinnedModelStore: ModelSetupService {
                 // wait on, for as long as the user lets it.
                 continue
             case .stillWaiting:
-                guard !delays.isEmpty else { throw SetupFailure.download("the source could not be reached") }
+                guard !delays.isEmpty else { throw Self.unreachable }
+            case .unreachable:
+                guard !delays.isEmpty else { throw Self.unreachable }
+                board.set(.waiting(.waitingForConnection), for: model.id)
             case .connection(let reason):
                 guard !delays.isEmpty else { throw SetupFailure.download(reason) }
                 board.set(.waiting(.waitingForConnection), for: model.id)
@@ -417,9 +458,13 @@ public actor PinnedModelStore: ModelSetupService {
         }
     }
 
-    private func address(of file: PinnedFile, in model: PinnedModel) throws -> URL {
-        guard let origin = environment.origin ?? URL(string: "https://\(model.host)"),
-              let url = URL(string: model.urlPath(of: file), relativeTo: origin)?.absoluteURL
+    private static let unreachable = SourceUnavailable(
+        failure: .download("the source could not be reached"), isForAllFiles: true
+    )
+
+    private func address(of file: PinnedFile, at source: ModelSource) throws -> URL {
+        guard let origin = environment.origin(source),
+              let url = URL(string: source.urlPath(of: file), relativeTo: origin)?.absoluteURL
         else { throw SetupFailure.refusedSource }
         return url
     }
@@ -694,7 +739,7 @@ extension SetupFailure {
     }
 
     /// Foundation and `DurableFile` each wrap the system's error in their own way.
-    private static func meansFullStorage(_ error: any Error) -> Bool {
+    static func meansFullStorage(_ error: any Error) -> Bool {
         switch error {
         case DurableFile.Failure.open(_, let code), DurableFile.Failure.sync(_, let code),
              DurableFile.Failure.makeDirectory(_, let code):

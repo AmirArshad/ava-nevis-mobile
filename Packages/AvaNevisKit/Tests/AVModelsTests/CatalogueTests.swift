@@ -40,9 +40,47 @@ import Testing
         #expect(model.descriptor.license == "CC-BY-4.0")
         #expect(model.attribution.contains("NVIDIA") && model.attribution.contains("FluidInference"))
         for file in model.files {
-            let url = try #require(URL(string: "https://\(model.host)\(model.urlPath(of: file))"))
-            #expect(DownloadPolicy.production.allows(url))
-            #expect(url.path.contains("/resolve/\(model.revision)/"))
+            for source in model.sources {
+                let url = try #require(URL(string: "https://\(source.host)\(source.urlPath(of: file))"))
+                #expect(DownloadPolicy.production.allows(url))
+                #expect(url.path.contains("/\(source.repository)/resolve/\(source.revision)/"))
+            }
+        }
+    }
+
+    @Test func theMirrorIsPinnedAndAskedFirst() throws {
+        let model = try #require(try ModelCatalogue.bundled()[ModelCatalogue.parakeetV3])
+        #expect(model.sources == [
+            ModelSource(
+                host: "huggingface.co", repository: "avanevis/parakeet-tdt-0.6b-v3-coreml",
+                revision: "a2829cfd68370ad49e6cf83b3340cef96d303a36"
+            ),
+            ModelSource(
+                host: "huggingface.co", repository: "FluidInference/parakeet-tdt-0.6b-v3-coreml",
+                revision: "7dd20fe6b1797d35f5e3307e8b1732d9a178edfe"
+            ),
+        ])
+        #expect(model.attribution.contains("https://huggingface.co/avanevis/parakeet-tdt-0.6b-v3-coreml"))
+    }
+
+    /// The digest from before there was a mirror. An installed set carries it, so
+    /// with another one everybody would be asked to download the model again.
+    @Test func theMirrorDoesNotChangeTheSet() throws {
+        let model = try #require(try ModelCatalogue.bundled()[ModelCatalogue.parakeetV3])
+        #expect(model.manifestDigest == "ea942e79078ca94ad86ebacb6e69df5ea8748cd4c6088cd7abce0f3dadd4e77b")
+    }
+
+    @Test(arguments: [
+        ModelSource(host: "example.com", repository: "a/b", revision: Rig.revisionA),
+        ModelSource(host: "huggingface.co", repository: "a/../b", revision: Rig.revisionA),
+        ModelSource(host: "huggingface.co", repository: "a/b", revision: "main"),
+    ])
+    func aMirrorIsCheckedLikeTheOriginal(mirror: ModelSource) {
+        #expect(throws: ModelCatalogueError.self) {
+            try PinnedModel(
+                id: Rig.id, name: "n", purpose: "p", host: "huggingface.co", repository: "a/b", revision: Rig.revisionA,
+                license: "l", attribution: "a", variant: "v", files: [file("a")], mirror: mirror
+            )
         }
     }
 
@@ -136,8 +174,8 @@ import Testing
         #expect(facts.modelName == "Parakeet v3")
         #expect(facts.downloadBytes == 632_169_729)
         #expect(facts.downloadSize == "632.2 MB (632,169,729 bytes)")
-        #expect(facts.sourceHost == "huggingface.co")
-        #expect(facts.repository == "FluidInference/parakeet-tdt-0.6b-v3-coreml")
+        #expect(facts.source == "huggingface.co/avanevis/parakeet-tdt-0.6b-v3-coreml, or from huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-coreml if that is not available")
+        #expect(model.descriptor.source == facts.source)
         #expect(facts.revision == "7dd20fe")
         #expect(facts.license == "CC-BY-4.0")
         #expect(facts.privacy == "Stays on this iPad and is used only here.")
@@ -163,7 +201,8 @@ import Testing
     @Test func productionHostsAreFixed() {
         #expect(DownloadPolicy.production.scheme == "https")
         #expect(DownloadPolicy.production.hosts == ["huggingface.co", "us.aws.cdn.hf.co"])
-        #expect(PinnedModelStore.Environment.live.origin == nil)
+        #expect(PinnedModelStore.Environment.live.origin(ModelSource(host: "huggingface.co", repository: "a/b", revision: "c"))
+            == URL(string: "https://huggingface.co"))
         #expect(PinnedModelStore.Environment.live.policy.hosts == DownloadPolicy.production.hosts)
     }
 
@@ -214,6 +253,8 @@ import Testing
 
     @Test func transientErrors() {
         #expect(DownloadRules.isTransient(.networkConnectionLost) && DownloadRules.isTransient(.timedOut))
+        for status in [401, 403, 404, 410, 500, 503] { #expect(DownloadRules.meansUnavailable(httpStatus: status)) }
+        for status in [200, 206, 400, 408, 416, 429] { #expect(!DownloadRules.meansUnavailable(httpStatus: status)) }
         #expect(!DownloadRules.isTransient(.serverCertificateUntrusted) && !DownloadRules.isTransient(.cancelled))
         #expect(DownloadRules.isTransient(httpStatus: 503) && !DownloadRules.isTransient(httpStatus: 404))
     }

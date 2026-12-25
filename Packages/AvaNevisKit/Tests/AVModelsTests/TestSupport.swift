@@ -16,6 +16,8 @@ final class Rig: Sendable {
     let root: URL
     let directories: AppDirectories
     let server: LoopbackServer
+    /// Serves the mirror of a model that has one. `server` is the original.
+    let mirrorServer: LoopbackServer
     /// Whether a partial file of this size is on disk.
     let hasArrived: @Sendable (Int) -> Bool
 
@@ -31,6 +33,7 @@ final class Rig: Sendable {
             }
         }
         server = LoopbackServer(hasArrived: hasArrived)
+        mirrorServer = LoopbackServer(hasArrived: hasArrived)
         try await server.start()
     }
 
@@ -71,7 +74,7 @@ final class Rig: Sendable {
     /// Puts the files on the server and pins them.
     func publish(
         revision: String = revisionA, variant: String = "int8", seed: UInt64 = 1,
-        contents: [(path: String, data: Data)]? = nil
+        contents: [(path: String, data: Data)]? = nil, mirror: ModelSource? = nil
     ) throws -> PinnedModel {
         let contents = contents ?? Self.contents(seed: seed)
         let model = try PinnedModel(
@@ -79,10 +82,27 @@ final class Rig: Sendable {
             revision: revision, license: "MIT", attribution: "Nobody", variant: variant,
             files: contents.map { path, data in
                 PinnedFile(path: path, sizeBytes: Int64(data.count), sha256: SHA256.hash(data: data).hexString)
-            }
+            },
+            mirror: mirror
         )
         for (path, data) in contents { server.serve(data, at: Self.address(path, revision)) }
         return model
+    }
+
+    static let mirror = ModelSource(
+        host: "huggingface.co", repository: "Mirror/model", revision: String(repeating: "c3", count: 20)
+    )
+    static let original = ModelSource(host: "huggingface.co", repository: "Test/model", revision: revisionA)
+
+    /// The same model on both servers.
+    func publishWithMirror() async throws -> PinnedModel {
+        try await mirrorServer.start()
+        for (path, data) in Self.contents() { mirrorServer.serve(data, at: Self.mirrorAddress(path)) }
+        return try publish(mirror: Self.mirror)
+    }
+
+    static func mirrorAddress(_ path: String) -> String {
+        "/\(mirror.repository)/resolve/\(mirror.revision)/\(path)"
     }
 
     static func address(_ path: String, _ revision: String = revisionA) -> String {
@@ -99,8 +119,9 @@ final class Rig: Sendable {
         checkpoint: (@Sendable (PinnedModelStore.Step) throws -> Void)? = nil
     ) throws -> PinnedModelStore {
         var environment = PinnedModelStore.Environment.live
-        environment.origin = server.origin
-        environment.policy = policy ?? DownloadPolicy(scheme: "http", hosts: ["127.0.0.1"], ports: [Int(server.port)])
+        let (origin, mirrorOrigin) = (server.origin, mirrorServer.origin)
+        environment.origin = { $0 == Rig.mirror ? mirrorOrigin : origin }
+        environment.policy = policy ?? DownloadPolicy(scheme: "http", hosts: ["127.0.0.1"], ports: [Int(server.port), Int(mirrorServer.port)])
         environment.retryDelays = Array(repeating: delay, count: retries)
         environment.waitLimit = .milliseconds(50)
         environment.freeBytes = { _ in freeBytes }

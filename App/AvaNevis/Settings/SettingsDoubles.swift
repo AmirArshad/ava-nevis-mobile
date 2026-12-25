@@ -32,8 +32,8 @@ actor ScriptedModelStore: ModelSetupService, ModelSetupDetailsProviding {
         if let pinned {
             let total = pinned.totalSizeBytes
             facts = ModelFacts(
-                name: pinned.name, purpose: pinned.purpose, downloadBytes: total, sourceHost: pinned.host,
-                repository: pinned.repository, revision: String(pinned.revision.prefix(7)),
+                name: pinned.name, purpose: pinned.purpose, downloadBytes: total,
+                source: pinned.sourceDescription, revision: String(pinned.revision.prefix(7)),
                 license: pinned.license, attribution: pinned.attribution
             )
             details = ModelProgressDetails(
