@@ -10,6 +10,8 @@ struct RecordScreen: View {
     @Environment(AppServices.self) private var services
     @Environment(AppPreferences.self) private var preferences
     @State private var ownModel: RecordModel?
+    /// Starts asked for from outside the app. Absent in previews.
+    @Environment(RecordingStartRequests.self) private var startRequests: RecordingStartRequests?
 
     private let system: RecordEnvironment
     private let sharedModel: RecordModel?
@@ -25,7 +27,14 @@ struct RecordScreen: View {
         NavigationStack {
             Group {
                 if let model = sharedModel ?? ownModel {
-                    RecordContent(model: model)
+                    if let startRequests {
+                        RecordContent(model: model)
+                            .onRecordingStartRequest(startRequests) { audioOnly in
+                                await model.startTapped(audioOnly: audioOnly)
+                            }
+                    } else {
+                        RecordContent(model: model)
+                    }
                 } else {
                     AvaTheme.background.ignoresSafeArea()
                 }

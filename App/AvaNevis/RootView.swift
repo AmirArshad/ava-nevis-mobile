@@ -18,6 +18,7 @@ struct RootView: View {
     @State private var historyOpening: HistorySelection?
     @State private var historyToken = 0
     @Environment(AppServices.self) private var services
+    @Environment(RecordingStartRequests.self) private var startRequests: RecordingStartRequests?
 
     var body: some View {
         #if DEBUG
@@ -53,6 +54,10 @@ struct RootView: View {
         }
         .onAppear {
             if historyHost == nil { historyHost = makeHistoryHost() }
+        }
+        // A start asked for from outside the app is carried out by the Record screen.
+        .onChange(of: startRequests?.pending?.id, initial: true) { _, pending in
+            if pending != nil { tab = .record }
         }
         .recoveryOffer(when: preferences.firstLaunchDone)
         .fullScreenCover(isPresented: firstLaunchShown) {

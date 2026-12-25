@@ -1,6 +1,7 @@
 import AVCapture
 import AVCore
 import AVEncoding
+import AVIntents
 import AVLibrary
 import AVModels
 import AVTranscription
@@ -23,6 +24,22 @@ final class LiveServices {
     let speechAssets: AppleSpeechAssets
     let gate = HeavyWorkGate()
     let backup: DeviceBackupSetting
+
+    /// Starts asked for by Siri, a shortcut, the Action Button or Control Center,
+    /// on their way to the Record screen.
+    let startRequests = RecordingStartRequests()
+    /// Shows the running recording on the Lock Screen and in the Dynamic Island.
+    private let activity = RecordingActivityController()
+
+    /// What the App Intents and the Live Activity's buttons act through. It uses
+    /// the same recorder and the same hand-over to transcription as the Record screen.
+    private(set) lazy var recordingActions = AppRecordingActions(
+        recorder: recorder,
+        requests: startRequests,
+        queueTranscription: { [library, transcription] stopped in
+            _ = await TranscriptionHandoff(library: library, transcription: transcription).run(stopped.recordingID)
+        }
+    )
 
     /// The user's choices. One for the whole app.
     let preferences = AppPreferences()
@@ -120,6 +137,7 @@ final class LiveServices {
         // unfinished captures and transcription jobs must stay out of backups.
         try? await backup.applyAtLaunch(preferences.includeRecordingsInDeviceBackup)
         await recorder.housekeeping()
+        activity.start(recorder: recorder, library: library)
         let alerts = RecordingAlerts(services: services, preferences: preferences)
         alerts.start()
         self.alerts = alerts

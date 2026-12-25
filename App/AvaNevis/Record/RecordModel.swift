@@ -262,8 +262,11 @@ final class RecordModel {
     // MARK: - Start
 
     /// Reminder (once), then the microphone permission, then the recorder.
-    func startTapped() async {
+    /// - Parameter audioOnly: set by a start that came from Siri, a shortcut, the
+    ///   Action Button or Control Center. `nil` means the user's own setting.
+    func startTapped(audioOnly: Bool? = nil) async {
         guard request == nil, startStep == nil, status.phase == .idle else { return }
+        audioOnlyOverride = audioOnly
         notice = nil
         if preferences.recordingReminderSeen {
             await checkMicrophone()
@@ -308,7 +311,13 @@ final class RecordModel {
         }
     }
 
-    func dismissStartSheet() { startStep = nil }
+    func dismissStartSheet() {
+        startStep = nil
+        audioOnlyOverride = nil
+    }
+
+    /// "Audio only" asked for by the start in progress, when it differs from the setting.
+    private var audioOnlyOverride: Bool?
 
     private func start() async {
         guard request == nil else { return }
@@ -316,7 +325,9 @@ final class RecordModel {
         request = .starting
         cancelRequested = false
         waveform = WaveformBuffer()
-        let options = RecordingOptions(audioOnly: preferences.recordAudioOnly, transcription: preferences.transcriptionRequest)
+        let audioOnly = audioOnlyOverride ?? preferences.recordAudioOnly
+        audioOnlyOverride = nil
+        let options = RecordingOptions(audioOnly: audioOnly, transcription: audioOnly ? nil : preferences.transcriptionRequest)
         do {
             _ = try await recorder.start(options)
             self.options = options
