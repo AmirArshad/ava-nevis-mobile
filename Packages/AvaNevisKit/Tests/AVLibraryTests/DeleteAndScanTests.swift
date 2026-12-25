@@ -129,6 +129,42 @@ import Testing
         #expect(try await files.open().start().imported.map(\.rawValue) == ["20260302_101500_1"])
     }
 
+    /// A copy that a commit has begun has its ID already, although no recording lists it.
+    @Test func theIDOfAnUnfinishedCommitIsNotTaken() async throws {
+        let files = try TestLibrary()
+        let start = try #require(DesktopNaming(timeZone: { TestLibrary.zone }).parse("2026-07-13T12:00:00"))
+        let capture = try files.capture(at: start)
+        files.failures.cut(at: .audioInPlace)
+        await #expect(throws: PowerCut.self) { try await files.open().commit(capture) }
+        files.failures.cut(at: nil)
+        try TestLibrary.audio.write(to: files["recording_2026-07-13T12-00-00.opus"])
+        let library = files.open()
+        #expect(try await library.start().imported.map(\.rawValue) == ["20260713_120000_1"])
+        #expect(try await library.commit(capture).rawValue == "20260713_120000")
+        #expect(try await files.open().start().imported.isEmpty)
+        #expect(try await library.recordings().count == 2)
+    }
+
+    @Test func aFileKeepsTheIDInItsOwnName() async throws {
+        let files = try TestLibrary()
+        // Without a time in its name it gets the time of the scan, which the other file carries.
+        for name in ["holiday.opus", "meeting_20261225_153000.opus"] { try TestLibrary.audio.write(to: files[name]) }
+        let library = files.open()
+        #expect(try await library.start().imported.map(\.rawValue).sorted() == ["20261225_153000", "20261225_153000_1"])
+        #expect(try await library.audioURL(for: RecordingID("20261225_153000")).lastPathComponent == "meeting_20261225_153000.opus")
+    }
+
+    /// They would share one Markdown file where names ignore case.
+    @Test func namesThatDifferOnlyInCaseAreOneRecording() async throws {
+        let files = try TestLibrary()
+        for name in ["foo.opus", "FOO.wav"] { try TestLibrary.audio.write(to: files[name]) }
+        let library = files.open()
+        let imported = try await library.start().imported
+        #expect(imported.count == 1)
+        #expect(try await library.audioURL(for: #require(imported.first)).lastPathComponent == "FOO.wav")
+        #expect(try await files.open().start().imported.isEmpty)
+    }
+
     @Test func lengthsAreReadFromTheAudio() async throws {
         let files = try TestLibrary()
         // One Ogg page with the Opus header, one last page at 3 s after the pre-skip of 312.

@@ -128,11 +128,12 @@ extension FileRecordingLibrary {
             ["audioPath", "transcriptPath"].compactMap { RecordMapping.fileName(row, $0) }.map { DesktopNaming.stem($0).lowercased() }
         } + waiting.map { DesktopNaming.stem($0).lowercased() })
 
-        // By name without extension. Of a WAV and an Opus file with one name the WAV is taken, as on desktop.
+        // By name without extension, in lower case: `foo.opus` and `FOO.wav` would share their Markdown
+        // file. Of a WAV and an Opus file with one name the WAV is taken, as on desktop.
         var candidates: [String: String] = [:]
         for name in try folder.names() where isImportable(name) {
-            let stem = DesktopNaming.stem(name)
-            guard !listed.contains(stem.lowercased()) else { continue }
+            let stem = DesktopNaming.stem(name).lowercased()
+            guard !listed.contains(stem) else { continue }
             if candidates[stem] == nil || name.lowercased().hasSuffix(".wav") { candidates[stem] = name }
         }
         guard !candidates.isEmpty else { return }
@@ -140,10 +141,12 @@ extension FileRecordingLibrary {
         var taken = Set(rows.map(RecordMapping.id))
         var added: [JSONObject] = []
         var notes: [String] = []
-        for (stem, audioName) in candidates.sorted(by: { $0.key < $1.key }) {
+        for audioName in candidates.sorted(by: { $0.key < $1.key }).map(\.value) {
+            let stem = DesktopNaming.stem(audioName)
             let scanned = naming.scannedName(stem: stem, now: now())
             var id = scanned.id
-            if taken.contains(id) {
+            // An ID that is not in the file's own name can belong to an unfinished commit, or to another file.
+            if taken.contains(id) || DesktopNaming.id(fromStem: stem) != id {
                 let base = id.split(separator: "_").prefix(2).joined(separator: "_")
                 id = try freeID(base, taken: taken)
             }
