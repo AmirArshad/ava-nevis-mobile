@@ -19,6 +19,7 @@ extension FileRecordingLibrary {
             if rows.isEmpty, let deleted { try rememberLeftoversInDoubt(except: deleted) }
             let canJudge = isLibraryPresent && canJudgeLeftovers(by: rows)
             _ = settleInterruptedDeletes(rows, canRemove: canJudge, deleted: deleted, &report)
+            if canJudge { settleTranscriptFiles(rows) }
             // `nil`: which files belong to Recently Deleted is not known now.
             if let held {
                 let waiting = settleInterruptedCommits(rows, canRemove: canJudge, held: held, &report)
@@ -118,6 +119,7 @@ extension FileRecordingLibrary {
     /// recording from being saved. The names then go into a further file, and into the
     /// same one the next time.
     func rememberLeftoversInDoubt(except deleted: Set<String> = []) throws {
+        for name in try folder.names() where name.hasPrefix(TranscriptFilesNote.prefix) { try? folder.remove(name) }
         let present = try leftovers()
         let current = present.subtracting(deleted)
         let files = try doubtFiles()

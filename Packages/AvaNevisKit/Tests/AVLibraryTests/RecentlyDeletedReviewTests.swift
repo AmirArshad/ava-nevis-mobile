@@ -63,7 +63,7 @@ private extension TestLibrary {
         try files.seedFiles(other)
         let library = files.open()
         try await library.delete(RecordingID(first))
-        try await library.saveTranscript(transcript([(0, 5, "Again.")]), for: RecordingID(other))
+        try await library.save(transcript([(0, 5, "Again.")]), for: RecordingID(other), choosing: .replace)
         try await library.restore(#require(await library.recentlyDeleted().first?.id))
         #expect(try await library.transcript(for: RecordingID(first)) != nil)
     }

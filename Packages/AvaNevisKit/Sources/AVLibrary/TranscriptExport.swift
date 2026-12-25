@@ -28,6 +28,8 @@ public enum TranscriptExportError: Error, Hashable, Sendable, LocalizedError {
 /// The names the user gave to speakers, from the record's `ai.diarization.speakerNames`.
 struct SpeakerNames: Hashable, Sendable {
     private var names: [String: String] = [:]
+    /// The labels with a name, in the order of the record.
+    private var labels: [String] = []
 
     private static let label = "(?:Speaker (?:[1-9][0-9]?)|SPEAKER_[0-9]{2})"
     private static let key = TextPattern(label)
@@ -40,7 +42,20 @@ struct SpeakerNames: Hashable, Sendable {
     init(record: JSONObject) {
         let stored = record["ai"]?.objectValue?["diarization"]?.objectValue?["speakerNames"]?.objectValue
         for entry in stored?.entries ?? [] where Self.key.wholeMatch(in: entry.key) != nil {
-            if let name = entry.value.stringValue.map(Self.clean), !name.isEmpty { names[entry.key] = name }
+            if let name = entry.value.stringValue.map(Self.clean), !name.isEmpty {
+                names[entry.key] = name
+                labels.append(entry.key)
+            }
+        }
+    }
+
+    /// The names, each once: by the first line of their speakers, then those without a line.
+    /// A label that was "renamed" to itself is no name.
+    func inOrder(ofSpeakers speakers: [String?]) -> [String] {
+        var seen: Set<String> = []
+        return (speakers.compactMap(\.self) + labels).compactMap { label in
+            guard let name = names[label], name != label, seen.insert(name).inserted else { return nil }
+            return name
         }
     }
 
@@ -163,7 +178,9 @@ enum TranscriptExport {
 
     /// A file name, without extension, that is safe on every system the file may
     /// travel to and never hidden.
-    static func fileBaseName(title: String) -> String {
+    ///
+    /// - Parameter detail: stands in brackets after the title, also after a long one.
+    static func fileBaseName(title: String, detail: String? = nil) -> String {
         func trimDots(_ text: String) -> String {
             var view = Substring(text)
             while let last = view.last, last == "." || last == " " { view.removeLast() }
@@ -172,10 +189,11 @@ enum TranscriptExport {
         }
         var name = trimDots(TextRules.prefix(TextRules.collapsed(unsafe.replacing(in: title) { _ in " " }), scalars: 120))
         name = trimDots(knownExtension.replacing(in: name) { _ in "" })
+        let suffix = detail.map { " (\(TextRules.prefix(TextRules.collapsed(unsafe.replacing(in: $0) { _ in " " }), scalars: 40)))" } ?? ""
         // A file name holds 255 bytes; this leaves room for a number and the extension.
-        while name.utf8.count > 200 { name.removeLast() }
+        while !name.isEmpty, name.utf8.count + suffix.utf8.count > 200 { name.removeLast() }
         name = trimDots(name)
-        if name.isEmpty { return "transcript" }
-        return reserved.matches(name) ? "file \(name)" : name
+        if name.isEmpty { return "transcript" + suffix }
+        return (reserved.matches(name) ? "file \(name)" : name) + suffix
     }
 }

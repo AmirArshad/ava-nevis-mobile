@@ -38,7 +38,7 @@ import Testing
         try files.seedDesktop()
         let before = try files.rows()[0]
         let library = files.open()
-        try await library.saveTranscript(transcript([(0, 5, "New words.")]), for: id)
+        try await library.save(transcript([(0, 5, "New words.")]), for: id, choosing: .replace)
         let after = try files.rows()[0]
         for key in ["id", "title", "date", "duration", "durationSeconds", "audioPath", "tag", "transcriptionRequest",
                     "speakerNames", "tags", "futureField"] {
@@ -80,7 +80,7 @@ import Testing
     @Test func anOldRunIsNotShownForANewerDesktopTranscript() async throws {
         let files = try TestLibrary()
         try files.seedDesktop()
-        try await files.open().saveTranscript(transcript([(0, 5, "Phone.")]), for: id)
+        try await files.open().save(transcript([(0, 5, "Phone.")]), for: id, choosing: .replace)
         var row = try files.rows()[0]
         row["transcriptPath"] = .string("/x/meeting_\(id).transcript-desktop.md")
         row["transcriptionEngine"] = .string("qwen3-asr")

@@ -238,7 +238,7 @@ public actor FileRecordingLibrary: RecordingLibrary {
         broadcaster.send(.updated(id))
     }
 
-    private func row(_ id: RecordingID) throws -> JSONObject {
+    func row(_ id: RecordingID) throws -> JSONObject {
         try start()
         guard let row = try load().first(where: { RecordMapping.id($0) == id.rawValue }) else { throw LibraryError.notFound(id) }
         return row
@@ -293,7 +293,7 @@ public actor FileRecordingLibrary: RecordingLibrary {
         return text
     }
 
-    private func captionsName(_ row: JSONObject) -> String? {
+    func captionsName(_ row: JSONObject) -> String? {
         let name = RecordMapping.fileName(row, "captionsPath")
             ?? RecordMapping.fileName(row, "audioPath").map { DesktopNaming.stem($0) + ".captions.json" }
         return name.flatMap { $0.lowercased().hasSuffix(".json") ? $0 : nil }
@@ -311,12 +311,15 @@ public actor FileRecordingLibrary: RecordingLibrary {
         }
     }
 
+    /// With the labels of the engine as speakers.
+    func labelledSegments(_ row: JSONObject, markdown: String) -> [TranscriptSegment] {
+        let segments = (try? captions(row, for: markdown))?.transcriptSegments ?? []
+        return segments.isEmpty ? TranscriptMarkdown.segments(markdown) : segments
+    }
+
     private func segments(_ row: JSONObject, markdown: String) -> [TranscriptSegment] {
         let names = SpeakerNames(record: row)
-        let sidecar = try? captions(row, for: markdown)
-        var segments = sidecar?.transcriptSegments ?? []
-        if segments.isEmpty { segments = TranscriptMarkdown.segments(markdown) }
-        return segments.map { segment in
+        return labelledSegments(row, markdown: markdown).map { segment in
             var named = segment
             named.speaker = names.display(segment.speaker)
             return named
@@ -325,7 +328,10 @@ public actor FileRecordingLibrary: RecordingLibrary {
 
     public func transcript(for id: RecordingID) throws -> Transcript? {
         let row = try row(id)
-        guard let markdown = transcriptText(row) else { return nil }
+        return transcriptText(row).map { transcript(row, markdown: $0) }
+    }
+
+    func transcript(_ row: JSONObject, markdown: String) -> Transcript {
         let run = RecordMapping.currentRun(row)
         let language = run.map { $0["language"]?.stringValue }
             ?? TranscriptMarkdown.primaryLanguage(row["detectedLanguage"]?.stringValue ?? row["language"]?.stringValue)
@@ -608,11 +614,18 @@ public actor FileRecordingLibrary: RecordingLibrary {
     }
 
     public func saveTranscript(_ transcript: Transcript, for id: RecordingID) throws {
+        try saveNow(transcript, for: id, replacing: nil)
+    }
+
+    func saveNow(_ transcript: Transcript, for id: RecordingID, replacing answer: ReplacementAnswer?) throws {
         try start()
         var rows = try load()
         guard let index = rows.firstIndex(where: { RecordMapping.id($0) == id.rawValue }) else { throw LibraryError.notFound(id) }
         let before = rows[index]
         guard let audioName = RecordMapping.fileName(before, "audioPath") else { throw LibraryError.audioMissing(id) }
+        // Before anything is written.
+        let handwork = try handwork(before)
+        if let handwork, !handwork.isEmpty, answer?.stamp != handwork.stamp { throw LibraryError.replacementNotAnswered(id) }
 
         var clean = transcript
         clean.segments = TranscriptMarkdown.writable(transcript.segments)
@@ -633,10 +646,11 @@ public actor FileRecordingLibrary: RecordingLibrary {
         let attempt = UUID().uuidString.lowercased()
         let transcriptName = RecordMapping.transcriptName(audioName: audioName, attemptID: attempt)
         let captionsName = RecordMapping.captionsName(audioName: audioName, attemptID: attempt)
-        func removeNewFiles() {
-            try? folder.remove(transcriptName)
-            try? folder.remove(captionsName)
-        }
+        let left = transcriptFiles(before) + ["\(DesktopNaming.stem(audioName)).captions.json"]
+        try noteTranscriptFiles([transcriptName, captionsName] + left, of: id)
+        try folder.hooks.cut(.transcriptFilesNoted)
+        let unchanged = rows
+        func removeNewFiles() { try? dropTranscriptFiles([transcriptName, captionsName], of: id, unchanged) }
         do {
             try folder.write(Data(markdown.utf8), to: transcriptName)
             try folder.write(sidecar.serialized(), to: captionsName)
@@ -650,6 +664,9 @@ public actor FileRecordingLibrary: RecordingLibrary {
             &rows[index], transcript: clean, attemptID: attempt,
             transcriptPath: folder[transcriptName].path, captionsPath: folder[captionsName].path, transcriptHash: hash
         )
+        if handwork != nil, answer?.choice == .keepAlongside {
+            RecordMapping.addVersion(mapping.version(of: before, id: UUID().uuidString.lowercased(), keptAt: now()), to: &rows[index])
+        }
         do throws(SaveFailure) {
             try save(rows)
         } catch {
@@ -659,17 +676,7 @@ public actor FileRecordingLibrary: RecordingLibrary {
         }
         try folder.hooks.cut(.metadataSaved)
 
-        let used = FileReferences(rows)
-        let stem = DesktopNaming.stem(audioName)
-        let replaced = [
-            RecordMapping.fileName(before, "transcriptPath").flatMap { $0.lowercased().hasSuffix(".md") ? $0 : nil },
-            RecordMapping.fileName(before, "captionsPath").flatMap { $0.lowercased().hasSuffix(".json") ? $0 : nil },
-        ].compactMap { $0 }.filter { !used.contains($0) }
-        for name in replaced where folder.info(name) != nil { try? folder.remove(name) }
-        // The unnumbered timing file of older versions. The record itself always counts as naming it.
-        let others = FileReferences(rows.filter { RecordMapping.id($0) != id.rawValue })
-        let legacy = "\(stem).captions.json"
-        if !others.contains(legacy), folder.info(legacy) != nil { try? folder.remove(legacy) }
+        try dropTranscriptFiles(left, of: id, rows)
         broadcaster.send(.updated(id))
     }
 
@@ -718,7 +725,9 @@ public actor FileRecordingLibrary: RecordingLibrary {
     /// case. Other audio with one of them is never added as a recording.
     static func listedStems(_ rows: [JSONObject]) -> Set<String> {
         Set(rows.flatMap { row in
-            ["audioPath", "transcriptPath"].compactMap { RecordMapping.fileName(row, $0).map { DesktopNaming.stem($0).lowercased() } }
+            ([RecordMapping.fileName(row, "audioPath"), RecordMapping.fileName(row, "transcriptPath")]
+                + RecordMapping.versions(row).map { RecordMapping.fileName($0, "transcriptPath") })
+                .compactMap { $0.map { DesktopNaming.stem($0).lowercased() } }
         })
     }
 
@@ -806,6 +815,10 @@ public actor FileRecordingLibrary: RecordingLibrary {
     public func exportTranscript(_ id: RecordingID, as format: TranscriptExportFormat) throws -> URL {
         let row = try row(id)
         guard let markdown = transcriptText(row) else { throw TranscriptExportError.noTranscript }
+        return try export(row, markdown: markdown, as: format, base: TranscriptExport.fileBaseName(title: RecordMapping.title(row)))
+    }
+
+    func export(_ row: JSONObject, markdown: String, as format: TranscriptExportFormat, base: String) throws -> URL {
         let names = SpeakerNames(record: row)
         let text: String
         switch format {
@@ -817,7 +830,6 @@ public actor FileRecordingLibrary: RecordingLibrary {
             text = format == .srt ? TranscriptExport.srt(cues, names: names) : TranscriptExport.vtt(cues, names: names)
         }
         try prepareExportsDirectory()
-        let base = TranscriptExport.fileBaseName(title: RecordMapping.title(row))
         var counter = 1
         while true {
             let name = (counter == 1 ? base : "\(base) \(counter)") + "." + format.fileExtension

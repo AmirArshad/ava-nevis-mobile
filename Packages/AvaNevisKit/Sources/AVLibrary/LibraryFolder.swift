@@ -12,7 +12,9 @@ enum LibraryStep: Hashable, Sendable {
     case restorePlanned, fileRestored(Int), filesRestored, copyDropped(Int)
     /// `removalNoted`: a purge has written down that an entry is past its time.
     case removalNoted, removalDecided, fileRemoved(Int)
-    case transcriptWritten
+    /// A new transcript, or the removal of an older one. `transcriptFilesNoted`: the files that
+    /// may be left over are written down. `transcriptFilesDropped`: those left over are gone.
+    case transcriptFilesNoted, transcriptWritten, transcriptFilesDropped
 }
 
 struct LibraryHooks: Sendable {
@@ -225,6 +227,22 @@ struct DeletionNote: Codable, Hashable {
     var files: [String]
 
     static func hash(_ library: Data) -> String { TextRules.sha256Hex(library) }
+}
+
+/// Written before the transcript of a recording changes, removed when its files are settled.
+/// It names every file that nothing may need afterwards: the new ones when the change did
+/// not become real, the old ones when it did. A start removes those that the recording, still
+/// listed, does not use. It is dropped unread when the list was damaged, lost or empty,
+/// because such a list cannot tell what is unused.
+struct TranscriptFilesNote: Codable, Hashable {
+    var recordingID: String
+    var files: [String]
+
+    static let prefix = ".transcript-files-"
+
+    static func fileName(recordingID: String) -> String {
+        prefix + TextRules.sha256Hex(Data(recordingID.utf8)).prefix(32) + ".json"
+    }
 }
 
 /// Written before a capture's audio is copied in, removed after the metadata is

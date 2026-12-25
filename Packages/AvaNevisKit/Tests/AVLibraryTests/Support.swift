@@ -30,6 +30,12 @@ final class Switch: @unchecked Sendable {
 }
 
 extension FileRecordingLibrary {
+    /// The user was asked about the transcript as it is now, and chose.
+    func save(_ transcript: Transcript, for id: RecordingID, choosing choice: ReplacedTranscriptChoice) async throws {
+        let stamp = try #require(await transcriptHandwork(for: id)).stamp
+        try await saveTranscript(transcript, for: id, replacing: ReplacementAnswer(choice: choice, stamp: stamp))
+    }
+
     /// What the screen does for "Delete all".
     func deleteAllRecentlyDeleted() throws { try deletePermanently(recentlyDeleted().map(\.id)) }
 }

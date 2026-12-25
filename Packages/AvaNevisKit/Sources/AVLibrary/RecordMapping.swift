@@ -34,9 +34,11 @@ import Foundation
 /// | `mobileCapture.markers` | list of positions in seconds |
 /// | `mobileCapture.audioBytes` | the size of the audio file at the save; missing in older records |
 /// | `mobileCapture.inputName`, `.inputPortType` | the microphone |
-/// | `mobileTranscriptionRequest` | `{engine, language}`: asked for and not yet run |
+/// | `mobileTranscriptionRequest` | `{engine, language, replacement: {choice, stamp}}`: asked for and not yet run. `replacement` is the user's answer about the transcript it replaces, `choice` a `ReplacedTranscriptChoice`; missing when nobody was asked |
 /// | `mobileTranscriptionFailure` | `{code, error}`; valid while `error` equals `transcriptionError` |
 /// | `mobileTranscriptionRun` | the engine run: `attemptId`, `engine`, `engineLabel`, `model`, `modelRevision`, `requestedCompute`, `actualCompute`, `deviceModel`, `osVersion`, `appVersion`, `completedAt`, `language`, `duration`; valid while `transcriptPath` names that attempt |
+///
+/// | `mobileTranscriptVersions` | older transcripts the user kept, the last one kept at the end. Each is `id`, `keptAt` (UTC) and, word for word and under their own names, what this row said about the transcript while it was the current one: `transcriptKeys` and `ai.diarization` with the speaker names. What the row did not have is left out |
 ///
 /// The caption timing file has one such key, `mobileSegments`: see `CaptionSidecar`.
 struct RecordMapping {
@@ -45,7 +47,15 @@ struct RecordMapping {
         static let request = "mobileTranscriptionRequest"
         static let failure = "mobileTranscriptionFailure"
         static let run = "mobileTranscriptionRun"
+        static let versions = "mobileTranscriptVersions"
     }
+
+    /// What a row says about its current transcript, besides `ai.diarization`.
+    static let transcriptKeys = [
+        "transcriptPath", "captionsPath", "captionsSourceTranscriptHash", "language", "detectedLanguage", "languageSource",
+        "model", "transcriptionEngine", "transcriptionModelId", "transcriptionResult", "transcriptionDevice",
+        "transcriptionComputeType", Key.run,
+    ]
 
     var naming: DesktopNaming
 
@@ -167,7 +177,10 @@ struct RecordMapping {
         let status = Self.status(row)
         var request: TranscriptionRequest?
         if status != .completed, let stored = row[Key.request]?.objectValue, let engine = stored["engine"]?.stringValue {
-            request = TranscriptionRequest(engine: EngineID(rawValue: engine), language: stored["language"]?.stringValue)
+            request = TranscriptionRequest(
+                engine: EngineID(rawValue: engine), language: stored["language"]?.stringValue,
+                replacement: Self.answer(stored["replacement"]?.objectValue)
+            )
         }
         var audioOnly = false
         if case .failed(TranscriptionStatus.audioOnlyCode, _) = status { audioOnly = true }
@@ -194,6 +207,50 @@ struct RecordMapping {
             audioByteCount: audioByteCount
         )
     }
+
+    private static func answer(_ stored: JSONObject?) -> ReplacementAnswer? {
+        guard let choice = stored?["choice"]?.stringValue.flatMap(ReplacedTranscriptChoice.init(rawValue:)),
+              let stamp = stored?["stamp"]?.stringValue
+        else { return nil }
+        return ReplacementAnswer(choice: choice, stamp: stamp)
+    }
+
+    // MARK: Older transcripts
+
+    /// The kept versions, the last one kept at the end.
+    static func versions(_ row: JSONObject) -> [JSONObject] {
+        (row[Key.versions]?.arrayValue ?? []).compactMap(\.objectValue).filter { !id($0).isEmpty }
+    }
+
+    /// The current transcript of `row` as a version. Its files are the ones it has already.
+    func version(of row: JSONObject, id: String, keptAt: Date) -> JSONObject {
+        var version = JSONObject([("id", .string(id)), ("keptAt", .string(naming.isoUTC(keptAt)))])
+        for key in Self.transcriptKeys { version[key] = row[key] }
+        if let diarization = row["ai"]?.objectValue?["diarization"] {
+            version["ai"] = .object(JSONObject([("diarization", diarization)]))
+        }
+        return version
+    }
+
+    static func addVersion(_ version: JSONObject, to row: inout JSONObject) {
+        row[Key.versions] = .array((row[Key.versions]?.arrayValue ?? []) + [.object(version)])
+    }
+
+    static func removeVersion(_ version: String, from row: inout JSONObject) {
+        let left = (row[Key.versions]?.arrayValue ?? []).filter { $0.objectValue.map(id) != version }
+        row[Key.versions] = left.isEmpty ? nil : .array(left)
+    }
+
+    /// The row as it would be with this version as its transcript, so that all that reads a
+    /// row reads a version too. It is never written.
+    static func row(_ row: JSONObject, with version: JSONObject) -> JSONObject {
+        var result = row
+        for key in transcriptKeys + ["ai"] { result[key] = version[key] }
+        result[Key.versions] = nil
+        return result
+    }
+
+    func keptAt(_ version: JSONObject) -> Date? { version["keptAt"]?.stringValue.flatMap(naming.parse) }
 
     // MARK: Writing
 
@@ -247,7 +304,11 @@ struct RecordMapping {
     }
 
     private static func object(_ request: TranscriptionRequest) -> JSONValue {
-        .object(JSONObject([("engine", .string(request.engine.rawValue)), ("language", .optional(request.language))]))
+        var object = JSONObject([("engine", .string(request.engine.rawValue)), ("language", .optional(request.language))])
+        if let answer = request.replacement {
+            object["replacement"] = .object(JSONObject([("choice", .string(answer.choice.rawValue)), ("stamp", .string(answer.stamp))]))
+        }
+        return .object(object)
     }
 
     static func markPending(_ row: inout JSONObject, request: TranscriptionRequest) {
