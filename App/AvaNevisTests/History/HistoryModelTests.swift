@@ -68,6 +68,23 @@ import Testing
         }
     }
 
+    @Test func aListThatWasCoveredForgetsJobsThatEndedMeanwhile() async {
+        let library = LibraryDouble([sample("a")])
+        let jobs = TranscriptionDouble()
+        await jobs.set(.running(fraction: 0.4), for: RecordingID("a"))
+        let model = HistoryModel(library: library, transcription: jobs)
+        let first = Task { await model.run() }
+        #expect(await eventually { model.rows.first?.job == .running(fraction: 0.4) })
+        first.cancel()
+        await first.value
+
+        await library.set(items: [sample("a", status: .completed)])
+        await jobs.set(.completed, for: RecordingID("a"))
+        let second = Task { await model.run() }
+        defer { second.cancel() }
+        #expect(await eventually { model.rows.first?.recording.transcription == .completed && model.rows.first?.job == nil })
+    }
+
     @Test func aLibraryThatCannotBeReadSaysWhyAndRecovers() async {
         let library = LibraryDouble([sample("a")])
         await library.set(failure: .writeFailed("No access"))

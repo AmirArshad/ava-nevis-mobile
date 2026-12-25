@@ -81,11 +81,21 @@ final class HistoryModel {
         // Subscribed before the first read, so that nothing falls in between.
         let changes = await library.changes()
         let updates = await transcription.jobUpdates()
+        // The list stops listening while another screen covers it. What it knew of
+        // the queue may be long over, so it is asked again.
+        jobs = await currentJobs() ?? jobs
         await reload()
         await withTaskGroup(of: Void.self) { group in
             group.addTask { for await change in changes { await self.apply(change) } }
             group.addTask { for await update in updates { await self.apply(update) } }
         }
+    }
+
+    private func currentJobs() async -> [RecordingID: TranscriptionJobState]? {
+        guard let recordings = try? await library.recordings() else { return nil }
+        var states: [RecordingID: TranscriptionJobState] = [:]
+        for recording in recordings { states[recording.id] = await transcription.jobState(for: recording.id) }
+        return states
     }
 
     func reload() async {

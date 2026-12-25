@@ -47,8 +47,7 @@ final class RecordingDetailModel {
     func run() async {
         let changes = await library.changes()
         let updates = await transcription.jobUpdates()
-        let current = await transcription.jobState(for: id)
-        if job == nil { job = current }
+        job = await transcription.jobState(for: id)
         await load()
         await withTaskGroup(of: Void.self) { group in
             group.addTask {
@@ -97,6 +96,8 @@ private struct RecordingDetailContent: View {
     @State private var actions: RecordingActions
     @State private var titleHidden = false
     @FocusState private var editingTitle: Bool
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.isPresented) private var isPresented
 
     init(id: RecordingID, position: TimeInterval?, services: AppServices) {
         self.id = id
@@ -131,6 +132,8 @@ private struct RecordingDetailContent: View {
         .navigationTitle(model.recording?.title ?? "")
         .navigationBarTitleDisplayMode(.inline)
         .task { await model.run() }
+        // Back to the list. Beside the list there is nothing to go back to; the page then says it is gone.
+        .onChange(of: model.phase) { if model.phase == .gone, isPresented { dismiss() } }
         .recordingActions(actions)
     }
 
