@@ -371,7 +371,7 @@ extension FileRecordingLibrary {
         let place = entryFolder(entry.token)
         let references = FileReferences(rows)
         if let plan = entry.plan {
-            if isListed(plan.row, plan.files, in: place, rows) {
+            if try isListed(plan.row, plan.files, in: place, rows) {
                 // The restore became real.
                 try finishReturn(plan.files + plan.shared.map { .init(name: $0, newName: $0) }, from: place, &settled)
                 return nil
@@ -382,7 +382,7 @@ extension FileRecordingLibrary {
             // When this fails the old plan stays, and there is nothing left to undo by it.
             try? write(entry)
         }
-        if isListed(entry.row, entry.ownPlaces, in: place, rows) {
+        if try isListed(entry.row, entry.ownPlaces, in: place, rows) {
             // The move never became real, or an older list is back.
             try finishReturn(entry.ownPlaces + entry.sharedPlaces, from: place, &settled)
             return nil
@@ -401,17 +401,21 @@ extension FileRecordingLibrary {
     }
 
     /// Whether the list has this very recording, and not another one that took its ID.
-    /// Then its audio would be in both folders. `files` are those that were moved: a copy
-    /// of a shared file says nothing.
-    private func isListed(_ row: JSONObject, _ files: [DeletedEntry.Plan.Move], in place: LibraryFolder, _ rows: [JSONObject]) -> Bool {
+    /// Then its audio would be in both folders, with other bytes. The same bytes are its own
+    /// audio, which the entry of a recording that shared it has put back first. `files` are
+    /// those that were moved: a copy of a shared file says nothing. Throws when the bytes
+    /// cannot be compared.
+    private func isListed(_ row: JSONObject, _ files: [DeletedEntry.Plan.Move], in place: LibraryFolder, _ rows: [JSONObject]) throws -> Bool {
         let audio = RecordMapping.fileName(row, "audioPath")?.lowercased()
         guard rows.contains(where: {
             RecordMapping.id($0) == RecordMapping.id(row) && RecordMapping.sessionID($0) == RecordMapping.sessionID(row)
                 && RecordMapping.fileName($0, "audioPath")?.lowercased() == audio
         }) else { return false }
-        func isInBoth(_ file: DeletedEntry.Plan.Move) -> Bool { place.exists(file.name) && folder.exists(file.newName) }
-        if let audio = files.first(where: { $0.newName.lowercased() == audio }) { return !isInBoth(audio) }
-        return !files.contains(where: isInBoth)
+        func isAnother(_ file: DeletedEntry.Plan.Move) throws -> Bool {
+            try place.exists(file.name) && folder.exists(file.newName) && !place.hasSameBytes(file.name, as: file.newName, in: folder)
+        }
+        if let audio = files.first(where: { $0.newName.lowercased() == audio }) { return try !isAnother(audio) }
+        return try !files.contains(where: isAnother)
     }
 
     /// Files that are in the recordings folder and missing in the entry go into the entry.
