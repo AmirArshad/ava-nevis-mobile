@@ -8,9 +8,19 @@ import UIKit
 @MainActor
 private final class Hosted {
     let window: UIWindow
+    /// Another test's cover can still be in the scene.
+    private let earlier: [UIWindow]
+
+    /// The app lock's window over this one.
+    var cover: UIWindow? {
+        window.windowScene?.windows.first { other in
+            other !== window && !other.isHidden && other.windowLevel > .alert && !earlier.contains { $0 === other }
+        }
+    }
 
     init(_ view: some View) throws {
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        earlier = scene.windows
         window = UIWindow(windowScene: scene)
         window.windowLevel = .alert
         window.rootViewController = UIHostingController(rootView: view)
@@ -81,16 +91,40 @@ private final class Page {
                 .appLock()
                 .environment(bench.services)
                 .environment(script.dependencies)
+                .environment(NeedsAttentionModel(services: bench.services))
         )
-        let scene = try #require(hosted.window.windowScene)
-        func cover() -> UIWindow? { scene.windows.first { $0 !== hosted.window && !$0.isHidden && $0.windowLevel > .alert } }
         #expect(script.dependencies.appLock.isLocked)
-        #expect(await eventually { cover() != nil })
+        #expect(await eventually { hosted.cover != nil })
         await model.askDeleteAll()
         #expect(model.question == .deleteAll([DeletedRecordingID("entry-a")]))
         #expect(await eventually { hosted.window.rootViewController?.presentedViewController != nil })
-        #expect(cover()?.isKeyWindow == true)
-        #expect(cover()?.isOpaque == true)
+        #expect(hosted.cover?.isKeyWindow == true)
+        #expect(hosted.cover?.isOpaque == true)
+    }
+
+    /// The section, its question and its number are all below the lock's window.
+    @Test func theLockCoversNeedsAttention() async throws {
+        let bench = RecordBench(library: LibraryDouble())
+        let capture = KeptCapture(id: .init(rawValue: "a"), condition: .cutOff, canRecover: true, location: "captures/a.capture")
+        await bench.recorder.leave([capture])
+        let script = SettingsScript { $0.appLockEnabled = true }
+        let attention = NeedsAttentionModel(services: bench.services)
+        let questions = AttentionQuestions()
+        let hosted = try Hosted(
+            TabView { Tab("History", systemImage: "clock") { HistoryScreen() }.badge(attention.count) }
+                .attentionQuestions(questions, model: attention)
+                .appLock()
+                .environment(bench.services)
+                .environment(script.dependencies)
+                .environment(attention)
+        )
+        #expect(await eventually { attention.count == 1 && hosted.cover != nil })
+        questions.deleting = capture
+        #expect(await eventually { hosted.window.rootViewController?.presentedViewController != nil })
+        #expect(hosted.cover?.isKeyWindow == true)
+        #expect(hosted.cover?.isOpaque == true)
+        #expect(hosted.cover?.accessibilityViewIsModal == true)
+        #expect(hosted.cover?.frame == hosted.window.frame)
     }
 
     @Test(arguments: [nil, "b"] as [String?])

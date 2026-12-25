@@ -101,14 +101,14 @@ func abandonedCapture(in directories: AppDirectories, request: TranscriptionRequ
             makeSource: { SyntheticAudioSource() }
         )
         let bench = RecordBench(recorder: recorder, directories: directories, library: library)
-        let model = RecoveryModel(services: bench.services, damagedCaptureCount: nil, device: "iPhone")
+        let model = RecoveryModel(attention: NeedsAttentionModel(services: bench.services, device: "iPhone"))
         await model.load()
         let item = try #require(model.items.first)
-        #expect(item.state == .offered)
+        #expect(item.state == .idle)
         #expect(try await library.recordings().isEmpty)
 
         await model.recover(item.id)
-        guard case .saved(let recording) = model.items.first?.state else {
+        guard case .recovered(let recording) = model.notices.first?.outcome else {
             Issue.record("not saved: \(String(describing: model.items.first?.state))")
             return
         }
@@ -121,20 +121,22 @@ func abandonedCapture(in directories: AppDirectories, request: TranscriptionRequ
 
 @MainActor
 @Suite struct RecoveryModelTests {
-    private let capture = RecoverableCapture(id: .init(), startedAt: .now, recoverableDuration: 90, audioOnly: false)
+    private let capture = KeptCapture(RecoverableCapture(id: .init(), startedAt: .now, recoverableDuration: 90, audioOnly: false))
 
-    private func make(damaged: Int = 0) async -> (RecordBench, RecoveryModel) {
+    private func make(others: [KeptCapture] = []) async -> (RecordBench, RecoveryModel) {
         let bench = RecordBench()
-        await bench.recorder.leave([capture])
-        let model = RecoveryModel(services: bench.services, damagedCaptureCount: { damaged }, device: "iPhone")
+        await bench.recorder.leave([capture] + others)
+        let model = RecoveryModel(attention: NeedsAttentionModel(services: bench.services, device: "iPhone"))
         await model.load()
         return (bench, model)
     }
 
     @Test func offeringAloneDoesNothing() async {
-        let (bench, model) = await make(damaged: 2)
-        #expect(model.items.map(\.capture) == [capture])
-        #expect(model.damagedCount == 2)
+        let damaged = KeptCapture(id: .init(rawValue: "damaged"), condition: .noAudioFound, location: "captures/damaged.capture")
+        let (bench, model) = await make(others: [damaged])
+        #expect(model.items.map(\.capture) == [capture], "only what was never saved")
+        #expect(model.otherCount == 1)
+        #expect(model.items == model.attention.captures.filter { $0.id == capture.id }, "the same facts as in History")
         #expect(await bench.recorder.calls.isEmpty)
     }
 
@@ -147,24 +149,54 @@ func abandonedCapture(in directories: AppDirectories, request: TranscriptionRequ
         #expect(message.detail.contains("try again"))
         await bench.recorder.answer(recover: .success(.init(recordingID: .init("1"), duration: 90, endReason: .recoveredAfterInterruption)))
         await model.recover(capture.id)
-        if case .saved = model.items.first?.state {} else { Issue.record("the second try did not save") }
+        #expect(model.items.isEmpty)
+        #expect(model.notices.map(\.recordingID) == [RecordingID("1")])
         await model.load()
-        #expect(model.items.count == 1, "the result stays readable")
+        #expect(model.notices.count == 1 && !model.isFinished, "the result stays readable")
+        #expect(model.attention.notices == model.notices, "History says the same")
     }
 
     @Test func discardRemovesTheRowAndQueuesNothing() async {
         let (bench, model) = await make()
-        await model.discard(capture.id)
+        await model.discard(capture)
         #expect(model.isFinished)
         #expect(await bench.recorder.calls == ["discardRecoverable"])
         #expect(await bench.queue.enqueued.isEmpty)
+        #expect(model.attention.notices.map(\.outcome) == [.deleted])
     }
 
     @Test func aFailedDiscardKeepsTheRow() async {
         let (bench, model) = await make()
         await bench.recorder.fail(commands: .saveFailed("Disk."))
-        await model.discard(capture.id)
+        await model.discard(capture)
         guard case .failed(let message) = model.items.first?.state else { Issue.record("no failure shown"); return }
-        #expect(message.title == "Recording not discarded")
+        #expect(message.title == "Nothing was deleted")
+    }
+
+    @Test func aRowThatWasSavedMeanwhileSaysSo() async {
+        let (bench, model) = await make()
+        await bench.recorder.settle(capture.id, .saved(.init("1")))
+        await model.discard(capture)
+        #expect(model.items.isEmpty && !model.isFinished)
+        #expect(model.notices.map(\.outcome) == [.alreadySaved(.init("1"))])
+        #expect(model.notices.first?.nothingWasDeleted == true)
+        #expect(await bench.recorder.calls.isEmpty)
+        // Not again in a sheet that is opened later.
+        #expect(RecoveryModel(attention: model.attention).notices.isEmpty)
+    }
+
+    @Test func workStartedInHistoryIsBusyInTheSheet() async {
+        let (bench, model) = await make()
+        await bench.recorder.answer(recover: .success(.init(recordingID: .init("1"), duration: 90, endReason: .stopped)))
+        await bench.recorder.holdWork()
+        let work = Task { await model.attention.recover(capture.id) }
+        #expect(await eventually { model.items.first?.state == .recovering })
+        // A second tap, here, does nothing.
+        await model.discard(capture)
+        #expect(await eventually { await bench.recorder.isHolding })
+        await bench.recorder.release()
+        await work.value
+        #expect(await bench.recorder.calls == ["recover"])
+        #expect(model.notices.map(\.recordingID) == [RecordingID("1")])
     }
 }
