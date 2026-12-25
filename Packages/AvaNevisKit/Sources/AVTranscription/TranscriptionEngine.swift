@@ -1,0 +1,95 @@
+import AVCore
+import Foundation
+
+// The seam between the queue and a speech model. An engine turns one short
+// window of audio into timed pieces of text. Everything else (jobs, windows,
+// stitching, checkpoints, retries, honesty about what ran) is the queue's, and is
+// tested with a scripted engine.
+
+/// The smallest timed unit an engine returns: a word where the language writes
+/// spaces between words, otherwise a few characters.
+struct TimedPiece: Hashable, Codable, Sendable {
+    var start: TimeInterval
+    var end: TimeInterval
+    var text: String
+    /// Whether a space separates it from the piece before. False for Chinese and
+    /// Japanese text.
+    var spaceBefore: Bool = true
+
+    // Short keys: a checkpoint holds thousands of these.
+    private enum CodingKeys: String, CodingKey {
+        case start = "s", end = "e", text = "t", spaceBefore = "b"
+    }
+}
+
+/// One window of audio for an engine: 16 kHz mono, -1...1.
+struct AudioWindow: Hashable, Sendable {
+    static let sampleRate = 16_000
+
+    /// Where `samples` begins in the recording, in seconds.
+    var offset: TimeInterval
+    var samples: [Float]
+
+    var duration: TimeInterval { Double(samples.count) / Double(Self.sampleRate) }
+}
+
+struct EngineOutput: Hashable, Sendable {
+    /// In time order, relative to the start of the window's samples.
+    var pieces: [TimedPiece]
+}
+
+/// Which model an engine runs for a language. Known without loading it.
+struct EngineModelIdentity: Hashable, Codable, Sendable {
+    /// For `EngineRun.model`.
+    var model: String
+    /// For `EngineRun.modelRevision`. `nil` for a system model.
+    var revision: String?
+    /// Anything else that changes the output, for example the system version of
+    /// a system model. A checkpoint made under another value is not continued.
+    var variant: String = ""
+}
+
+struct EngineCompute: Hashable, Codable, Sendable {
+    var requested: String?
+    /// Only what the system reports. `nil` when it does not say.
+    var actual: String?
+}
+
+enum EngineFailure: Error, Hashable, Sendable {
+    /// The model is not installed (any more). The job waits for setup.
+    case modelNotInstalled
+    case loadFailed(String)
+    case windowFailed(String)
+}
+
+protocol TranscriptionEngine: Sendable {
+    var id: EngineID { get }
+    /// For `EngineRun.engineLabel`.
+    var label: String { get }
+    /// Whether the pieces are finer than a phrase, so that segments may carry
+    /// word timings.
+    var hasWordTimings: Bool { get }
+
+    func descriptor() async -> EngineDescriptor
+
+    /// Must be free of side effects: it never starts a download.
+    func availability(language: String?) async -> EngineAvailability
+
+    /// Yields each time the model for `language` becomes ready to use, and at once
+    /// when it already is: the caller asked before it could listen.
+    func readySignals(language: String?) async -> AsyncStream<Void>
+
+    func identity(language: String?) async -> EngineModelIdentity
+
+    /// Two languages with the same key share one loaded model.
+    func loadKey(language: String?) async -> String
+
+    /// Loads the model. Called before `transcribe`, and again after `unload`.
+    func prepare(language: String?) async throws -> EngineCompute
+
+    /// May be cancelled; an engine that cannot stop early just finishes the window.
+    func transcribe(_ window: AudioWindow) async throws -> EngineOutput
+
+    /// Frees the model. Safe to call at any time, also when nothing is loaded.
+    func unload() async
+}
