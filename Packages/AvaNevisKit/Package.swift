@@ -33,6 +33,8 @@ let package = Package(
             revision: "7e73ea3099706a21cf06e478c4440d1e9cdd0830",
             traits: []
         ),
+        // Vendored libopus, libogg, libopusenc and opusfile, BSD. See its README.
+        .package(path: "../OpusKit"),
     ],
     targets: [
         // Shared types and the interfaces between modules. Depends on nothing.
@@ -44,7 +46,7 @@ let package = Package(
         .testTarget(name: "AVCaptureTests", dependencies: ["AVCapture", "AVCore"]),
 
         // Ogg Opus writing and reading, M4A and WAV for sharing.
-        .target(name: "AVEncoding", dependencies: ["AVCore"]),
+        .target(name: "AVEncoding", dependencies: ["AVCore", .product(name: "OpusKit", package: "OpusKit")]),
         .testTarget(name: "AVEncodingTests", dependencies: ["AVEncoding", "AVCore"]),
 
         // The recordings library in the desktop's file formats.

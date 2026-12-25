@@ -1,0 +1,193 @@
+import AVCore
+import AVFAudio
+import Accelerate
+
+/// Folds interleaved frames down to one channel, the average of the two.
+public enum PCMDownmix {
+    public static func mono(_ samples: [Int16], channels: Int) -> [Int16] {
+        guard channels > 1 else { return samples }
+        let mixed = monoFloat(samples, channels: channels, scale: 1)
+        return [Int16](unsafeUninitializedCapacity: mixed.count) { buffer, count in
+            if let base = buffer.baseAddress { vDSP_vfixr16(mixed, 1, base, 1, vDSP_Length(mixed.count)) }
+            count = mixed.count
+        }
+    }
+
+    /// The same as samples between -1 and 1.
+    public static func monoFloat(_ samples: [Int16], channels: Int) -> [Float] {
+        monoFloat(samples, channels: channels, scale: 1 / 32_768)
+    }
+
+    private static func monoFloat(_ samples: [Int16], channels: Int, scale: Float) -> [Float] {
+        precondition(channels > 0 && samples.count.isMultiple(of: channels))
+        let frames = samples.count / channels
+        guard frames > 0 else { return [] }
+        return samples.withUnsafeBufferPointer { input in
+            var sum = [Float](repeating: 0, count: frames)
+            var one = [Float](repeating: 0, count: frames)
+            for channel in 0..<channels {
+                vDSP_vflt16(input.baseAddress! + channel, channels, &one, 1, vDSP_Length(frames))
+                vDSP.add(sum, one, result: &sum)
+            }
+            return vDSP.multiply(scale / Float(channels), sum)
+        }
+    }
+}
+
+/// Any reader as a mono one, at the same sample rate.
+public final class MonoAudioReader: AudioFileReader {
+    private let source: any AudioFileReader
+
+    public init(_ source: any AudioFileReader) { self.source = source }
+
+    public var format: PCMFormat { PCMFormat(sampleRate: source.format.sampleRate, channels: 1) }
+    public var frameCount: Int64 { source.frameCount }
+    public func seek(toFrame frame: Int64) throws { try source.seek(toFrame: frame) }
+    public func close() { source.close() }
+
+    public func read(maxFrames: Int) throws -> [Int16] {
+        PCMDownmix.mono(try source.read(maxFrames: maxFrames), channels: source.format.channels)
+    }
+}
+
+/// Any reader as what speech engines take: 16 kHz mono `Float`, -1...1.
+///
+/// It streams: about a tenth of a second of audio is held besides what `read`
+/// returns. Frame `n` here is the sound at `n / 16000` seconds in the source,
+/// after a seek too.
+public final class SpeechAudioReader {
+    public static let sampleRate = 16_000
+
+    /// Total frames at 16 kHz.
+    public let frameCount: Int64
+    /// The frame the next `read` returns first.
+    public private(set) var position: Int64 = 0
+
+    private let feed: Feed
+    private let converter: AVAudioConverter
+    private let output: AVAudioPCMBuffer
+    /// Converted frames in `output` that were not handed out yet.
+    private var outputStart = 0
+    /// Converted frames to throw away before `position`.
+    private var framesToSkip: Int64 = 0
+    private var ended = false
+
+    /// Audio converted ahead of a seek target so the filter has settled.
+    private static let prerollFrames: Int64 = 1_600
+
+    /// Takes over `source`, from its first frame.
+    public init(_ source: any AudioFileReader) throws {
+        let rate = source.format.sampleRate
+        guard let input = AVAudioFormat(standardFormatWithSampleRate: Double(rate), channels: 1),
+              let speech = AVAudioFormat(standardFormatWithSampleRate: Double(Self.sampleRate), channels: 1),
+              let converter = AVAudioConverter(from: input, to: speech),
+              let output = AVAudioPCMBuffer(pcmFormat: speech, frameCapacity: 1_600),
+              let buffer = AVAudioPCMBuffer(pcmFormat: input, frameCapacity: 4_800)
+        else {
+            throw AudioFileError.unsupportedFormat("\(rate) Hz audio cannot be converted for speech recognition")
+        }
+        converter.sampleRateConverterQuality = AVAudioQuality.max.rawValue
+        // The output lines up with the input: no delay at the start.
+        converter.primeMethod = .normal
+        self.converter = converter
+        self.output = output
+        feed = Feed(source: source, buffer: buffer)
+        frameCount = (source.frameCount * Int64(Self.sampleRate) + Int64(rate) - 1) / Int64(rate)
+        try source.seek(toFrame: 0)
+    }
+
+    public func close() { feed.source.close() }
+
+    public func seek(toFrame frame: Int64) throws {
+        guard (0...frameCount).contains(frame) else { throw AudioFileError.invalidSeek(frame: frame) }
+        // Start on a frame that falls exactly on a source frame.
+        let rate = Int64(feed.source.format.sampleRate)
+        let step = Int64(Self.sampleRate) / Self.greatestCommonDivisor(rate, Int64(Self.sampleRate))
+        let start = max(0, frame - Self.prerollFrames) / step * step
+        try feed.source.seek(toFrame: min(start * rate / Int64(Self.sampleRate), feed.source.frameCount))
+        converter.reset()
+        feed.error = nil
+        output.frameLength = 0
+        outputStart = 0
+        ended = false
+        framesToSkip = frame - start
+        position = frame
+    }
+
+    /// Up to `maxFrames` frames, fewer only at the end. Empty at the end.
+    public func read(maxFrames: Int) throws -> [Float] {
+        let wanted = Int(min(Int64(max(maxFrames, 0)), frameCount - position))
+        guard wanted > 0 else { return [] }
+        var result: [Float] = []
+        result.reserveCapacity(wanted)
+        while result.count < wanted {
+            let available = Int(output.frameLength) - outputStart
+            if available > 0 {
+                let skipped = Int(min(framesToSkip, Int64(available)))
+                framesToSkip -= Int64(skipped)
+                outputStart += skipped
+                let count = min(available - skipped, wanted - result.count)
+                result.append(contentsOf: UnsafeBufferPointer(start: output.floatChannelData![0] + outputStart, count: count))
+                outputStart += count
+            } else if ended {
+                // The filter may stop a few frames short of the exact length.
+                result.append(contentsOf: repeatElement(0, count: wanted - result.count))
+            } else {
+                try convert()
+            }
+        }
+        position += Int64(result.count)
+        return result
+    }
+
+    private func convert() throws {
+        outputStart = 0
+        output.frameLength = 0
+        var failure: NSError?
+        let feed = feed
+        let status = converter.convert(to: output, error: &failure) { _, status in feed.next(status) }
+        if let error = feed.error { throw error }
+        switch status {
+        case .haveData: break
+        case .inputRanDry, .endOfStream: ended = output.frameLength == 0
+        case .error: throw AudioFileError.codecFailed("sample rate conversion failed (\(failure?.code ?? 0))")
+        @unknown default: ended = true
+        }
+    }
+
+    private static func greatestCommonDivisor(_ a: Int64, _ b: Int64) -> Int64 {
+        b == 0 ? a : greatestCommonDivisor(b, a % b)
+    }
+
+    /// Hands source audio to the converter. The converter calls it on the
+    /// calling thread, inside `convert`, so nothing here is ever shared.
+    private final class Feed: @unchecked Sendable {
+        let source: any AudioFileReader
+        let buffer: AVAudioPCMBuffer
+        var error: (any Error)?
+
+        init(source: any AudioFileReader, buffer: AVAudioPCMBuffer) {
+            self.source = source
+            self.buffer = buffer
+        }
+
+        func next(_ status: UnsafeMutablePointer<AVAudioConverterInputStatus>) -> AVAudioBuffer? {
+            do {
+                let samples = try source.read(maxFrames: Int(buffer.frameCapacity))
+                guard !samples.isEmpty else {
+                    status.pointee = .endOfStream
+                    return nil
+                }
+                let mono = PCMDownmix.monoFloat(samples, channels: source.format.channels)
+                buffer.floatChannelData![0].update(from: mono, count: mono.count)
+                buffer.frameLength = AVAudioFrameCount(mono.count)
+                status.pointee = .haveData
+                return buffer
+            } catch {
+                self.error = error
+                status.pointee = .endOfStream
+                return nil
+            }
+        }
+    }
+}
