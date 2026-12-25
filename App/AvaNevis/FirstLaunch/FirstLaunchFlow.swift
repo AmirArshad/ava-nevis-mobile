@@ -110,15 +110,28 @@ private extension View {
 }
 
 private struct WelcomeStep: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.horizontalSizeClass) private var width
     let model: FirstLaunchModel
     private let device = SettingsDependencies.deviceName
 
     var body: some View {
         SetupPage {
+            if !typeSize.isAccessibilitySize {
+                Image(systemName: "waveform")
+                    .font(.largeTitle.scaled(by: 2))
+                    .foregroundStyle(AvaTheme.accent)
+                    .frame(maxWidth: .infinity)
+                    .padding(.bottom, AvaTheme.inset)
+                    .accessibilityHidden(true)
+            }
             point("mic", "It records what the microphone hears", "A room, a lecture, an interview or your own notes.")
             point("phone.down", "It can’t record other apps or calls", "iOS keeps the sound of calls and other apps on the same \(device) away from every app.")
             point("lock", "Your recordings stay on this \(device)", "Recordings are saved and transcribed here. Nothing is processed in the cloud. You decide next whether your device backup includes them.")
         }
+        .defaultScrollAnchor(typeSize.isAccessibilitySize ? .top : .center, for: .alignment)
+        .id(typeSize)
+        .scrollBounceBehavior(.basedOnSize)
         .navigationTitle("Welcome")
         .centredTitleWhenWide()
         .skipButton(model)
@@ -129,8 +142,8 @@ private struct WelcomeStep: View {
         HStack(alignment: .firstTextBaseline, spacing: AvaTheme.inset) {
             Image(systemName: symbol).font(.title2).foregroundStyle(AvaTheme.accent).frame(minWidth: 32).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: AvaTheme.small) {
-                Text(title).font(.headline).foregroundStyle(AvaTheme.ink)
-                Text(text).foregroundStyle(AvaTheme.secondary)
+                Text(title).font(width == .regular ? .title3.bold() : .headline).foregroundStyle(AvaTheme.ink)
+                Text(text).font(width == .regular ? .title3 : .body).foregroundStyle(AvaTheme.secondary)
             }
         }
         .accessibilityElement(children: .combine)
