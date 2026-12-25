@@ -95,7 +95,8 @@ struct CaptionSidecar: Hashable, Sendable {
 
     private static func cue(_ value: JSONValue) -> CaptionCue? {
         guard let object = value.objectValue, let start = object["startMs"]?.intValue, let end = object["endMs"]?.intValue,
-              start >= 0, let text = object["text"]?.stringValue
+              // Near the largest number there would be no room left to count on.
+              start >= 0, end <= Int.max / 2, let text = object["text"]?.stringValue
         else { return nil }
         var speaker: String?
         switch object["speaker"] {
@@ -134,8 +135,7 @@ struct CaptionSidecar: Hashable, Sendable {
     static func seconds(_ milliseconds: Int) -> TimeInterval { Double(milliseconds) / 1000 }
 
     static func milliseconds(_ seconds: TimeInterval) -> Int {
-        guard seconds.isFinite else { return 0 }
-        return max(0, Int((min(seconds, 1e9) * 1000).rounded(.toNearestOrEven)))
+        Int((TextRules.seconds(seconds) * 1000).rounded(.toNearestOrEven))
     }
 }
 

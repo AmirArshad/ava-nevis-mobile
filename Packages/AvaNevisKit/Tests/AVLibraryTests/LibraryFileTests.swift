@@ -60,6 +60,22 @@ import Testing
         #expect(files.exists("meeting_\(id).summary.md") && files.exists("meeting_\(id).speakers.json"))
     }
 
+    @Test(arguments: ["\"999999999999999999:00\"", "\"9223372036854775807:59:59\"", "1e300"])
+    func anImpossibleLengthIsReadAndNeverCrashes(_ length: String) async throws {
+        let files = try TestLibrary()
+        let field = length.hasPrefix("\"") ? "\"duration\": \(length)" : "\"durationSeconds\": \(length)"
+        try files.seedDesktop([desktopRecord()
+            .replacingOccurrences(of: "\"duration\": \"0:11\"", with: field)
+            .replacingOccurrences(of: "\"durationSeconds\": 11.0", with: "\"other\": 0")])
+        let library = files.open()
+        let duration = try #require(await library.recording(id)?.duration)
+        #expect(duration > 1e6 && duration < 1e12)
+        #expect(try await library.transcript(for: id)?.duration == duration)
+        // The stored value is not touched.
+        try await library.rename(id, to: "B")
+        #expect(try files.text("meetings.json").contains(length))
+    }
+
     /// The desktop transcribes again later and keeps this app's keys.
     @Test func anOldRunIsNotShownForANewerDesktopTranscript() async throws {
         let files = try TestLibrary()

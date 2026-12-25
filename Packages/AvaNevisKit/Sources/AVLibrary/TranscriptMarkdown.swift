@@ -55,8 +55,8 @@ enum TranscriptMarkdown {
             var clean = segment
             clean.text = TextRules.collapsed(segment.text)
             guard !clean.text.isEmpty else { return nil }
-            clean.start = segment.start.isFinite ? max(0, segment.start) : 0
-            clean.end = segment.end.isFinite ? max(clean.start, segment.end) : clean.start
+            clean.start = TextRules.seconds(segment.start)
+            clean.end = max(clean.start, TextRules.seconds(segment.end))
             let speaker = TextRules.collapsed(String((segment.speaker ?? "").filter { $0 != "*" && $0 != ":" }))
             clean.speaker = speaker.isEmpty ? nil : TextRules.prefix(speaker, scalars: 64)
             return clean

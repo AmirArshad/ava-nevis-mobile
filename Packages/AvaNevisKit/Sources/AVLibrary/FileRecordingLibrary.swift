@@ -295,7 +295,7 @@ public actor FileRecordingLibrary: RecordingLibrary {
         return Transcript(
             segments: segments(row, markdown: markdown),
             language: language,
-            duration: run?["duration"]?.doubleValue ?? RecordMapping.duration(row),
+            duration: run?["duration"]?.doubleValue.map(TextRules.seconds) ?? RecordMapping.duration(row),
             engineRun: mapping.engineRun(
                 row,
                 headerLabel: TranscriptMarkdown.headerValue("Transcribed with", in: markdown),
@@ -564,7 +564,7 @@ public actor FileRecordingLibrary: RecordingLibrary {
 
         var clean = transcript
         clean.segments = TranscriptMarkdown.writable(transcript.segments)
-        clean.duration = transcript.duration.isFinite ? max(0, transcript.duration) : 0
+        clean.duration = TextRules.seconds(transcript.duration)
         let markdown = TranscriptMarkdown.build(
             audioFileName: audioName,
             datedAt: naming.headerStamp(transcript.engineRun.completedAt),

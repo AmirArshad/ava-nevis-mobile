@@ -181,9 +181,11 @@ extension FileRecordingLibrary {
         let note = existing.flatMap(TranscriptMarkdown.note(in:))
         let audioOnly = note == .audioOnly || hasAudioOnlyHandoff(stem: stem, audioName: audioName)
         let isTranscript = existing != nil && note == nil && !audioOnly
-        let duration = (isTranscript ? existing.flatMap(TranscriptMarkdown.duration(in:)) : nil)
-            ?? AudioProbe.duration(of: folder[audioName])
-            ?? existing.flatMap(TranscriptMarkdown.duration(in:)) ?? 0
+        let duration = TextRules.seconds(
+            (isTranscript ? existing.flatMap(TranscriptMarkdown.duration(in:)) : nil)
+                ?? AudioProbe.duration(of: folder[audioName])
+                ?? existing.flatMap(TranscriptMarkdown.duration(in:)) ?? 0
+        )
 
         if existing == nil {
             let text = TranscriptMarkdown.note(

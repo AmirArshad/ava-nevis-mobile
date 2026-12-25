@@ -134,13 +134,13 @@ struct DesktopNaming: Sendable {
 
     /// The record's `duration`: `M:SS`, with no hour part.
     static func durationLabel(_ seconds: TimeInterval) -> String {
-        let total = max(0, Int(seconds))
+        let total = Int(TextRules.seconds(seconds))
         return "\(total / 60):\(padded(total % 60))"
     }
 
     /// The transcript header's duration, Python's `str(timedelta)`: `H:MM:SS`.
     static func headerDuration(_ seconds: TimeInterval) -> String {
-        let total = max(0, Int(seconds.isFinite ? seconds : 0))
+        let total = Int(TextRules.seconds(seconds))
         let days = total / 86_400
         let clock = "\(total % 86_400 / 3600):\(padded(total % 3600 / 60)):\(padded(total % 60))"
         return days == 0 ? clock : "\(days) day\(days == 1 ? "" : "s"), \(clock)"
@@ -148,7 +148,7 @@ struct DesktopNaming: Sendable {
 
     /// The note's duration: `M:SS`, or `H:MM:SS` from one hour.
     static func noteDuration(_ seconds: TimeInterval) -> String {
-        let total = max(0, Int(seconds.isFinite ? seconds : 0))
+        let total = Int(TextRules.seconds(seconds))
         return total >= 3600 ? "\(total / 3600):\(padded(total % 3600 / 60)):\(padded(total % 60))" : durationLabel(seconds)
     }
 
