@@ -56,13 +56,12 @@ struct RecordScreen: View {
 private struct RecordContent: View {
     let model: RecordModel
 
-    @Environment(AppServices.self) private var services
+    @Environment(NeedsAttentionModel.self) private var attention
     @Environment(AppPreferences.self) private var preferences
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.horizontalSizeClass) private var width
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.damagedCaptures) private var damagedCaptures
     @State private var isConfirmingDiscard = false
     @State private var isShowingRecovery = false
     @State private var scroll = ScrollPosition(edge: .top)
@@ -137,7 +136,7 @@ private struct RecordContent: View {
             RecordStartSheet(model: model)
         }
         .sheet(isPresented: $isShowingRecovery, onDismiss: { Task { await model.recoveryClosed() } }) {
-            RecoverySheet(model: RecoveryModel(services: services, damagedCaptureCount: damagedCaptures?.count))
+            RecoverySheet(model: RecoveryModel(attention: attention))
         }
     }
 
@@ -213,8 +212,8 @@ private struct RecordContent: View {
         }
         .multilineTextAlignment(.leading)
         .frame(maxWidth: 480, alignment: .leading)
-        if model.recoverableCount > 0 {
-            Button("Recordings to recover: \(model.recoverableCount)", systemImage: "arrow.counterclockwise") {
+        if !attention.unsaved.isEmpty {
+            Button("Recordings to recover: \(attention.unsaved.count)", systemImage: "arrow.counterclockwise") {
                 isShowingRecovery = true
             }
             .buttonStyle(.bordered)

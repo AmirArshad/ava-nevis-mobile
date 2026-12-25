@@ -312,6 +312,8 @@ extension FileRecordingLibrary {
         var isUnsure = false
         var restoredFiles: [String] = []
         var problems: [String] = []
+        /// Those of `problems` that are about `unreadable`.
+        var unreadableProblems: Set<String> = []
     }
 
     /// Some files could not go back, because others have their names.
@@ -327,6 +329,7 @@ extension FileRecordingLibrary {
         func keepUnread(_ token: String, _ problem: String) {
             settled.unreadable.append(token)
             settled.problems.append("An entry of Recently Deleted \(problem)")
+            settled.unreadableProblems.insert("An entry of Recently Deleted \(problem)")
             // Its other files carry the name of the recording.
             settled.held.formUnion((try? entryFolder(token).names()) ?? [])
             if let names = namesOnTheirWay(token) { settled.held.formUnion(names) } else { settled.isUnsure = true }
@@ -360,6 +363,8 @@ extension FileRecordingLibrary {
                 settled.problems.append("An entry of Recently Deleted could not be settled: \(token): \(error.localizedDescription)")
             }
         }
+        entryState.stuck = Set(settled.stuck.map(\.token))
+        entryState.problems = settled.problems.filter { !settled.unreadableProblems.contains($0) }
         // A note stays only while its entry may still have files on their way.
         let open = Set(settled.unreadable + settled.stuck.map(\.token)).map(Self.moveNote)
         for name in try folder.names() where name.hasPrefix(Self.moveNotePrefix) && !LibraryFolder.isOwnTemporary(name) && !open.contains(name) {
@@ -479,6 +484,7 @@ extension FileRecordingLibrary {
             let settled = try settleEntries(rows)
             report.restoredFiles += settled.restoredFiles
             report.problems += settled.problems
+            entryState.problemsAtStart = Set(settled.problems)
             guard !settled.isUnsure else { return nil }
             return settled.held.union(settled.stuck.flatMap { $0.files.map(\.name) + ($0.plan?.files.map(\.newName) ?? []) })
         } catch {
@@ -708,11 +714,53 @@ extension FileRecordingLibrary {
 
     public func recentlyDeletedByteCount() throws -> Int64 {
         try start()
-        return try deletedNames().reduce(0) { total, name in
-            let place = entryFolder(name)
-            guard try Self.isFolder(place.url) else { return total + (deletedFolder.info(name)?.size ?? 0) }
-            return try place.names().reduce(total) { $0 + (place.info($1)?.size ?? 0) }
+        return try deletedNames().reduce(0) { try $0 + deletedFolder.byteCount($1) }
+    }
+
+    struct Unreadable {
+        var entries: [UnreadableDeletedEntry] = []
+        /// The names that files of these entries can have in the recordings folder. `nil`:
+        /// they cannot be known now.
+        var held: Set<String>? = []
+        /// Folders whose removal for good was decided and has not ended.
+        var beingRemoved = 0
+    }
+
+    public func unreadableRecentlyDeleted() async throws -> [UnreadableDeletedEntry] {
+        try start()
+        let rows = try load()
+        _ = try settleEntries(rows)
+        return try unreadableEntries(rows).entries
+    }
+
+    /// Finds what `recentlyDeletedUnreadableCount` counts, without settling anything.
+    func unreadableEntries(_ rows: [JSONObject]) throws -> Unreadable {
+        var found = Unreadable()
+        found.beingRemoved = try deletedNames().count { $0.hasPrefix(DeletedEntry.removingPrefix) }
+        let listed = Set(rows.map(RecordMapping.id))
+        for token in try entryTokens() {
+            let place = entryFolder(token)
+            let names = try? place.names()
+            let entry = (try? place.contents(DeletedEntry.recordName)).flatMap { DeletedEntry(token: token, data: $0, naming: naming) }
+            if let entry {
+                guard entryState.stuck.contains(token) else { continue }
+                found.held?.formUnion(entry.files.map(\.name) + (entry.plan?.files.map(\.newName) ?? []))
+                if listed.contains(RecordMapping.id(entry.row)) || listed.contains(entry.plan?.id ?? "") { continue }
+            } else {
+                // An entry without a record and without files is only a folder to tidy up.
+                if let names, names.allSatisfy(LibraryFolder.isOwnTemporary) { continue }
+                found.held?.formUnion(names ?? [])
+                if let onTheirWay = namesOnTheirWay(token) { found.held?.formUnion(onTheirWay) } else { found.held = nil }
+            }
+            var info = stat()
+            let isKnown = lstat(place.url.path, &info) == 0
+            found.entries.append(UnreadableDeletedEntry(
+                id: DeletedRecordingID(token),
+                byteCount: try? deletedFolder.byteCount(token),
+                lastChanged: isKnown ? Date(timeIntervalSince1970: TimeInterval(info.st_mtimespec.tv_sec)) : nil
+            ))
         }
+        return found
     }
 
     /// An entry that is wholly in Recently Deleted.
@@ -933,19 +981,90 @@ extension FileRecordingLibrary {
         return removed
     }
 
+    /// "Remove anyway". Takes the entry's folder and nothing else.
+    ///
+    /// An interrupted move can have left files of the entry in the recordings folder. They
+    /// stay there. Without the entry nothing says any more that they belong to it, so the
+    /// next start treats them like every other file: audio that no recording lists is added
+    /// as a recording. That loses nothing, and the user can delete it again.
+    ///
+    /// The other way round, the entry can hold the only copy of a file of a listed
+    /// recording, after a delete that was cut off before it became real. Then the entry is
+    /// not removed: once its record can be read, that recording gets the file back.
+    public func removeUnreadableDeleted(_ id: DeletedRecordingID) async throws {
+        try start()
+        let rows = try load()
+        let settled: Settled
+        do { settled = try settleEntries(rows) } catch {
+            throw error as? LibraryError ?? .writeFailed("Recently Deleted could not be read: \(error.localizedDescription)")
+        }
+        // The token comes from the folder, so what was passed in is never used as a path.
+        guard let token = settled.unreadable.first(where: { $0 == id.rawValue }) else {
+            guard !settled.stuck.contains(where: { $0.token == id.rawValue }) else {
+                throw LibraryError.writeFailed("An earlier change to this recording could not be finished yet.")
+            }
+            throw LibraryError.notInRecentlyDeleted(id)
+        }
+        let place = entryFolder(token)
+        var isPassing = !isLibraryReadable()
+        var record: Data?
+        do throws(POSIXError) { record = try place.contents(DeletedEntry.recordName) } catch { isPassing = isPassing || Self.passes(error.code) }
+        // What kept it from being read has passed since.
+        if let record, DeletedEntry(token: token, data: record, naming: naming) != nil { throw LibraryError.notInRecentlyDeleted(id) }
+        guard !isPassing else {
+            throw LibraryError.writeFailed("The entry could not be looked at just now, so it was not removed.")
+        }
+        let names: [String]
+        do { names = try place.names() } catch {
+            throw LibraryError.writeFailed("The entry cannot be opened, so it was not removed: \(error.localizedDescription)")
+        }
+        guard !rows.contains(where: { misses(names, $0) }) else {
+            throw LibraryError.writeFailed("The entry holds files that a recording in the library is missing, so it was not removed.")
+        }
+        try removeForGood(token)
+        broadcaster.send(.recentlyDeletedChanged)
+    }
+
+    /// Whether an entry with these files has one that belongs to this listed recording and
+    /// is not in place, or not whole.
+    ///
+    /// Its record may name the file or not: a delete takes along all that has the name of
+    /// the audio. Two recordings can share their audio, and then such a file was perhaps the
+    /// other one's. A delete copies shared audio into the entry before it moves anything, so
+    /// audio that is in both places says that the entry is about the other recording.
+    private func misses(_ names: [String], _ row: JSONObject) -> Bool {
+        let audio = RecordMapping.fileName(row, "audioPath")
+        let named = FileReferences([row], withImplied: false), implied = FileReferences([row])
+        let isAudioInPlace = hasWholeAudio(row)
+        let isAnothers = isAudioInPlace && names.contains { $0.lowercased() == audio?.lowercased() }
+        return names.contains { name in
+            guard !name.hasPrefix(".") else { return false }
+            if name.lowercased() == audio?.lowercased() { return !isAudioInPlace }
+            let belongs = named.contains(name)
+                || !isAnothers && (implied.contains(name) || audio.map { Self.isNamed(name, afterAudio: $0) } ?? false)
+            return belongs && folder.info(name) == nil
+        }
+    }
+
+    private func removeForGood(_ entry: DeletedEntry, _ rows: [JSONObject]) throws {
+        // The entry itself will no longer say that a leftover capture is deleted.
+        if let session = RecordMapping.sessionID(entry.row), !rows.contains(where: { RecordMapping.sessionID($0) == session }) {
+            do { try rememberDeletedCapture(session) } catch {
+                throw LibraryError.writeFailed("The recording could not be removed: \(error.localizedDescription)")
+            }
+        }
+        try removeForGood(entry.token)
+    }
+
     /// The rename is the one decisive step. Before it nothing has changed. After it no part
     /// of the entry is looked at again except to be removed.
-    private func removeForGood(_ entry: DeletedEntry, _ rows: [JSONObject]) throws {
-        let removing = DeletedEntry.removingPrefix + entry.token
+    private func removeForGood(_ token: String) throws {
+        let removing = DeletedEntry.removingPrefix + token
         do {
-            // The entry itself will no longer say that a leftover capture is deleted.
-            if let session = RecordMapping.sessionID(entry.row), !rows.contains(where: { RecordMapping.sessionID($0) == session }) {
-                try rememberDeletedCapture(session)
-            }
-            try deletedFolder.move(entry.token, to: deletedFolder, as: removing)
+            try deletedFolder.move(token, to: deletedFolder, as: removing)
             do { try deletedFolder.sync() } catch {
                 // Not known to be on disk. Removing files now could leave half an entry.
-                try? deletedFolder.rename(removing, to: entry.token)
+                try? deletedFolder.rename(removing, to: token)
                 throw error
             }
         } catch {
@@ -959,8 +1078,10 @@ extension FileRecordingLibrary {
     /// What cannot be removed now is tried again at the next start and the next check.
     private func removeContents(_ removing: String) throws {
         let place = entryFolder(removing)
+        // Decided is decided: a closed folder must not keep it here for ever.
+        if (try? Self.isFolder(place.url)) == true { chmod(place.url.path, 0o700) }
         for (index, name) in ((try? place.names()) ?? []).enumerated() {
-            try? place.remove(name)
+            try? place.removeAll(name)
             try folder.hooks.cut(.fileRemoved(index + 1))
         }
         if rmdir(place.url.path) == 0 { try? deletedFolder.sync() }

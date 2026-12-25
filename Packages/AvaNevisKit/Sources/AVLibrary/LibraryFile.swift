@@ -109,9 +109,10 @@ struct LibraryContents: Sendable {
 struct FileReferences {
     private(set) var names: Set<String> = []
 
-    init(_ rows: [JSONObject]) {
+    /// - Parameter withImplied: also the timing file that an audio file can have unsaid.
+    init(_ rows: [JSONObject], withImplied: Bool = true) {
         for row in rows {
-            if let audio = row["audioPath"]?.stringValue.flatMap(DesktopNaming.fileName(inPath:)) {
+            if withImplied, let audio = row["audioPath"]?.stringValue.flatMap(DesktopNaming.fileName(inPath:)) {
                 names.insert("\(DesktopNaming.stem(audio)).captions.json".lowercased())
             }
             collect(.object(row))

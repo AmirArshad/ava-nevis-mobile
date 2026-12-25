@@ -156,6 +156,30 @@ struct LibraryFolder: Sendable {
         }
     }
 
+    /// A file, or a folder with all that is in it. Links go, and what they point to stays.
+    func removeAll(_ name: String) throws {
+        var value = stat()
+        guard lstat(self[name].path, &value) == 0, value.st_mode & S_IFMT == S_IFDIR else { return try remove(name) }
+        chmod(self[name].path, 0o700)
+        let inner = LibraryFolder(url: url.appendingPathComponent(name, isDirectory: true), hooks: hooks)
+        for name in try inner.names() { try inner.removeAll(name) }
+        guard rmdir(self[name].path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    }
+
+    /// The size of a file, or of all files in a folder. Links are not followed. Throws when
+    /// a folder cannot be opened.
+    func byteCount(_ name: String) throws -> Int64 {
+        var value = stat()
+        guard lstat(self[name].path, &value) == 0 else { return 0 }
+        switch value.st_mode & S_IFMT {
+        case S_IFREG: return Int64(value.st_size)
+        case S_IFDIR:
+            let inner = LibraryFolder(url: url.appendingPathComponent(name, isDirectory: true), hooks: hooks)
+            return try inner.names().reduce(0) { try $0 + inner.byteCount($1) }
+        default: return 0
+        }
+    }
+
     func sync() throws {
         try hooks.willWrite("\(url.lastPathComponent)/")
         try DurableFile.syncDirectory(url)

@@ -83,6 +83,7 @@ struct CaptureFolder: Sendable {
         )
     }
 
+    var exists: Bool { FileManager.default.fileExists(atPath: url.path) }
     var id: CaptureSessionID { CaptureSessionID(rawValue: url.deletingPathExtension().lastPathComponent) }
     var manifestURL: URL { url.appendingPathComponent(Self.manifestName) }
     func pieceURL(_ index: Int) -> URL { url.appendingPathComponent(CaptureManifest.Piece.fileName(index)) }

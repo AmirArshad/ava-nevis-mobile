@@ -19,12 +19,15 @@ struct SettingsDebugHost: View {
 
     private let page: Page
     @State private var script: SettingsScript
+    @State private var attention: NeedsAttentionModel
     @State private var finished = false
 
     init(page: Page? = nil) {
         let page = page ?? UserDefaults.standard.string(forKey: "SettingsPreview").flatMap(Page.init) ?? .settings
         self.page = page
-        _script = State(initialValue: Self.script(page))
+        let script = Self.script(page)
+        _script = State(initialValue: script)
+        _attention = State(initialValue: NeedsAttentionModel(services: script.services))
     }
 
     var body: some View {
@@ -32,6 +35,7 @@ struct SettingsDebugHost: View {
             .environment(script.preferences)
             .environment(script.services)
             .environment(script.dependencies)
+            .environment(attention)
             .tint(AvaTheme.accent)
     }
 

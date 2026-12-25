@@ -20,6 +20,8 @@ final class RecentlyDeletedModel {
     private(set) var entries: [DeletedRecording] = []
     /// Kept, but not in `entries`, because they cannot be read right now.
     private(set) var unreadableCount = 0
+    /// The same ones, for "Remove anyway".
+    private(set) var unreadable: [UnreadableDeletedEntry] = []
     /// What all entries together use.
     private(set) var byteCount: Int64 = 0
     /// When the list was read. The days left are counted from here.
@@ -56,10 +58,12 @@ final class RecentlyDeletedModel {
         do {
             let loaded = try await library.recentlyDeleted()
             let unreadable = try await library.recentlyDeletedUnreadableCount()
+            let unreadableEntries = try await library.unreadableRecentlyDeleted()
             // The library's own figure, so that Settings says the same.
             let size = try? await library.recentlyDeletedByteCount()
             entries = loaded
             unreadableCount = unreadable
+            self.unreadable = unreadableEntries
             byteCount = size ?? loaded.reduce(0) { $0 + $1.byteCount }
             readAt = now()
             phase = .ready

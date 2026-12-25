@@ -231,6 +231,8 @@ struct ScriptedRecorder: Recorder {
     func recoverableCaptures() async -> [RecoverableCapture] { [] }
     func recover(_ id: CaptureSessionID) async throws(RecorderError) -> StoppedRecording { throw .noAudio }
     func discardRecoverable(_ id: CaptureSessionID) async throws(RecorderError) {}
+    func keptCaptures() async -> KeptCaptures { KeptCaptures() }
+    func exportRawAudio(of id: CaptureSessionID, to directory: URL) async throws(RawAudioExportError) -> RawAudioExport { throw .notFound }
 }
 
 /// An empty library.
@@ -258,6 +260,9 @@ struct EmptyLibrary: RecordingLibrary {
     func search(_ query: String) async throws -> [SearchHit] { [] }
     func exportTranscript(_ id: RecordingID, as format: TranscriptExportFormat) async throws -> URL { throw LibraryError.notFound(id) }
     func commit(_ capture: FinishedCapture) async throws -> RecordingID { throw LibraryError.writeFailed("scripted") }
+    func attention() async -> LibraryAttention { LibraryAttention() }
+    func unreadableRecentlyDeleted() async throws -> [UnreadableDeletedEntry] { [] }
+    func removeUnreadableDeleted(_ id: DeletedRecordingID) async throws { throw LibraryError.notInRecentlyDeleted(id) }
 }
 
 struct NoAudioDecoder: AudioFileDecoding {

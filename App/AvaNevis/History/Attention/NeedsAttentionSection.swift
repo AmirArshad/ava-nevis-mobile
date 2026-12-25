@@ -1,0 +1,297 @@
+import AVCore
+import SwiftUI
+
+/// The question and the sheet on screen in one window. The model behind them is shared.
+@MainActor
+@Observable
+final class AttentionQuestions {
+    /// The capture as the question describes it.
+    var deleting: KeptCapture?
+    var exporting: KeptCapture?
+    var removing: UnreadableDeletedEntry?
+}
+
+/// "Needs attention" at the top of History: every kept capture and every finding of the
+/// library, and why others have left. Nothing here is hidden or settled without a tap.
+struct NeedsAttentionSection: View {
+    let model: NeedsAttentionModel
+    let questions: AttentionQuestions
+    let open: (RecordingID) -> Void
+    let deleteRecording: (Recording) -> Void
+    let checkAgain: () async -> Void
+
+    var body: some View {
+        Section {
+            // What stops new recordings from being saved comes before everything else.
+            findingRows(blocking: true)
+            ForEach(model.notices) { notice in
+                AttentionNoticeRow(notice: notice, model: model, open: open) { model.dismiss(notice) }
+            }
+            if model.importedCount > 0 { imported }
+            ForEach(model.captures) { item in
+                let entry = AttentionWording.entry(for: item.capture, device: model.device)
+                row(entry, state: item.state, capture: item.capture)
+            }
+            findingRows(blocking: false)
+        } header: {
+            Text(model.count > 0 ? "Needs attention (\(model.count))" : "Notices")
+                .font(.headline)
+                .foregroundStyle(AvaTheme.ink)
+                .textCase(nil)
+        }
+        .listRowBackground(AvaTheme.surface)
+        .selectionDisabled()
+    }
+
+    private func findings(blocking: Bool) -> [(id: String, finding: LibraryFinding, entry: AttentionEntry)] {
+        model.findings
+            .map { ($0.id, $0, AttentionWording.entry(for: $0, in: model.library, device: model.device)) }
+            .filter { ($0.2.tone == .error) == blocking }
+    }
+
+    private func findingRows(blocking: Bool) -> some View {
+        ForEach(findings(blocking: blocking), id: \.id) { _, finding, entry in
+            if let unreadable = finding.unreadable {
+                UnreadableEntryRow(entry: unreadable, model: model, questions: questions)
+            } else {
+                row(entry)
+            }
+        }
+    }
+
+    private func row(_ entry: AttentionEntry, state: AttentionWork = .idle, capture: KeptCapture? = nil) -> some View {
+        VStack(alignment: .leading, spacing: AvaTheme.inset) {
+            AttentionText(entry: entry)
+            AttentionProgressOrFailure(state: state)
+            if !state.isBusy, !entry.actions.isEmpty {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: AvaTheme.gap) { buttons(entry.actions, capture) }
+                    VStack(alignment: .leading, spacing: AvaTheme.gap) {
+                        HStack(spacing: AvaTheme.gap) { buttons(entry.actions.dropLast(), capture) }
+                        buttons(entry.actions.suffix(1), capture)
+                    }
+                    VStack(alignment: .leading, spacing: AvaTheme.gap) { buttons(entry.actions, capture) }
+                }
+                if entry.actions.contains(.checkAgain), let checkedAt = model.checkedAt, !model.isChecking {
+                    Text("Last checked at \(checkedAt, format: .dateTime.hour().minute().second()). It is still the same.")
+                        .font(.footnote).foregroundStyle(AvaTheme.secondary)
+                }
+            }
+        }
+        .padding(.vertical, AvaTheme.gap)
+    }
+
+    private func buttons(_ actions: some Sequence<AttentionAction>, _ capture: KeptCapture?) -> some View {
+        ForEach(Array(actions), id: \.self) { button($0, capture).lineLimit(1) }
+    }
+
+    @ViewBuilder private func button(_ action: AttentionAction, _ capture: KeptCapture?) -> some View {
+        switch action {
+        case .recover:
+            Button { if let capture { Task { await model.recover(capture.id) } } } label: {
+                Text("Recover").foregroundStyle(AvaTheme.background)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .font(.subheadline)
+            .tint(AvaTheme.accent)
+        case .saveRawAudio:
+            Button("Save raw audio") { questions.exporting = capture }.attentionButton()
+        case .deleteCapture:
+            Button("Delete", role: .destructive) { questions.deleting = capture }.attentionButton(AvaTheme.recording)
+        case .open(let id):
+            Button("Open") { open(id) }.attentionButton()
+        case .deleteRecording(let recording):
+            Button("Delete", role: .destructive) { deleteRecording(recording) }.attentionButton(AvaTheme.recording)
+        case .removeUnreadable(let entry):
+            Button("Remove anyway", role: .destructive) { questions.removing = entry }.attentionButton(AvaTheme.recording)
+        case .checkAgain:
+            Button("Check again") { Task { await checkAgain() } }
+                .attentionButton()
+                .disabled(model.isChecking)
+        }
+    }
+
+    private var imported: some View {
+        HStack(alignment: .top, spacing: AvaTheme.gap) {
+            StatusLine(text: AttentionWording.imported(model.importedCount)).font(.subheadline)
+                .padding(.vertical, AvaTheme.gap)
+            Spacer(minLength: 0)
+            DismissButton { model.dismissImported() }
+        }
+    }
+}
+
+/// An entry of Recently Deleted that cannot be read, in History and on its own screen.
+struct UnreadableEntryRow: View {
+    let entry: UnreadableDeletedEntry
+    let model: NeedsAttentionModel
+    let questions: AttentionQuestions
+
+    var body: some View {
+        let state = model.work(on: entry.id)
+        VStack(alignment: .leading, spacing: AvaTheme.inset) {
+            AttentionText(entry: AttentionWording.entry(for: entry))
+            AttentionProgressOrFailure(state: state)
+            if !state.isBusy {
+                Button("Remove anyway", role: .destructive) { questions.removing = entry }
+                    .attentionButton(AvaTheme.recording)
+            }
+        }
+        .padding(.vertical, AvaTheme.gap)
+    }
+}
+
+private extension View {
+    /// Tinted, because the plain one has no visible fill on a light sidebar row.
+    func attentionButton(_ color: Color = AvaTheme.ink) -> some View {
+        buttonStyle(.bordered).controlSize(.large).font(.subheadline).tint(color)
+    }
+}
+
+/// Headline, facts, why, and where the files are. Read out as one element.
+struct AttentionText: View {
+    let entry: AttentionEntry
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AvaTheme.small) {
+            HStack(alignment: .firstTextBaseline, spacing: AvaTheme.gap) {
+                Image(systemName: entry.tone.symbol).foregroundStyle(entry.tone.color).accessibilityHidden(true)
+                Text(verbatim: entry.title).foregroundStyle(entry.tone == .neutral ? AvaTheme.secondary : AvaTheme.ink)
+            }
+            .font(entry.tone == .neutral ? .subheadline.bold() : .headline)
+            Text(verbatim: entry.facts).font(AvaTheme.metadata)
+            Text(verbatim: entry.reason).font(.subheadline)
+                .foregroundStyle(entry.tone == .neutral ? AvaTheme.secondary : AvaTheme.ink)
+            if let place = entry.place { Text(verbatim: place).font(.footnote) }
+            ForEach(entry.technical, id: \.self) { Text(verbatim: $0).font(.footnote) }
+        }
+        .foregroundStyle(AvaTheme.secondary)
+        // A sidebar otherwise limits text to one line.
+        .lineLimit(nil)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// What is being done with a capture, or why the last thing did not happen.
+struct AttentionProgressOrFailure: View {
+    let state: AttentionWork
+
+    var body: some View {
+        switch state {
+        case .idle: EmptyView()
+        case .recovering:
+            AttentionProgress(text: String(localized: "Saving the audio. A long recording can take minutes. You can close this; keep AvaNevis open."))
+        case .exporting: AttentionProgress(text: String(localized: "Preparing the audio"))
+        case .deleting: AttentionProgress(text: String(localized: "Deleting"))
+        case .failed(let message):
+            StatusLine(text: "\(message.title). \(message.detail)", tone: .error).font(.subheadline)
+        }
+    }
+}
+
+struct AttentionProgress: View {
+    let text: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: AvaTheme.gap) {
+            ProgressView()
+            Text(verbatim: text).font(.subheadline).foregroundStyle(AvaTheme.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Why an item is gone, and which one it was.
+struct AttentionNoticeRow: View {
+    let notice: AttentionNotice
+    let model: NeedsAttentionModel
+    var openTitle: LocalizedStringKey = "Open"
+    var open: ((RecordingID) -> Void)?
+    var dismiss: (() -> Void)?
+
+    var body: some View {
+        HStack(alignment: .top, spacing: AvaTheme.gap) {
+            VStack(alignment: .leading, spacing: AvaTheme.gap) {
+                VStack(alignment: .leading, spacing: AvaTheme.small) {
+                    StatusLine(text: AttentionWording.text(for: notice), tone: AttentionWording.tone(of: notice))
+                        .font(.subheadline.bold())
+                    Text(verbatim: AttentionWording.subject(of: notice, in: model.library, device: model.device))
+                        .font(.footnote.monospacedDigit())
+                    if let detail = notice.detail { Text(verbatim: detail).font(.footnote) }
+                }
+                .foregroundStyle(AvaTheme.secondary)
+                .lineLimit(nil)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityElement(children: .combine)
+                if let open, let id = notice.recordingID {
+                    Button(openTitle) { open(id) }.attentionButton()
+                }
+            }
+            .padding(.vertical, AvaTheme.gap)
+            Spacer(minLength: 0)
+            if let dismiss { DismissButton(action: dismiss) }
+        }
+    }
+}
+
+private struct DismissButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button("Dismiss", systemImage: "xmark", action: action)
+            .labelStyle(.iconOnly)
+            .buttonStyle(.borderless)
+            .foregroundStyle(AvaTheme.secondary)
+            .frame(width: AvaTheme.target, height: AvaTheme.target)
+            .contentShape(.rect)
+    }
+}
+
+extension View {
+    /// Shows the question and the sheet of `questions`.
+    func attentionQuestions(_ questions: AttentionQuestions, model: NeedsAttentionModel) -> some View {
+        modifier(AttentionQuestionsPresenter(questions: questions, model: model))
+    }
+}
+
+private struct AttentionQuestionsPresenter: ViewModifier {
+    @Bindable var questions: AttentionQuestions
+    let model: NeedsAttentionModel
+    @State private var deletions = 0
+
+    func body(content: Content) -> some View {
+        content
+            .alert(
+                "Delete this capture for good?",
+                isPresented: Binding { questions.deleting != nil } set: { if !$0 { questions.deleting = nil } },
+                presenting: questions.deleting
+            ) { capture in
+                Button("Delete for good", role: .destructive) {
+                    deletions += 1
+                    Task { await model.delete(capture) }
+                }
+                Button("Keep", role: .cancel) {}
+            } message: { capture in
+                Text(verbatim: AttentionWording.facts(of: capture) + "\n\n"
+                    + AttentionWording.deleteMessage(for: capture, device: model.device))
+            }
+            .alert(
+                "Remove this entry anyway?",
+                isPresented: Binding { questions.removing != nil } set: { if !$0 { questions.removing = nil } },
+                presenting: questions.removing
+            ) { entry in
+                Button("Remove anyway", role: .destructive) {
+                    deletions += 1
+                    Task { await model.removeUnreadable(entry) }
+                }
+                Button("Keep", role: .cancel) {}
+            } message: { entry in
+                Text(verbatim: AttentionWording.removeMessage(for: entry, device: model.device))
+            }
+            .sheet(item: $questions.exporting) { RawAudioSheet(capture: $0, attention: model) }
+            .sensoryFeedback(.warning, trigger: deletions)
+    }
+}

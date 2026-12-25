@@ -292,6 +292,12 @@ public protocol Recorder: Sendable {
     /// `directory` and returns it. The capture is not changed in any way: nothing in
     /// its folder is written, renamed or removed, and it stays offered as before.
     /// A raw piece that cannot be read is left out and counted.
+    ///
+    /// `directory` is made when it is not there. It belongs to the caller, who also
+    /// removes the finished file: pass a folder of your own that is cleaned up, never one
+    /// inside the captures folder, which is refused. If the app dies during an export, an
+    /// unfinished file (`.raw-audio.tmp-…`) stays there; the next export into the same
+    /// folder removes it.
     func exportRawAudio(of id: CaptureSessionID, to directory: URL) async throws(RawAudioExportError) -> RawAudioExport
 }
 

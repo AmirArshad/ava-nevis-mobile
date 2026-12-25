@@ -66,25 +66,13 @@ struct OpenRecordingAction {
     @MainActor func callAsFunction(_ id: RecordingID) { handler(id) }
 }
 
-/// Counts the captures that are kept because they are damaged. `Recorder` does not
-/// have them; `CaptureRecorder.damagedCaptures()` does.
-struct DamagedCaptureCounter: Sendable {
-    let count: @Sendable () async -> Int
-}
-
 extension EnvironmentValues {
     @Entry var openRecording: OpenRecordingAction?
-    @Entry var damagedCaptures: DamagedCaptureCounter?
 }
 
 extension View {
     /// Supplies "Open in History". Without it the buttons are not shown.
     func onOpenRecording(_ handler: @escaping @MainActor (RecordingID) -> Void) -> some View {
         environment(\.openRecording, OpenRecordingAction(handler: handler))
-    }
-
-    /// Supplies the number of damaged captures for the note on the recovery sheet.
-    func damagedCaptureCount(_ count: @escaping @Sendable () async -> Int) -> some View {
-        environment(\.damagedCaptures, DamagedCaptureCounter(count: count))
     }
 }

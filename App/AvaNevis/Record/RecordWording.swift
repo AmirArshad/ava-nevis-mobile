@@ -97,7 +97,12 @@ enum RecordWording {
             )
         case .saveFailed(let reason):
             switch action {
-            case .discard, .discardRecovered:
+            case .discardRecovered:
+                return Message(
+                    title: String(localized: "Nothing was deleted"),
+                    detail: String(localized: "The capture is still on this \(device). \(reason)")
+                )
+            case .discard:
                 return Message(
                     title: String(localized: "Recording not discarded"),
                     detail: String(localized: "The audio is still on this \(device) and may be offered for recovery. \(reason)")

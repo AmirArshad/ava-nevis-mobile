@@ -38,9 +38,7 @@ struct RecordDebugHost: View {
                 .environment(stage.services)
                 .environment(stage.preferences)
                 .onOpenRecording { _ in tab = 1 }
-                .damagedCaptureCount { [recorder = stage.recorder] in
-                    await recorder.damagedCaptures().count
-                }
+                .environment(stage.attention)
             } else {
                 ProgressView()
             }
@@ -64,6 +62,7 @@ struct RecordDebugStage {
     let services: AppServices
     let preferences: AppPreferences
     let model: RecordModel
+    let attention: NeedsAttentionModel
 
     static let system = RecordEnvironment(
         microphonePermission: { .granted },
@@ -101,7 +100,11 @@ struct RecordDebugStage {
         let preferences = AppPreferences(defaults: UserDefaults(suiteName: suite) ?? .standard)
         preferences.recordingReminderSeen = state != .reminder
         let model = RecordModel(services: services, preferences: preferences, system: system)
-        return RecordDebugStage(recorder: recorder, services: services, preferences: preferences, model: model)
+        let attention = NeedsAttentionModel(services: services)
+        attention.follow()
+        return RecordDebugStage(
+            recorder: recorder, services: services, preferences: preferences, model: model, attention: attention
+        )
     }
 
     func play(_ state: RecordDebugHost.State) async {

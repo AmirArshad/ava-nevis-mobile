@@ -14,15 +14,24 @@ struct RecentlyDeletedScreen: View {
 
 private struct RecentlyDeletedContent: View {
     @State var model: RecentlyDeletedModel
+    @State private var questions = AttentionQuestions()
+    @Environment(NeedsAttentionModel.self) private var attention
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         List {
-            if model.unreadableCount > 0 {
+            if model.unreadableCount > 0 || !notices.isEmpty {
                 Section {
-                    StatusLine(text: HistoryText.unreadableEntries(count: model.unreadableCount), tone: .warning)
-                        .listRowBackground(AvaTheme.surface)
+                    ForEach(notices) { notice in
+                        AttentionNoticeRow(notice: notice, model: attention, dismiss: { attention.dismiss(notice) })
+                    }
+                    // Each one listed below says this itself.
+                    if model.unreadableCount > model.unreadable.count {
+                        StatusLine(text: HistoryText.unreadableEntries(count: model.unreadableCount), tone: .warning)
+                    }
+                    ForEach(model.unreadable) { UnreadableEntryRow(entry: $0, model: attention, questions: questions) }
                 }
+                .listRowBackground(AvaTheme.surface)
             }
             if !model.entries.isEmpty {
                 Section {
@@ -53,6 +62,12 @@ private struct RecentlyDeletedContent: View {
         // The days left go on counting while the app is away.
         .onChange(of: scenePhase) { if scenePhase == .active { Task { await model.load() } } }
         .recentlyDeletedQuestions(model)
+        .attentionQuestions(questions, model: attention)
+    }
+
+    /// What became of entries that could not be read. History shows the same.
+    private var notices: [AttentionNotice] {
+        attention.notices.filter { if case .library(let finding) = $0.subject { finding.unreadable != nil } else { false } }
     }
 
     private func row(_ entry: DeletedRecording) -> some View {
@@ -89,7 +104,7 @@ private struct RecentlyDeletedContent: View {
             }
             .background(AvaTheme.background)
         case .ready:
-            if model.entries.isEmpty, model.unreadableCount == 0 {
+            if model.entries.isEmpty, model.unreadableCount == 0, notices.isEmpty {
                 EmptyState(title: String(localized: "Nothing in Recently Deleted"), symbol: "trash",
                            message: String(localized: "A recording you delete in History is kept here for \(RecentlyDeleted.keepingDays) days. After that it is deleted for good."))
             }

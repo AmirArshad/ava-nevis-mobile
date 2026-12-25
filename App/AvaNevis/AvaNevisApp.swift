@@ -23,6 +23,7 @@ struct AvaNevisApp: App {
                     .appLock()
                     .environment(live.settings)
                     .environment(live.startRequests)
+                    .environment(live.needsAttention)
                     .environment(live.services)
                     .environment(live.preferences)
                     .task {

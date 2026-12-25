@@ -31,10 +31,11 @@ public struct DamagedCapture: Hashable, Identifiable, Sendable {
 ///
 /// `mayBeSaved`: the library may have the recording, or may have had it, so it has to
 /// be asked before the capture is offered or removed. False only when the manifest
-/// says `recording`: state `encoded` is on disk before any commit begins.
+/// says `recording`: state `encoded` is on disk before any commit begins. A manifest
+/// that cannot be read or understood does not say so.
 enum CaptureFinding {
     /// Marked saved: only to be deleted.
-    case saved
+    case saved(RecordingID?)
     /// Marked discarded: the library forgets its unfinished copy, then it is deleted.
     case discarded
     /// No audio was ever committed: only to be deleted.
@@ -43,6 +44,26 @@ enum CaptureFinding {
     /// `encodedFile` the finished file is complete and needs no new encoding.
     case recoverable(CaptureManifest, encodedFile: EncodedAudioFile?, mayBeSaved: Bool)
     case damaged(DamagedCapture.Reason, mayBeSaved: Bool)
+}
+
+/// One look at a capture folder: what it is, and what it says about itself.
+struct CaptureExamination {
+    /// The raw pieces as recovery reads them, also when a finished file is there.
+    struct RawAudio {
+        /// Corrected or rebuilt, in memory only.
+        var manifest: CaptureManifest
+        /// Pieces that are gone or hold less than was committed, by number.
+        var incomplete: Set<Int> = []
+        /// Without a manifest only the numbering tells how many are gone.
+        var holes = 0
+    }
+
+    var finding: CaptureFinding
+    /// `nil` when the capture does not say.
+    var startedAt: Date?
+    var audioOnly: Bool?
+    /// `nil` when there is none that this version can read.
+    var raw: RawAudio?
 }
 
 extension CaptureFolder {
@@ -70,7 +91,13 @@ extension CaptureFolder {
     }
 
     /// Looks at the folder and changes nothing. The caller holds its lock.
-    func inspect() -> CaptureFinding {
+    func inspect() -> CaptureFinding { examine().finding }
+
+    /// The same look, with everything the capture says.
+    ///
+    /// - Parameter trustsBareSavedMark: a mark "saved" that does not name the recording is
+    ///   enough. Otherwise such a capture is one that the library has to be asked about.
+    func examine(trustsBareSavedMark: Bool = true) -> CaptureExamination {
         let names: [String]
         var framesOnDisk: [Int: Int64] = [:]
         do {
@@ -80,45 +107,94 @@ extension CaptureFolder {
                 framesOnDisk[index] = try size(of: name) / Int64(PCMFormat.capture.bytesPerFrame)
             }
         } catch {
-            return .damaged(.unreadable, mayBeSaved: false)
+            return .init(finding: .damaged(.unreadable, mayBeSaved: true))
+        }
+        let hasAudio = framesOnDisk.values.contains { $0 > 0 }
+
+        /// The audio is there and its manifest is not.
+        func rebuilt(_ remains: ManifestReading.Remains, mayBeSaved: Bool) -> CaptureExamination {
+            let manifest = rebuild(from: framesOnDisk, names: names, remains: remains)
+            return .init(
+                finding: .recoverable(manifest, encodedFile: nil, mayBeSaved: mayBeSaved),
+                startedAt: manifest.statedStart, audioOnly: remains.audioOnly,
+                raw: .init(manifest: manifest, holes: (framesOnDisk.keys.max() ?? 0) - framesOnDisk.count)
+            )
         }
 
         guard names.contains(Self.manifestName) else {
             // The app died before the first manifest was written, or it was lost.
-            guard framesOnDisk.values.contains(where: { $0 > 0 }) else {
-                let known = names.allSatisfy {
-                    $0.hasPrefix(Self.temporaryManifestPrefix) || $0 == CaptureLocks.captureFileName
-                        || CaptureManifest.Piece.index(ofFile: $0) != nil
-                }
-                return known ? .empty : .damaged(.noAudioFound, mayBeSaved: true)
+            if hasAudio { return rebuilt(.init(), mayBeSaved: true) }
+            let known = names.allSatisfy {
+                $0.hasPrefix(Self.temporaryManifestPrefix) || $0 == CaptureLocks.captureFileName
+                    || CaptureManifest.Piece.index(ofFile: $0) != nil
             }
-            return .recoverable(rebuild(from: framesOnDisk, names: names, remains: .init()), encodedFile: nil, mayBeSaved: true)
+            return .init(finding: known ? .empty : .damaged(.noAudioFound, mayBeSaved: true))
         }
 
         // A file that cannot be read is not the same as a file with bad content:
         // the content may be fine once the device is unlocked.
-        guard let data = try? Data(contentsOf: manifestURL) else { return .damaged(.unreadable, mayBeSaved: false) }
+        guard let data = try? Data(contentsOf: manifestURL) else {
+            return .init(finding: .damaged(.unreadable, mayBeSaved: true))
+        }
 
         switch ManifestReading(data) {
         case .newer:
-            return .damaged(.newerVersion, mayBeSaved: false)
+            return .init(finding: .damaged(.newerVersion, mayBeSaved: true))
         case .damaged(let remains):
-            if remains.state == .discarded { return .discarded }
-            if remains.state == .saved { return .saved }
+            if remains.state == .discarded { return .init(finding: .discarded) }
+            if remains.state == .saved, trustsBareSavedMark || remains.recordingID != nil { return .init(finding: .saved(remains.recordingID)) }
             let mayBeSaved = remains.state != .recording
-            guard framesOnDisk.values.contains(where: { $0 > 0 }) else { return .damaged(.noAudioFound, mayBeSaved: mayBeSaved) }
-            return .recoverable(rebuild(from: framesOnDisk, names: names, remains: remains), encodedFile: nil, mayBeSaved: mayBeSaved)
+            if hasAudio { return rebuilt(remains, mayBeSaved: mayBeSaved) }
+            return .init(
+                finding: .damaged(.noAudioFound, mayBeSaved: mayBeSaved),
+                startedAt: remains.startedAt.flatMap(CaptureManifest.stated), audioOnly: remains.audioOnly
+            )
         case .valid(let manifest):
-            if manifest.state == .discarded { return .discarded }
-            if manifest.state == .saved { return .saved }
-            let mayBeSaved = manifest.state == .encoded
-            if let file = completeEncodedFile(of: manifest) {
-                return .recoverable(manifest, encodedFile: file, mayBeSaved: mayBeSaved)
-            }
+            if manifest.state == .discarded { return .init(finding: .discarded) }
+            if manifest.state == .saved, trustsBareSavedMark || manifest.recordingID != nil { return .init(finding: .saved(manifest.recordingID)) }
+            let mayBeSaved = manifest.state != .recording
             let corrected = correct(manifest, framesOnDisk: framesOnDisk)
-            if corrected.frames > 0 { return .recoverable(corrected, encodedFile: nil, mayBeSaved: mayBeSaved) }
-            return manifest.frames == 0 ? .empty : .damaged(.noAudioFound, mayBeSaved: mayBeSaved)
+            let finding: CaptureFinding = if let file = completeEncodedFile(of: manifest) {
+                .recoverable(manifest, encodedFile: file, mayBeSaved: mayBeSaved)
+            } else if corrected.frames > 0 {
+                .recoverable(corrected, encodedFile: nil, mayBeSaved: mayBeSaved)
+            } else {
+                manifest.frames == 0 ? .empty : .damaged(.noAudioFound, mayBeSaved: mayBeSaved)
+            }
+            let found = Dictionary(uniqueKeysWithValues: corrected.pieces.map { ($0.index, $0.frames) })
+            return .init(
+                finding: finding, startedAt: manifest.statedStart, audioOnly: manifest.audioOnly,
+                raw: corrected.frames == 0 ? nil : .init(
+                    manifest: corrected,
+                    incomplete: Set(manifest.pieces.filter { $0.frames > found[$0.index, default: 0] }.map(\.index))
+                )
+            )
         }
+    }
+
+    /// Whether a piece with audio can be opened now. Its bytes may still be unreadable.
+    func canRead(_ raw: CaptureExamination.RawAudio) -> Bool {
+        raw.manifest.pieces.contains { piece in
+            let fd = open(pieceURL(piece.index).path, O_RDONLY | O_CLOEXEC)
+            if fd >= 0 { close(fd) }
+            return fd >= 0 && piece.frames > 0
+        }
+    }
+
+    /// Everything in the folder, links not followed. `nil` when some of it cannot be measured.
+    func byteCount() -> Int64? {
+        var isWhole = true
+        guard let files = FileManager.default.enumerator(at: url, includingPropertiesForKeys: nil, errorHandler: { _, _ in
+            isWhole = false
+            return true
+        }) else { return nil }
+        var total: Int64 = 0
+        for case let file as URL in files {
+            var info = stat()
+            guard lstat(file.path, &info) == 0 else { return nil }
+            if info.st_mode & S_IFMT == S_IFREG { total += Int64(info.st_size) }
+        }
+        return isWhole ? total : nil
     }
 
     /// The encoded file, when the manifest vouches for it and it is unchanged.
@@ -183,7 +259,7 @@ extension CaptureFolder {
         let created = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.creationDate] as? Date
         var manifest = CaptureManifest(
             sessionID: id,
-            startedAt: remains.startedAt ?? created ?? Date(timeIntervalSince1970: 0),
+            startedAt: remains.startedAt ?? created ?? CaptureManifest.unknownStart,
             audioOnly: remains.audioOnly ?? false
         )
         let counted = Dictionary(
@@ -228,7 +304,9 @@ extension CaptureFolder {
             var position: Int64 = 0
             for var piece in manifest.pieces {
                 let expected = piece.frames
-                piece.frames = try feed(piece, format: manifest.format, to: encoder)
+                // Gone or defective costs this piece. Anything else (the device is still
+                // locked, too many open files) may pass, so the capture has to stay.
+                piece.frames = try read(piece, format: manifest.format, skipping: [ENOENT, EIO], to: encoder.append)
                 position += piece.frames
                 if piece.frames > 0 { result.pieces.append(piece) }
                 if piece.frames < expected {
@@ -264,15 +342,15 @@ extension CaptureFolder {
         case incomplete(expected: Int64, encoded: Int64)
     }
 
-    /// Returns how many frames could be read.
-    private func feed(
-        _ piece: CaptureManifest.Piece, format: PCMFormat, to encoder: any IncrementalAudioEncoder
+    /// Hands over the frames of a piece in order and returns how many could be read.
+    /// - Parameter skipping: errors of the open that mean "no frames". Others are thrown.
+    func read(
+        _ piece: CaptureManifest.Piece, format: PCMFormat, skipping: Set<Int32>,
+        to take: (UnsafeBufferPointer<Int16>) throws -> Void
     ) throws -> Int64 {
         let fd = open(pieceURL(piece.index).path, O_RDONLY | O_CLOEXEC)
         guard fd >= 0 else {
-            // Gone or defective costs this piece. Anything else (the device is still
-            // locked, too many open files) may pass, so the capture has to stay.
-            if errno == ENOENT || errno == EIO { return 0 }
+            if skipping.contains(errno) { return 0 }
             throw CaptureFileOperations.posixError()
         }
         defer { close(fd) }
@@ -296,7 +374,7 @@ extension CaptureFolder {
             let frames = filled / format.bytesPerFrame
             if frames > 0 {
                 try block.withUnsafeBufferPointer { samples in
-                    try encoder.append(UnsafeBufferPointer(rebasing: samples[..<(frames * format.channels)]))
+                    try take(UnsafeBufferPointer(rebasing: samples[..<(frames * format.channels)]))
                 }
                 done += Int64(frames)
             }
