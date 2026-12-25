@@ -6,3 +6,38 @@ Each colour is defined once here and used by name. No hex value is written in a 
 - **Light** values ("Any" appearance) are **placeholders**. The light palette is not designed yet and will be shared with the desktop app. Do not treat them as final.
 - **Increased contrast** variants exist for both appearances. Light variants are placeholders too. Verify on hardware. Dark tertiary text is for large type on Background or Surface1 only. Use secondary for small metadata. Use recording red for symbols on raised surfaces.
 - There is no app icon yet.
+
+## Roles made from these colours
+
+They are defined once, in `Design/Theme.swift`: the fill, edge and ink of a timestamp, the fill of the Record button, and the opacities of the live trace. They need no colour sets of their own. The widget extension keeps a copy of the trace's opacities in `ActivityTrace.swift`.
+
+## Contrast
+
+Ratios to 1, calculated from the values in this catalogue with the WCAG formula. Each cell reads dark / light / dark with increased contrast / light with increased contrast. The light columns are of placeholder values. Colours with an opacity are blended in sRGB first. System materials, disabled states and dimming change what is seen, and need a look on a device.
+
+| Foreground | Background | Surface1 | Surface2 | Surface3 |
+|---|---|---|---|---|
+|TextPrimary|15.37 / 16.29 / 21.00 / 21.00|14.31 / 17.63 / 19.58 / 21.00|12.79 / 15.30 / 17.65 / 19.54|11.87 / 14.19 / 16.20 / 18.36|
+|TextSecondary|10.03 / 8.18 / 16.02 / 14.64|9.33 / 8.85 / 14.93 / 14.64|8.34 / 7.68 / 13.46 / 13.62|7.74 / 7.13 / 12.36 / 12.80|
+|TextTertiary|5.38 / 6.01 / 10.37 / 8.89|5.00 / 6.51 / 9.67 / 8.89|4.47 / 5.65 / 8.71 / 8.27|4.15 / 5.24 / 8.00 / 7.77|
+|Accent|8.48 / 5.61 / 12.45 / 10.20|7.89 / 6.07 / 11.61 / 10.20|7.05 / 5.27 / 10.47 / 9.50|6.54 / 4.89 / 9.61 / 8.92|
+|AccentStrong|11.13 / 7.89 / 15.86 / 14.17|10.36 / 8.53 / 14.79 / 14.17|9.26 / 7.41 / 13.33 / 13.19|8.59 / 6.87 / 12.23 / 12.39|
+|AccentDeep|3.93 / 3.37 / 6.74 / 7.08|3.66 / 3.65 / 6.28 / 7.08|3.27 / 3.16 / 5.66 / 6.59|3.03 / 2.93 / 5.20 / 6.19|
+|Companion|8.68 / 5.77 / 12.96 / 10.32|8.08 / 6.24 / 12.08 / 10.32|7.22 / 5.42 / 10.89 / 9.61|6.70 / 5.02 / 9.99 / 9.03|
+|Recording|5.77 / 6.07 / 8.71 / 8.95|5.37 / 6.57 / 8.12 / 8.95|4.80 / 5.70 / 7.32 / 8.33|4.45 / 5.29 / 6.72 / 7.82|
+|Success|7.06 / 5.94 / 10.93 / 9.44|6.57 / 6.43 / 10.19 / 9.44|5.87 / 5.58 / 9.18 / 8.78|5.45 / 5.17 / 8.43 / 8.25|
+|Warning|8.49 / 6.31 / 12.20 / 8.47|7.90 / 6.83 / 11.37 / 8.47|7.06 / 5.93 / 10.25 / 7.88|6.55 / 5.50 / 9.41 / 7.40|
+
+What the desktop look uses beyond these pairs:
+
+| Pair | Ratios | Note |
+|---|---|---|
+| Label of the Record button on its fill | 8.48 / 7.89 / 12.45 / 10.20 | The fill is Accent, and AccentStrong in light, where Accent gives only 5.61. |
+| Label of the Stop button on Recording | 5.77 / 6.07 / 8.71 / 8.95 | |
+| Timestamp and its check on their fill, over Background | 8.79 / 13.49 / 17.06 / 16.54 | The ink is AccentStrong in dark and TextPrimary otherwise. Not measured on other surfaces. |
+| Time and symbol of the line that plays, on Accent | 8.48 / 5.61 / 12.45 / 10.20 | |
+| Line beside a selected row, Accent on Surface3 | 6.54 / 4.89 / 9.61 / 8.92 | The row is also raised. |
+| Timestamp fill, edge, against Background | 1.27 / 1.21 / 1.23 / 1.27, 1.38 / 1.28 / 1.35 / 1.36 | Decoration. |
+| Trace: middle line, frame, against Background | 1.32 / 1.24 / 6.74 / 7.08, 1.37 / 1.18 / 2.41 / 2.84 | Decoration. With increased contrast the line is AccentDeep. |
+| Trace: bars from old to new, against Background | 2.23 / 1.73, 4.70 / 3.02, 5.56 / 3.53, 7.05 / 4.52 | Dark / light. 12.45 / 10.20 with increased contrast, without opacity. The state is always said in words too. |
+| Trace: head; still level and its rail, against Background | 8.18 / 5.37 / 12.45 / 10.20; 6.40 / 4.07 / 12.45 / 10.20, 1.22 / 1.17 / 1.18 / 1.23 | |
