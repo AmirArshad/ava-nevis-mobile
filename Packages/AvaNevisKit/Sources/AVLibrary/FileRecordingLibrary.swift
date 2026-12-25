@@ -332,7 +332,7 @@ public actor FileRecordingLibrary: RecordingLibrary {
             } catch {
                 throw LibraryError.writeFailed("The recording could not be saved: \(error.localizedDescription)")
             }
-            try? folder.remove(intentName)
+            try removeIntent(intentName)
             return id
         }
 
@@ -382,9 +382,23 @@ public actor FileRecordingLibrary: RecordingLibrary {
         let row = mapping.row(for: capture, id: id, audioPath: folder[audioName].path, notePath: folder[noteName].path)
         try saveReporting([row] + rows)
         try folder.hooks.cut(.metadataSaved)
-        try? folder.remove(intentName)
         broadcaster.send(.added(RecordingID(id)))
+        try removeIntent(intentName)
         return RecordingID(id)
+    }
+
+    /// Part of the commit, not tidying up. Once `commit` has returned, the recorder
+    /// deletes the capture. An intent still there without its capture means
+    /// "discarded" to a later start, which then removes the audio, the only copy, if
+    /// the list was damaged or lost in between. When this fails the capture stays, and
+    /// asking again returns the same recording.
+    private func removeIntent(_ name: String) throws {
+        do {
+            try folder.remove(name)
+            try folder.sync()
+        } catch {
+            throw LibraryError.writeFailed("The recording was saved, but its save could not be completed: \(error.localizedDescription)")
+        }
     }
 
     /// Copies under a temporary name, forces the copy to disk, checks it, and

@@ -339,6 +339,38 @@ private final class Snapshots: @unchecked Sendable {
 
     // MARK: The library's rule for copies without a capture
 
+    /// The commit intent outlived the commit (its removal failed or did not reach
+    /// the disk) and later the list is damaged or lost. The capture is long gone, so
+    /// the copy in the library is the only one.
+    @Test(arguments: ["damaged", "lost"]) func aSavedRecordingSurvivesALeftoverIntentAndALostList(_ list: String) async throws {
+        let bench = try RealBench()
+        let recordingsFolder = bench.directories.recordings
+        // Nothing can remove the intent while it is a file the system protects.
+        let library = bench.library(LibraryHooks(cut: { step in
+            guard step == .metadataSaved else { return }
+            for name in try FileManager.default.contentsOfDirectory(atPath: recordingsFolder.path) where name.hasPrefix(CommitIntent.prefix) {
+                chflags(recordingsFolder.appendingPathComponent(name).path, UInt32(UF_IMMUTABLE))
+            }
+        }))
+        let recorder = bench.recorder(library)
+        let session = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        _ = try? await recorder.stop()
+        for name in bench.libraryFiles() { chflags(recordingsFolder.appendingPathComponent(name).path, 0) }
+
+        if list == "damaged" { try Data("[{".utf8).write(to: bench.libraryFile) } else { try FileManager.default.removeItem(at: bench.libraryFile) }
+        try await bench.library().start()
+        try await bench.addEarlierRecording()
+        try await bench.library().start()
+        try await bench.library().start()
+        #expect(bench.audioCopies.count == 2 || bench.exists(session), "The only copy of the audio was removed.")
+
+        // Whatever is offered then completes the library again.
+        let again = bench.recorder(bench.library())
+        for capture in await again.recoverableCaptures() { _ = try await again.recover(capture.id) }
+        #expect(try await bench.library().recordings().count == 2)
+    }
+
     /// The list is damaged while a recording runs. Stop saves the new one, the old
     /// bytes are kept, and the older audio is found again.
     @Test func aListDamagedWhileRecordingLosesNothing() async throws {
