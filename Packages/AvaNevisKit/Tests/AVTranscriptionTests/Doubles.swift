@@ -1,0 +1,355 @@
+import AVCore
+import Foundation
+import Testing
+@testable import AVTranscription
+
+// MARK: - Library
+
+actor FakeLibrary: RecordingLibrary {
+    enum SaveBehaviour { case normal, hangBeforeSaving, hangAfterSaving, fail }
+
+    private(set) var records: [RecordingID: Recording] = [:]
+    private(set) var transcripts: [RecordingID: Transcript] = [:]
+    /// Every transcript handed over, in order.
+    private(set) var saves: [Transcript] = []
+    /// Calls, also those that never came to an end.
+    private(set) var saveCalls = 0
+    private var behaviour = SaveBehaviour.normal
+    private let folder: URL
+
+    init(folder: URL) { self.folder = folder }
+
+    nonisolated func file(_ id: RecordingID) -> URL { folder.appendingPathComponent("meeting_\(id).wav") }
+
+    func add(_ recording: Recording, audio: Data = Data("audio".utf8)) throws {
+        records[recording.id] = recording
+        try audio.write(to: file(recording.id))
+    }
+
+    func setSaveBehaviour(_ behaviour: SaveBehaviour) { self.behaviour = behaviour }
+    func remove(_ id: RecordingID) { records[id] = nil }
+    func status(_ id: RecordingID) -> TranscriptionStatus? { records[id]?.transcription }
+
+    func recordings() async throws -> [Recording] { records.values.sorted { $0.date > $1.date } }
+    func recording(_ id: RecordingID) async throws -> Recording? { records[id] }
+    func changes() async -> AsyncStream<LibraryChange> { AsyncStream { $0.finish() } }
+    func rename(_ id: RecordingID, to title: String) async throws {}
+    func delete(_ id: RecordingID) async throws { records[id] = nil }
+    func setTag(_ tag: String?, for id: RecordingID) async throws {}
+    func audioURL(for id: RecordingID) async throws -> URL {
+        guard records[id] != nil else { throw LibraryError.notFound(id) }
+        return file(id)
+    }
+    func transcript(for id: RecordingID) async throws -> Transcript? { transcripts[id] }
+
+    func saveTranscript(_ transcript: Transcript, for id: RecordingID) async throws {
+        saveCalls += 1
+        if behaviour == .hangBeforeSaving { await hangForever() }
+        if behaviour == .fail { throw LibraryError.writeFailed("full") }
+        saves.append(transcript)
+        transcripts[id] = transcript
+        records[id]?.transcription = .completed
+        records[id]?.engineRun = transcript.engineRun
+        records[id]?.transcriptionRequest = nil
+        if behaviour == .hangAfterSaving { await hangForever() }
+    }
+
+    func markTranscriptionPending(_ id: RecordingID, request: TranscriptionRequest) async throws {
+        guard records[id] != nil else { throw LibraryError.notFound(id) }
+        records[id]?.transcription = .pending
+        records[id]?.transcriptionRequest = request
+    }
+
+    func markTranscriptionFailed(_ id: RecordingID, code: String, message: String?) async throws {
+        guard records[id] != nil else { throw LibraryError.notFound(id) }
+        records[id]?.transcription = .failed(code: code, message: message)
+    }
+
+    func search(_ query: String) async throws -> [SearchHit] { [] }
+    func exportTranscript(_ id: RecordingID, as format: TranscriptExportFormat) async throws -> URL { file(id) }
+    func commit(_ capture: FinishedCapture) async throws -> RecordingID { fatalError("not used") }
+}
+
+/// Stands for the app being killed here: nothing after this line ever runs.
+func hangForever() async {
+    await withUnsafeContinuation { (_: UnsafeContinuation<Void, Never>) in }
+}
+
+// MARK: - Audio
+
+struct FakeDecoder: AudioFileDecoding {
+    var format = PCMFormat(sampleRate: 16_000, channels: 1)
+    var seconds: Double
+    /// Silent stretches; a steady tone everywhere else.
+    var silences: [ClosedRange<Double>] = []
+    var fails = false
+    /// The file ends here although its header says otherwise.
+    var truncatedAt: Double?
+
+    func openReader(for url: URL) throws -> any AudioFileReader {
+        if fails { throw LibraryError.damaged("not audio") }
+        return Reader(self)
+    }
+
+    final class Reader: AudioFileReader {
+        let source: FakeDecoder
+        let format: PCMFormat
+        let frameCount: Int64
+        private var position: Int64 = 0
+
+        init(_ source: FakeDecoder) {
+            self.source = source
+            format = source.format
+            frameCount = source.format.frames(in: source.seconds)
+        }
+
+        func seek(toFrame frame: Int64) throws { position = frame }
+
+        func read(maxFrames: Int) throws -> [Int16] {
+            let end = min(source.truncatedAt.map(format.frames(in:)) ?? frameCount, frameCount)
+            // Short reads, as real decoders do.
+            let count = max(0, min(Int64(min(maxFrames, 5_760)), end - position))
+            // Whole half-waves at once: these tests read minutes of audio.
+            var samples: [Int16] = []
+            samples.reserveCapacity(Int(count) * format.channels)
+            var frame = position
+            while frame < position + count {
+                let next = min((frame / 40 + 1) * 40, position + count)
+                let time = format.duration(ofFrames: frame)
+                let value: Int16 = source.silences.contains { $0.contains(time) } ? 0 : (frame / 40) % 2 == 0 ? 8_000 : -8_000
+                samples.append(contentsOf: repeatElement(value, count: Int(next - frame) * format.channels))
+                frame = next
+            }
+            position += count
+            return samples
+        }
+
+        func close() {}
+    }
+}
+
+// MARK: - Engine
+
+/// What happened, in order, across engines.
+final class EventLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: [String] = []
+    var events: [String] { lock.withLock { stored } }
+    func add(_ event: String) { lock.withLock { stored.append(event) } }
+    func count(_ prefix: String) -> Int { events.count { $0.hasPrefix(prefix) } }
+}
+
+struct SpokenWord: Sendable {
+    var start: Double
+    var end: Double
+    var text: String
+}
+
+/// An engine that "hears" the words of a script that fall into its window.
+actor ScriptedEngine: TranscriptionEngine {
+    enum WindowBehaviour: Sendable { case fail, hang, hangIgnoringCancel, invalidTime, modelGone }
+
+    nonisolated let id: EngineID
+    nonisolated let label: String
+    nonisolated let hasWordTimings = true
+
+    let log: EventLog
+    let gate: HeavyWorkGate
+    var words: [SpokenWord]
+    var available = EngineAvailability.ready
+    var revision: String? = "rev-1"
+    var compute = EngineCompute(requested: "cpuAndNeuralEngine", actual: nil)
+    var prepareError: EngineFailure?
+    var prepareHangs = false
+    /// Keyed by the number of the `transcribe` call, from 0.
+    var behaviours: [Int: WindowBehaviour] = [:]
+    var failsAlways = false
+    var beforeWindow: (@Sendable (Int) async -> Void)?
+    private(set) var offsets: [Double] = []
+    private var calls = 0
+    private let ready = Broadcaster<Void>()
+
+    init(_ id: EngineID = .parakeetV3, words: [SpokenWord] = [], log: EventLog = EventLog(), gate: HeavyWorkGate) {
+        self.id = id
+        label = id.rawValue
+        self.words = words
+        self.log = log
+        self.gate = gate
+    }
+
+    func configure(_ change: @Sendable (isolated ScriptedEngine) -> Void) { change(self) }
+
+    func becomeReady() {
+        available = .ready
+        ready.send(())
+    }
+
+    func descriptor() -> EngineDescriptor {
+        EngineDescriptor(id: id, name: label, summary: "", languages: [], requiredModel: nil)
+    }
+
+    func availability(language: String?) -> EngineAvailability { available }
+    func readySignals(language: String?) -> AsyncStream<Void> { ready.stream(initial: available == .ready ? () : nil) }
+    func identity(language: String?) -> EngineModelIdentity { EngineModelIdentity(model: "model-\(id)", revision: revision) }
+    func loadKey(language: String?) -> String { "one" }
+
+    func prepare(language: String?) async throws -> EngineCompute {
+        log.add("prepare \(id) gate:\(await gate.holder ?? "free")")
+        if prepareHangs { await hangForever() }
+        if let prepareError { throw prepareError }
+        return compute
+    }
+
+    func transcribe(_ window: AudioWindow) async throws -> EngineOutput {
+        let call = calls
+        calls += 1
+        offsets.append(window.offset)
+        log.add("window \(id) gate:\(await gate.holder ?? "free")")
+        await beforeWindow?(call)
+        switch failsAlways ? .fail : behaviours[call] {
+        case .fail: throw EngineFailure.windowFailed("scripted")
+        case .hang: try await Task.sleep(for: .seconds(3600))
+        case .hangIgnoringCancel: await hangForever()
+        case .invalidTime: return EngineOutput(pieces: [TimedPiece(start: .nan, end: 1, text: "x")])
+        case .modelGone:
+            available = .needsSetup
+            throw EngineFailure.modelNotInstalled
+        case nil: break
+        }
+        let pieces = words.filter { $0.start >= window.offset && $0.start < window.offset + window.duration }.map {
+            TimedPiece(start: $0.start - window.offset, end: min($0.end - window.offset, window.duration), text: $0.text)
+        }
+        return EngineOutput(pieces: pieces)
+    }
+
+    func unload() async { log.add("unload \(id) gate:\(await gate.holder ?? "free")") }
+}
+
+// MARK: - Time
+
+/// Time for the queue: it either stands still or runs as fast as it can.
+final class FakeTime: @unchecked Sendable {
+    private let lock = NSLock()
+    private var running = false
+    var isRunning: Bool {
+        get { lock.withLock { running } }
+        set { lock.withLock { running = newValue } }
+    }
+
+    func sleep(_ duration: Duration) async throws {
+        while !isRunning { try await Task.sleep(for: .milliseconds(1)) }
+        try Task.checkCancellation()
+        await Task.yield()
+    }
+}
+
+// MARK: - A whole set
+
+/// One simulated installation: disk, library and engines. `launch()` makes a new
+/// queue on it, as a new start of the app does.
+final class World: @unchecked Sendable {
+    let root: URL
+    let library: FakeLibrary
+    let log = EventLog()
+    let time = FakeTime()
+    /// Of the newest launch.
+    private(set) var gate = HeavyWorkGate()
+    private(set) var engine: ScriptedEngine
+    private(set) var other: ScriptedEngine
+    var decoder: FakeDecoder
+    var words: [SpokenWord]
+
+    static let id = RecordingID("20260101_120000")
+    static let request = TranscriptionRequest(engine: .parakeetV3, language: "en")
+    static let environment = RunEnvironment(deviceModel: "iPhone18,2", deviceName: "iPhone", osVersion: "26.1", appVersion: "0.1 (1)")
+
+    var directories: AppDirectories { AppDirectories(root: root, exports: root.appendingPathComponent("Exports")) }
+
+    init(seconds: Double = 80, silences: [ClosedRange<Double>] = [27.5...28.5, 55.5...56.5], words: [SpokenWord]? = nil) throws {
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("queue-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        library = FakeLibrary(folder: root)
+        decoder = FakeDecoder(seconds: seconds, silences: silences)
+        self.words = words ?? World.everySecond(seconds)
+        engine = ScriptedEngine(gate: gate)
+        other = ScriptedEngine(.appleSpeech, gate: gate)
+    }
+
+    deinit { try? FileManager.default.removeItem(at: root) }
+
+    /// "w0" at 0.2 s, "w1" at 1.2 s and so on.
+    static func everySecond(_ seconds: Double) -> [SpokenWord] {
+        (0..<Int(seconds)).map { SpokenWord(start: Double($0) + 0.2, end: Double($0) + 0.6, text: "w\($0)") }
+    }
+
+    func add(_ id: RecordingID = World.id, _ change: (inout Recording) -> Void = { _ in }) async throws {
+        var recording = Recording(id: id, title: "Test", date: Date(timeIntervalSince1970: 1_000), duration: decoder.seconds)
+        recording.transcription = .failed(code: "NONE", message: nil)
+        change(&recording)
+        try await library.add(recording)
+    }
+
+    func launch(
+        active: Bool = true,
+        policy: TranscriptionActivityPolicy = .pauseWhenInactive,
+        prepare: @Sendable (isolated ScriptedEngine) -> Void = { _ in }
+    ) async -> TranscriptionQueue {
+        gate = HeavyWorkGate()
+        let engine = ScriptedEngine(words: words, log: log, gate: gate)
+        let other = ScriptedEngine(.appleSpeech, words: words, log: log, gate: gate)
+        self.engine = engine
+        self.other = other
+        await engine.configure(prepare)
+        return TranscriptionQueue(
+            library: library,
+            decoder: decoder,
+            gate: gate,
+            directories: directories,
+            environment: Self.environment,
+            registrations: [
+                .init(id: .parakeetV3) { engine },
+                .init(id: .appleSpeech) { other },
+            ],
+            activityPolicy: policy,
+            initiallyActive: active,
+            sleep: { [time] in try await time.sleep($0) },
+            now: { Date(timeIntervalSince1970: 1_700_000_000.75) }
+        )
+    }
+
+    var jobFolders: [URL] {
+        (try? FileManager.default.contentsOfDirectory(at: directories.transcriptionJobs, includingPropertiesForKeys: nil)) ?? []
+    }
+
+    var windowFiles: Int {
+        jobFolders.flatMap { (try? FileManager.default.contentsOfDirectory(atPath: $0.path)) ?? [] }.count { $0.hasPrefix("window-") }
+    }
+}
+
+struct TimedOut: Error { var what: String }
+
+func eventually(_ what: String, isolation: isolated (any Actor)? = #isolation, _ condition: () async throws -> Bool) async throws {
+    for _ in 0..<10_000 {
+        if try await condition() { return }
+        try await Task.sleep(for: .milliseconds(1))
+    }
+    Issue.record("Never happened: \(what)")
+    throw TimedOut(what: what)
+}
+
+extension TranscriptionQueue {
+    func wait(for state: TranscriptionJobState, _ id: RecordingID = World.id) async throws {
+        try await eventually("\(id) reaches \(state)") { await jobState(for: id) == state }
+    }
+
+    func waitForFailure(_ code: String, _ id: RecordingID = World.id) async throws {
+        try await eventually("\(id) fails with \(code)") {
+            if case .failed(code, _)? = await jobState(for: id) { true } else { false }
+        }
+    }
+
+}
+
+extension Transcript {
+    var wordTexts: [String] { segments.flatMap { $0.words ?? [] }.map(\.text) }
+}
