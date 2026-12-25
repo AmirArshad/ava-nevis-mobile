@@ -14,6 +14,8 @@ import os
 ///     piece-000001.counts-<frames>
 ///                         only after a failed write: the piece's later frames are
 ///                         also in the next piece, see `CaptureFolder.noteRepeatedEnd`
+///     committed.count     the committed frames of the piece being written, never forced
+///                         to disk, see `CommittedCount`
 ///     recording.<ext>     the encoded file, worthless until the state is `encoded`
 ///     capture.lock        locked while a recorder has the capture open
 ///
@@ -21,8 +23,11 @@ import os
 /// `CaptureLocks`. The captures folder is left out of device backups.
 ///
 /// Audio is written and forced to disk about once per second, and only then
-/// counted in the manifest and in the timer. Frame counts are the truth, never
-/// clock values. While recording, the same committed audio also feeds the encoder,
+/// counted in the timer. The manifest is written with the same commit when it has
+/// something new to say: a piece that begins or is full, a marker, a gap, another
+/// input. The count of the piece being written waits for the next such moment, for a
+/// pause, an interruption or the end, because recovery reads that piece to its last
+/// whole frame. Frame counts are the truth, never clock values. While recording, the same committed audio also feeds the encoder,
 /// so that Stop is quick. If that encoder fails, Stop encodes from the pieces.
 ///
 /// # Saving, in this order
@@ -81,7 +86,7 @@ public actor CaptureRecorder: Recorder {
 
     private nonisolated let board = StatusBoard()
     private nonisolated let locks = CaptureLocks()
-    private let levels = Broadcaster<AudioLevel>()
+    private nonisolated let levels = LevelBoard()
     private let events = Broadcaster<RecorderEvent>()
     private let log = Logger(subsystem: "AvaNevis", category: "capture")
 
@@ -199,8 +204,16 @@ public actor CaptureRecorder: Recorder {
     }
 
     private func currentStatusStream() -> AsyncStream<RecorderStatus> { board.stream(initial: currentStatus()) }
-    public func levelStream() -> AsyncStream<AudioLevel> { levels.stream() }
     public func eventStream() -> AsyncStream<RecorderEvent> { events.stream() }
+
+    // These answer also while a write hangs. They are `async` although none waits:
+    // otherwise a caller that knows this type gets the protocol's stand-ins, which are
+    // empty.
+    public nonisolated func levelStream() async -> AsyncStream<AudioLevel> { levels.stream() }
+    public nonisolated func recentLevels() async -> RecentAudioLevels { levels.recent }
+    public nonisolated func followLevels() async -> (recent: RecentAudioLevels, stream: AsyncStream<AudioLevel>) {
+        levels.follow()
+    }
 
     // MARK: - Start
 
@@ -291,7 +304,7 @@ public actor CaptureRecorder: Recorder {
         guard let s = current else { throw .invalidState(.idle) }
         guard s.phase == .recording || s.phase == .interrupted else { throw .invalidState(s.phase) }
         audioStopped(s)
-        commit(s)
+        commitAndCount(s)
         // That write can have ended the recording.
         guard s.phase == .recording || s.phase == .interrupted else { throw .invalidState(s.phase) }
         newPlan(s)
@@ -320,7 +333,7 @@ public actor CaptureRecorder: Recorder {
     private func commitRest(_ s: Session) {
         drain()
         guard current === s, s.phase == .paused || s.phase == .interrupted else { return }
-        commit(s)
+        commitAndCount(s)
         guard s.phase == .paused || s.phase == .interrupted else { return }
         announcePhase(s)
     }
@@ -522,11 +535,13 @@ public actor CaptureRecorder: Recorder {
     }
 
     private func finish(_ s: Session, _ reason: CaptureEndReason) async -> Result<StoppedRecording, RecorderError> {
+        let interval = Signposts.begin("capture.stopSave")
+        defer { Signposts.end("capture.stopSave", interval) }
         await waitForMicrophone()
         await hook?(.microphoneClosed)
         drain()
         s.inbox.close()
-        commit(s)
+        commitAndCount(s)
         s.writer.closePiece()
         await hook?(.lastAudioCommitted)
 
@@ -1274,7 +1289,7 @@ public actor CaptureRecorder: Recorder {
     private func interrupt(_ s: Session, closing: Bool = true) {
         audioStopped(s)
         // The system may suspend the app any moment now.
-        commit(s)
+        commitAndCount(s)
         // That write can have ended the recording.
         guard s.phase == .recording || s.phase == .interrupted else { return }
         newPlan(s)
@@ -1347,6 +1362,14 @@ public actor CaptureRecorder: Recorder {
         watchingTheDisk { write(s.pending, s) }
     }
 
+    /// Before a stretch without new audio, or the end: the manifest then also has the
+    /// exact count.
+    private func commitAndCount(_ s: Session) {
+        commit(s)
+        guard !s.storageRanOut, s.writer.manifestLacksFrames else { return }
+        watchingTheDisk { writeManifest(s) }
+    }
+
     /// Everything that writes while recording goes through here. See `StatusBoard`.
     private func watchingTheDisk(_ work: () -> Void) {
         board.writeBegins(at: clock.seconds())
@@ -1356,8 +1379,10 @@ public actor CaptureRecorder: Recorder {
     }
 
     private func write(_ samples: [Int16], _ s: Session) {
+        let interval = Signposts.begin("capture.commit")
+        defer { Signposts.end("capture.commit", interval) }
         do {
-            try s.writer.append(samples)
+            try Signposts.interval("capture.writePiece") { try s.writer.append(samples) }
         } catch {
             s.warnings.insert(.writeFailed)
             log.error("Audio not written: \(error)")
@@ -1366,7 +1391,7 @@ public actor CaptureRecorder: Recorder {
             // gets one chance in a new piece. If that fails too, the disk is broken.
             try? s.writer.writeManifest()
             do {
-                try s.writer.append(samples)
+                try Signposts.interval("capture.writePiece") { try s.writer.append(samples) }
             } catch {
                 log.error("Audio not written to a new piece either: \(error)")
                 return stopWriting(s)
@@ -1375,7 +1400,7 @@ public actor CaptureRecorder: Recorder {
         s.pending.removeAll(keepingCapacity: true)
         s.lastCommit = clock.seconds()
         encode(samples, s)
-        writeManifest(s)
+        writeManifest(s, evenIfOnlyCounted: false)
         s.writer.rollIfNeeded()
         publish()
     }
@@ -1391,9 +1416,10 @@ public actor CaptureRecorder: Recorder {
         endEarly(s, .storageFull)
     }
 
-    private func writeManifest(_ s: Session) {
+    /// - Parameter evenIfOnlyCounted: false leaves it when only the open piece has grown.
+    private func writeManifest(_ s: Session, evenIfOnlyCounted: Bool = true) {
         do {
-            try s.writer.writeManifest()
+            if evenIfOnlyCounted { try s.writer.writeManifest() } else { try s.writer.writeManifestIfNeeded() }
         } catch {
             // The audio itself is on disk, and recovery finds it there. The next
             // commit writes the manifest again.
@@ -1411,7 +1437,9 @@ public actor CaptureRecorder: Recorder {
                 s.encoder = try encoders.makeEncoder(at: url, format: .capture)
                 CaptureFolder.allowWritingWhileLocked(url)
             }
-            try samples.withUnsafeBufferPointer { try s.encoder?.append($0) }
+            try Signposts.interval("capture.opusAppend") {
+                try samples.withUnsafeBufferPointer { try s.encoder?.append($0) }
+            }
         } catch {
             s.encoder?.abandon()
             s.encoder = nil

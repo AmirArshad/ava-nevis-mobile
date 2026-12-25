@@ -119,7 +119,7 @@ import Testing
         let first = bench.recorder()
         let id = try await first.start(RecordingOptions())
         await bench.record(first, seconds: 2)
-        let committed = try bench.manifest(id).duration
+        let committed = await first.status().capturedDuration
 
         let crash = CrashPoint(step)
         let second = bench.recorder(hook: crash.hook)

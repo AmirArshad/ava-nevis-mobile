@@ -125,7 +125,7 @@ extension CaptureFolder {
             // The app died before the first manifest was written, or it was lost.
             if hasAudio { return rebuilt(.init(), mayBeSaved: true) }
             let known = names.allSatisfy {
-                $0.hasPrefix(Self.temporaryManifestPrefix) || $0 == CaptureLocks.captureFileName
+                $0.hasPrefix(Self.temporaryManifestPrefix) || $0 == CaptureLocks.captureFileName || $0 == CommittedCount.fileName
                     || CaptureManifest.Piece.index(ofFile: $0) != nil
             }
             return .init(finding: known ? .empty : .damaged(.noAudioFound, mayBeSaved: true))
@@ -153,7 +153,8 @@ extension CaptureFolder {
             if manifest.state == .discarded { return .init(finding: .discarded) }
             if manifest.state == .saved, trustsBareSavedMark || manifest.recordingID != nil { return .init(finding: .saved(manifest.recordingID)) }
             let mayBeSaved = manifest.state != .recording
-            let corrected = correct(manifest, framesOnDisk: framesOnDisk)
+            let committed = committedFrames(manifest)
+            let corrected = correct(manifest, committed: committed, framesOnDisk: framesOnDisk)
             let finding: CaptureFinding = if let file = completeEncodedFile(of: manifest) {
                 .recoverable(manifest, encodedFile: file, mayBeSaved: mayBeSaved)
             } else if corrected.frames > 0 {
@@ -166,7 +167,7 @@ extension CaptureFolder {
                 finding: finding, startedAt: manifest.statedStart, audioOnly: manifest.audioOnly,
                 raw: corrected.frames == 0 ? nil : .init(
                     manifest: corrected,
-                    incomplete: Set(manifest.pieces.filter { $0.frames > found[$0.index, default: 0] }.map(\.index))
+                    incomplete: Set(committed.filter { $0.value > found[$0.key, default: 0] }.keys)
                 )
             )
         }
@@ -211,10 +212,24 @@ extension CaptureFolder {
         )
     }
 
+    /// What each piece held for certain, by number: the manifest's counts, and for the piece
+    /// that was being written the newer one of `CommittedCount`.
+    ///
+    /// Only while recording. Afterwards the manifest has every count, and one that a
+    /// recovery wrote has left out what is gone and marked it already.
+    private func committedFrames(_ manifest: CaptureManifest) -> [Int: Int64] {
+        var frames = Dictionary(uniqueKeysWithValues: manifest.pieces.map { ($0.index, $0.frames) })
+        if manifest.state == .recording, let note = committedCount(),
+           manifest.pieces.first(where: { $0.index == note.piece })?.state != .closed {
+            frames[note.piece] = max(frames[note.piece, default: 0], note.frames)
+        }
+        return frames
+    }
+
     /// Brings the manifest in line with the files.
     ///
     /// - The last piece, while open, counts with every whole frame it holds, also
-    ///   beyond the committed count. The file is only ever appended to by one
+    ///   beyond the count, which is not kept up to date. The file is only ever appended to by one
     ///   writer, so those bytes are audio in the right order, and when only the
     ///   app died they are all good. After a power cut the last second may be
     ///   incomplete, which is better than leaving it out.
@@ -223,20 +238,23 @@ extension CaptureFolder {
     ///   later piece was begun before a manifest had closed this one. So what it holds
     ///   beyond the old count is in no other piece.
     /// - A closed piece counts with the committed frames only.
-    /// - Audio that was committed and is gone becomes a gap at its place.
-    private func correct(_ manifest: CaptureManifest, framesOnDisk: [Int: Int64]) -> CaptureManifest {
+    /// - Audio that was committed and is gone becomes a gap at its place. No crash and no
+    ///   power cut takes any, but damage can. `committed` comes from `committedFrames` and
+    ///   decides on nothing else.
+    private func correct(
+        _ manifest: CaptureManifest, committed: [Int: Int64], framesOnDisk: [Int: Int64]
+    ) -> CaptureManifest {
         var result = manifest
         result.state = .recording
         result.encoded = nil
         result.pieces = []
-        let recorded = Dictionary(uniqueKeysWithValues: manifest.pieces.map { ($0.index, $0) })
-        let indices = Set(recorded.keys).union(framesOnDisk.keys).sorted()
+        let closed = Set(manifest.pieces.filter { $0.state == .closed }.map(\.index))
+        let indices = Set(committed.keys).union(framesOnDisk.keys).sorted()
         var position: Int64 = 0
         for index in indices {
             let onDisk = framesOnDisk[index] ?? 0
-            let expected = recorded[index]?.frames ?? onDisk
-            let mayHoldMore = recorded[index]?.state != .closed
-            let used = mayHoldMore ? onDisk : min(expected, onDisk)
+            let expected = committed[index] ?? onDisk
+            let used = closed.contains(index) ? min(expected, onDisk) : onDisk
             if used > 0 { result.pieces.append(.init(index: index, frames: used, state: .closed)) }
             position += used
             if expected > used {

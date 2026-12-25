@@ -5,9 +5,14 @@ import AVFAudio
 ///
 /// The format may change from one buffer to the next, as it does when a headset
 /// is connected. Used from one thread at a time.
+///
+/// It runs on the audio thread, so what can be kept from one buffer to the next is kept.
 final class PCMConverter {
     private let output: AVAudioFormat
     private var converter: AVAudioConverter?
+    /// The mix of the last buffer. The system's converter is done with it when `run` has
+    /// returned, so the next buffer may overwrite it.
+    private var mixed: AVAudioPCMBuffer?
 
     init() {
         output = AVAudioFormat(
@@ -24,20 +29,19 @@ final class PCMConverter {
     func convert(_ buffer: AVAudioPCMBuffer) throws -> [Int16] {
         guard buffer.frameLength > 0 else { return [] }
         let mono = try mixToMono(buffer)
-        var samples: [Int16] = []
         if mono.format.sampleRate == output.sampleRate, let source = mono.floatChannelData?[0] {
-            samples += try flush()
+            var samples = try flush()
+            samples.reserveCapacity(samples.count + Int(mono.frameLength))
             for frame in 0..<Int(mono.frameLength) {
                 let value = (source[frame * mono.stride] * 32_768).rounded()
                 samples.append(value.isNaN ? 0 : Int16(max(-32_768, min(32_767, value))))
             }
             return samples
         }
-        if converter?.inputFormat != mono.format {
-            samples += try flush()
-            converter = AVAudioConverter(from: mono.format, to: output)
-        }
-        return try samples + run(mono)
+        guard converter?.inputFormat != mono.format else { return try run(mono) }
+        let rest = try flush()
+        converter = AVAudioConverter(from: mono.format, to: output)
+        return try rest + run(mono)
     }
 
     /// What the converter still holds. It starts afresh afterwards.
@@ -79,12 +83,12 @@ final class PCMConverter {
     private func mixToMono(_ buffer: AVAudioPCMBuffer) throws -> AVAudioPCMBuffer {
         let channels = Int(buffer.format.channelCount)
         if channels == 1 { return buffer }
-        guard let format = AVAudioFormat(
-                  commonFormat: .pcmFormatFloat32, sampleRate: buffer.format.sampleRate, channels: 1, interleaved: false
-              ),
-              let mono = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: buffer.frameLength),
-              let target = mono.floatChannelData?[0]
-        else { throw UnsupportedFormat() }
+        if mixed?.format.sampleRate != buffer.format.sampleRate || (mixed?.frameCapacity ?? 0) < buffer.frameLength {
+            mixed = AVAudioFormat(
+                commonFormat: .pcmFormatFloat32, sampleRate: buffer.format.sampleRate, channels: 1, interleaved: false
+            ).flatMap { AVAudioPCMBuffer(pcmFormat: $0, frameCapacity: buffer.frameLength) }
+        }
+        guard let mono = mixed, let target = mono.floatChannelData?[0] else { throw UnsupportedFormat() }
         mono.frameLength = buffer.frameLength
         // Apple documents the rate and the channel count of what the input node delivers,
         // not the sample type. Giving up on whole numbers would end the recording.

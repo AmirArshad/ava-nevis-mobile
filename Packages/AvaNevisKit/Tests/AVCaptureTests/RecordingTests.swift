@@ -58,11 +58,58 @@ import Testing
         let id = try await recorder.start(RecordingOptions())
         await bench.record(recorder, seconds: 0.1)
         #expect(try bench.manifest(id).frames == 4_800)
+        func framesOnDisk() throws -> Int { try Data(contentsOf: bench.pieceURL(id, 1)).count / 2 }
+        #expect(try framesOnDisk() == 4_800)
         await bench.record(recorder, seconds: 0.8)
-        #expect(try bench.manifest(id).frames == 4_800)
+        #expect(try framesOnDisk() == 4_800)
         await bench.record(recorder, seconds: 0.3)
-        #expect(try bench.manifest(id).frames > 40_000)
-        #expect(try await recorder.status().capturedDuration == bench.manifest(id).duration)
+        #expect(try framesOnDisk() > 40_000)
+        #expect(try await recorder.status().capturedDuration == Double(framesOnDisk()) / 48_000)
+    }
+
+    /// Replacing the manifest costs two flushes, so it is written when it has something to
+    /// say, and not each second because the piece has grown. When a piece is full, and
+    /// before a stretch without audio, it has the exact count.
+    @Test func theManifestIsWrittenOnlyWhenItSaysSomethingNew() async throws {
+        let bench = Bench()
+        let recorder = bench.recorder(configure: { $0.commitInterval = 0; $0.pieceDuration = 2 })
+        let id = try await recorder.start(RecordingOptions())
+        func file() throws -> UInt64 {
+            var info = stat()
+            guard stat(bench.folder(id).appendingPathComponent("manifest.json").path, &info) == 0 else { throw TestFailure() }
+            return info.st_ino
+        }
+        func isExact() async throws -> Bool { try await near(bench.manifest(id).duration, recorder.status().capturedDuration) }
+        await bench.record(recorder, seconds: 0.1)
+        let first = try file()
+        await bench.record(recorder, seconds: 1)
+        #expect(try file() == first)
+
+        await recorder.addMarker()
+        #expect(try file() != first)
+        #expect(try await isExact())
+        bench.source.send(.inputChanged(AudioInputDescriptor(name: "Headset"), needsReopen: false))
+        await bench.record(recorder, seconds: 0.1)
+        #expect(try bench.manifest(id).input?.name == "Headset")
+
+        // The piece is full: the count is there before the next piece begins.
+        await bench.record(recorder, seconds: 0.8)
+        #expect(await near(recorder.status().capturedDuration, 2))
+        #expect(try await isExact())
+        #expect(try bench.manifest(id).pieces.map(\.state) == [.open])
+        await bench.record(recorder, seconds: 0.1)
+        #expect(try bench.manifest(id).pieces.map(\.state) == [.closed, .open])
+
+        await bench.record(recorder, seconds: 0.5)
+        #expect(try await !isExact())
+        try await recorder.pause()
+        #expect(try await isExact())
+        try await recorder.resume()
+        await bench.record(recorder, seconds: 0.5)
+        bench.source.send(.interruptionBegan)
+        await recorder.settle()
+        #expect(try await isExact())
+        try await recorder.discard()
     }
 
     @Test func twoRecordingsInARow() async throws {
