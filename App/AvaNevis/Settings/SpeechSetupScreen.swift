@@ -1,0 +1,107 @@
+import AVCore
+import SwiftUI
+
+struct SpeechSetupScreen: View {
+    /// The user came here to choose the engine: agreeing to its download
+    /// chooses it.
+    var choosesEngine = false
+    @Environment(SettingsDependencies.self) private var dependencies
+    @Environment(AppPreferences.self) private var preferences
+
+    var body: some View {
+        let device = SettingsDependencies.deviceName
+        SetupPage {
+            SpeechSetup(model: SpeechLanguageModel(speech: dependencies.speech, deviceName: device)) {
+                if choosesEngine { preferences.transcriptionEngine = .appleSpeech }
+            }
+        }
+        .navigationTitle("Apple Speech")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// The language and the cards for every state of its language pack.
+struct SpeechSetup: View {
+    @State private var model: SpeechLanguageModel
+    private let onAgree: () -> Void
+    @Environment(AppPreferences.self) private var preferences
+    @State private var confirming = false
+
+    init(model: SpeechLanguageModel, onAgree: @escaping () -> Void = {}) {
+        _model = State(initialValue: model)
+        self.onAgree = onAgree
+    }
+
+    private var language: String? { preferences.transcriptionLanguage }
+
+    var body: some View {
+        Group {
+            if !model.isDeviceSupported {
+                InfoCard(
+                    title: String(localized: "Apple Speech"),
+                    purpose: String(localized: "This \(model.deviceName) can’t run Apple’s on-device speech model. Your recordings are not affected.")
+                ) { StatusLine(text: String(localized: "Not available on this \(model.deviceName)"), tone: .warning) }
+            } else {
+                languageCard
+                if let presentation = model.presentation, let descriptor = model.descriptor {
+                    if let row = presentation.row { stateCard(presentation, row: row, descriptor: descriptor) }
+                    if let action = presentation.actions.first(where: \.startsDownload) {
+                        ConsentCard(model: descriptor, buttonTitle: action.title, download: { onAgree(); run(action) }) {
+                            Text("The model stays on this \(model.deviceName) and transcribes only here.")
+                                .font(.footnote).foregroundStyle(AvaTheme.secondary)
+                        }
+                    }
+                } else if !model.hasLoaded || model.descriptor != nil {
+                    ProgressView("Checking what is installed").frame(maxWidth: .infinity)
+                }
+                if let notice = model.notice { StatusLine(text: notice) }
+                if model.state == .ready { EngineUse(engine: .appleSpeech) }
+            }
+        }
+        .task(id: language) { await model.observe(language) }
+        .confirmationDialog("Remove this language pack?", isPresented: $confirming, titleVisibility: .visible) {
+            Button("Remove language pack", role: .destructive) { run(.release) }
+        } message: {
+            Text("Recordings and transcripts stay. iOS deletes the pack later, when no other app uses it.")
+        }
+    }
+
+    private var languageCard: some View {
+        InfoCard(
+            title: String(localized: "Language"),
+            purpose: String(localized: "Apple Speech needs to know the language, and one language pack for it.")
+        ) {
+            NavigationLink { LanguageScreen(engine: .appleSpeech) } label: {
+                Label(language.map(LanguageNames.name) ?? String(localized: "Choose a language"), systemImage: "globe")
+            }
+            .cardButton()
+            if model.isUnsupported, let language {
+                StatusLine(
+                    text: String(localized: "Apple Speech doesn’t have \(LanguageNames.name(language)). Your recordings are kept, and you can transcribe them later on a computer."),
+                    tone: .warning
+                )
+            }
+        }
+    }
+
+    private func stateCard(
+        _ presentation: SpeechLanguagePresentation, row: ModelSetupState, descriptor: ModelDescriptor
+    ) -> some View {
+        InfoCard(title: descriptor.name, purpose: descriptor.purpose) {
+            ProgressRow(name: String(localized: "Status"), state: row)
+            ForEach(presentation.notes, id: \.self) {
+                Text($0).font(.footnote).foregroundStyle(AvaTheme.secondary)
+            }
+            ForEach(presentation.actions.filter { !$0.startsDownload }, id: \.self) { action in
+                Button(action.title) {
+                    if action == .release { confirming = true } else { run(action) }
+                }.cardButton()
+            }
+        }
+    }
+
+    private func run(_ action: SpeechLanguagePresentation.Action) {
+        let model = model
+        Task { await model.perform(action) }
+    }
+}

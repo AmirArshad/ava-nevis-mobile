@@ -1,0 +1,202 @@
+import AVCore
+import AVLibrary
+import AVModels
+import AVTranscription
+import SwiftUI
+
+// What the setup screens need beyond the interfaces in `AVCore`. Each protocol
+// is as small as its screen, and the real services conform below.
+
+/// Everything the user is told before a model is downloaded by the app.
+struct ModelFacts: Hashable, Sendable {
+    var name: String
+    var purpose: String
+    /// `nil` means the size is not known, and then nothing may be downloaded.
+    var downloadBytes: Int64?
+    var sourceHost: String
+    var repository: String
+    var revision: String
+    var license: String
+    var attribution: String
+}
+
+struct ModelProgressDetails: Hashable, Sendable {
+    /// Bytes of an unfinished download that are already on the device.
+    var stagedBytes: Int64
+    var totalBytes: Int64
+    /// Free space the install asks for right now.
+    var neededBytes: Int64
+    var installedRevision: String?
+    var updateAvailable: Bool
+}
+
+protocol ModelSetupDetailsProviding: Sendable {
+    func facts(for model: ModelID, deviceName: String) async -> ModelFacts?
+    func progressDetails(of model: ModelID) async -> ModelProgressDetails?
+    /// `false` when nothing is installed.
+    func checkFiles(of model: ModelID) async throws(ModelSetupError) -> Bool
+    /// Takes effect with the next install.
+    func setMobileDataAllowed(_ allowed: Bool) async
+}
+
+/// Apple's speech language packs, which iOS downloads and manages.
+protocol SpeechLanguageSetup: Sendable {
+    var isDeviceSupported: Bool { get }
+    /// `nil` when the system does not have the language.
+    func descriptor(for language: String) async -> ModelDescriptor?
+    func stateStream(for language: String) async -> AsyncStream<ModelSetupState>
+    /// Call only after the user agreed.
+    func install(language: String) async throws(ModelSetupError)
+    func cancel(language: String) async
+    func release(language: String) async
+}
+
+protocol BackupSettingApplying: Sendable {
+    func setIncludedInDeviceBackup(_ included: Bool) async throws
+}
+
+struct StorageUsage: Hashable, Sendable {
+    var recordings: Int64
+    var models: Int64
+    var exports: Int64
+    /// `nil` when the system does not say.
+    var free: Int64?
+}
+
+protocol StorageReporting: Sendable {
+    func usage() async -> StorageUsage
+    func freeBytes() async -> Int64?
+    /// Makes the Exports folder, so that the Files app shows it.
+    func prepareExports() async throws
+}
+
+// MARK: - The real services
+
+extension PinnedModelStore: ModelSetupDetailsProviding {
+    func facts(for model: ModelID, deviceName: String) async -> ModelFacts? {
+        guard let facts = consentFacts(for: model, deviceName: deviceName) else { return nil }
+        return ModelFacts(
+            name: facts.modelName, purpose: facts.purpose, downloadBytes: facts.downloadBytes,
+            sourceHost: facts.sourceHost, repository: facts.repository, revision: facts.revision,
+            license: facts.license, attribution: facts.attribution
+        )
+    }
+
+    func progressDetails(of model: ModelID) async -> ModelProgressDetails? {
+        guard let details = await details(of: model) else { return nil }
+        return ModelProgressDetails(
+            stagedBytes: details.stagedBytes, totalBytes: details.totalBytes, neededBytes: details.neededBytes,
+            installedRevision: details.installedRevision, updateAvailable: details.updateAvailable
+        )
+    }
+
+    func checkFiles(of model: ModelID) async throws(ModelSetupError) -> Bool { try await verifyInstalled(model) }
+
+    func setMobileDataAllowed(_ allowed: Bool) async { setAllowsCellular(allowed) }
+}
+
+extension AppleSpeechAssets: SpeechLanguageSetup {}
+
+extension FileRecordingLibrary: BackupSettingApplying {}
+
+/// The backup choice on the real folders. The library covers the recordings.
+/// Two more folders hold the user's words and are never backed up: unfinished
+/// captures, and the transcription jobs with their pieces of text.
+struct DeviceBackupSetting: BackupSettingApplying {
+    let library: any BackupSettingApplying
+    let directories: AppDirectories
+
+    func setIncludedInDeviceBackup(_ included: Bool) async throws {
+        try excludeWorkingFolders()
+        try await library.setIncludedInDeviceBackup(included)
+    }
+
+    /// Call at every launch, as Apple advises. `nil`: not answered yet, and then
+    /// only the working folders are left out.
+    func applyAtLaunch(_ choice: Bool?) async throws {
+        if let choice { try await setIncludedInDeviceBackup(choice) } else { try excludeWorkingFolders() }
+    }
+
+    private func excludeWorkingFolders() throws {
+        for folder in [directories.captures, directories.transcriptionJobs] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            var url = folder
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try url.setResourceValues(values)
+        }
+    }
+}
+
+/// Sizes of the app's own folders, read from disk when asked.
+struct DeviceStorage: StorageReporting {
+    let directories: AppDirectories
+
+    @concurrent func usage() async -> StorageUsage {
+        StorageUsage(
+            recordings: Self.size(of: directories.recordings) + Self.size(of: directories.captures),
+            models: Self.size(of: directories.models) + Self.size(of: directories.modelStaging),
+            exports: Self.size(of: directories.exports),
+            free: Self.free(at: directories)
+        )
+    }
+
+    @concurrent func freeBytes() async -> Int64? { Self.free(at: directories) }
+
+    @concurrent func prepareExports() async throws {
+        try FileManager.default.createDirectory(at: directories.exports, withIntermediateDirectories: true)
+    }
+
+    private static func free(at directories: AppDirectories) -> Int64? {
+        // Documents, because the private root may not have been made yet.
+        let folder = directories.exports.deletingLastPathComponent()
+        let values = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        // Zero is also what volumes without this figure report.
+        return values?.volumeAvailableCapacityForImportantUsage.flatMap { $0 > 0 ? $0 : nil }
+    }
+
+    static func size(of folder: URL) -> Int64 {
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .totalFileAllocatedSizeKey]
+        guard let files = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: Array(keys)) else { return 0 }
+        var total: Int64 = 0
+        for case let file as URL in files {
+            guard let values = try? file.resourceValues(forKeys: keys), values.isRegularFile == true else { continue }
+            total += Int64(values.totalFileAllocatedSize ?? 0)
+        }
+        return total
+    }
+}
+
+// MARK: - Environment
+
+/// What the Settings, first-launch and app-lock screens use besides
+/// `AppServices` and `AppPreferences`. Read with
+/// `@Environment(SettingsDependencies.self)`; built once, where the live
+/// services are built.
+@MainActor
+@Observable
+final class SettingsDependencies {
+    let modelDetails: any ModelSetupDetailsProviding
+    let speech: any SpeechLanguageSetup
+    let backup: any BackupSettingApplying
+    let storage: any StorageReporting
+    /// One for the whole app, shared by all its windows.
+    let appLock: AppLockController
+
+    init(
+        modelDetails: any ModelSetupDetailsProviding,
+        speech: any SpeechLanguageSetup,
+        backup: any BackupSettingApplying,
+        storage: any StorageReporting,
+        appLock: AppLockController
+    ) {
+        self.modelDetails = modelDetails
+        self.speech = speech
+        self.backup = backup
+        self.storage = storage
+        self.appLock = appLock
+    }
+
+    /// `iPhone` or `iPad`, for sentences that say where something happens.
+    static var deviceName: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone" }
+}
