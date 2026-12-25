@@ -7,6 +7,8 @@ struct CaptureFileOperations: Sendable {
     /// Writes some of the bytes and returns how many, like `write(2)`.
     var write: @Sendable (_ fd: Int32, _ bytes: UnsafeRawBufferPointer) throws -> Int
     var sync: @Sendable (_ fd: Int32) throws -> Void
+    /// Cuts the file to this many bytes, like `ftruncate(2)`.
+    var truncate: @Sendable (_ fd: Int32, _ length: Int64) throws -> Void
     var writeManifest: @Sendable (_ data: Data, _ url: URL) throws -> Void
     var read: @Sendable (_ fd: Int32, _ bytes: UnsafeMutableRawBufferPointer) throws -> Int
     var remove: @Sendable (_ url: URL) throws -> Void
@@ -20,6 +22,11 @@ struct CaptureFileOperations: Sendable {
             }
         },
         sync: { fd in try DurableFile.sync(fileDescriptor: fd) },
+        truncate: { fd, length in
+            while ftruncate(fd, off_t(length)) != 0 {
+                if errno != EINTR { throw posixError() }
+            }
+        },
         writeManifest: { data, url in try DurableFile.writeAtomically(data, to: url) },
         read: { fd, bytes in
             while true {
@@ -153,6 +160,9 @@ final class CaptureWriter {
     var manifest: CaptureManifest
     /// The manifest on disk is older than the one in memory.
     private(set) var manifestIsStale = false
+    /// A piece on disk may hold audio that was not counted and will be written again.
+    /// Only a manifest that calls the piece closed keeps recovery from counting both.
+    private var needsManifestBeforeAudio = false
 
     private let framesPerPiece: Int64
     private var fd: Int32 = -1
@@ -170,8 +180,10 @@ final class CaptureWriter {
     /// the piece is closed for good; the next call starts a new one.
     ///
     /// The manifest is not written here: the frames are safe without it, because
-    /// recovery reads whatever whole frames the last piece holds.
+    /// recovery reads whatever whole frames the last piece holds. The one exception is
+    /// a failed piece that could not be cut back; see `abandonPiece`.
     func append(_ samples: [Int16]) throws {
+        if needsManifestBeforeAudio { try writeManifest() }
         let isNewPiece = fd < 0
         do {
             if isNewPiece { try openPiece() }
@@ -201,6 +213,7 @@ final class CaptureWriter {
         manifestIsStale = true
         try folder.write(manifest)
         manifestIsStale = false
+        needsManifestBeforeAudio = false
     }
 
     /// Starts a new piece at the next append when this one is long enough. Only
@@ -228,19 +241,37 @@ final class CaptureWriter {
     }
 
     /// Cuts a failed piece back to what was committed, so that audio written again
-    /// into the next piece is not found twice.
+    /// into the next piece is not found twice. The cut counts only once it is on disk.
+    /// When that fails, the next audio waits for the manifest that closes this piece.
     private func abandonPiece() {
         guard fd >= 0 else { return }
         let index = nextIndex - 1
-        if manifest.pieces.last?.index == index {
-            let frames = manifest.pieces[manifest.pieces.count - 1].frames
-            ftruncate(fd, off_t(frames) * off_t(manifest.format.bytesPerFrame))
+        let isCounted = manifest.pieces.last?.index == index
+        let frames = isCounted ? manifest.pieces[manifest.pieces.count - 1].frames : 0
+        var isCut = true
+        do {
+            try folder.files.truncate(fd, frames * Int64(manifest.format.bytesPerFrame))
+            try folder.files.sync(fd)
+        } catch {
+            isCut = false
+        }
+        if isCounted {
             closePiece()
         } else {
             close(fd)
             fd = -1
-            // The number is used again: a hole in the numbering means lost audio.
-            if unlink(folder.pieceURL(index).path) == 0 { nextIndex = index }
+            if (try? folder.files.remove(folder.pieceURL(index))) != nil {
+                // The number is used again: a hole in the numbering means lost audio.
+                nextIndex = index
+                // A failure does no harm: the old file could only come back under the
+                // name of the piece that repeats its audio, never beside it.
+                try? DurableFile.syncDirectory(folder.url)
+                return
+            }
+            // It stays, so the manifest has to say that nothing in it counts.
+            manifest.pieces.append(.init(index: index, frames: 0, state: .closed))
+            manifestIsStale = true
         }
+        if !isCut { needsManifestBeforeAudio = true }
     }
 }

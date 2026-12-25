@@ -21,6 +21,92 @@ final class ManualClock: CaptureClock, @unchecked Sendable {
 
 struct TestFailure: Error {}
 
+/// Waits for something another task does. Gives up with an error, so that a failure
+/// fails one test and does not hang the whole run.
+func until(_ what: Comment, _ location: SourceLocation = #_sourceLocation, _ condition: () async -> Bool) async throws {
+    let end = ContinuousClock.now + .seconds(30)
+    while !(await condition()) {
+        guard ContinuousClock.now < end else {
+            Issue.record("Did not happen in time: \(what)", sourceLocation: location)
+            throw TestFailure()
+        }
+        try await Task.sleep(for: .milliseconds(1))
+    }
+}
+
+/// Holds whoever passes until it is opened.
+final class Gate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var isOpen = false
+    private var arrivals = 0
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    var isReached: Bool { lock.withLock { arrivals > 0 } }
+
+    func pass() async {
+        await withCheckedContinuation { continuation in
+            let passes = lock.withLock {
+                arrivals += 1
+                if !isOpen { waiting.append(continuation) }
+                return isOpen
+            }
+            if passes { continuation.resume() }
+        }
+    }
+
+    func open() {
+        let released = lock.withLock {
+            isOpen = true
+            defer { waiting = [] }
+            return waiting
+        }
+        for continuation in released { continuation.resume() }
+    }
+}
+
+/// A microphone that hangs in `open` or `close` until the test lets it go on.
+final class GatedSource: AudioSource, @unchecked Sendable {
+    let inner: SyntheticAudioSource
+    private let lock = NSLock()
+    private var opening: Gate?
+    private var closing: Gate?
+    private var afterOpening: @Sendable () -> Void = {}
+
+    init(_ inner: SyntheticAudioSource) { self.inner = inner }
+
+    /// The next `open` hangs. `then` runs once it has gone through, before it returns.
+    func holdNextOpen(then: @escaping @Sendable () -> Void = {}) -> Gate {
+        let gate = Gate()
+        lock.withLock { opening = gate; afterOpening = then }
+        return gate
+    }
+
+    func holdNextClose() -> Gate {
+        let gate = Gate()
+        lock.withLock { closing = gate }
+        return gate
+    }
+
+    func open(deliver: @escaping @Sendable (AudioSourceEvent) -> Void) async throws(AudioSourceError) -> AudioInputDescriptor? {
+        let (gate, then) = lock.withLock {
+            defer { opening = nil; afterOpening = {} }
+            return (opening, afterOpening)
+        }
+        await gate?.pass()
+        let input = try await inner.open(deliver: deliver)
+        then()
+        return input
+    }
+
+    func close() async {
+        let gate = lock.withLock { defer { closing = nil }; return closing }
+        await gate?.pass()
+        await inner.close()
+    }
+
+    func shutDown() async { await inner.shutDown() }
+}
+
 /// "Encodes" by writing the raw bytes, so tests can compare every sample.
 final class RawEncoderFactory: AudioEncoderFactory, @unchecked Sendable {
     let fileExtension = "raw"
@@ -112,6 +198,8 @@ final class TestLibrary: FinishedCaptureSink, @unchecked Sendable {
     var forgottenCaptures: [CaptureSessionID] { lock.withLock { forgotten } }
     /// The user deletes the recording.
     func delete(_ id: CaptureSessionID) { lock.withLock { entries[id] = nil; _ = deleted.insert(id) } }
+    /// The recording's audio is gone, and nobody deleted it.
+    func lose(_ id: CaptureSessionID) { lock.withLock { entries[id] = nil } }
 
     func recordingID(forCapture sessionID: CaptureSessionID) async throws -> CaptureSaveState {
         try lock.withLock {
@@ -159,6 +247,9 @@ final class TestDisk: @unchecked Sendable {
     private var manifestErrors: [Int32] = []
     private var writeAlwaysFails: Int32?
     private var badReads: Set<Int> = []
+    private var truncateFails = false
+    private var truncatesWaitForSync = false
+    private var waitingTruncates: [Int32: Int64] = [:]
     private var removeAllowed = true
     private var attempts = 0
 
@@ -169,6 +260,10 @@ final class TestDisk: @unchecked Sendable {
     func failManifests(_ errors: [Int32]) { lock.withLock { manifestErrors = errors } }
     /// This read, counted from 1, fails with EIO.
     func failRead(call: Int) { _ = lock.withLock { badReads.insert(call) } }
+    func failTruncates(_ fail: Bool) { lock.withLock { truncateFails = fail } }
+    /// A shorter length reaches the drive only when the file is synced, and a power
+    /// cut comes before the system writes it by itself.
+    func loseUnsyncedTruncates() { lock.withLock { truncatesWaitForSync = true } }
     func forbidRemoving(_ forbid: Bool) { lock.withLock { removeAllowed = !forbid } }
     private var reads = 0
     private var armed = false
@@ -192,7 +287,19 @@ final class TestDisk: @unchecked Sendable {
         }
         // Forcing to the drive is slow and shows nothing in a test; the test in real
         // time uses the live operations.
-        files.sync = { _ in }
+        files.sync = { [self] fd in
+            if let length = lock.withLock({ waitingTruncates.removeValue(forKey: fd) }) {
+                try CaptureFileOperations.live.truncate(fd, length)
+            }
+        }
+        files.truncate = { [self] fd, length in
+            let waits = try lock.withLock {
+                if truncateFails { throw CaptureFileOperations.posixError(EIO) }
+                if truncatesWaitForSync { waitingTruncates[fd] = length }
+                return truncatesWaitForSync
+            }
+            if !waits { try CaptureFileOperations.live.truncate(fd, length) }
+        }
         files.writeManifest = { [self] data, url in
             let error: Int32? = lock.withLock { manifestErrors.isEmpty ? nil : manifestErrors.removeFirst() }
             if let error, error != 0 { throw CaptureFileOperations.posixError(error) }

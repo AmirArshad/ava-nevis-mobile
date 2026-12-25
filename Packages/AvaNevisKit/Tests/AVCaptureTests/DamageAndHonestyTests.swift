@@ -206,6 +206,55 @@ import Testing
         #expect(isPattern(bench.library.saved.first?.samples, seconds: 2))
     }
 
+    enum FailedCut: CaseIterable { case refused, notSynced }
+
+    /// A write fails half way and the rest cannot be cut off the piece, or the cut does
+    /// not survive a power cut. The same audio goes into the next piece, and it must
+    /// not be found twice, also when the manifest cannot be written for a while.
+    @Test(arguments: FailedCut.allCases, [true, false])
+    func audioWrittenAgainIsNeverFoundTwice(_ cut: FailedCut, manifestsWork: Bool) async throws {
+        let bench = Bench()
+        let recorder = bench.recorder(configure: { $0.commitInterval = 0 })
+        let id = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        if cut == .refused { bench.disk.failTruncates(true) } else { bench.disk.loseUnsyncedTruncates() }
+        bench.disk.failWrites([EIO])
+        if !manifestsWork { bench.disk.failManifests(Array(repeating: EIO, count: 1_000)) }
+        await bench.record(recorder, seconds: 1)
+        let captured = await recorder.status().capturedDuration
+
+        // The app dies here.
+        bench.disk.failManifests([])
+        _ = try await bench.recorder().recover(id)
+        let samples = try #require(bench.library.saved.first?.samples)
+        #expect(samples == SyntheticAudioSource.samples(0..<Int64(samples.count)))
+        // Nobody can say what counts: rather an early end than a wrong recording.
+        if cut == .refused, !manifestsWork {
+            #expect(captured == 0 && samples.count >= 48_000)
+        } else {
+            #expect(near(captured, 2) && samples.count == 96_000)
+        }
+    }
+
+    /// The same for the first write of a new piece, whose file cannot be removed.
+    @Test(arguments: [true, false]) func aFailedNewPieceThatStaysIsNotCounted(truncateWorks: Bool) async throws {
+        let bench = Bench()
+        let recorder = bench.recorder(configure: { $0.pieceDuration = 1; $0.commitInterval = 0 })
+        let id = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        bench.disk.failTruncates(!truncateWorks)
+        bench.disk.forbidRemoving(true)
+        bench.disk.failWrites([EIO])
+        await bench.record(recorder, seconds: 1)
+        #expect(bench.files(id).filter { $0.hasSuffix(".pcm") }.count == 3)
+        #expect(near(await recorder.status().capturedDuration, 2))
+        bench.disk.forbidRemoving(false)
+        if truncateWorks { try FileManager.default.removeItem(at: bench.folder(id).appendingPathComponent("manifest.json")) }
+        _ = try await bench.recorder().recover(id)
+        #expect(isPattern(bench.library.saved.first?.samples, seconds: 2))
+        #expect(bench.library.saved.first?.capture.gaps == [])
+    }
+
     /// A link named like a capture must not lead the clean-up out of the folder.
     @Test func aLinkIsNotACapture() async throws {
         let bench = Bench()
