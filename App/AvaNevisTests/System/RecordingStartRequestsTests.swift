@@ -171,6 +171,7 @@ import Testing
         let window = UIWindow(windowScene: scene)
         window.rootViewController = UIHostingController(
             rootView: RecordScreen(model: bench.model)
+                .environment(NeedsAttentionModel(services: bench.services))
                 .environment(bench.services).environment(bench.preferences).environment(requests)
                 .environment(\.scenePhase, .active)
         )
