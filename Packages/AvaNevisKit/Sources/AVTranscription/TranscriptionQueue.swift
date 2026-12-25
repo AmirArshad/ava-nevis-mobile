@@ -14,6 +14,9 @@ public enum TranscriptionFailureCode {
     public static let repeatedlyInterrupted = "TRANSCRIPTION_REPEATEDLY_INTERRUPTED"
     public static let checkpointFailed = "CHECKPOINT_WRITE_FAILED"
     public static let saveFailed = "TRANSCRIPT_SAVE_FAILED"
+    /// The transcript that would be replaced has hand-made things, and there is no answer
+    /// about it as it is now. It stays as it is.
+    public static let replacementNotConfirmed = "REPLACEMENT_NOT_CONFIRMED"
 }
 
 /// What a running job does when the app is not active.
@@ -196,7 +199,8 @@ public actor TranscriptionQueue: TranscriptionService {
     }
 
     /// Asking again for what is already queued changes nothing. Asking with
-    /// another engine or language replaces the job.
+    /// another engine or language replaces the job. When only the answer about the old
+    /// transcript is another one, the job takes it and keeps what it has done.
     public func enqueue(_ id: RecordingID, request: TranscriptionRequest) async throws(TranscriptionError) {
         // Refuse what can never run before anything is changed.
         let availability = await availability(of: request.engine, language: request.language)
@@ -213,9 +217,18 @@ public actor TranscriptionQueue: TranscriptionService {
         do { recording = try await library.recording(id) } catch { throw .audioUnreadable("The library could not be read.") }
         guard let recording else { throw .audioUnreadable("The recording is not in the library.") }
         guard !recording.audioOnly else { throw .audioOnlyRecording }
+        let handwork: TranscriptHandwork?
+        do { handwork = try await library.transcriptHandwork(for: id) } catch { throw .audioUnreadable("The saved transcript could not be read.") }
+        if let handwork, !Self.isAnswered(request, for: handwork) { throw .replacementNeedsAnswer(handwork) }
 
         let existing = jobs.first { $0.recordingID == id }
         if let existing, existing.request == request {
+            parked.remove(existing.id)
+            wake()
+            return
+        }
+        if let existing, existing.request.engine == request.engine, existing.request.language == request.language {
+            try await take(request.replacement, for: existing)
             parked.remove(existing.id)
             wake()
             return
@@ -235,6 +248,26 @@ public actor TranscriptionQueue: TranscriptionService {
         setState(.waiting(.queued), for: record)
         publishWaiting()
         wake()
+    }
+
+    /// Gives a queued job another answer. The job file first, as for a new job: a crash
+    /// before the library knows is made good at the next launch. Needs the ledger lock.
+    private func take(_ answer: ReplacementAnswer?, for job: JobRecord) async throws(TranscriptionError) {
+        guard let index = jobs.firstIndex(where: { $0.id == job.id }) else { return }
+        let before = jobs[index]
+        // At once in memory too: the running job saves its own record in between.
+        jobs[index].request.replacement = answer
+        do { try store.save(jobs[index]) } catch {
+            jobs[index] = before
+            throw .engineFailed("Transcription could not be changed. Check your free storage.")
+        }
+        do { try await library.markTranscriptionPending(job.recordingID, request: jobs[index].request) } catch {
+            if let index = jobs.firstIndex(where: { $0.id == job.id }) {
+                jobs[index].request.replacement = before.request.replacement
+                try? store.save(jobs[index])
+            }
+            throw .engineFailed("The library could not be updated.")
+        }
     }
 
     /// The recording ends as failed with the code `CANCELLED`. Its audio and any
@@ -294,6 +327,7 @@ public actor TranscriptionQueue: TranscriptionService {
             }
             jobs.append(record)
         }
+        await endUnanswered()
         unlockLedger()
         parked.removeAll()
         publishWaiting()
@@ -466,6 +500,17 @@ public actor TranscriptionQueue: TranscriptionService {
         do {
             // Deleted while it waited.
             guard try await library.recording(job.recordingID) != nil else { return await drop(job) }
+            // It may have been named or edited while the job waited.
+            do {
+                if let handwork = try await library.transcriptHandwork(for: job.recordingID),
+                   let request = jobs.first(where: { $0.id == job.id })?.request, !Self.isAnswered(request, for: handwork) {
+                    return await fail(job, TranscriptionFailureCode.replacementNotConfirmed, Self.notConfirmed(request))
+                }
+            } catch LibraryError.notFound {
+                return await drop(job)
+            } catch {
+                return await fail(job, TranscriptionFailureCode.saveFailed, "The saved transcript could not be read, so it was not replaced.")
+            }
             audioURL = try await library.audioURL(for: job.recordingID)
         } catch {
             return await failAudio(job, String(describing: error))
@@ -804,24 +849,56 @@ public actor TranscriptionQueue: TranscriptionService {
     private func finish(_ job: JobRecord, _ transcript: Transcript) async {
         await lockLedger()
         defer { unlockLedger() }
-        guard isLive(job) else { return }
+        // With the answer it has now, which can be newer than the one it started with.
+        guard let job = jobs.first(where: { $0.id == job.id }) else { return }
         do {
             guard let recording = try await library.recording(job.recordingID) else {
                 return dropNow(job)
             }
             // Saved just before a crash: only the job file was left.
-            if recording.transcription != .completed || recording.engineRun != transcript.engineRun {
-                try await library.saveTranscript(transcript, for: job.recordingID)
+            if !Self.isSaved(transcript, in: recording) {
+                try await library.saveTranscript(transcript, for: job.recordingID, replacing: job.request.replacement)
             }
         } catch LibraryError.notFound {
             // Deleted since the question above.
             return dropNow(job)
+        } catch LibraryError.replacementNotAnswered {
+            return await end(job, code: TranscriptionFailureCode.replacementNotConfirmed, message: Self.notConfirmed(job.request))
         } catch {
             await end(job, code: TranscriptionFailureCode.saveFailed, message: "The transcript could not be saved. Check your free storage.")
             return
         }
         forget(job)
         setState(.completed, for: job)
+    }
+
+    // MARK: The answer about the old transcript
+
+    private static func isSaved(_ transcript: Transcript, in recording: Recording) -> Bool {
+        recording.transcription == .completed && recording.engineRun == transcript.engineRun
+    }
+
+    private static func isAnswered(_ request: TranscriptionRequest, for handwork: TranscriptHandwork) -> Bool {
+        handwork.isEmpty || request.replacement?.stamp == handwork.stamp
+    }
+
+    private static func notConfirmed(_ request: TranscriptionRequest) -> String {
+        request.replacement == nil
+            ? "Not transcribed again. The transcript has changes you made, and there is no answer about them. It was kept as it is. Start again to choose."
+            : "Not transcribed again. The transcript has changes you made, and they changed after you answered. Start again to choose."
+    }
+
+    /// Ends the jobs that would replace hand-made things without an answer for them as they
+    /// are now. Such a job must not wait either: nobody would ever be asked. When the library
+    /// cannot say, the job stays, and is asked about again before it runs. Needs the ledger lock.
+    private func endUnanswered() async {
+        for job in jobs {
+            guard let handwork = try? await library.transcriptHandwork(for: job.recordingID), !Self.isAnswered(job.request, for: handwork) else { continue }
+            // Its own transcript is in place already, and was named since. Only the job file is left.
+            if let result = store.result(for: job.id), let recording = try? await library.recording(job.recordingID),
+               Self.isSaved(result, in: recording) { continue }
+            await end(job, code: TranscriptionFailureCode.replacementNotConfirmed, message: Self.notConfirmed(job.request))
+        }
     }
 
     private func fail(_ job: JobRecord, _ code: String, _ message: String) async {
@@ -931,12 +1008,13 @@ public actor TranscriptionQueue: TranscriptionService {
                     continue
                 }
                 // The crash came between the job file and the library.
-                if recording.transcription != .pending, store.result(for: record.id) == nil {
+                if recording.transcription != .pending || recording.transcriptionRequest != record.request, store.result(for: record.id) == nil {
                     try await library.markTranscriptionPending(record.recordingID, request: record.request)
                 }
             } catch {}
             jobs.append(record)
         }
+        await endUnanswered()
     }
 
     private func nextSequence() -> Int {

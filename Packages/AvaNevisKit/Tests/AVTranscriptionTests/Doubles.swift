@@ -20,6 +20,14 @@ actor FakeLibrary: RecordingLibrary {
     private(set) var saveCalls = 0
     private var behaviour = SaveBehaviour.normal
     private var refusesFailures = false
+    /// What is hand-made on the current transcripts.
+    private(set) var handwork: [RecordingID: TranscriptHandwork] = [:]
+    private var handworkIsUnreadable = false
+    /// The answers handed over with `saves`.
+    private(set) var answers: [ReplacementAnswer?] = []
+    /// Older transcripts that a save kept.
+    private(set) var kept: [Transcript] = []
+    private var refusesPending = false
     private let folder: URL
 
     init(folder: URL) { self.folder = folder }
@@ -34,6 +42,13 @@ actor FakeLibrary: RecordingLibrary {
     func setSaveBehaviour(_ behaviour: SaveBehaviour) { self.behaviour = behaviour }
     /// `markTranscriptionFailed` throws, as on a full disk.
     func setRefusesFailures(_ refuses: Bool) { refusesFailures = refuses }
+    func setHandwork(_ value: TranscriptHandwork?, _ id: RecordingID = World.id) { handwork[id] = value }
+    func setHandworkIsUnreadable(_ unreadable: Bool) { handworkIsUnreadable = unreadable }
+    func setRefusesPending(_ refuses: Bool) { refusesPending = refuses }
+    func transcriptHandwork(for id: RecordingID) async throws -> TranscriptHandwork? {
+        if handworkIsUnreadable { throw LibraryError.writeFailed("unreadable") }
+        return handwork[id]
+    }
     func remove(_ id: RecordingID) { records[id] = nil }
     func status(_ id: RecordingID) -> TranscriptionStatus? { records[id]?.transcription }
 
@@ -60,12 +75,20 @@ actor FakeLibrary: RecordingLibrary {
     func transcript(for id: RecordingID) async throws -> Transcript? { transcripts[id] }
 
     func saveTranscript(_ transcript: Transcript, for id: RecordingID) async throws {
+        try await saveTranscript(transcript, for: id, replacing: nil)
+    }
+
+    func saveTranscript(_ transcript: Transcript, for id: RecordingID, replacing answer: ReplacementAnswer?) async throws {
         saveCalls += 1
         if behaviour == .hangBeforeSaving { await hangForever() }
         if behaviour == .fail { throw LibraryError.writeFailed("full") }
         if behaviour == .deletedBeforeSaving { records[id] = nil }
         guard records[id] != nil else { throw LibraryError.notFound(id) }
+        if let hand = handwork[id], !hand.isEmpty, answer?.stamp != hand.stamp { throw LibraryError.replacementNotAnswered(id) }
         saves.append(transcript)
+        answers.append(answer)
+        if let old = transcripts[id], answer?.choice == .keepAlongside { kept.append(old) }
+        handwork[id] = nil
         transcripts[id] = transcript
         records[id]?.transcription = .completed
         records[id]?.engineRun = transcript.engineRun
@@ -75,6 +98,7 @@ actor FakeLibrary: RecordingLibrary {
 
     func markTranscriptionPending(_ id: RecordingID, request: TranscriptionRequest) async throws {
         guard records[id] != nil else { throw LibraryError.notFound(id) }
+        if refusesPending { throw LibraryError.writeFailed("full") }
         records[id]?.transcription = .pending
         records[id]?.transcriptionRequest = request
     }

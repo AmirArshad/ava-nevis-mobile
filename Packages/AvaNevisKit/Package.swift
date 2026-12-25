@@ -71,7 +71,7 @@ let package = Package(
                 .product(name: "FluidAudio", package: "FluidAudio"),
             ]
         ),
-        .testTarget(name: "AVTranscriptionTests", dependencies: ["AVTranscription", "AVCore"]),
+        .testTarget(name: "AVTranscriptionTests", dependencies: ["AVTranscription", "AVLibrary", "AVCore"]),
     ],
     swiftLanguageModes: [.v6]
 )
