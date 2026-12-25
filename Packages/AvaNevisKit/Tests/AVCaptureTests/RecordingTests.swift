@@ -84,7 +84,7 @@ import Testing
         #expect(await failure { () async throws(RecorderError) in try await recorder.start(RecordingOptions()) } == .microphoneDenied)
         #expect(await failure { () async throws(RecorderError) in try await recorder.start(RecordingOptions()) } == .startFailed("busy"))
         #expect(await recorder.status() == .idle)
-        #expect(try FileManager.default.contentsOfDirectory(atPath: bench.directories.captures.path).isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: bench.directories.captures.path) == ["recorder.lock"])
         _ = try await recorder.start(RecordingOptions())
         #expect(await failure { () async throws(RecorderError) in try await recorder.start(RecordingOptions()) } == .invalidState(.recording))
     }

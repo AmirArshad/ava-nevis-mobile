@@ -39,7 +39,7 @@ import Testing
         #expect(await failure { () async throws(RecorderError) in try await next.recover(id) } == .noAudio)
     }
 
-    @Test(arguments: [CaptureStep.microphoneClosed, .lastAudioCommitted, .encoded, .markedEncoded, .libraryCommitted])
+    @Test(arguments: [CaptureStep.microphoneClosed, .lastAudioCommitted, .encoded, .markedEncoded])
     func crashWhileSavingLosesNothing(at step: CaptureStep) async throws {
         let bench = Bench()
         let crash = CrashPoint(step)
@@ -61,9 +61,37 @@ import Testing
         #expect(isPattern(bench.library.saved.first?.samples, seconds: expected))
         #expect(bench.library.saved.first?.id == recovered.recordingID)
         // A Stop that had finished the file was no interrupted recording.
-        let wasEncoded = step == .markedEncoded || step == .libraryCommitted
-        #expect(recovered.endReason == (wasEncoded ? .stopped : .recoveredAfterInterruption))
+        #expect(recovered.endReason == (step == .markedEncoded ? .stopped : .recoveredAfterInterruption))
         #expect(!bench.exists(id))
+    }
+
+    /// The save had succeeded, only the marker is missing: nothing to recover.
+    @Test func aCaptureThatTheLibraryHasIsRemovedAndNotOffered() async throws {
+        let bench = Bench()
+        let crash = CrashPoint(.libraryCommitted)
+        let recorder = bench.recorder(hook: crash.hook)
+        let id = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 3)
+        Task { _ = try? await recorder.stop() }
+        await crash.wait()
+        #expect(try bench.manifest(id).state == .encoded)
+
+        // While the library cannot answer, the capture is kept and not called unsaved.
+        bench.library.refuseToAnswer(true)
+        let next = bench.recorder()
+        #expect(await next.recoverableCaptures().isEmpty)
+        #expect(await next.damagedCaptures() == [DamagedCapture(id: id, reason: .libraryUnavailable)])
+        guard case .saveFailed = await failure({ () async throws(RecorderError) in try await next.discardRecoverable(id) })
+        else { Issue.record("discarded?"); return }
+        #expect(bench.exists(id))
+
+        bench.library.refuseToAnswer(false)
+        #expect(await next.recoverableCaptures().isEmpty)
+        #expect(await next.damagedCaptures().isEmpty)
+        #expect(!bench.exists(id))
+        #expect(bench.library.calls == 1)
+        #expect(bench.library.saved.first?.capture.endReason == .stopped)
+        #expect(isPattern(bench.library.saved.first?.samples, seconds: 3))
     }
 
     @Test func crashBetweenSavedAndDeleteOnlyCleansUp() async throws {
@@ -97,7 +125,13 @@ import Testing
         await crash.wait()
 
         let third = bench.recorder()
-        #expect(try await third.recover(id).endReason == .recoveredAfterInterruption)
+        if step == .libraryCommitted {
+            // The recovery had succeeded.
+            #expect(await third.recoverableCaptures().isEmpty)
+        } else {
+            #expect(try await third.recover(id).endReason == .recoveredAfterInterruption)
+        }
+        #expect(bench.library.saved.first?.capture.endReason == .recoveredAfterInterruption)
         #expect(bench.library.saved.count == 1)
         #expect(isPattern(bench.library.saved.first?.samples, seconds: committed))
         #expect(!bench.exists(id))
@@ -133,11 +167,11 @@ import Testing
         #expect(!bench.exists(id))
     }
 
-    @Test(arguments: [1, 2]) func aManifestThatCannotBeWrittenWhileSavingKeepsTheCapture(failing: Int) async throws {
+    @Test func aManifestThatCannotBeWrittenWhileSavingKeepsTheCapture() async throws {
         let bench = Bench()
         let recorder = bench.recorder(hook: { step in
-            // The next manifests are `encoded` and `saved`. Recovery works again.
-            if step == .encoded, bench.library.saved.isEmpty, bench.disk.armOnce() { bench.disk.failManifests(failing == 1 ? [EIO] : [0, EIO]) }
+            // The next manifest is `encoded`. Recovery works again.
+            if step == .encoded, bench.library.saved.isEmpty, bench.disk.armOnce() { bench.disk.failManifests([EIO]) }
         })
         let id = try await recorder.start(RecordingOptions())
         await bench.record(recorder, seconds: 1)
@@ -146,6 +180,45 @@ import Testing
         _ = try await recorder.recover(id)
         #expect(bench.library.saved.count == 1)
         #expect(isPattern(bench.library.saved.first?.samples, seconds: 1))
+    }
+
+    /// The library has the recording: a marker that cannot be written after that is
+    /// not a failed save.
+    @Test(arguments: [true, false]) func aSavedMarkerThatCannotBeWrittenIsStillASuccess(sameProcess: Bool) async throws {
+        let bench = Bench()
+        let recorder = bench.recorder(hook: { step in if step == .libraryCommitted { bench.disk.failManifests([EIO]) } })
+        let id = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        let stopped = try await recorder.stop()
+        #expect(stopped.recordingID == bench.library.saved.first?.id)
+        #expect(stopped.endReason == .stopped && near(stopped.duration, 1))
+        #expect(try bench.manifest(id).state == .encoded)
+
+        // Not offered in this process, whatever the library says or does not say.
+        bench.library.refuseToAnswer(true)
+        #expect(await recorder.recoverableCaptures().isEmpty)
+        #expect(await recorder.damagedCaptures().isEmpty)
+        #expect(bench.exists(id))
+        bench.library.refuseToAnswer(false)
+        let next = sameProcess ? recorder : bench.recorder()
+        #expect(await next.recoverableCaptures().isEmpty)
+        #expect(!bench.exists(id))
+        #expect(bench.library.calls == 1)
+    }
+
+    /// Stop could not remove the folder, and the user deletes the recording.
+    @Test(arguments: [true, false]) func aRecordingDeletedBeforeTheCleanUpDoesNotComeBack(sameProcess: Bool) async throws {
+        let bench = Bench()
+        let recorder = bench.recorder(hook: { step in if step == .libraryCommitted { bench.disk.failManifests([EIO]) } })
+        let id = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        _ = try await recorder.stop()
+        bench.library.delete(id)
+        let next = sameProcess ? recorder : bench.recorder()
+        #expect(await failure { () async throws(RecorderError) in try await next.recover(id) } == .noAudio)
+        #expect(await next.recoverableCaptures().isEmpty)
+        #expect(!bench.exists(id))
+        #expect(bench.library.saved.isEmpty && bench.library.calls == 1)
     }
 
     @Test func aFolderThatCannotBeDeletedIsStillSavedAndGoesLater() async throws {
@@ -402,6 +475,27 @@ import Testing
         #expect(bench.library.calls == 0)
         // Asked again, it is still gone.
         try await recorder.discardRecoverable(id)
+    }
+
+    /// The library cannot remove its unfinished copy now.
+    @Test(arguments: [true, false]) func aDiscardThatTheLibraryCannotFinishIsFinishedLater(live: Bool) async throws {
+        let bench = Bench()
+        let first = bench.recorder()
+        let id = try await first.start(RecordingOptions())
+        await bench.record(first, seconds: 1)
+        bench.library.refuseToForget(true)
+        let recorder = live ? first : bench.recorder()
+        if live { try await recorder.discard() } else { try await recorder.discardRecoverable(id) }
+        #expect(try bench.manifest(id).state == .discarded)
+        #expect(await recorder.recoverableCaptures().isEmpty)
+        #expect(await recorder.damagedCaptures().isEmpty)
+        #expect(await failure { () async throws(RecorderError) in try await recorder.recover(id) } == .noAudio)
+        #expect(bench.exists(id))
+        bench.library.refuseToForget(false)
+        await recorder.housekeeping()
+        #expect(!bench.exists(id))
+        #expect(bench.library.forgottenCaptures == [id])
+        #expect(bench.library.calls == 0)
     }
 
     // MARK: Stop against Discard

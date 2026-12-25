@@ -97,12 +97,36 @@ final class TestLibrary: FinishedCaptureSink, @unchecked Sendable {
     private var callCount = 0
     private var failuresLeft = 0
     private var folderExisted = true
+    private var deleted: Set<CaptureSessionID> = []
+    private var cannotAnswer = false
+    private var forgetFails = false
+    private var forgotten: [CaptureSessionID] = []
 
     var calls: Int { lock.withLock { callCount } }
     var saved: [Entry] { lock.withLock { Array(entries.values) } }
     /// Whether the capture folder still had its raw audio at every commit.
     var rawAudioWasThere: Bool { lock.withLock { folderExisted } }
     func failNext(_ count: Int = 1) { lock.withLock { failuresLeft = count } }
+    func refuseToAnswer(_ refuse: Bool) { lock.withLock { cannotAnswer = refuse } }
+    func refuseToForget(_ refuse: Bool) { lock.withLock { forgetFails = refuse } }
+    var forgottenCaptures: [CaptureSessionID] { lock.withLock { forgotten } }
+    /// The user deletes the recording.
+    func delete(_ id: CaptureSessionID) { lock.withLock { entries[id] = nil; _ = deleted.insert(id) } }
+
+    func recordingID(forCapture sessionID: CaptureSessionID) async throws -> CaptureSaveState {
+        try lock.withLock {
+            if cannotAnswer { throw TestFailure() }
+            if let known = entries[sessionID] { return .saved(known.id) }
+            return deleted.contains(sessionID) ? .deleted : .notSaved
+        }
+    }
+
+    func forgetUnfinishedCommit(of sessionID: CaptureSessionID) async throws {
+        try lock.withLock {
+            if forgetFails { throw TestFailure() }
+            forgotten.append(sessionID)
+        }
+    }
 
     func commit(_ capture: FinishedCapture) async throws -> RecordingID {
         try lock.withLock {
@@ -209,6 +233,27 @@ final class CrashPoint: @unchecked Sendable {
     func wait() async { for await _ in reached {} }
 }
 
+/// The recorders made so far on one set of folders. Making the next one stands for
+/// the next launch, so the ones before it die first, also when a test still holds
+/// them: their locks go, and nothing is cleaned up.
+final class Launches: @unchecked Sendable {
+    private struct Entry { weak var recorder: CaptureRecorder? }
+    private let lock = NSLock()
+    private var made: [Entry] = []
+
+    func add(whileOthersLive: Bool, _ make: () -> CaptureRecorder) -> CaptureRecorder {
+        lock.withLock {
+            if !whileOthersLive {
+                for entry in made { entry.recorder?.simulateProcessDeath() }
+                made = []
+            }
+            let recorder = make()
+            made.append(Entry(recorder: recorder))
+            return recorder
+        }
+    }
+}
+
 /// One set of folders and doubles; several recorders can live on it in turn.
 final class Bench: Sendable {
     let root: URL
@@ -218,6 +263,7 @@ final class Bench: Sendable {
     let storage = TestStorage()
     let disk = TestDisk()
     let source: SyntheticAudioSource
+    let launches = Launches()
 
     init(source: SyntheticAudioSource = SyntheticAudioSource()) {
         self.source = source
@@ -228,8 +274,10 @@ final class Bench: Sendable {
 
     var directories: AppDirectories { AppDirectories(root: root, exports: root.appendingPathComponent("exports")) }
 
+    /// A recorder after a launch; see `Launches`. With `whileOthersLive` it is a second
+    /// one beside those that run.
     func recorder(
-        source: (any AudioSource)? = nil,
+        source: (any AudioSource)? = nil, whileOthersLive: Bool = false,
         configure: (inout CaptureConfiguration) -> Void = { _ in },
         hook: (@Sendable (CaptureStep) async -> Void)? = nil
     ) -> CaptureRecorder {
@@ -238,10 +286,12 @@ final class Bench: Sendable {
         configuration.tickInterval = 1_000_000_000
         configure(&configuration)
         let source = source ?? self.source
-        return CaptureRecorder(
-            directories: directories, encoders: encoders, library: library, makeSource: { source },
-            clock: clock, storage: storage, configuration: configuration, files: disk.operations, hook: hook
-        )
+        return launches.add(whileOthersLive: whileOthersLive) {
+            CaptureRecorder(
+                directories: directories, encoders: encoders, library: library, makeSource: { source },
+                clock: clock, storage: storage, configuration: configuration, files: disk.operations, hook: hook
+            )
+        }
     }
 
     /// Lets time pass with audio arriving, 100 ms at a time.

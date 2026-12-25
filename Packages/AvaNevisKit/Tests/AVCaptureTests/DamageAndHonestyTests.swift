@@ -99,10 +99,20 @@ import Testing
         while last.value?.audioArriving != true { try await Task.sleep(for: .milliseconds(5)) }
         hangs.isSet = true
         try await Task.sleep(for: .seconds(1))
-        withKnownIssue("The watchdog runs on the queue that the write blocks") {
-            #expect(last.value?.audioArriving == false)
-        }
+        #expect(last.value?.audioArriving == false)
+        #expect(last.value?.warnings == [.storageSlow])
+        #expect(last.value?.phase == .recording)
+        // Somebody who asks now, or looks for the first time, hears the same.
+        let asked = await recorder.status()
+        #expect(asked.audioArriving == false && asked.warnings == [.storageSlow])
+        var late = await recorder.statusStream().makeAsyncIterator()
+        #expect(await late.next()?.warnings == [.storageSlow])
+
+        // Writes flow again.
         hang.signal()
+        while last.value?.warnings != [] || last.value?.audioArriving != true { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(await recorder.status().warnings.isEmpty)
+        #expect(await recorder.status().gaps.isEmpty)
         listener.cancel()
         try await recorder.discard()
     }
@@ -129,6 +139,46 @@ import Testing
         #expect(gaps.map(\.reason) == [.unknown] && near(gaps.first?.position, 1) && near(gaps.first?.duration, 2))
     }
 
+    /// The same with the real recorder: the disk hangs until memory is full.
+    @Test func audioDroppedWhileTheDiskHangsIsMarkedWithItsReasonAndLength() async throws {
+        let bench = Bench()
+        let hang = DispatchSemaphore(value: 0)
+        let hangs = Flag(), isHanging = Flag()
+        var files = bench.disk.operations
+        let write = files.write
+        files.write = { fd, bytes in
+            if hangs.isSet { hangs.isSet = false; isHanging.isSet = true; hang.wait() }
+            return try write(fd, bytes)
+        }
+        var configuration = CaptureConfiguration()
+        configuration.tickInterval = 1_000_000_000
+        configuration.commitInterval = 0
+        configuration.memoryLimit = 2
+        let recorder = CaptureRecorder(
+            directories: bench.directories, encoders: bench.encoders, library: bench.library, makeSource: { bench.source },
+            clock: bench.clock, storage: bench.storage, configuration: configuration, files: files, hook: nil
+        )
+        _ = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        func deliver(_ seconds: Double) {
+            for _ in 0..<Int((seconds * 10).rounded()) { bench.clock.advance(0.1); bench.source.deliver(seconds: 0.1) }
+        }
+        hangs.isSet = true
+        deliver(0.1)
+        while !isHanging.isSet { try await Task.sleep(for: .milliseconds(2)) }
+        deliver(5)
+        hang.signal()
+        await recorder.settle()
+        await bench.record(recorder, seconds: 1)
+        let gaps = await recorder.status().gaps
+        #expect(gaps.map(\.reason) == [.storageStall])
+        #expect(near(gaps.first?.position, 3.1) && near(gaps.first?.duration, 3))
+        let stopped = try await recorder.stop()
+        #expect(near(stopped.duration, 4.1))
+        #expect(bench.library.saved.first?.capture.gaps == gaps)
+        #expect(bench.library.saved.first?.samples == SyntheticAudioSource.samples(0..<148_800) + SyntheticAudioSource.samples(292_800..<340_800))
+    }
+
     /// Without a manifest nothing says how long the missing piece was.
     @Test func aMissingPieceWithoutAManifestIsMarked() async throws {
         let bench = Bench()
@@ -139,9 +189,21 @@ import Testing
         try FileManager.default.removeItem(at: bench.folder(id).appendingPathComponent("manifest.json"))
         _ = try await bench.recorder().recover(id)
         let capture = try #require(bench.library.saved.first).capture
-        withKnownIssue("The audio is joined without a mark: the length of the lost part is unknown") {
-            #expect(capture.gaps.count == 1)
-        }
+        #expect(capture.gaps == [CaptureGap(position: 1, duration: 0, reason: .unknown)])
+    }
+
+    /// A failed write skips no number, so that it does not look like lost audio.
+    @Test func aFailedNewPieceLeavesNoHole() async throws {
+        let bench = Bench()
+        let recorder = bench.recorder(configure: { $0.pieceDuration = 1; $0.commitInterval = 0 })
+        let id = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        bench.disk.failWrites([EIO])
+        await bench.record(recorder, seconds: 1)
+        try FileManager.default.removeItem(at: bench.folder(id).appendingPathComponent("manifest.json"))
+        _ = try await bench.recorder().recover(id)
+        #expect(bench.library.saved.first?.capture.gaps == [])
+        #expect(isPattern(bench.library.saved.first?.samples, seconds: 2))
     }
 
     /// A link named like a capture must not lead the clean-up out of the folder.

@@ -12,6 +12,10 @@ public struct DamagedCapture: Hashable, Identifiable, Sendable {
         case noAudioFound
         /// Written by a newer version of the app.
         case newerVersion
+        /// The audio is complete and was being saved, but the library could not be
+        /// asked whether it has the recording. Perhaps it does, so the capture is
+        /// not offered as unsaved. The next look asks again.
+        case libraryUnavailable
     }
 
     public var id: CaptureSessionID
@@ -24,15 +28,21 @@ public struct DamagedCapture: Hashable, Identifiable, Sendable {
 }
 
 /// What a capture folder on disk turned out to be.
+///
+/// `mayBeSaved`: the library may have the recording, or may have had it, so it has to
+/// be asked before the capture is offered or removed. False only when the manifest
+/// says `recording`: state `encoded` is on disk before any commit begins.
 enum CaptureFinding {
-    /// Saved or discarded: only to be deleted.
-    case finished
+    /// Marked saved: only to be deleted.
+    case saved
+    /// Marked discarded: the library forgets its unfinished copy, then it is deleted.
+    case discarded
     /// No audio was ever committed: only to be deleted.
     case empty
     /// Holds audio. The manifest is corrected to what is really there. With
     /// `encodedFile` the finished file is complete and needs no new encoding.
-    case recoverable(CaptureManifest, encodedFile: EncodedAudioFile?)
-    case damaged(DamagedCapture.Reason)
+    case recoverable(CaptureManifest, encodedFile: EncodedAudioFile?, mayBeSaved: Bool)
+    case damaged(DamagedCapture.Reason, mayBeSaved: Bool)
 }
 
 extension CaptureFolder {
@@ -59,7 +69,7 @@ extension CaptureFolder {
         }
     }
 
-    /// Looks at the folder and changes nothing.
+    /// Looks at the folder and changes nothing. The caller holds its lock.
     func inspect() -> CaptureFinding {
         let names: [String]
         var framesOnDisk: [Int: Int64] = [:]
@@ -70,37 +80,44 @@ extension CaptureFolder {
                 framesOnDisk[index] = try size(of: name) / Int64(PCMFormat.capture.bytesPerFrame)
             }
         } catch {
-            return .damaged(.unreadable)
+            return .damaged(.unreadable, mayBeSaved: false)
         }
 
         guard names.contains(Self.manifestName) else {
             // The app died before the first manifest was written, or it was lost.
             guard framesOnDisk.values.contains(where: { $0 > 0 }) else {
                 let known = names.allSatisfy {
-                    $0.hasPrefix(Self.temporaryManifestPrefix) || CaptureManifest.Piece.index(ofFile: $0) != nil
+                    $0.hasPrefix(Self.temporaryManifestPrefix) || $0 == CaptureLocks.captureFileName
+                        || CaptureManifest.Piece.index(ofFile: $0) != nil
                 }
-                return known ? .empty : .damaged(.noAudioFound)
+                return known ? .empty : .damaged(.noAudioFound, mayBeSaved: true)
             }
-            return .recoverable(rebuild(from: framesOnDisk, remains: .init()), encodedFile: nil)
+            return .recoverable(rebuild(from: framesOnDisk, remains: .init()), encodedFile: nil, mayBeSaved: true)
         }
 
         // A file that cannot be read is not the same as a file with bad content:
         // the content may be fine once the device is unlocked.
-        guard let data = try? Data(contentsOf: manifestURL) else { return .damaged(.unreadable) }
+        guard let data = try? Data(contentsOf: manifestURL) else { return .damaged(.unreadable, mayBeSaved: false) }
 
         switch ManifestReading(data) {
         case .newer:
-            return .damaged(.newerVersion)
+            return .damaged(.newerVersion, mayBeSaved: false)
         case .damaged(let remains):
-            if remains.state == .discarded || remains.state == .saved { return .finished }
-            guard framesOnDisk.values.contains(where: { $0 > 0 }) else { return .damaged(.noAudioFound) }
-            return .recoverable(rebuild(from: framesOnDisk, remains: remains), encodedFile: nil)
+            if remains.state == .discarded { return .discarded }
+            if remains.state == .saved { return .saved }
+            let mayBeSaved = remains.state != .recording
+            guard framesOnDisk.values.contains(where: { $0 > 0 }) else { return .damaged(.noAudioFound, mayBeSaved: mayBeSaved) }
+            return .recoverable(rebuild(from: framesOnDisk, remains: remains), encodedFile: nil, mayBeSaved: mayBeSaved)
         case .valid(let manifest):
-            if manifest.state == .discarded || manifest.state == .saved { return .finished }
-            if let file = completeEncodedFile(of: manifest) { return .recoverable(manifest, encodedFile: file) }
+            if manifest.state == .discarded { return .discarded }
+            if manifest.state == .saved { return .saved }
+            let mayBeSaved = manifest.state == .encoded
+            if let file = completeEncodedFile(of: manifest) {
+                return .recoverable(manifest, encodedFile: file, mayBeSaved: mayBeSaved)
+            }
             let corrected = correct(manifest, framesOnDisk: framesOnDisk)
-            if corrected.frames > 0 { return .recoverable(corrected, encodedFile: nil) }
-            return manifest.frames == 0 ? .empty : .damaged(.noAudioFound)
+            if corrected.frames > 0 { return .recoverable(corrected, encodedFile: nil, mayBeSaved: mayBeSaved) }
+            return manifest.frames == 0 ? .empty : .damaged(.noAudioFound, mayBeSaved: mayBeSaved)
         }
     }
 
@@ -156,6 +173,8 @@ extension CaptureFolder {
         return result
     }
 
+    /// Without a manifest, only the numbers of the pieces tell that one is missing.
+    /// Such a hole becomes a gap of length 0, "length not known".
     private func rebuild(from framesOnDisk: [Int: Int64], remains: ManifestReading.Remains) -> CaptureManifest {
         let created = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.creationDate] as? Date
         var manifest = CaptureManifest(
@@ -163,8 +182,11 @@ extension CaptureFolder {
             startedAt: remains.startedAt ?? created ?? Date(timeIntervalSince1970: 0),
             audioOnly: remains.audioOnly ?? false
         )
-        for (index, frames) in framesOnDisk.sorted(by: { $0.key < $1.key }) where frames > 0 {
-            manifest.pieces.append(.init(index: index, frames: frames, state: .closed))
+        var next = 1
+        for (index, frames) in framesOnDisk.sorted(by: { $0.key < $1.key }) {
+            if index > next { manifest.removeStretch(at: manifest.duration, lasting: 0) }
+            next = index + 1
+            if frames > 0 { manifest.pieces.append(.init(index: index, frames: frames, state: .closed)) }
         }
         return manifest
     }

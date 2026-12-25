@@ -69,10 +69,14 @@ public struct CaptureConfiguration: Hashable, Sendable {
     /// A new raw file starts after this much audio (5.8 MB a minute), so one
     /// damaged file costs at most a minute.
     public var pieceDuration: TimeInterval = 60
-    /// No audio for this long means `audioArriving` is false.
+    /// No audio for this long means `audioArriving` is false. So does a write that
+    /// takes this long.
     public var watchdogInterval: TimeInterval = 2
     /// The recorder looks at its watchdog and limits this often.
     public var tickInterval: TimeInterval = 0.25
+    /// This much audio is held in memory while the storage hangs (5.8 MB a minute).
+    /// What comes after that is dropped and marked as a gap.
+    public var memoryLimit: TimeInterval = 60
 
     /// The start is answered with an error when the microphone has not opened by
     /// then. The desktop allows 15 s for the first start.
