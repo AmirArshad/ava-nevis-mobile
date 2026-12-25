@@ -175,6 +175,118 @@ import Testing
         try await expectAll(files, library, "an older list")
     }
 
+    // MARK: While the first index is made
+
+    /// Many recordings, written without the library: that forces every file to disk.
+    private func many() throws -> (TestLibrary, FileRecordingLibrary, [RecordingID]) {
+        let files = try TestLibrary()
+        let ids = (0..<40).map { "20260302_1015\($0 + 10)" }
+        try files.write("[" + ids.enumerated().map { desktopRecord(id: $1, title: $0 % 4 == 1 ? "Budget title \($0)" : "Roadmap") }.joined(separator: ",") + "]", to: "meetings.json")
+        for (index, id) in ids.enumerated() {
+            try files.write("sound", to: "meeting_\(id).opus")
+            let lines = ["budget line \(index)", "Der Übergang \(index)", "می‌خواهم كتاب", "今日は会議 budget \(index)"]
+            try files.write("## Transcript\n\n" + lines.enumerated().map { "**[00:0\($0) - 00:0\($0 + 1)]**  \n\($1)\n" }.joined(separator: "\n"), to: "meeting_\(id).md")
+        }
+        return (files, files.open(), ids.map(RecordingID.init(_:)))
+    }
+
+    private func indexFile(_ files: TestLibrary) throws -> Data {
+        try Data(contentsOf: files.directories.search.appendingPathComponent("library-index.sqlite"))
+    }
+
+    /// The library as a new launch finds it, without an index. `atPart` runs inside the
+    /// library's turn, each time files for a part of the index were read.
+    private func unindexed(_ files: TestLibrary, atPart: @escaping @Sendable (FileRecordingLibrary, Int) throws -> Void) -> FileRecordingLibrary {
+        try? FileManager.default.removeItem(at: files.directories.search)
+        let place = Place()
+        let library = FileRecordingLibrary(
+            directories: files.directories,
+            hooks: LibraryHooks(cut: { step in if case .indexPartRead(let part) = step, let library = place.library { try atPart(library, part) } }),
+            timeZone: { TestLibrary.zone }, now: { files.time.now }
+        )
+        place.library = library
+        return library
+    }
+
+    private final class Place: @unchecked Sendable { weak var library: FileRecordingLibrary? }
+
+    private final class Log<Item: Sendable>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stored: [Item] = []
+        var items: [Item] { lock.withLock { stored } }
+        func add(_ item: Item) { lock.withLock { stored.append(item) } }
+    }
+
+    /// The other calls get their turn, and no search answers from a part of the index.
+    @Test func aSearchThatComesWhileTheIndexIsMadeWaitsAndOtherCallsDoNot() async throws {
+        let (files, plain, ids) = try many()
+        let all = try await expected("budget", plain)
+        let ended = Log<String>(), calls = Log<Task<Void, any Error>>(), searches = Log<Task<[SearchHit], any Error>>()
+        let library = unindexed(files) { library, part in
+            calls.add(Task {
+                let found = try await library.recording(ids[0])
+                ended.add(found == nil ? "no recording" : "call")
+            })
+            searches.add(Task { try await library.search("budget") })
+        }
+        #expect(try await library.search("budget") == all)
+        ended.add("search")
+        #expect(searches.items.count == 5)
+        for search in searches.items { #expect(try await search.value == all) }
+        #expect(ended.items.first == "call")
+    }
+
+    /// Deleted, renamed, transcribed again and added, when a part of the files was read and
+    /// the rest was not. The answer is that of the library at the end.
+    @Test func changesWhileTheIndexIsMade() async throws {
+        let (files, _, ids) = try many()
+        let changes = Log<Task<Void, any Error>>()
+        let capture = try files.capture("new", at: TestLibrary.clock + 5_000)
+        let library = unindexed(files) { library, part in
+            switch part {
+            case 1: for id in [ids[0], ids[39], ids[20]] { changes.add(Task { try await library.delete(id) }) }
+            case 2:
+                for id in [ids[1], ids[38]] {
+                    changes.add(Task { try await library.save(transcript([(0, 1, "budget changed"), (1, 2, "Der Übergang")]), for: id, choosing: .replace) })
+                }
+            case 3:
+                changes.add(Task { try await library.rename(ids[37], to: "Budget title 1, renamed") })
+                changes.add(Task { _ = try await library.commit(capture) })
+            default: break
+            }
+        }
+        _ = try await library.search("budget")
+        try #require(changes.items.count == 7)
+        for change in changes.items { try await change.value }
+        try await expectAll(files, library, "after")
+        // Nor are the words of a deleted recording left in the file.
+        #expect(try indexFile(files).range(of: Data("budget line 39".utf8)) == nil)
+        #expect(try indexFile(files).range(of: Data("budget line 21".utf8)) != nil)
+    }
+
+    /// Whether the app ends there or the disk refuses, a part is never taken for the whole.
+    @Test(arguments: 1...5) func anIndexThatIsOnlyPartlyMade(_ part: Int) async throws {
+        let (files, plain, _) = try many()
+        let search = files.directories.search, atTheEnd = files.base.appendingPathComponent("at the end")
+        let library = unindexed(files) { _, read in
+            guard read == part else { return }
+            try FileManager.default.copyItem(at: search, to: atTheEnd)
+            throw PowerCut()
+        }
+        let all = try await expected("budget", plain)
+        #expect(try await library.search("budget") == all)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: search.path) == ["library-index.sqlite"])
+        // What a launch finds when the app ended at that point.
+        try FileManager.default.removeItem(at: search)
+        try FileManager.default.moveItem(at: atTheEnd, to: search)
+        let next = files.open()
+        try await next.start()
+        #expect(try FileManager.default.contentsOfDirectory(atPath: search.path).allSatisfy { !$0.contains("new") })
+        #expect(try await next.search("budget") == all)
+        try await expectAll(files, next, "part \(part)")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: search.path) == ["library-index.sqlite"])
+    }
+
     /// An update that fails half way changes nothing, and the next one starts from there.
     @Test func aFailureInTheMiddleOfAnUpdateLeavesTheIndexAsItWas() throws {
         let files = try TestLibrary()

@@ -58,7 +58,8 @@ enum SearchText {
 /// that parts of words are found in every script, also in those without spaces.
 /// The library's files are the truth; any error here means "delete and rebuild".
 ///
-/// Used from inside the library actor only.
+/// Used from inside the library actor only, except that a new one is filled outside of it,
+/// in a file of its own that nothing else has open.
 final class SearchIndex {
     struct Failure: Error { var message: String }
 
@@ -185,13 +186,29 @@ final class SearchIndex {
             try withStatements { statements in
                 for id in gone { try removeRows(id, statements) }
                 for (id, signature) in changed {
-                    try removeRows(id, statements)
-                    for line in lines(id) { try run(statements.addLine, [id, line.position, line.text, SearchText.folded(line.text)]) }
-                    try run(statements.addRecording, [id, signature])
+                    try replaceRows(id, signature, lines(id), statements)
                 }
             }
         }
     }
+
+    func isEmpty() throws -> Bool {
+        var isEmpty = true
+        try query("SELECT 1 FROM recordings LIMIT 1") { _ in isEmpty = false }
+        return isEmpty
+    }
+
+    /// For a new index that is filled in parts: `begin`, `add` for each part, `commit`. Without
+    /// the last nothing is in the file.
+    func begin() throws { try execute("BEGIN IMMEDIATE") }
+
+    func add(_ recordings: [(id: String, signature: String, lines: [SearchableLine])]) throws {
+        try withStatements { statements in
+            for recording in recordings { try replaceRows(recording.id, recording.signature, recording.lines, statements) }
+        }
+    }
+
+    func commit() throws { try execute("COMMIT") }
 
     func remove(_ id: String) throws {
         try transaction { try withStatements { try removeRows(id, $0) } }
@@ -214,6 +231,12 @@ final class SearchIndex {
                 }
             }
         }
+    }
+
+    private func replaceRows(_ id: String, _ signature: String, _ lines: [SearchableLine], _ statements: Statements) throws {
+        try removeRows(id, statements)
+        for line in lines { try run(statements.addLine, [id, line.position, line.text, SearchText.folded(line.text)]) }
+        try run(statements.addRecording, [id, signature])
     }
 
     private func removeRows(_ id: String, _ statements: Statements) throws {

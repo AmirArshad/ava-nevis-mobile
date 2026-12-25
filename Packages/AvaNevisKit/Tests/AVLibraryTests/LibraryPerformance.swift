@@ -103,7 +103,7 @@ struct LibraryPerformance {
     /// The first search, and how long another call has to wait while it runs.
     @Test func search() async throws {
         let files = try await Self.library()
-        var cold: [Double] = [], waits: [Double] = []
+        var cold: [Double] = [], processor: [Double] = [], waits: [Double] = []
         for _ in 0..<5 {
             try? FileManager.default.removeItem(at: files.directories.search)
             let library = files.open()
@@ -119,11 +119,15 @@ struct LibraryPerformance {
                 }
                 return longest
             }
+            let before = clock()
             cold.append(try await search.value)
+            processor.append(Double(clock() - before) * 1_000 / Double(CLOCKS_PER_SEC))
             other.cancel()
             waits.append(try await other.value)
         }
         Self.report("search(), cold index", cold)
+        // Other work on the machine changes this one least.
+        Self.report("processor time of it", processor)
         Self.report("longest wait of recording(_:) during it", waits)
 
         let library = files.open()
