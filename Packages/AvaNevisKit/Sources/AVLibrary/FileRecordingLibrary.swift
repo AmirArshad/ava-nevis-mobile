@@ -452,6 +452,7 @@ public actor FileRecordingLibrary: RecordingLibrary {
                 if !references.contains(note) { try folder.remove(note) }
                 try folder.sync()
             }
+            try folder.hooks.cut(.copyForgotten)
             try folder.remove(intentName)
             try folder.sync()
         } catch {
@@ -653,9 +654,13 @@ public actor FileRecordingLibrary: RecordingLibrary {
             try? folder.sync()
             if let session { forgetDeletedCapture(session) }
         }
+        // A leftover capture of this recording must never bring it back.
+        do { if let session { try rememberDeletedCapture(session) } } catch {
+            putBack()
+            throw LibraryError.writeFailed("The recording could not be deleted: \(error.localizedDescription)")
+        }
+        try folder.hooks.cut(.deletionNoted)
         do {
-            // A leftover capture of this recording must never bring it back.
-            if let session { try rememberDeletedCapture(session) }
             for name in try ownedFiles(of: row, others: rows) {
                 let tombstone = folder.tombstoneName(for: name)
                 try folder.rename(name, to: tombstone)

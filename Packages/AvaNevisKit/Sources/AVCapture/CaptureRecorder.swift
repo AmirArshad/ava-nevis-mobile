@@ -435,6 +435,7 @@ public actor CaptureRecorder: Recorder {
         }
         // Removing the copy can have made room for the marker.
         isMarked = isMarked || mark()
+        if isForgotten { await hook?(.copyForgotten) }
         if isMarked {
             if isForgotten {
                 do { try folder.delete() } catch { log.error("Discarded capture not deleted yet: \(error)") }
@@ -1287,6 +1288,7 @@ enum CaptureStep: Hashable, Sendable {
     case markedSaved
     case willMarkDiscarded
     case markedDiscarded
+    case copyForgotten
 }
 
 /// Why nothing is recorded in phase `interrupted`.

@@ -5,7 +5,8 @@ import Foundation
 /// the library tidies up after a cut.
 enum LibraryStep: Hashable, Sendable {
     case commitStarted, audioCopied, audioInPlace, noteWritten, metadataSaved
-    case filesSetAside
+    case copyForgotten
+    case deletionNoted, filesSetAside
     case transcriptWritten
 }
 
