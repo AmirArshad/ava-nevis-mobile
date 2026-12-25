@@ -1,0 +1,177 @@
+import AVCore
+import Foundation
+
+/// Why a transcript could not be exported.
+public enum TranscriptExportError: Error, Hashable, Sendable, LocalizedError {
+    case noTranscript
+    /// There is no caption timing file. The transcript alone only has whole seconds.
+    case subtitleTimingsMissing
+    /// The transcript was changed after its timings were made.
+    case subtitleTimingsStale
+    case subtitleTimingsInvalid
+
+    // The desktop's wording.
+    public var errorDescription: String? {
+        switch self {
+        case .noTranscript:
+            "This recording has no transcript yet."
+        case .subtitleTimingsMissing:
+            "Subtitles require exact segment timings. Re-transcribe from the saved audio to generate them."
+        case .subtitleTimingsStale:
+            "This transcript changed after its subtitle timings were created. Re-transcribe from the saved audio to update them."
+        case .subtitleTimingsInvalid:
+            "Saved subtitle timing data is invalid. Re-transcribe from the saved audio to regenerate timings."
+        }
+    }
+}
+
+/// The names the user gave to speakers, from the record's `ai.diarization.speakerNames`.
+struct SpeakerNames: Hashable, Sendable {
+    private var names: [String: String] = [:]
+
+    private static let label = "(?:Speaker (?:[1-9][0-9]?)|SPEAKER_[0-9]{2})"
+    private static let key = TextPattern(label)
+    private static let lineLabel = TextPattern(
+        #"^(\s*(?:(?:\*\*)?\[[0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?\s+-\s+[0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?\](?:\*\*)?\s*)?)\*\*(\#(label)):\*\*"#,
+        options: .anchorsMatchLines
+    )
+    private static let markup = TextPattern(#"[\\`_{}\[\]<>!#~|]"#)
+
+    init(record: JSONObject) {
+        let stored = record["ai"]?.objectValue?["diarization"]?.objectValue?["speakerNames"]?.objectValue
+        for entry in stored?.entries ?? [] where Self.key.wholeMatch(in: entry.key) != nil {
+            if let name = entry.value.stringValue.map(Self.clean), !name.isEmpty { names[entry.key] = name }
+        }
+    }
+
+    private static func clean(_ name: String) -> String {
+        var scalars = String.UnicodeScalarView()
+        for scalar in name.unicodeScalars where scalar != "*" {
+            switch scalar.properties.generalCategory {
+            case .control, .format, .surrogate, .privateUse, .unassigned, .lineSeparator, .paragraphSeparator: continue
+            default: scalars.append(scalar)
+            }
+        }
+        var text = String(scalars)
+        while text.contains("-->") { text = text.replacingOccurrences(of: "-->", with: "") }
+        return TextRules.trimmed(TextRules.prefix(TextRules.trimmed(text), scalars: 64))
+    }
+
+    /// Part of what the search index depends on.
+    var fingerprint: String { names.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: "\n") }
+
+    func display(_ speaker: String?) -> String? { speaker.map { names[$0] ?? $0 } }
+
+    func applied(toMarkdown markdown: String) -> String {
+        guard !names.isEmpty else { return markdown }
+        return Self.lineLabel.replacing(in: markdown) { groups in
+            guard let speaker = groups[2], let name = names[speaker] else { return groups[0] ?? "" }
+            let escaped = Self.markup.replacing(in: name) { "\\" + ($0[0] ?? "") }
+            return "\(groups[1] ?? "")**\(escaped):**"
+        }
+    }
+}
+
+/// Text forms of a transcript, by the rules of the desktop's exporters.
+enum TranscriptExport {
+    private static let heading = TextPattern(#"^#{1,6}\s+(.*)$"#)
+    private static let timed = TextPattern(
+        #"^(?:\*\*)?\[([0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?(?:\s*-\s*[0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?)?)\](?:\*\*)?\s*(.*)$"#
+    )
+    private static let labelled = TextPattern(#"^\*\*([^*]+):\*\*\s*(.*)$"#)
+    private static let bold = TextPattern(#"\*\*([^*]+)\*\*"#)
+    private static let speakerLabel = TextPattern(#"^(\s*(?:(?:\*\*)?\[[^\n]+?\](?:\*\*)?\s*)?\*\*)([^*\n]+)(:\*\*)"#)
+    private static let escapedMark = TextPattern(#"\\([\\`_{}\[\]<>!#~|])"#)
+    private static let blankLines = TextPattern(#"\n{3,}"#)
+
+    static func plainText(_ markdown: String) -> String {
+        func unbold(_ text: String) -> String { bold.replacing(in: text) { $0[1] ?? "" } }
+        var output: [String] = []
+        for source in TextRules.lines(TextRules.normalizedNewlines(markdown)) {
+            let raw = speakerLabel.replacing(in: source) { groups in
+                (groups[1] ?? "") + escapedMark.replacing(in: groups[2] ?? "") { $0[1] ?? "" } + (groups[3] ?? "")
+            }
+            let line = TextRules.trimmed(raw)
+            if ["---", "***", "___"].contains(line) { continue }
+            if let groups = heading.firstMatch(in: line) {
+                output.append(TextRules.trimmed(groups[1] ?? ""))
+            } else if let groups = timed.firstMatch(in: line) {
+                let rest = TextRules.trimmed(unbold(groups[2] ?? ""))
+                output.append(rest.isEmpty ? "[\(groups[1] ?? "")]" : "[\(groups[1] ?? "")] \(rest)")
+            } else if let groups = labelled.firstMatch(in: line) {
+                let label = TextRules.trimmed(groups[1] ?? "")
+                let value = TextRules.trimmed(unbold(groups[2] ?? ""))
+                output.append(value.isEmpty ? "\(label):" : "\(label): \(value)")
+            } else {
+                output.append(TextRules.trimmed(raw).isEmpty ? "" : trimmedEnd(unbold(raw)))
+            }
+        }
+        return TextRules.trimmed(blankLines.replacing(in: output.joined(separator: "\n")) { _ in "\n\n" }) + "\n"
+    }
+
+    private static func trimmedEnd(_ text: String) -> String {
+        var view = Substring(text).unicodeScalars
+        while let last = view.last, TextRules.isSpace(last) { view.removeLast() }
+        return String(view)
+    }
+
+    static func srt(_ cues: [CaptionCue], names: SpeakerNames) -> String {
+        subtitleCues(cues, names).enumerated().map { index, cue in
+            "\(index + 1)\n\(stamp(cue.startMs, ",")) --> \(stamp(cue.endMs, ","))\n\(body(cue))"
+        }.joined(separator: "\n\n") + "\n"
+    }
+
+    static func vtt(_ cues: [CaptionCue], names: SpeakerNames) -> String {
+        "WEBVTT\n\n" + subtitleCues(cues, names).map { cue in
+            "\(stamp(cue.startMs, ".")) --> \(stamp(cue.endMs, "."))\n\(body(cue))"
+        }.joined(separator: "\n\n") + "\n"
+    }
+
+    private static func subtitleCues(_ cues: [CaptionCue], _ names: SpeakerNames) -> [CaptionCue] {
+        CaptionCueBuilder.monotonic(cues.compactMap { cue in
+            var clean = cue
+            clean.text = TextRules.collapsed(cue.text.replacingOccurrences(of: "-->", with: "->"))
+            clean.speaker = names.display(cue.speaker).map(TextRules.collapsed).flatMap { $0.isEmpty ? nil : $0 }
+            return clean.text.isEmpty ? nil : clean
+        })
+    }
+
+    private static func body(_ cue: CaptionCue) -> String {
+        guard let speaker = cue.speaker else { return cue.text }
+        let escaped = speaker.replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+        return "\(escaped): \(cue.text)"
+    }
+
+    private static func stamp(_ milliseconds: Int, _ separator: String) -> String {
+        func pad(_ value: Int, _ width: Int) -> String {
+            let text = String(value)
+            return String(repeating: "0", count: max(0, width - text.count)) + text
+        }
+        return "\(pad(milliseconds / 3_600_000, 2)):\(pad(milliseconds / 60_000 % 60, 2)):\(pad(milliseconds / 1000 % 60, 2))"
+            + separator + pad(milliseconds % 1000, 3)
+    }
+
+    private static let unsafe = TextPattern(#"[<>:"/\\|?*\x{00}-\x{1F}\x{7F}-\x{9F}\x{2028}\x{2029}]"#)
+    private static let knownExtension = TextPattern(#"\.(?:md|markdown|txt|json|srt|vtt)$"#, options: .caseInsensitive)
+    private static let reserved = TextPattern(#"^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$"#, options: .caseInsensitive)
+
+    /// A file name, without extension, that is safe on every system the file may
+    /// travel to and never hidden.
+    static func fileBaseName(title: String) -> String {
+        func trimDots(_ text: String) -> String {
+            var view = Substring(text)
+            while let last = view.last, last == "." || last == " " { view.removeLast() }
+            while let first = view.first, first == "." || first == " " { view.removeFirst() }
+            return String(view)
+        }
+        var name = trimDots(TextRules.prefix(TextRules.collapsed(unsafe.replacing(in: title) { _ in " " }), scalars: 120))
+        name = trimDots(knownExtension.replacing(in: name) { _ in "" })
+        // A file name holds 255 bytes; this leaves room for a number and the extension.
+        while name.utf8.count > 200 { name.removeLast() }
+        name = trimDots(name)
+        if name.isEmpty { return "transcript" }
+        return reserved.matches(name) ? "file \(name)" : name
+    }
+}
