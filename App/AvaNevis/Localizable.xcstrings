@@ -66,12 +66,12 @@
     "%@ is not available." : {
 
     },
-    "%@ isn’t supported on this %@ yet. Your recordings are kept. The AvaNevis desktop app can transcribe it, but moving recordings between devices isn’t available yet." : {
+    "%@ isn’t supported on this %@ yet. Your recordings are kept. The AvaNevis desktop app can transcribe more languages, but moving recordings between devices isn’t available yet." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "%1$@ isn’t supported on this %2$@ yet. Your recordings are kept. The AvaNevis desktop app can transcribe it, but moving recordings between devices isn’t available yet."
+            "value" : "%1$@ isn’t supported on this %2$@ yet. Your recordings are kept. The AvaNevis desktop app can transcribe more languages, but moving recordings between devices isn’t available yet."
           }
         }
       }
@@ -620,6 +620,12 @@
     "Mark this moment" : {
 
     },
+    "Mark This Moment" : {
+
+    },
+    "Mark this moment in the recording" : {
+
+    },
     "Markdown" : {
 
     },
@@ -852,6 +858,12 @@
     "Pause or resume" : {
 
     },
+    "Pause Recording" : {
+
+    },
+    "Pause the recording" : {
+
+    },
     "Paused" : {
 
     },
@@ -1059,6 +1071,12 @@
     "Resume" : {
 
     },
+    "Resume Recording" : {
+
+    },
+    "Resume the recording" : {
+
+    },
     "Retry transcription" : {
 
     },
@@ -1134,7 +1152,16 @@
     "Start a recording in Record. Your audio and transcripts will appear here." : {
 
     },
+    "Start or stop recording" : {
+
+    },
+    "Start or Stop Recording" : {
+
+    },
     "Start recording" : {
+
+    },
+    "Start Recording" : {
 
     },
     "Started %@" : {
@@ -1150,6 +1177,12 @@
 
     },
     "Stop and save" : {
+
+    },
+    "Stop and save the recording" : {
+
+    },
+    "Stop Recording" : {
 
     },
     "Storage is not keeping up" : {

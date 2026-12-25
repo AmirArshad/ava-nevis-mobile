@@ -125,7 +125,7 @@ final class EngineChoiceModel {
 
     var unsupportedLanguageMessage: String? {
         unsupportedLanguage.map {
-            String(localized: "\(LanguageNames.name($0)) isn’t supported on this \(deviceName) yet. Your recordings are kept. The AvaNevis desktop app can transcribe it, but moving recordings between devices isn’t available yet.")
+            String(localized: "\(LanguageNames.name($0)) isn’t supported on this \(deviceName) yet. Your recordings are kept. The AvaNevis desktop app can transcribe more languages, but moving recordings between devices isn’t available yet.")
         }
     }
 
