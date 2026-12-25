@@ -21,6 +21,7 @@ struct RecordingLiveActivity: Widget {
                 DynamicIslandExpandedRegion(.leading) {
                     StatusSymbol(display: display)
                         .font(.title2)
+                        .accessibilityHidden(true)
                         .padding(.leading, 4)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
@@ -70,7 +71,7 @@ struct RecordingBanner: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                StatusSymbol(display: display).font(.headline)
+                StatusSymbol(display: display).font(.headline).accessibilityHidden(true)
                 StatusWords(display: display)
                 Spacer(minLength: 8)
                 ActivityTimer(display: display)
@@ -103,7 +104,6 @@ private struct StatusSymbol: View {
     var body: some View {
         Image(systemName: display.symbol)
             .foregroundStyle(display.tone.color)
-            .accessibilityHidden(true)
     }
 }
 
@@ -115,20 +115,21 @@ private struct StatusWords: View {
     /// buttons. With large text Stop is worth more than the second line, which
     /// VoiceOver still reads.
     private var isTight: Bool { typeSize >= .xxLarge && !display.controls.isEmpty }
+    private var longNotice: Bool { typeSize.isAccessibilitySize && display.controls.isEmpty && display.detail != nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(display.title)
-                .font(.headline)
+                .font(longNotice ? .subheadline.bold() : .headline)
                 .foregroundStyle(Color(.textPrimary))
             if let detail = display.detail, !isTight {
                 Text(detail)
-                    .font(.subheadline)
+                    .font(longNotice ? .footnote : .subheadline)
                     .foregroundStyle(Color(.textSecondary))
             }
         }
         .lineLimit(isTight ? 1 : 2)
-        .minimumScaleFactor(isTight ? 0.6 : 0.8)
+        .minimumScaleFactor(isTight || longNotice ? 0.6 : 0.8)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(display.detail.map { Text("\(Text(display.title)). \(Text($0))") } ?? Text(display.title))
     }
@@ -226,11 +227,17 @@ private struct ActivityControls: View {
     }
 
     private func label(_ title: LocalizedStringKey, _ symbol: String) -> some View {
-        Label(title, systemImage: symbol)
-            .font(.subheadline.weight(.semibold))
-            .lineLimit(1)
-            .minimumScaleFactor(0.7)
-            .frame(maxWidth: fillsWidth ? .infinity : nil, minHeight: 30)
+        // The red symbol identifies Stop. Small red type on the tinted button
+        // is too faint in dark appearance.
+        Label {
+            Text(title).foregroundStyle(Color(.textPrimary))
+        } icon: {
+            Image(systemName: symbol)
+        }
+        .font(.subheadline.weight(.semibold))
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+        .frame(maxWidth: fillsWidth ? .infinity : nil, minHeight: 30)
     }
 }
 
