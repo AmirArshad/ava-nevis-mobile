@@ -1,0 +1,115 @@
+import AVCore
+import SwiftUI
+
+struct TimestampChip: View {
+    enum State { case upcoming, active, played }
+
+    let seconds: TimeInterval
+    let state: State
+    let seek: () -> Void
+
+    var body: some View {
+        Button(action: seek) {
+            HStack(spacing: AvaTheme.small) {
+                if state == .active { Image(systemName: "speaker.wave.2.fill") }
+                if state == .played { Image(systemName: "checkmark") }
+                DurationText(seconds: seconds)
+            }
+            .font(AvaTheme.timestamp)
+            .foregroundStyle(state == .active ? AvaTheme.background : AvaTheme.secondary)
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .background(state == .active ? AvaTheme.accent : AvaTheme.raised, in: .capsule)
+            .frame(minWidth: AvaTheme.target, minHeight: AvaTheme.target)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Jump to \(DurationText.spoken(seconds))")
+        .accessibilityValue(state == .active ? "Current line" : state == .played ? "Played" : "Upcoming")
+        .accessibilityAddTraits(state == .active ? .isSelected : [])
+    }
+}
+
+struct TranscriptLine: View {
+    let segment: TranscriptSegment
+    let state: TimestampChip.State
+    var speakerColor: Color = AvaTheme.companion
+    let seek: () -> Void
+    @ScaledMetric(relativeTo: .body) private var spacing = 5
+
+    @Environment(\.layoutDirection) private var layout
+
+    // SwiftUI aligns wrapped lines inside Text. A short line also needs
+    // its entire intrinsic frame placed against the first strong edge.
+    private var edge: Alignment {
+        guard let first = segment.text.range(
+            of: #"[\p{bc=L}\p{bc=R}\p{bc=AL}]"#, options: .regularExpression
+        ) else { return .leading }
+        let rtl = segment.text[first].range(of: #"[\p{bc=R}\p{bc=AL}]"#, options: .regularExpression) != nil
+        return rtl == (layout == .rightToLeft) ? .leading : .trailing
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AvaTheme.small) {
+            ViewThatFits(in: .horizontal) {
+                HStack { metadata }
+                VStack(alignment: .leading) { metadata }
+            }
+            Text(verbatim: segment.text)
+                .font(AvaTheme.transcript)
+                .lineSpacing(spacing)
+                .writingDirection(strategy: .contentBased)
+                .multilineTextAlignment(strategy: .writingDirectionBased)
+                .foregroundStyle(AvaTheme.ink)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: edge)
+                .accessibilityAddTraits(state == .active ? .isSelected : [])
+        }
+        .padding(.horizontal, AvaTheme.inset).padding(.vertical, AvaTheme.gap)
+        .frame(maxWidth: 640, alignment: .leading)
+        .background(state == .active ? AvaTheme.surface : Color.clear, in: .rect(cornerRadius: AvaTheme.radius))
+    }
+
+    @ViewBuilder private var metadata: some View {
+        TimestampChip(seconds: segment.start, state: state, seek: seek)
+        if let speaker = segment.speaker {
+            Text(speaker).font(.subheadline.weight(.semibold)).foregroundStyle(speakerColor)
+                .accessibilityLabel("Speaker, \(speaker)")
+        }
+    }
+}
+
+struct EngineBadge: View {
+    let name: String
+    var body: some View {
+        Label(name, systemImage: "text.bubble")
+            .font(.subheadline).foregroundStyle(AvaTheme.companion)
+            .accessibilityLabel("Transcribed by \(name)")
+    }
+}
+
+struct GapMarker: View {
+    let gap: CaptureGap
+
+    private var reason: String {
+        switch gap.reason {
+        case .userPause: "Paused"
+        case .interruption: "Interrupted"
+        case .routeChange: "Microphone changed"
+        case .appRelaunch: "App reopened"
+        case .unknown: "Audio gap"
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AvaTheme.gap) {
+            Hairline()
+            StatusLine(text: "\(reason) at \(formatTranscriptTimestamp(gap.position)) · \(DurationText.spoken(gap.duration))",
+                       tone: .warning, symbol: "waveform.slash")
+                .font(AvaTheme.metadata)
+                .accessibilityLabel("\(reason) at \(DurationText.spoken(gap.position)), gap of \(DurationText.spoken(gap.duration))")
+            Hairline()
+        }
+        .padding(.horizontal, AvaTheme.inset)
+    }
+}
