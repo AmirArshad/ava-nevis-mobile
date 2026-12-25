@@ -1,0 +1,216 @@
+import AVCore
+@preconcurrency import CoreML
+import FluidAudio
+import Foundation
+
+// Parakeet v3 through FluidAudio. This is the only file that may import
+// FluidAudio, and `FluidAudioRuntime` the only type that may call it.
+//
+// NOT PROVEN: nothing here has run against real model files. Only the token
+// mapping, the file check and the offline switch are covered by tests.
+
+/// Which encoder file the pinned model set holds. Must match what model setup
+/// installs: the engine never looks for another one.
+public enum ParakeetEncoder: Sendable {
+    /// `Encoder.mlmodelc`. FluidAudio calls this precision "int8"; its source says
+    /// the weights are 6-bit palettized.
+    case standard
+    /// `EncoderInt4.mlmodelc`, the smaller download.
+    case int4
+
+    var fileName: String {
+        switch self {
+        case .standard: "Encoder.mlmodelc"
+        case .int4: "EncoderInt4.mlmodelc"
+        }
+    }
+
+    /// The names `AsrModels.loadLocal` opens for version v3 (`getModelFileNames`
+    /// in AsrModels.swift, `ModelNames.ASR` in ModelNames.swift, 0.18.8).
+    var requiredFiles: [String] {
+        ["Preprocessor.mlmodelc", fileName, "Decoder.mlmodelc", "JointDecisionv3.mlmodelc", "parakeet_vocab.json"]
+    }
+}
+
+/// The only door to FluidAudio.
+///
+/// FluidAudio can download models, and its normal loader deletes a model folder
+/// that fails to load and downloads it again. Two things keep that away from the
+/// user's verified files:
+///
+/// 1. `ModelHub.offlineMode` is on before any other FluidAudio call. The only
+///    initialiser of this type sets it, and nothing else in the app calls
+///    FluidAudio.
+/// 2. Models are loaded with `AsrModels.loadLocal(from:version:)` alone. Read in
+///    0.18.8 (ASR/Parakeet/SlidingWindow/TDT/AsrModels.swift): `loadLocal` calls
+///    `checkPlatformSupport`, `getModelFileNames`, `parseVocabulary` and
+///    `MLModel(contentsOf:configuration:)`, and throws when a file is missing or
+///    does not load. It does not go through `ModelHub.loadModels`
+///    (Shared/Download/ModelHub.swift), which holds the purge
+///    (`ModelCache.purgeCorruptedFiles`) and the download; with offline mode on
+///    that function would also rethrow before the purge. `AsrManager.init`,
+///    `loadModels(_:)`, `transcribe` and `cleanup` (AsrManager*.swift,
+///    ChunkProcessor.swift) do not mention `ModelHub`, `URLSession` or
+///    `removeItem`.
+///
+/// Never add a call to `AsrModels.load`, `loadFromCache`, `loadWithAutoRecovery`,
+/// `download` or `downloadAndLoad` here.
+private struct FluidAudioRuntime: Sendable {
+    /// Neural engine and processor, never the graphics chip: iOS does not allow
+    /// graphics work in the background, and the neural engine uses less power.
+    static let computeUnits = MLComputeUnits.cpuAndNeuralEngine
+    static let computeUnitsName = "cpuAndNeuralEngine"
+
+    init() {
+        if !ModelHub.offlineMode { ModelHub.offlineMode = true }
+    }
+
+    static var isOffline: Bool { ModelHub.offlineMode }
+
+    func load(from folder: URL, encoder: ParakeetEncoder) async throws -> AsrManager {
+        let models = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<AsrModels, any Error>) in
+            // Blocks for up to a minute or more on the first load, so not on a
+            // thread that Swift concurrency shares.
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(with: Result {
+                    let configuration = MLModelConfiguration()
+                    configuration.computeUnits = Self.computeUnits
+                    return try AsrModels.loadLocal(
+                        from: folder,
+                        version: .v3,
+                        configuration: configuration,
+                        encoderPrecision: encoder == .int4 ? .int4 : .int8
+                    )
+                })
+            }
+        }
+        // One chunk at a time: the default of four would hold four sets of
+        // buffers, which a phone may not have to spare.
+        return AsrManager(config: ASRConfig(parallelChunkConcurrency: 1), models: models)
+    }
+
+    /// FluidAudio's encoder takes 15 seconds. It splits our 30-second window into
+    /// overlapping chunks and merges them itself. Its whole-file mode is not used:
+    /// it returns only at the end and could not be checkpointed.
+    func transcribe(_ samples: [Float], with manager: AsrManager) async throws -> [TimedToken] {
+        var samples = samples
+        // It refuses less than 0.3 seconds.
+        let minimum = ASRConstants.minimumRequiredSamples(forSampleRate: AudioWindow.sampleRate)
+        if samples.count < minimum { samples += [Float](repeating: 0, count: minimum - samples.count) }
+        var state = try TdtDecoderState()
+        // No language is passed: the user's choice is a label for Parakeet, and
+        // FluidAudio would filter letters by it.
+        let result = try await manager.transcribe(samples, decoderState: &state)
+        let tokens = (result.tokenTimings ?? []).map { TimedToken(start: $0.startTime, end: $0.endTime, text: $0.token) }
+        // Text without timings would otherwise look like silence.
+        if tokens.isEmpty, !result.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            throw EngineFailure.windowFailed("The engine returned text without timings.")
+        }
+        return tokens
+    }
+
+    func release(_ manager: AsrManager) async { await manager.cleanup() }
+}
+
+actor ParakeetEngine: TranscriptionEngine {
+    static let model = ModelID(rawValue: "parakeet-tdt-0.6b-v3-coreml")
+    static let pinnedRevision = "7dd20fe6b1797d35f5e3307e8b1732d9a178edfe"
+    /// The desktop's list (`PARAKEET_SUPPORTED_LANGUAGES`).
+    static let languages: Set<String> = [
+        "bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de", "el", "hu",
+        "it", "lv", "lt", "mt", "pl", "pt", "ro", "sk", "sl", "es", "sv", "ru", "uk",
+    ]
+
+    nonisolated let id = EngineID.parakeetV3
+    nonisolated let label = "Parakeet v3"
+    nonisolated let hasWordTimings = true
+
+    private let setup: any ModelSetupService
+    private let encoder: ParakeetEncoder
+    private let runtime = FluidAudioRuntime()
+    private var manager: AsrManager?
+
+    init(setup: any ModelSetupService, encoder: ParakeetEncoder) {
+        self.setup = setup
+        self.encoder = encoder
+    }
+
+    /// For the test that the switch is on once an engine exists.
+    static var networkIsOff: Bool { FluidAudioRuntime.isOffline }
+
+    func descriptor() -> EngineDescriptor {
+        EngineDescriptor(
+            id: id,
+            name: label,
+            summary: "Runs on this device after a one-time download. Detects 25 European languages by itself.",
+            languages: [],
+            requiredModel: Self.model
+        )
+    }
+
+    func availability(language: String?) async -> EngineAvailability {
+        guard Self.supports(language) else { return .unsupportedLanguage }
+        guard await setup.state(of: Self.model) == .ready,
+              await setup.installedLocation(of: Self.model) != nil
+        else { return .needsSetup }
+        return .ready
+    }
+
+    /// No choice and "auto" both mean that the model detects the language.
+    static func supports(_ language: String?) -> Bool {
+        guard let language, language != "auto" else { return true }
+        return Locale(identifier: language).language.languageCode.map { languages.contains($0.identifier) } ?? false
+    }
+
+    func readySignals(language: String?) async -> AsyncStream<Void> {
+        let states = await setup.stateStream(of: Self.model)
+        return AsyncStream { continuation in
+            let task = Task {
+                for await state in states where state == .ready { continuation.yield() }
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    func identity(language: String?) async -> EngineModelIdentity {
+        let installed = await setup.models().first { $0.id == Self.model }?.revision
+        return EngineModelIdentity(
+            model: Self.model.rawValue + (encoder == .int4 ? " (int4)" : ""),
+            revision: installed ?? Self.pinnedRevision,
+            variant: encoder.fileName
+        )
+    }
+
+    /// The language is only a label: one loaded model serves all.
+    func loadKey(language: String?) -> String { encoder.fileName }
+
+    func prepare(language: String?) async throws -> EngineCompute {
+        guard let folder = await setup.installedLocation(of: Self.model) else { throw EngineFailure.modelNotInstalled }
+        if let missing = Self.missingFile(in: folder, encoder: encoder) {
+            throw EngineFailure.loadFailed("Missing model file: \(missing)")
+        }
+        do { manager = try await runtime.load(from: folder, encoder: encoder) } catch {
+            throw EngineFailure.loadFailed(String(describing: error))
+        }
+        // Core ML does not report which units ran. `MLComputePlan` only gives the
+        // devices it expects to use, per operation, before the run. That is not what
+        // happened, so the actual units stay unknown.
+        return EngineCompute(requested: FluidAudioRuntime.computeUnitsName, actual: nil)
+    }
+
+    static func missingFile(in folder: URL, encoder: ParakeetEncoder) -> String? {
+        encoder.requiredFiles.first { !FileManager.default.fileExists(atPath: folder.appendingPathComponent($0).path) }
+    }
+
+    func transcribe(_ window: AudioWindow) async throws -> EngineOutput {
+        guard let manager else { throw EngineFailure.windowFailed("The model is not loaded.") }
+        return EngineOutput(pieces: PieceAssembly.words(from: try await runtime.transcribe(window.samples, with: manager)))
+    }
+
+    func unload() async {
+        guard let manager else { return }
+        self.manager = nil
+        await runtime.release(manager)
+    }
+}

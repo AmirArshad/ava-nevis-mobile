@@ -1,0 +1,864 @@
+import AVCore
+import Foundation
+
+/// Stable codes stored with a failed transcription.
+public enum TranscriptionFailureCode {
+    public static let cancelled = "CANCELLED"
+    public static let audioUnreadable = "AUDIO_UNREADABLE"
+    public static let modelLoadFailed = "MODEL_LOAD_FAILED"
+    public static let engineFailed = "ENGINE_FAILED"
+    public static let engineMissing = "ENGINE_NOT_AVAILABLE"
+    public static let languageUnsupported = "ENGINE_LANGUAGE_UNSUPPORTED"
+    public static let deviceUnsupported = "ENGINE_DEVICE_UNSUPPORTED"
+    public static let timeLimit = "TRANSCRIPTION_TIME_LIMIT"
+    public static let repeatedlyInterrupted = "TRANSCRIPTION_REPEATEDLY_INTERRUPTED"
+    public static let checkpointFailed = "CHECKPOINT_WRITE_FAILED"
+    public static let saveFailed = "TRANSCRIPT_SAVE_FAILED"
+}
+
+/// What a running job does when the app is not active.
+public enum TranscriptionActivityPolicy: Sendable {
+    /// Stop after the current window and go on when the user returns. The default.
+    case pauseWhenInactive
+    /// Keep going. For an iPad app that stays visible beside another one; the app
+    /// decides when that is the case.
+    case continueWhenInactive
+}
+
+/// The resumable transcription queue.
+///
+/// One job runs at a time, in windows of about 30 seconds, with a durable
+/// checkpoint after each. The queue holds the `HeavyWorkGate` lease from before a
+/// model loads until it is unloaded. A job runs only with the engine it was asked
+/// for: when that engine cannot run, the job waits or fails, and never moves to
+/// another one.
+public actor TranscriptionQueue: TranscriptionService {
+    struct Registration: Sendable {
+        var id: EngineID
+        /// Called again when an engine hung and its instance had to be given up.
+        var make: @Sendable () -> any TranscriptionEngine
+    }
+
+    struct Tuning: Sendable {
+        /// Tries for one window. Any error the engine reports for a window counts
+        /// as possibly passing, except a missing model and the time limit.
+        var windowAttempts = 3
+        /// How long a paused job keeps its model loaded, so that a quick look at
+        /// another app does not cost a reload.
+        var pausedModelRetention: Duration = .seconds(30)
+        /// How long a job rests after a memory warning before it loads again.
+        var memoryPressureRest: Duration = .seconds(10)
+        var loadLimitSeconds = 15 * 60
+        var unloadLimitSeconds = 60
+    }
+
+    /// A job the app died on this many times at the same window, without a clean
+    /// pause, is given up. Without this, an engine that crashes the app on one
+    /// window would crash it at every launch.
+    static let maximumStarts = 5
+
+    private struct LoadedEngine {
+        var engine: any TranscriptionEngine
+        var key: String
+        var compute: EngineCompute
+    }
+
+    private let library: any RecordingLibrary
+    private let decoder: any AudioFileDecoding
+    private let gate: HeavyWorkGate
+    private let store: JobStore
+    private let environment: RunEnvironment
+    private let registrations: [Registration]
+    private let tuning: Tuning
+    private let sleep: @Sendable (Duration) async throws -> Void
+    private let now: @Sendable () -> Date
+    private let updates = Broadcaster<TranscriptionJobUpdate>()
+
+    private var engineInstances: [EngineID: any TranscriptionEngine] = [:]
+    private var jobs: [JobRecord] = []
+    private var states: [RecordingID: TranscriptionJobState] = [:]
+    /// Jobs whose engine needs setup. They are looked at again on a signal.
+    private var parked: Set<UUID> = []
+    private var secondsSpent: [UUID: Int] = [:]
+    private var startCounted: Set<UUID> = []
+    private var restored = false
+    private var lastSequence = 0
+
+    private var appActive: Bool
+    private var activityPolicy: TranscriptionActivityPolicy
+
+    private var pump: Task<Void, Never>?
+    private var workChanged = false
+    private var runningJob: UUID?
+    private var currentCall: BoundedCall?
+    private var loaded: LoadedEngine?
+    private var lease: HeavyWorkGate.Lease?
+    private var unloadRequested = false
+    private var pausedUnload: Task<Void, Never>?
+    private var setupObservers: [String: Task<Void, Never>] = [:]
+    private var setupGeneration = 0
+
+    private var ledgerBusy = false
+    private var ledgerWaiters: [CheckedContinuation<Void, Never>] = []
+
+    /// The queue with both engines of the app.
+    ///
+    /// - Parameter initiallyActive: `false` when the app was launched in the
+    ///   background and is not on screen yet.
+    public init(
+        library: any RecordingLibrary,
+        decoder: any AudioFileDecoding,
+        modelSetup: any ModelSetupService,
+        speechAssets: AppleSpeechAssets,
+        gate: HeavyWorkGate,
+        directories: AppDirectories,
+        environment: RunEnvironment = .current(),
+        parakeetEncoder: ParakeetEncoder = .standard,
+        activityPolicy: TranscriptionActivityPolicy = .pauseWhenInactive,
+        initiallyActive: Bool = true
+    ) {
+        self.init(
+            library: library,
+            decoder: decoder,
+            gate: gate,
+            directories: directories,
+            environment: environment,
+            registrations: [
+                Registration(id: .appleSpeech) { AppleSpeechEngine(assets: speechAssets, environment: environment) },
+                Registration(id: .parakeetV3) { ParakeetEngine(setup: modelSetup, encoder: parakeetEncoder) },
+            ],
+            activityPolicy: activityPolicy,
+            initiallyActive: initiallyActive
+        )
+    }
+
+    init(
+        library: any RecordingLibrary,
+        decoder: any AudioFileDecoding,
+        gate: HeavyWorkGate,
+        directories: AppDirectories,
+        environment: RunEnvironment,
+        registrations: [Registration],
+        tuning: Tuning = Tuning(),
+        activityPolicy: TranscriptionActivityPolicy = .pauseWhenInactive,
+        initiallyActive: Bool = true,
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        now: @escaping @Sendable () -> Date = { Date() }
+    ) {
+        self.library = library
+        self.decoder = decoder
+        self.gate = gate
+        self.environment = environment
+        self.registrations = registrations
+        self.tuning = tuning
+        self.activityPolicy = activityPolicy
+        self.sleep = sleep
+        self.now = now
+        store = JobStore(root: directories.transcriptionJobs)
+        appActive = initiallyActive
+    }
+
+    deinit {
+        for observer in setupObservers.values { observer.cancel() }
+        pausedUnload?.cancel()
+        updates.finish()
+    }
+
+    // MARK: - TranscriptionService
+
+    public func engines() async -> [EngineDescriptor] {
+        var result: [EngineDescriptor] = []
+        for registration in registrations {
+            if let engine = engine(registration.id) { result.append(await engine.descriptor()) }
+        }
+        return result
+    }
+
+    public func availability(of engine: EngineID, language: String?) async -> EngineAvailability {
+        guard let engine = self.engine(engine) else {
+            return .unsupportedDevice(reason: "This version of AvaNevis does not have this engine.")
+        }
+        return await engine.availability(language: language)
+    }
+
+    /// Asking again for what is already queued changes nothing. Asking with
+    /// another engine or language replaces the job.
+    public func enqueue(_ id: RecordingID, request: TranscriptionRequest) async throws(TranscriptionError) {
+        // Refuse what can never run before anything is changed.
+        let availability = await availability(of: request.engine, language: request.language)
+        switch availability {
+        case .ready, .needsSetup: break
+        case .unsupportedLanguage, .unsupportedDevice: throw .engineUnavailable(request.engine, availability)
+        }
+
+        await lockLedger()
+        defer { unlockLedger() }
+        await restoreJobs()
+
+        let recording: Recording?
+        do { recording = try await library.recording(id) } catch { throw .audioUnreadable("The library could not be read.") }
+        guard let recording else { throw .audioUnreadable("The recording is not in the library.") }
+        guard !recording.audioOnly else { throw .audioOnlyRecording }
+
+        let existing = jobs.first { $0.recordingID == id }
+        if let existing, existing.request == request {
+            parked.remove(existing.id)
+            wake()
+            return
+        }
+        let record = JobRecord(id: UUID(), recordingID: id, request: request, sequence: nextSequence())
+        do { try store.create(record) } catch {
+            store.remove(record.id)
+            throw .engineFailed("The transcription could not be queued. Check the free storage.")
+        }
+        do { try await library.markTranscriptionPending(id, request: request) } catch {
+            store.remove(record.id)
+            throw .engineFailed("The library could not be updated.")
+        }
+        if let existing { forget(existing) }
+        jobs.append(record)
+        setState(.waiting(.queued), for: record)
+        publishWaiting()
+        wake()
+    }
+
+    /// The recording ends as failed with the code `CANCELLED`. Its audio and any
+    /// earlier transcript stay. A recording without an unfinished job is left alone,
+    /// also when its transcript is being saved at this moment: then it completes.
+    public func cancel(_ id: RecordingID) async {
+        await lockLedger()
+        defer { unlockLedger() }
+        await restoreJobs()
+        guard let job = jobs.first(where: { $0.recordingID == id }) else { return }
+        await end(job, code: TranscriptionFailureCode.cancelled, message: "Transcription was cancelled.")
+    }
+
+    public func resumePending() async {
+        await lockLedger()
+        await restoreJobs()
+        let recordings = (try? await library.recordings()) ?? []
+        for recording in recordings.sorted(by: { $0.date < $1.date }) {
+            guard recording.transcription == .pending, !recording.audioOnly,
+                  let request = recording.transcriptionRequest,
+                  !jobs.contains(where: { $0.recordingID == recording.id })
+            else { continue }
+            let record = JobRecord(id: UUID(), recordingID: recording.id, request: request, sequence: nextSequence())
+            // Without a job file the recording stays pending and is found again next time.
+            guard (try? store.create(record)) != nil else {
+                store.remove(record.id)
+                continue
+            }
+            jobs.append(record)
+        }
+        unlockLedger()
+        parked.removeAll()
+        publishWaiting()
+        wake()
+    }
+
+    public func setAppActive(_ active: Bool) async {
+        guard active != appActive else { return }
+        appActive = active
+        activityChanged()
+    }
+
+    public func jobState(for id: RecordingID) async -> TranscriptionJobState? { states[id] }
+
+    public func jobUpdates() async -> AsyncStream<TranscriptionJobUpdate> { updates.stream(bufferingNewest: 1024) }
+
+    // MARK: - For the app
+
+    public func setActivityPolicy(_ policy: TranscriptionActivityPolicy) {
+        activityPolicy = policy
+        activityChanged()
+    }
+
+    /// Call on a memory warning. The model is unloaded at once when nothing is
+    /// running, otherwise after the current window. The checkpoint stays, and an
+    /// active job loads the model again after a short rest.
+    public func handleMemoryPressure() {
+        guard loaded != nil || pump != nil else { return }
+        unloadRequested = true
+        wake()
+    }
+
+    private func activityChanged() {
+        if !isPaused {
+            pausedUnload?.cancel()
+            pausedUnload = nil
+            parked.removeAll()
+        }
+        publishWaiting()
+        wake()
+    }
+
+    // MARK: - The pump
+
+    private var isPaused: Bool { !appActive && activityPolicy == .pauseWhenInactive }
+
+    /// Every change that could let a job run comes through here.
+    private func wake() {
+        workChanged = true
+        guard pump == nil else { return }
+        pump = Task(priority: .utility) { await self.runPump() }
+    }
+
+    private func runPump() async {
+        while true {
+            workChanged = false
+            if let job = await nextRunnable() {
+                runningJob = job.id
+                await process(job)
+                runningJob = nil
+                continue
+            }
+            if workChanged { continue }
+            await settleModel()
+            if workChanged { continue }
+            pump = nil
+            return
+        }
+    }
+
+    /// The first job that can run now. Jobs waiting for a model do not hold up
+    /// the ones behind them.
+    private func nextRunnable() async -> JobRecord? {
+        for job in jobs {
+            guard isLive(job), !parked.contains(job.id) else { continue }
+            // Only the save is left. That needs no model and no active app.
+            if store.result(for: job.id) != nil { return job }
+            if isPaused { continue }
+            guard let engine = engine(job.request.engine) else {
+                await fail(job, TranscriptionFailureCode.engineMissing, "This version of AvaNevis does not have the engine this recording was queued for.")
+                continue
+            }
+            let generation = setupGeneration
+            switch await engine.availability(language: job.request.language) {
+            case .ready:
+                if isLive(job), !isPaused {
+                    publishWaiting()
+                    return job
+                }
+            case .needsSetup:
+                await park(job, engine: engine, seen: generation)
+            case .unsupportedLanguage:
+                await fail(job, TranscriptionFailureCode.languageUnsupported, "\(engine.label) does not support this language.")
+            case .unsupportedDevice(let reason):
+                await fail(job, TranscriptionFailureCode.deviceUnsupported, reason)
+            }
+        }
+        publishWaiting()
+        return nil
+    }
+
+    private func park(_ job: JobRecord, engine: any TranscriptionEngine, seen generation: Int) async {
+        // The model may have become ready while we were asking.
+        guard generation == setupGeneration else {
+            workChanged = true
+            return
+        }
+        parked.insert(job.id)
+        let key = "\(engine.id.rawValue)|\(job.request.language ?? "")"
+        guard setupObservers[key] == nil else { return }
+        let language = job.request.language
+        setupObservers[key] = Task { [weak self] in
+            for await _ in await engine.readySignals(language: language) {
+                guard let self else { return }
+                await self.setupChanged()
+            }
+        }
+    }
+
+    private func setupChanged() {
+        setupGeneration += 1
+        parked.removeAll()
+        wake()
+    }
+
+    /// Nothing can run now: keep the model for a short pause, otherwise free it.
+    private func settleModel() async {
+        if loaded != nil, isPaused, !unloadRequested, jobs.contains(where: { !parked.contains($0.id) }) {
+            guard pausedUnload == nil else { return }
+            pausedUnload = Task { [weak self, sleep, delay = tuning.pausedModelRetention] in
+                guard (try? await sleep(delay)) != nil else { return }
+                await self?.pausedTooLong()
+            }
+            return
+        }
+        unloadRequested = false
+        await unloadModel()
+        await releaseGate()
+    }
+
+    private func pausedTooLong() {
+        pausedUnload = nil
+        guard isPaused, loaded != nil else { return }
+        unloadRequested = true
+        wake()
+    }
+
+    // MARK: - One job
+
+    private func process(_ job: JobRecord) async {
+        if let transcript = store.result(for: job.id) {
+            await finish(job, transcript)
+            return
+        }
+
+        let audioURL: URL
+        do {
+            // Deleted while it waited.
+            guard try await library.recording(job.recordingID) != nil else { return await drop(job) }
+            audioURL = try await library.audioURL(for: job.recordingID)
+        } catch {
+            return await failAudio(job, String(describing: error))
+        }
+        let source: AudioWindowSource
+        let audioIdentity: String
+        do {
+            source = try AudioWindowSource(url: audioURL, decoding: decoder)
+            audioIdentity = try FileIdentity.of(audioURL)
+        } catch {
+            return await failAudio(job, String(describing: error))
+        }
+
+        guard let engine = engine(job.request.engine) else { return }
+        let language = job.request.language
+        let identity = await engine.identity(language: language)
+        let binding = CheckpointBinding(audio: audioIdentity, engine: engine.id, identity: identity)
+        guard isLive(job) else { return }
+        var checkpoint = store.checkpoint(job.id, binding: binding)
+        let total = source.sampleCount
+
+        var finishedWindows = 0
+        if checkpoint.position < total {
+            guard await holdGate(for: job) else { return }
+            guard await countStart(job, atWindow: checkpoint.windows.count) else { return }
+            guard await load(engine, for: job) else { return }
+        }
+
+        let limit = Self.timeLimitSeconds(audioDuration: source.duration)
+        while checkpoint.position < total {
+            guard isLive(job) else { return }
+            if isPaused {
+                pause(job)
+                return
+            }
+            // Never before one window is done, or repeated warnings would leave a
+            // job loading its model forever.
+            if unloadRequested, finishedWindows > 0 {
+                await restAfterMemoryPressure(job)
+                return
+            }
+            guard let compute = loaded?.compute else { return }
+            setState(.running(fraction: Double(checkpoint.position) / Double(total)), for: job)
+
+            let window: PlannedWindow
+            do {
+                guard let next = try await source.window(from: checkpoint.position) else { break }
+                window = next
+            } catch {
+                return await failAudio(job, String(describing: error))
+            }
+            guard let heard = await transcribe(window, job: job, engine: engine, limit: limit) else { return }
+            guard isLive(job) else { return }
+
+            let edge = Double(window.end) / Double(AudioWindow.sampleRate)
+            let isLast = window.end >= total
+            let record = WindowRecord(
+                index: checkpoint.windows.count,
+                start: window.start,
+                end: window.end,
+                pieces: PieceAssembly.join(
+                    previous: checkpoint.pieces,
+                    lookahead: checkpoint.windows.last?.lookahead ?? [],
+                    following: heard.filter { isLast || $0.start < edge },
+                    seam: Double(window.start) / Double(AudioWindow.sampleRate)
+                ),
+                lookahead: isLast ? [] : heard.filter { $0.start >= edge },
+                binding: binding,
+                compute: compute
+            )
+            do { try store.save(record, for: job.id) } catch {
+                return await fail(job, TranscriptionFailureCode.checkpointFailed, "Progress could not be saved. Check the free storage.")
+            }
+            checkpoint.windows.append(record)
+            finishedWindows += 1
+            setState(.running(fraction: Double(checkpoint.position) / Double(total)), for: job)
+        }
+
+        // One compute answer for the whole transcript, or none when the parts differ.
+        let computes = Set(checkpoint.windows.map(\.compute))
+        let compute = computes.count == 1 ? computes.first : nil
+        let transcript = Transcript(
+            segments: PieceAssembly.segments(from: checkpoint.pieces, withWords: engine.hasWordTimings),
+            language: language,
+            duration: source.duration,
+            engineRun: EngineRun(
+                engine: engine.id,
+                engineLabel: engine.label,
+                model: identity.model,
+                modelRevision: identity.revision,
+                requestedCompute: compute?.requested,
+                actualCompute: compute?.actual,
+                deviceModel: environment.deviceModel,
+                osVersion: environment.osVersion,
+                appVersion: environment.appVersion,
+                // Whole seconds survive every date format the library may use.
+                completedAt: Date(timeIntervalSince1970: now().timeIntervalSince1970.rounded(.down))
+            )
+        )
+        guard isLive(job) else { return }
+        // Kept until the library has it: a crash from here on saves this very
+        // transcript again and not a new one.
+        do { try store.saveResult(transcript, for: job.id) } catch {
+            return await fail(job, TranscriptionFailureCode.checkpointFailed, "Progress could not be saved. Check the free storage.")
+        }
+        await finish(job, transcript)
+    }
+
+    /// Runs one window with a bounded number of tries. `nil` when the job must not
+    /// go on now; the reason has been dealt with.
+    private func transcribe(_ window: PlannedWindow, job: JobRecord, engine: any TranscriptionEngine, limit: Int) async -> [TimedPiece]? {
+        var attempt = 1
+        while true {
+            let used = secondsSpent[job.id, default: 0]
+            do {
+                let audio = window.audio
+                let output = try await bounded(seconds: limit - used, job: job) { try await engine.transcribe(audio) }
+                return try Self.recordingTime(output.pieces, of: window.audio)
+            } catch {
+                guard isLive(job) else {
+                    if error is TimeLimitExceeded { abandon(engine) }
+                    return nil
+                }
+                if error is TimeLimitExceeded {
+                    abandon(engine)
+                    await fail(job, TranscriptionFailureCode.timeLimit, "Transcription took too long and was stopped.")
+                    return nil
+                }
+                if error as? EngineFailure == .modelNotInstalled {
+                    await unloadModel()
+                    await park(job, engine: engine, seen: setupGeneration)
+                    return nil
+                }
+                // iOS takes the neural engine away from an app that leaves the
+                // screen. That is a pause, not a failure.
+                if isPaused {
+                    pause(job)
+                    return nil
+                }
+                attempt += 1
+                guard attempt <= tuning.windowAttempts else {
+                    await fail(job, TranscriptionFailureCode.engineFailed, "\(engine.label) could not transcribe this recording.")
+                    return nil
+                }
+            }
+        }
+    }
+
+    private static func recordingTime(_ pieces: [TimedPiece], of audio: AudioWindow) throws -> [TimedPiece] {
+        var floor = 0.0
+        return try pieces.map { piece in
+            guard piece.start.isFinite, piece.end.isFinite else {
+                throw EngineFailure.windowFailed("The engine returned an invalid time.")
+            }
+            var piece = piece
+            let start = min(max(piece.start, floor), audio.duration)
+            floor = start
+            piece.end = audio.offset + min(max(piece.end, start), audio.duration)
+            piece.start = audio.offset + start
+            return piece
+        }
+    }
+
+    /// The desktop's rule: an hour for up to 30 minutes of audio, in proportion
+    /// for more, never over a day.
+    static func timeLimitSeconds(audioDuration: TimeInterval) -> Int {
+        guard audioDuration.isFinite else { return 3600 }
+        return Int(min(86_400, 3600 * max(1, audioDuration / 1800)))
+    }
+
+    // MARK: - The model
+
+    private func engine(_ id: EngineID) -> (any TranscriptionEngine)? {
+        if let engine = engineInstances[id] { return engine }
+        guard let registration = registrations.first(where: { $0.id == id }) else { return nil }
+        let engine = registration.make()
+        engineInstances[id] = engine
+        return engine
+    }
+
+    /// `false` when the gate was busy: the queue then waited for its turn, and what
+    /// to run must be decided again.
+    private func holdGate(for job: JobRecord) async -> Bool {
+        if lease != nil { return true }
+        lease = await gate.tryAcquire(owner: "transcription")
+        if lease != nil { return isLive(job) }
+        setState(.waiting(.deviceBusy), for: job)
+        lease = try? await gate.acquire(owner: "transcription")
+        return false
+    }
+
+    private func releaseGate() async {
+        guard let lease else { return }
+        self.lease = nil
+        await gate.release(lease)
+    }
+
+    private func load(_ engine: any TranscriptionEngine, for job: JobRecord) async -> Bool {
+        let language = job.request.language
+        let key = "\(engine.id.rawValue)|\(await engine.loadKey(language: language))"
+        if loaded?.key == key { return isLive(job) }
+        // The old model leaves memory before the new one enters.
+        await unloadModel()
+        guard isLive(job) else { return false }
+        setState(.preparing, for: job)
+        do {
+            let compute = try await bounded(seconds: tuning.loadLimitSeconds, job: job, counted: false) {
+                try await engine.prepare(language: language)
+            }
+            loaded = LoadedEngine(engine: engine, key: key, compute: compute)
+            return isLive(job)
+        } catch {
+            if error is TimeLimitExceeded {
+                abandon(engine)
+            } else {
+                await free(engine)
+            }
+            guard isLive(job) else { return false }
+            if error as? EngineFailure == .modelNotInstalled {
+                await park(job, engine: engine, seen: setupGeneration)
+            } else if isPaused {
+                pause(job)
+            } else {
+                await fail(job, TranscriptionFailureCode.modelLoadFailed, "\(engine.label) could not be loaded. Remove the model in Settings and set it up again if this keeps happening.")
+            }
+            return false
+        }
+    }
+
+    private func unloadModel() async {
+        pausedUnload?.cancel()
+        pausedUnload = nil
+        guard let engine = loaded?.engine else { return }
+        loaded = nil
+        await free(engine)
+    }
+
+    private func free(_ engine: any TranscriptionEngine) async {
+        let call = BoundedCall(limit: tuning.unloadLimitSeconds)
+        do { try await call.run(sleep: sleep) { await engine.unload() } } catch { abandon(engine) }
+    }
+
+    /// Gives up an engine that does not answer. Its memory comes back only if its
+    /// last call ever ends; the next job gets a new instance.
+    private func abandon(_ engine: any TranscriptionEngine) {
+        engineInstances[engine.id] = nil
+        if loaded?.engine.id == engine.id { loaded = nil }
+        Task.detached { await engine.unload() }
+    }
+
+    private func restAfterMemoryPressure(_ job: JobRecord) async {
+        unloadRequested = false
+        notePause(job)
+        await unloadModel()
+        await releaseGate()
+        setState(.waiting(.deviceBusy), for: job)
+        try? await sleep(tuning.memoryPressureRest)
+    }
+
+    private func bounded<T: Sendable>(
+        seconds: Int, job: JobRecord, counted: Bool = true, _ work: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
+        let call = BoundedCall(limit: seconds)
+        currentCall = call
+        defer {
+            currentCall = nil
+            if counted, isLive(job) { secondsSpent[job.id, default: 0] += call.secondsUsed }
+        }
+        return try await call.run(sleep: sleep, work)
+    }
+
+    // MARK: - Starts
+
+    /// Counts the first start of a job in each launch. `false` when the job was
+    /// given up.
+    private func countStart(_ job: JobRecord, atWindow window: Int) async -> Bool {
+        guard startCounted.insert(job.id).inserted, let index = jobs.firstIndex(where: { $0.id == job.id }) else { return isLive(job) }
+        if jobs[index].startedAtWindow != window { jobs[index].starts = 0 }
+        jobs[index].startedAtWindow = window
+        jobs[index].starts += 1
+        guard jobs[index].starts <= Self.maximumStarts else {
+            await fail(job, TranscriptionFailureCode.repeatedlyInterrupted, "The app stopped several times at the same place in this recording.")
+            return false
+        }
+        try? store.save(jobs[index])
+        return true
+    }
+
+    /// The job stopped in good order: a later end of the app is not its fault.
+    private func notePause(_ job: JobRecord) {
+        startCounted.remove(job.id)
+        guard let index = jobs.firstIndex(where: { $0.id == job.id }), jobs[index].starts > 0 else { return }
+        jobs[index].starts = 0
+        try? store.save(jobs[index])
+    }
+
+    private func pause(_ job: JobRecord) {
+        notePause(job)
+        setState(.waiting(.appNotActive), for: job)
+    }
+
+    // MARK: - Ends
+
+    private func finish(_ job: JobRecord, _ transcript: Transcript) async {
+        await lockLedger()
+        defer { unlockLedger() }
+        guard isLive(job) else { return }
+        do {
+            guard let recording = try await library.recording(job.recordingID) else {
+                forget(job)
+                states[job.recordingID] = nil
+                return
+            }
+            // Saved just before a crash: only the job file was left.
+            if recording.transcription != .completed || recording.engineRun != transcript.engineRun {
+                try await library.saveTranscript(transcript, for: job.recordingID)
+            }
+        } catch {
+            await end(job, code: TranscriptionFailureCode.saveFailed, message: "The transcript could not be saved. Check the free storage.")
+            return
+        }
+        forget(job)
+        setState(.completed, for: job)
+    }
+
+    private func fail(_ job: JobRecord, _ code: String, _ message: String) async {
+        await lockLedger()
+        defer { unlockLedger() }
+        guard isLive(job) else { return }
+        await end(job, code: code, message: message)
+    }
+
+    private func failAudio(_ job: JobRecord, _ detail: String) async {
+        await fail(job, TranscriptionFailureCode.audioUnreadable, "The audio of this recording could not be read.")
+    }
+
+    private func drop(_ job: JobRecord) async {
+        await lockLedger()
+        defer { unlockLedger() }
+        guard isLive(job) else { return }
+        forget(job)
+        states[job.recordingID] = nil
+    }
+
+    /// Ends a job as failed. Needs the ledger lock.
+    private func end(_ job: JobRecord, code: String, message: String) async {
+        var record = job
+        record.outcome = .failed(code: code, message: message)
+        try? store.save(record)
+        // The job leaves the queue first, so the pump cannot go on with it.
+        withdraw(job)
+        // When the library cannot be written the job file stays, and the next
+        // launch tells it again.
+        if (try? await library.markTranscriptionFailed(job.recordingID, code: code, message: message)) != nil {
+            store.remove(job.id)
+        }
+        setState(.failed(code: code, message: message), for: job)
+    }
+
+    private func forget(_ job: JobRecord) {
+        withdraw(job)
+        store.remove(job.id)
+    }
+
+    private func withdraw(_ job: JobRecord) {
+        if runningJob == job.id { currentCall?.cancel() }
+        jobs.removeAll { $0.id == job.id }
+        parked.remove(job.id)
+        secondsSpent[job.id] = nil
+        startCounted.remove(job.id)
+    }
+
+    // MARK: - Restore
+
+    /// Reads the job files once. Needs the ledger lock.
+    private func restoreJobs() async {
+        guard !restored else { return }
+        restored = true
+        try? FileManager.default.createDirectory(at: store.root, withIntermediateDirectories: true)
+        let records = store.loadAll()
+        lastSequence = records.last?.sequence ?? 0
+        for record in records {
+            // A crash while a job was being replaced leaves both. The newer counts.
+            if records.contains(where: { $0.recordingID == record.recordingID && $0.sequence > record.sequence }) {
+                store.remove(record.id)
+                continue
+            }
+            if case .failed(let code, let message)? = record.outcome {
+                if (try? await library.markTranscriptionFailed(record.recordingID, code: code, message: message)) != nil {
+                    store.remove(record.id)
+                }
+                continue
+            }
+            // On a read error the job is kept: the library may be readable later.
+            do {
+                guard let recording = try await library.recording(record.recordingID), !recording.audioOnly else {
+                    store.remove(record.id)
+                    continue
+                }
+                // The crash came between the job file and the library.
+                if recording.transcription != .pending, store.result(for: record.id) == nil {
+                    try await library.markTranscriptionPending(record.recordingID, request: record.request)
+                }
+            } catch {}
+            jobs.append(record)
+        }
+    }
+
+    private func nextSequence() -> Int {
+        lastSequence += 1
+        return lastSequence
+    }
+
+    // MARK: - State
+
+    private func isLive(_ job: JobRecord) -> Bool { jobs.contains { $0.id == job.id } }
+
+    private func setState(_ state: TranscriptionJobState, for job: JobRecord) {
+        guard states[job.recordingID] != state else { return }
+        states[job.recordingID] = state
+        updates.send(TranscriptionJobUpdate(recordingID: job.recordingID, engine: job.request.engine, state: state))
+    }
+
+    private func publishWaiting() {
+        for job in jobs {
+            // The running job reports for itself.
+            if job.id == runningJob { continue }
+            let reason: TranscriptionWaitReason = parked.contains(job.id) ? .needsModelSetup : isPaused ? .appNotActive : .queued
+            setState(.waiting(reason), for: job)
+        }
+    }
+
+    // MARK: - Ledger lock
+
+    /// Everything that moves a job between the job files, the library and the
+    /// queue happens under this lock, first come first served. An engine never
+    /// runs under it.
+    private func lockLedger() async {
+        guard ledgerBusy else {
+            ledgerBusy = true
+            return
+        }
+        await withCheckedContinuation { ledgerWaiters.append($0) }
+    }
+
+    private func unlockLedger() {
+        if ledgerWaiters.isEmpty {
+            ledgerBusy = false
+        } else {
+            ledgerWaiters.removeFirst().resume()
+        }
+    }
+}
