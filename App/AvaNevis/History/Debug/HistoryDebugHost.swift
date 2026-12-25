@@ -1,4 +1,5 @@
 #if DEBUG
+import AVCapture
 import AVCore
 import AVEncoding
 import AVLibrary
@@ -10,13 +11,38 @@ import SwiftUI
 /// or, for Recently Deleted, `deleted|deletednone|deletedunread|deletednow|deletedall`: the list, its
 /// empty state, one entry that cannot be read, and its two questions; `short|onlydeleted`: the way there from a History with two
 /// recordings, and from one with none left.
+/// For "Needs attention", read from real folders by the real recorder and library:
+/// `attentionreal`, `attentionsingle`, `attentiondelete`, `attentionshare` (the system's share
+/// sheet), `attentionentry` and `attentionremove` (an entry of Recently Deleted that cannot be
+/// read, and its question), `deletedentry` and `deletedremove` (the same on its own screen).
+/// Scripted, for states that cannot be made on demand: `attention` (every kind of item; `attentionend` starts
+/// at its last ones, `attentionlast` at the leftover files),
+/// `attentionexport`, `attentionexported`, `attentionnotices`, `attentionfailed` (the list cannot
+/// be read) and `attentionsheet` (the recovery sheet).
 /// Everything is written to a temporary folder by the real library and the real
 /// encoder. Add `-HistoryAutoplay YES` to start playback (`detail`) and
-/// `-HistoryQuery <text>` to search (`list`).
+/// `-HistoryQuery <text>` to search (`list`). `-HistorySidebar YES` opens the iPad's sidebar.
 struct HistoryDebugHost: View {
     enum Page: String {
         case list, detail, rtl, empty, states, search, failed, audio, share, engine, rename, delete, transcribe
         case deleted, deletednone, deletedunread, deletednow, deletedall, short, onlydeleted
+        case attention, attentionend, attentionlast, attentionsingle, attentiondelete, attentionexport, attentionexported, attentionnotices
+        case attentionreal, attentionshare, attentionfailed, attentionsheet, attentionentry, attentionremove, deletedentry, deletedremove
+
+        var kept: AttentionFixture.Kept {
+            switch self {
+            case .attention, .attentionfailed: .everything
+            case .attentionend: .lastOnes
+            case .attentionlast: .leftovers
+            case .attentionexport, .attentionexported: .one
+            case .attentionsingle, .attentiondelete, .attentionshare: .realCapture
+            case .attentionreal: .realMix
+            case .attentionnotices: .leaving
+            case .attentionsheet: .unsaved
+            case .attentionentry, .attentionremove, .deletedentry, .deletedremove: .realEntry
+            default: .nothing
+            }
+        }
     }
 
     static var isRequested: Bool { UserDefaults.standard.string(forKey: "HistoryPreview") != nil }
@@ -24,6 +50,7 @@ struct HistoryDebugHost: View {
     @State private var fixture: HistoryFixture?
     @State private var problem: String?
     @State private var host = HistoryHost(openModelSetup: {})
+    @State private var questions = AttentionQuestions()
     private let page = UserDefaults.standard.string(forKey: "HistoryPreview").flatMap(Page.init) ?? .list
 
     var body: some View {
@@ -32,9 +59,13 @@ struct HistoryDebugHost: View {
                 TabView(selection: .constant(1)) {
                     Tab("Record", systemImage: "waveform", value: 0) { Color.clear }
                     Tab("History", systemImage: "clock", value: 1) { screen(fixture) }
+                        .badge(fixture.attention.count)
                     Tab("Settings", systemImage: "gearshape", value: 2) { Color.clear }
                 }
+                .tabViewStyle(.sidebarAdaptable)
+                .defaultAdaptableTabBarPlacement(UserDefaults.standard.bool(forKey: "HistorySidebar") ? .sidebar : .automatic)
                 .environment(fixture.services)
+                .environment(fixture.attention)
                 .environment(host)
             } else if let problem {
                 Text(verbatim: problem)
@@ -43,11 +74,15 @@ struct HistoryDebugHost: View {
             }
         }
         .task {
-            do { fixture = try await HistoryFixture.make(
-                empty: [.empty, .onlydeleted, .deletednone, .deletedunread].contains(page), short: page == .short,
-                deleted: [.empty, .deletednone, .deletedunread].contains(page) ? [] : HistoryFixture.deletedEntries(),
-                unreadable: page == .deletedunread ? 1 : 0
-            ) } catch { problem = "\(error)" }
+            do {
+                fixture = try await HistoryFixture.make(
+                    empty: [.empty, .onlydeleted, .deletednone, .deletedunread].contains(page),
+                    short: page == .short || page.kept != .nothing,
+                    deleted: [.empty, .deletednone, .deletedunread].contains(page) ? [] : HistoryFixture.deletedEntries(),
+                    unreadable: page == .deletedunread ? 1 : 0,
+                    kept: page.kept, listFails: page == .attentionfailed, exportHangs: page == .attentionexport
+                )
+            } catch { problem = "\(error)" }
         }
     }
 
@@ -76,6 +111,19 @@ struct HistoryDebugHost: View {
                 }
             }
         case .deleted, .deletednone, .deletedunread: HistoryScreen(page: .recentlyDeleted)
+        case .attention, .attentionreal, .attentionend, .attentionlast, .attentionsingle, .attentionnotices, .attentionfailed, .attentionentry: HistoryScreen()
+        case .attentiondelete, .attentionexport, .attentionexported, .attentionshare:
+            HistoryScreen().attentionQuestions(questions, model: fixture.attention).task {
+                let capture = fixture.attention.captures.first?.capture
+                if page == .attentiondelete { questions.deleting = capture } else { questions.exporting = capture }
+            }
+        case .attentionsheet: HistoryScreen().recoveryOffer().onOpenRecording { _ in }
+        case .deletedentry: HistoryScreen(page: .recentlyDeleted)
+        case .attentionremove, .deletedremove:
+            HistoryScreen(page: page == .deletedremove ? .recentlyDeleted : nil)
+                .attentionQuestions(questions, model: fixture.attention).task {
+                    questions.removing = fixture.attention.findings.first?.unreadable
+                }
         case .deletednow, .deletedall:
             let asking = fixture.deleted
             HistoryScreen(page: .recentlyDeleted).recentlyDeletedQuestions(asking).task {
@@ -95,24 +143,36 @@ struct HistoryFixture {
     let services: AppServices
     let actions: RecordingActions
     let deleted: RecentlyDeletedModel
+    let attention: NeedsAttentionModel
     var garden: RecordingID?
     var gardenRecording: Recording?
     var persian: RecordingID?
     var failed: RecordingID?
     var audioOnly: RecordingID?
 
-    static func make(empty: Bool, short: Bool = false, deleted: [DeletedRecording] = [], unreadable: Int = 0) async throws -> HistoryFixture {
+    static func make(empty: Bool, short: Bool = false, deleted: [DeletedRecording] = [], unreadable: Int = 0,
+                     kept: AttentionFixture.Kept = .nothing, listFails: Bool = false, exportHangs: Bool = false) async throws -> HistoryFixture {
         let root = FileManager.default.temporaryDirectory.appending(path: "HistoryPreview", directoryHint: .isDirectory)
         // Written by an earlier run of this preview only.
         try? FileManager.default.removeItem(at: root)
         let directories = AppDirectories(root: root.appending(path: "Library"), exports: root.appending(path: "Exports"))
-        let library = PreviewLibrary(base: FileRecordingLibrary(directories: directories), entries: deleted, unreadable: unreadable)
+        try await AttentionFixture.leaveCaptures(kept, in: directories)
+        let real = FileRecordingLibrary(directories: directories)
+        let preview = PreviewLibrary(base: real, entries: deleted, unreadable: unreadable)
+        let library: any RecordingLibrary = kept.isReal ? real : preview
         let jobs = PreviewTranscription(library: library)
-        var fixture = HistoryFixture(services: AppServices(
-            recorder: PreviewRecorder(), library: library, transcription: jobs, models: PreviewModels(),
+        let previewRecorder = PreviewRecorder(exportHangs: exportHangs)
+        let recorder: any Recorder = kept.isReal
+            ? CaptureRecorder(directories: directories, encoders: OpusFileEncoderFactory(), library: real, makeSource: { SyntheticAudioSource() })
+            : previewRecorder
+        let services = AppServices(
+            recorder: recorder, library: library, transcription: jobs, models: PreviewModels(),
             audioDecoder: AudioFileDecoder(), directories: directories
-        ), actions: RecordingActions(library: library, transcription: jobs),
-        deleted: RecentlyDeletedModel(library: library, transcription: jobs))
+        )
+        var fixture = HistoryFixture(
+            services: services, actions: RecordingActions(library: library, transcription: jobs),
+            deleted: RecentlyDeletedModel(library: library, transcription: jobs), attention: NeedsAttentionModel(services: services)
+        )
         guard !empty else { return fixture }
 
         let captures = root.appending(path: "Captures", directoryHint: .isDirectory)
@@ -156,6 +216,16 @@ struct HistoryFixture {
             TranscriptSegment(start: 22, end: 30, text: "پس از ناهار درباره‌ی بودجه و زمان‌بندی نسخه‌ی iPhone صحبت می‌کنیم و بعد تصمیم می‌گیریم."),
         ], language: "fa", duration: 30, engineRun: run), for: persian)
         fixture.persian = persian
+        if kept != .nothing {
+            if kept.isReal {
+                let spare = try await add("Spare", hoursAgo: 50)
+                try await AttentionFixture.spoil(kept, library, in: directories, deleting: spare, missing: persian)
+                await fixture.attention.load()
+            }
+            try await AttentionFixture(recorder: previewRecorder, library: preview, model: fixture.attention, saved: garden).show(kept)
+            await preview.set(listFails: listFails)
+            fixture.attention.follow()
+        }
         guard !short else { return fixture }
 
         let states: [(String, TranscriptionJobState?)] = [
@@ -219,10 +289,12 @@ struct HistoryFixture {
 
 /// The real library with a Recently Deleted made for looking at it. It lives in
 /// memory, so that its entries can have any age.
-private actor PreviewLibrary: RecordingLibrary {
+actor PreviewLibrary: RecordingLibrary {
     private let base: FileRecordingLibrary
     private var entries: [DeletedRecording]
-    private let unreadable: Int
+    private var unreadable: Int
+    private var found = LibraryAttention()
+    private var listFails = false
     private var restored: [Recording] = []
     private var listeners: [AsyncStream<LibraryChange>.Continuation] = []
 
@@ -239,6 +311,23 @@ private actor PreviewLibrary: RecordingLibrary {
     private func take(_ id: DeletedRecordingID) throws -> DeletedRecording {
         guard let index = entries.firstIndex(where: { $0.id == id }) else { throw LibraryError.notInRecentlyDeleted(id) }
         return entries.remove(at: index)
+    }
+
+    func set(found: LibraryAttention) {
+        self.found = found
+        unreadable = LibraryFinding.all(in: found).filter { $0.unreadable != nil }.count
+    }
+    func set(listFails: Bool) { self.listFails = listFails }
+    func attention() -> LibraryAttention { found }
+    func unreadableRecentlyDeleted() -> [UnreadableDeletedEntry] { LibraryFinding.all(in: found).compactMap(\.unreadable) }
+    func removeUnreadableDeleted(_ id: DeletedRecordingID) throws {
+        let left = unreadableRecentlyDeleted().filter { $0.id != id }
+        guard left.count < unreadable else { throw LibraryError.notInRecentlyDeleted(id) }
+        var next = found
+        next.items.removeAll { if case .unreadableDeletedRecordings = $0 { true } else { false } }
+        if !left.isEmpty { next.items.append(.unreadableDeletedRecordings(left)) }
+        set(found: next)
+        send(.recentlyDeletedChanged)
     }
 
     func recentlyDeleted() -> [DeletedRecording] { entries }
@@ -270,7 +359,10 @@ private actor PreviewLibrary: RecordingLibrary {
         send(.deleted(id), .recentlyDeletedChanged)
     }
 
-    func recordings() async throws -> [Recording] { (try await base.recordings() + restored).sorted { $0.date > $1.date } }
+    func recordings() async throws -> [Recording] {
+        if listFails { throw LibraryError.damaged("The file could not be opened.") }
+        return (try await base.recordings() + restored).sorted { $0.date > $1.date }
+    }
     func recording(_ id: RecordingID) async throws -> Recording? {
         if let recording = restored.first(where: { $0.id == id }) { return recording }
         return try await base.recording(id)
@@ -338,8 +430,21 @@ private actor PreviewTranscription: TranscriptionService {
     }
 }
 
-/// Never records.
-private struct PreviewRecorder: Recorder {
+/// Never records. Its kept captures are made for looking at them.
+actor PreviewRecorder: Recorder {
+    private var kept = KeptCaptures()
+    private let exportHangs: Bool
+
+    init(exportHangs: Bool = false) { self.exportHangs = exportHangs }
+
+    func set(kept: KeptCaptures) { self.kept = kept }
+    func keptCaptures() -> KeptCaptures { kept }
+    func exportRawAudio(of id: CaptureSessionID, to directory: URL) async throws(RawAudioExportError) -> RawAudioExport {
+        if exportHangs { try? await Task.sleep(for: .seconds(3600)) }
+        let file = directory.appending(path: "Raw audio.wav")
+        do { try Data(count: 4_096).write(to: file) } catch { throw .failed(error.localizedDescription) }
+        return RawAudioExport(file: file, duration: 731, byteCount: 70_176_044, unreadablePieces: 2)
+    }
     func status() async -> RecorderStatus { .idle }
     func statusStream() async -> AsyncStream<RecorderStatus> { AsyncStream { $0.yield(.idle) } }
     func levelStream() async -> AsyncStream<AudioLevel> { AsyncStream { $0.finish() } }
@@ -352,7 +457,10 @@ private struct PreviewRecorder: Recorder {
     func discard() async throws(RecorderError) {}
     func recoverableCaptures() async -> [RecoverableCapture] { [] }
     func recover(_ id: CaptureSessionID) async throws(RecorderError) -> StoppedRecording { throw .invalidState(.idle) }
-    func discardRecoverable(_ id: CaptureSessionID) async throws(RecorderError) {}
+    func discardRecoverable(_ id: CaptureSessionID) async throws(RecorderError) {
+        kept.captures.removeAll { $0.id == id }
+        kept.settled.append(SettledCapture(id: id, outcome: .discarded))
+    }
 }
 
 private struct PreviewModels: ModelSetupService {
