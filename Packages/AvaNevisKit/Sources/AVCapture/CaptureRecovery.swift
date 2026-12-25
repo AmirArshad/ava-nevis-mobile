@@ -12,8 +12,8 @@ public struct DamagedCapture: Hashable, Identifiable, Sendable {
         case noAudioFound
         /// Written by a newer version of the app.
         case newerVersion
-        /// The audio is complete and was being saved, but the library could not be
-        /// asked whether it has the recording. Perhaps it does, so the capture is
+        /// The capture may have been saved, but the library could not be asked whether
+        /// it has the recording. Perhaps it does, so the capture is
         /// not offered as unsaved. The next look asks again.
         case libraryUnavailable
     }

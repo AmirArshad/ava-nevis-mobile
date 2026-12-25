@@ -660,7 +660,8 @@ public actor CaptureRecorder: Recorder {
         case .notSaved:
             unsavedCaptures.insert(folder.id)
             // Saved once, but the library's audio is gone since: this is the only copy.
-            if FileManager.default.fileExists(atPath: folder.manifestURL.path) { savedCaptures[folder.id] = nil }
+            // Without the folder, the earlier answer still stands for a late Recover.
+            if FileManager.default.fileExists(atPath: folder.url.path) { savedCaptures[folder.id] = nil }
         case .saved(let id): remove(folder, as: .saved, id)
         case .deleted:
             savedCaptures[folder.id] = nil
@@ -716,10 +717,11 @@ public actor CaptureRecorder: Recorder {
         return idleFolders().compactMap { folder in
             guard savedCaptures[folder.id] == nil else { return nil }
             switch look(folder) {
+            case .recoverable(_, _, mayBeSaved: true) where !unsavedCaptures.contains(folder.id),
+                 .damaged(_, mayBeSaved: true) where !unsavedCaptures.contains(folder.id):
+                return DamagedCapture(id: folder.id, reason: .libraryUnavailable)
             case .damaged(let reason, _):
                 return DamagedCapture(id: folder.id, reason: reason)
-            case .recoverable(_, _, mayBeSaved: true) where !unsavedCaptures.contains(folder.id):
-                return DamagedCapture(id: folder.id, reason: .libraryUnavailable)
             default:
                 return nil
             }
@@ -790,11 +792,13 @@ public actor CaptureRecorder: Recorder {
         }
         guard let folder = try open(id) else { throw .noAudio }
         defer { letGo(id) }
-        guard case .recoverable(var manifest, var file, _) = folder.inspect() else { throw .noAudio }
+        guard case .recoverable(var manifest, var file, let mayBeSaved) = folder.inspect() else { throw .noAudio }
+        guard !mayBeSaved || unsavedCaptures.contains(id) else { throw Self.libraryDidNotAnswer }
         do {
             // A capture that got as far as `encoded` was ended properly and only its
-            // save is missing, so it keeps the reason it ended with.
-            let reason = file == nil ? .recoveredAfterInterruption : manifest.endReason ?? .recoveredAfterInterruption
+            // save is missing, so it keeps the reason it ended with, also when its
+            // encoded file has to be made again.
+            let reason = manifest.endReason ?? .recoveredAfterInterruption
             if file == nil {
                 (file, manifest) = try await encodeAgain(folder, manifest)
                 await hook?(.encoded)
@@ -813,16 +817,23 @@ public actor CaptureRecorder: Recorder {
         guard let folder = try open(id) else { return }
         defer { letGo(id) }
         let manifest: CaptureManifest
-        if case .recoverable(let found, _, let mayBeSaved) = folder.inspect() {
-            guard !mayBeSaved || unsavedCaptures.contains(id) else {
-                throw .saveFailed("The library could not be asked whether it has this recording.")
-            }
+        switch folder.inspect() {
+        case .recoverable(_, _, mayBeSaved: true) where !unsavedCaptures.contains(id),
+             .damaged(_, mayBeSaved: true) where !unsavedCaptures.contains(id):
+            throw Self.libraryDidNotAnswer
+        case .recoverable(let found, _, _):
             manifest = found
-        } else {
+        default:
             manifest = CaptureManifest(sessionID: id, startedAt: clock.date(), audioOnly: false)
         }
         try await discard(folder, manifest).get()
     }
+
+    /// The library may have the recording, or the user may have deleted it there.
+    /// Recovering or discarding the capture would be a guess.
+    private static let libraryDidNotAnswer = RecorderError.saveFailed(
+        "The library could not be asked whether it has this recording."
+    )
 
     // MARK: - The microphone's jobs
 
