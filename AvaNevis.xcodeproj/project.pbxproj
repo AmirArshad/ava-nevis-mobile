@@ -15,6 +15,8 @@
 		AA0000000000000000000106 /* AVModels in Frameworks */ = {isa = PBXBuildFile; productRef = AA0000000000000000000206 /* AVModels */; };
 		AA0000000000000000000107 /* AVCore in Frameworks */ = {isa = PBXBuildFile; productRef = AA0000000000000000000207 /* AVCore */; };
 		AA0000000000000000000108 /* AvaNevisWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000406 /* AvaNevisWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		AA0000000000000000000109 /* AVIntents in Frameworks */ = {isa = PBXBuildFile; productRef = AA0000000000000000000208 /* AVIntents */; };
+		AA000000000000000000010A /* AVIntents in Frameworks */ = {isa = PBXBuildFile; productRef = AA0000000000000000000209 /* AVIntents */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -87,6 +89,7 @@
 				AA0000000000000000000104 /* AVLibrary in Frameworks */,
 				AA0000000000000000000105 /* AVTranscription in Frameworks */,
 				AA0000000000000000000106 /* AVModels in Frameworks */,
+				AA0000000000000000000109 /* AVIntents in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -102,6 +105,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				AA0000000000000000000107 /* AVCore in Frameworks */,
+				AA000000000000000000010A /* AVIntents in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -176,6 +180,7 @@
 				AA0000000000000000000204 /* AVLibrary */,
 				AA0000000000000000000205 /* AVTranscription */,
 				AA0000000000000000000206 /* AVModels */,
+				AA0000000000000000000208 /* AVIntents */,
 			);
 			productName = AvaNevis;
 			productReference = AA0000000000000000000401 /* AvaNevis.app */;
@@ -220,6 +225,7 @@
 			name = AvaNevisWidgets;
 			packageProductDependencies = (
 				AA0000000000000000000207 /* AVCore */,
+				AA0000000000000000000209 /* AVIntents */,
 			);
 			productName = AvaNevisWidgets;
 			productReference = AA0000000000000000000406 /* AvaNevisWidgets.appex */;
@@ -569,6 +575,14 @@
 		AA0000000000000000000207 /* AVCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = AVCore;
+		};
+		AA0000000000000000000208 /* AVIntents */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = AVIntents;
+		};
+		AA0000000000000000000209 /* AVIntents */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = AVIntents;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

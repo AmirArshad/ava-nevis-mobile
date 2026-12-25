@@ -23,6 +23,7 @@ let package = Package(
         .library(name: "AVLibrary", targets: ["AVLibrary"]),
         .library(name: "AVTranscription", targets: ["AVTranscription"]),
         .library(name: "AVModels", targets: ["AVModels"]),
+        .library(name: "AVIntents", targets: ["AVIntents"]),
     ],
     dependencies: [
         // FluidAudio 0.18.8, Apache-2.0. `traits: []` leaves out text-to-speech,
@@ -56,6 +57,11 @@ let package = Package(
         // Explicit model setup: consent, download, verify, remove.
         .target(name: "AVModels", dependencies: ["AVCore"], resources: [.process("Resources")]),
         .testTarget(name: "AVModelsTests", dependencies: ["AVModels", "AVCore"]),
+
+        // App Intents and the Live Activity's actions, shared by the app and its
+        // widget extension.
+        .target(name: "AVIntents", dependencies: ["AVCore"]),
+        .testTarget(name: "AVIntentsTests", dependencies: ["AVIntents", "AVCore"]),
 
         // Engines and the resumable transcription queue.
         .target(
