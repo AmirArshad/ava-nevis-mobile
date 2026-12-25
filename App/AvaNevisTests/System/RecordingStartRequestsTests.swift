@@ -22,10 +22,10 @@ import Testing
         requests = RecordingStartRequests(now: { [cover] in cover.now }, access: { [cover] in cover.access })
     }
 
-    private func actions(take: Duration = .milliseconds(150)) -> AppRecordingActions {
+    private func actions(take: Duration = .milliseconds(150), start: Duration = .milliseconds(150)) -> AppRecordingActions {
         AppRecordingActions(
             recorder: recorder, requests: requests, queueTranscription: { _ in },
-            limits: .init(take: take, start: .milliseconds(150), step: .milliseconds(5))
+            limits: .init(take: take, start: start, step: .milliseconds(5))
         )
     }
 
@@ -143,7 +143,8 @@ import Testing
     // MARK: Two at once
 
     @Test func aSecondStartDoesNotReplaceTheFirst() async {
-        async let first = actions(take: .seconds(30)).requestStart(audioOnly: true)
+        // Long limits: the other suites can keep the main actor busy for a while.
+        async let first = actions(take: .seconds(30), start: .seconds(30)).requestStart(audioOnly: true)
         #expect(await becomesTrue { requests.pending != nil })
         #expect(await actions().requestStart(audioOnly: false) == .alreadyStarting)
 
