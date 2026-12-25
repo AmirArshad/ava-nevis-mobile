@@ -4,7 +4,6 @@ import SwiftUI
 enum AvaTheme {
     static let background = Color(.background)
     static let surface = Color(.surface1)
-    static let raised = Color(.surface2)
     static let elevated = Color(.surface3)
     static let hairline = Color(.hairline)
     static let softHairline = Color(.hairlineSoft)
@@ -20,9 +19,40 @@ enum AvaTheme {
     static let warning = Color(.warning)
     static let companion = Color(.companion)
 
-    static let timer = Font.largeTitle.scaled(by: 1.5).weight(.medium).monospacedDigit()
-    static let expandedTimer = Font.largeTitle.scaled(by: 2).weight(.medium).monospacedDigit()
-    static let timestamp = Font.subheadline.monospaced().weight(.medium)
+    /// Starting is the accent; red is only for a recording that runs. The light accent is
+    /// too faint under the button's label.
+    static let recordStart = adaptive { $0.userInterfaceStyle == .dark || $0.accessibilityContrast == .high ? .accent : .accentStrong }
+    /// A timestamp that is not playing. Only on the background, where its contrast is measured.
+    static let timestampFill = accent.opacity(0.14)
+    static let timestampEdge = accent.opacity(0.18)
+    static let timestampInk = adaptive { $0.userInterfaceStyle == .dark && $0.accessibilityContrast != .high ? .accentStrong : .textPrimary }
+
+    /// The live trace. Decoration: words beside it always say the state. With Increase
+    /// Contrast its bars are drawn without these opacities.
+    enum Trace {
+        static let axis = 0.16
+        static let head = 0.98
+        static let rail = 0.12
+        static let railFill = 0.85
+        static let past = Gradient(stops: [
+            .init(color: accent.opacity(0.38), location: 0),
+            .init(color: accent.opacity(0.70), location: 0.2),
+            .init(color: accent.opacity(0.78), location: 0.8),
+            .init(color: accent.opacity(0.90), location: 1),
+        ])
+        static let frameRadius: CGFloat = 4
+    }
+
+    static let timer = Font.largeTitle.scaled(by: timerScale).weight(.medium).monospaced()
+    static let expandedTimer = Font.largeTitle.scaled(by: expandedTimerScale).weight(.medium).monospaced()
+    static let timerScale: CGFloat = 1.5
+    static let expandedTimerScale: CGFloat = 2
+    static let timestamp = Font.subheadline.monospaced().weight(.semibold)
+    static let playerTime = Font.subheadline.monospaced()
+    /// Headings the app draws in its content. Navigation, lists and sheets keep the system's.
+    static let coverHeading = Font.title2.weight(.semibold)
+    static let heading = Font.title3.weight(.semibold)
+    static let recordButton = Font.title3.weight(.semibold)
     static let transcript = Font.body
     static let metadata = Font.subheadline.monospacedDigit()
 
@@ -31,7 +61,50 @@ enum AvaTheme {
     static let inset: CGFloat = 16
     static let section: CGFloat = 24
     static let radius: CGFloat = 16
+    /// Cards the app draws in its content. Buttons keep `radius`.
+    static let contentRadius: CGFloat = 8
     static let target: CGFloat = 44
+
+    private static func adaptive(_ choose: @escaping @Sendable (UITraitCollection) -> ColorResource) -> Color {
+        Color(uiColor: UIColor { UIColor(resource: choose($0)).resolvedColor(with: $0) })
+    }
+}
+
+extension View {
+    /// Letter spacing in parts of the type size, for a few short words or digits of the
+    /// app's own. Never for what a user typed. None at accessibility sizes, and none where
+    /// the interface runs right to left: spacing breaks joined letters.
+    func tracking(em: Double, of style: Font.TextStyle, scale: CGFloat = 1) -> some View {
+        modifier(EmTracking(em: em, style: style, scale: scale))
+    }
+
+    /// The words on a main button. Its fill is the accent, or red for Stop.
+    func prominentLabel() -> some View {
+        fontWeight(.semibold).foregroundStyle(AvaTheme.background)
+    }
+}
+
+private struct EmTracking: ViewModifier {
+    let em: Double
+    let style: Font.TextStyle
+    let scale: CGFloat
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.layoutDirection) private var direction
+
+    func body(content: Content) -> some View {
+        content.tracking(typeSize.isAccessibilitySize || direction == .rightToLeft ? 0 : em * size)
+    }
+
+    private var size: CGFloat {
+        let style: UIFont.TextStyle = switch style {
+        case .largeTitle: .largeTitle
+        case .title2: .title2
+        case .title3: .title3
+        default: .body
+        }
+        let category = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
+        return UIFont.preferredFont(forTextStyle: style, compatibleWith: category).pointSize * scale
+    }
 }
 
 struct Hairline: View {
@@ -98,6 +171,7 @@ struct RecordingTimer: View {
     var body: some View {
         DurationText(seconds: seconds)
             .font(expanded ? AvaTheme.expandedTimer : AvaTheme.timer)
+            .tracking(em: -0.01, of: .largeTitle, scale: expanded ? AvaTheme.expandedTimerScale : AvaTheme.timerScale)
             .foregroundStyle(AvaTheme.ink)
             .accessibilityLabel("Elapsed time")
             .accessibilityValue(DurationText.spoken(seconds))
@@ -112,8 +186,8 @@ struct StatusLine: View {
             switch self {
             case .neutral: "info.circle"
             case .recording: "record.circle.fill"
-            case .warning: "exclamationmark.triangle.fill"
-            case .success: "checkmark.circle.fill"
+            case .warning: "exclamationmark.triangle"
+            case .success: "checkmark.circle"
             case .error: "xmark.octagon.fill"
             }
         }
@@ -134,7 +208,7 @@ struct StatusLine: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: AvaTheme.gap) {
-            Image(systemName: symbol ?? tone.symbol).accessibilityHidden(true)
+            Image(systemName: symbol ?? tone.symbol).fontWeight(.regular).accessibilityHidden(true)
             Text(text).fixedSize(horizontal: false, vertical: true)
                 .foregroundStyle(tone == .recording || tone == .error ? AvaTheme.ink : tone.color)
         }

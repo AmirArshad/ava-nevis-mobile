@@ -84,7 +84,7 @@ private extension View {
             Group {
                 if isMain {
                     Button(action: action) {
-                        Text(title).frame(maxWidth: 508, minHeight: AvaTheme.target).foregroundStyle(AvaTheme.background)
+                        Text(title).frame(maxWidth: 508, minHeight: AvaTheme.target).prominentLabel()
                     }
                     .buttonStyle(.borderedProminent).tint(AvaTheme.accent)
                 } else {
@@ -142,7 +142,7 @@ private struct WelcomeStep: View {
         HStack(alignment: .firstTextBaseline, spacing: AvaTheme.inset) {
             Image(systemName: symbol).font(.title2).foregroundStyle(AvaTheme.accent).frame(minWidth: 32).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: AvaTheme.small) {
-                Text(title).font(width == .regular ? .title3.bold() : .headline).foregroundStyle(AvaTheme.ink)
+                Text(title).font(width == .regular ? AvaTheme.heading : .headline).foregroundStyle(AvaTheme.ink)
                 Text(text).font(width == .regular ? .title3 : .body).foregroundStyle(AvaTheme.secondary)
             }
         }

@@ -180,7 +180,7 @@ private struct HistoryListContent: View {
                 Label("Recently Deleted", systemImage: "trash").foregroundStyle(AvaTheme.secondary)
             }
         }
-        .listRowBackground(page == .recentlyDeleted ? AvaTheme.elevated : AvaTheme.surface)
+        .listRowBackground(HistoryRowBackground(isSelected: page == .recentlyDeleted))
     }
 
     private var noRecordings: some View {
@@ -192,7 +192,7 @@ private struct HistoryListContent: View {
         NavigationLink(value: HistoryPage.recording(HistorySelection(row.id))) {
             RecordingRow(recording: row.recording, job: row.job)
         }
-        .listRowBackground(selection?.id == row.id ? AvaTheme.elevated : AvaTheme.surface)
+        .listRowBackground(HistoryRowBackground(isSelected: selection?.id == row.id))
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             // Without the destructive role, which would take the row away before the answer.
             Button("Delete", systemImage: "trash") { actions.question = .delete(row.recording) }
@@ -234,6 +234,18 @@ private struct HistoryListContent: View {
         } actions: {
             Button("Try again") { Task { await retry() } }.buttonStyle(.bordered)
         }
+    }
+}
+
+/// The selected row is raised and has a line in its margin.
+private struct HistoryRowBackground: View {
+    let isSelected: Bool
+
+    var body: some View {
+        (isSelected ? AvaTheme.elevated : AvaTheme.surface)
+            .overlay(alignment: .leading) {
+                if isSelected { AvaTheme.accent.frame(width: 2).padding(.vertical, AvaTheme.gap) }
+            }
     }
 }
 

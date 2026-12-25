@@ -62,7 +62,7 @@ struct RecordStartSheet: View {
             Text(title)
                 .font(.headline)
                 .frame(maxWidth: .infinity, minHeight: AvaTheme.target)
-                .foregroundStyle(AvaTheme.background)
+                .prominentLabel()
         }
         .buttonStyle(.borderedProminent)
         .tint(AvaTheme.accent)

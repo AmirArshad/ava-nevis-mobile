@@ -89,7 +89,7 @@ struct NeedsAttentionSection: View {
         switch action {
         case .recover:
             Button { if let capture { Task { await model.recover(capture.id) } } } label: {
-                Text("Recover").foregroundStyle(AvaTheme.background)
+                Text("Recover").prominentLabel()
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
@@ -156,7 +156,7 @@ struct AttentionText: View {
     var body: some View {
         VStack(alignment: .leading, spacing: AvaTheme.small) {
             HStack(alignment: .firstTextBaseline, spacing: AvaTheme.gap) {
-                Image(systemName: entry.tone.symbol).foregroundStyle(entry.tone.color).accessibilityHidden(true)
+                Image(systemName: entry.tone.symbol).fontWeight(.regular).foregroundStyle(entry.tone.color).accessibilityHidden(true)
                 Text(verbatim: entry.title).foregroundStyle(entry.tone == .neutral ? AvaTheme.secondary : AvaTheme.ink)
             }
             .font(entry.tone == .neutral ? .subheadline.bold() : .headline)

@@ -330,7 +330,7 @@ struct SettingsButton: View {
         } label: {
             Label("Open Settings", systemImage: "gearshape")
                 .frame(minHeight: AvaTheme.target)
-                .foregroundStyle(AvaTheme.background)
+                .prominentLabel()
         }
         .buttonStyle(.borderedProminent)
         .tint(AvaTheme.accent)
@@ -414,7 +414,7 @@ private struct RecordNoticeCard: View {
         case .saved(let saved):
             if let openRecording {
                 Button { openRecording(saved.id) } label: {
-                    Text("Open in History").foregroundStyle(AvaTheme.background)
+                    Text("Open in History").prominentLabel()
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(AvaTheme.accent)
@@ -423,7 +423,7 @@ private struct RecordNoticeCard: View {
             switch problem.remedy {
             case .recovery:
                 Button { showRecovery() } label: {
-                    Text("Recover audio").foregroundStyle(AvaTheme.background)
+                    Text("Recover audio").prominentLabel()
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(AvaTheme.accent)

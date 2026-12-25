@@ -306,7 +306,7 @@ private struct TranscriptStatus: View {
             .controlSize(.large)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(AvaTheme.inset)
-            .background(AvaTheme.surface, in: .rect(cornerRadius: AvaTheme.radius))
+            .background(AvaTheme.surface, in: .rect(cornerRadius: AvaTheme.contentRadius))
         }
     }
 

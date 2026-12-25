@@ -48,6 +48,7 @@ struct PlayerBar: View {
                     scrubbing = nil
                 }
             }
+            .tint(AvaTheme.accent)
             .accessibilityValue("\(DurationText.spoken(shown)) of \(DurationText.spoken(player.duration))")
             .accessibilityAdjustableAction { direction in
                 switch direction {
@@ -63,7 +64,7 @@ struct PlayerBar: View {
                     .lineLimit(1).minimumScaleFactor(0.5)
                     .accessibilityLabel("Remaining: \(DurationText.spoken(remaining))")
             }
-            .font(AvaTheme.metadata)
+            .font(AvaTheme.playerTime)
             .foregroundStyle(AvaTheme.secondary)
         }
     }

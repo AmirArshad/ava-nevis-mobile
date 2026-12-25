@@ -6,13 +6,14 @@ struct RecordButton: View {
     var body: some View {
         Button(action: action) {
             Label("Record", systemImage: "record.circle")
-                .font(.title3.bold())
+                .font(AvaTheme.recordButton)
+                .tracking(em: -0.01, of: .title3)
                 .frame(minWidth: 148, minHeight: AvaTheme.target)
                 .foregroundStyle(AvaTheme.background)
         }
         .buttonStyle(.borderedProminent)
         .controlSize(.large)
-        .tint(AvaTheme.recording)
+        .tint(AvaTheme.recordStart)
         .accessibilityLabel("Start recording")
         .keyboardShortcut("r", modifiers: .command)
     }

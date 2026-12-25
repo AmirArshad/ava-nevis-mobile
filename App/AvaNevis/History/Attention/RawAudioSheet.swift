@@ -127,7 +127,7 @@ struct RawAudioSheet: View {
             }
             if let text = AttentionWording.shorter(export, than: capture) { StatusLine(text: text, tone: .warning) }
             Button { model.isSharing = true } label: {
-                Label("Share the file", systemImage: "square.and.arrow.up").foregroundStyle(AvaTheme.background)
+                Label("Share the file", systemImage: "square.and.arrow.up").prominentLabel()
             }
             .buttonStyle(.borderedProminent)
             .tint(AvaTheme.accent)

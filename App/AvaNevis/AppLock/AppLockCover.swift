@@ -160,7 +160,8 @@ struct AppLockCover: View {
                     .font(.largeTitle).foregroundStyle(AvaTheme.accent)
                     .accessibilityHidden(true)
                 Text(lock.isLocked ? "AvaNevis is locked" : "AvaNevis")
-                    .font(.title2.bold()).foregroundStyle(AvaTheme.ink)
+                    .font(AvaTheme.coverHeading).tracking(em: -0.02, of: .title2)
+                    .foregroundStyle(AvaTheme.ink)
                     .accessibilityAddTraits(.isHeader)
                 if let recording = CoverRecordingStatus(lock.recorderStatus) {
                     VStack(spacing: AvaTheme.gap) {
@@ -176,7 +177,7 @@ struct AppLockCover: View {
                     Button { Task { await lock.unlock() } } label: {
                         Label("Unlock", systemImage: "lock.open")
                             .frame(maxWidth: 280, minHeight: AvaTheme.target)
-                            .foregroundStyle(AvaTheme.background)
+                            .prominentLabel()
                     }
                     .buttonStyle(.borderedProminent).tint(AvaTheme.accent)
                     .disabled(lock.isAuthenticating)
@@ -195,7 +196,7 @@ struct AppLockCover: View {
         Button { Task { await lock.stopRecording(with: commands) } } label: {
             Label("Stop and save", systemImage: "stop.fill")
                 .frame(maxWidth: 280, minHeight: AvaTheme.target)
-                .foregroundStyle(AvaTheme.background)
+                .prominentLabel()
         }
         .buttonStyle(.borderedProminent).tint(AvaTheme.recording)
         .disabled(lock.isStoppingRecording)

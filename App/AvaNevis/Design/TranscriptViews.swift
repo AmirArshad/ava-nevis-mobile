@@ -16,9 +16,10 @@ struct TimestampChip: View {
                 DurationText(seconds: seconds)
             }
             .font(AvaTheme.timestamp)
-            .foregroundStyle(state == .active ? AvaTheme.background : AvaTheme.secondary)
+            .foregroundStyle(state == .active ? AvaTheme.background : AvaTheme.timestampInk)
             .padding(.horizontal, 12).padding(.vertical, 6)
-            .background(state == .active ? AvaTheme.accent : AvaTheme.raised, in: .capsule)
+            .background(state == .active ? AvaTheme.accent : AvaTheme.timestampFill, in: .capsule)
+            .overlay { if state != .active { Capsule().strokeBorder(AvaTheme.timestampEdge) } }
             .frame(minWidth: AvaTheme.target, minHeight: AvaTheme.target)
             .contentShape(.rect)
         }

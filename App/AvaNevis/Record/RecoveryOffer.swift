@@ -128,7 +128,7 @@ struct RecoverySheet: View {
     @ViewBuilder private func buttonPair(_ item: KeptCaptureItem) -> some View {
         if item.capture.canRecover {
             Button { Task { await model.recover(item.id) } } label: {
-                Text("Recover").foregroundStyle(AvaTheme.background)
+                Text("Recover").prominentLabel()
             }
             .buttonStyle(.borderedProminent)
             .tint(AvaTheme.accent)

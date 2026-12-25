@@ -22,7 +22,7 @@ struct InfoCard<Actions: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: AvaTheme.inset) {
-            Text(title).font(.title3.bold()).accessibilityAddTraits(.isHeader)
+            Text(title).font(AvaTheme.heading).accessibilityAddTraits(.isHeader)
             Text(purpose).foregroundStyle(AvaTheme.secondary)
             actions()
         }
@@ -30,7 +30,7 @@ struct InfoCard<Actions: View>: View {
         .padding(AvaTheme.inset)
         .frame(maxWidth: .infinity, alignment: .leading)
         .foregroundStyle(AvaTheme.ink)
-        .background(AvaTheme.surface, in: .rect(cornerRadius: AvaTheme.radius))
+        .background(AvaTheme.surface, in: .rect(cornerRadius: AvaTheme.contentRadius))
         .accessibilityElement(children: .contain)
     }
 }
@@ -60,7 +60,7 @@ struct ConsentCard<Facts: View>: View {
                 Button(action: download) {
                     Label(buttonTitle, systemImage: "arrow.down.circle")
                         .frame(maxWidth: .infinity, minHeight: AvaTheme.target)
-                        .foregroundStyle(AvaTheme.background)
+                        .prominentLabel()
                 }
                 .buttonStyle(.borderedProminent).tint(AvaTheme.accent)
                 .disabled(!isEnabled)
