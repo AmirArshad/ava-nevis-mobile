@@ -75,7 +75,7 @@ struct RecordingBanner: View {
                 StatusWords(display: display)
                 Spacer(minLength: 8)
                 ActivityTimer(display: display)
-                    .font(.title2.weight(.medium))
+                    .font(.title2.weight(.medium).monospaced())
                     .foregroundStyle(Color(.textPrimary))
                     .frame(maxWidth: 110, alignment: .trailing)
             }
@@ -169,35 +169,6 @@ private struct ActivityTimer: View {
             Text(Duration.seconds(max(0, seconds.rounded(.down))), format: .units(allowed: [.hours, .minutes, .seconds], width: .wide))
         case .none: Text(verbatim: "")
         }
-    }
-}
-
-/// The level of the last few seconds, from real readings. Nothing in it moves by
-/// itself, so there is nothing to reduce for Reduce Motion.
-private struct LevelBars: View {
-    let levels: [Double]
-    @Environment(\.isLuminanceReduced) private var isDimmed
-
-    var body: some View {
-        GeometryReader { space in
-            let step = space.size.width / CGFloat(LevelHistory.barCount)
-            HStack(spacing: 0) {
-                // Newest at the right edge, as on the Record screen.
-                ForEach(0..<LevelHistory.barCount, id: \.self) { place in
-                    let index = place - (LevelHistory.barCount - levels.count)
-                    let level = levels.indices.contains(index) ? levels[index] : 0
-                    Capsule()
-                        .fill(level > 0 ? Color(.accent) : Color(.accentDeep))
-                        .frame(width: min(5, step * 0.55), height: max(2, space.size.height * level.squareRoot()))
-                        .frame(width: step)
-                }
-            }
-            .frame(maxHeight: .infinity)
-        }
-        .opacity(isDimmed ? 0.6 : 1)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Microphone level")
-        .accessibilityValue(levels.contains { $0 > 0 } ? Text("Audio arriving") : Text("Silent"))
     }
 }
 
