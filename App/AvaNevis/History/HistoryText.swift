@@ -84,6 +84,11 @@ extension HistoryText {
         String(localized: "This deletes \(count) recordings for good. This cannot be undone.")
     }
 
+    /// Entries that are neither shown nor ever removed.
+    static func unreadableEntries(count: Int) -> String {
+        String(localized: "\(count) recordings here cannot be read right now. They are kept.")
+    }
+
     /// Names no moment: a recording past its date goes with one of the next checks.
     static func timeLeft(for entry: DeletedRecording, now: Date) -> String {
         let days = RecentlyDeleted.daysLeft(until: entry.removalDate, now: now)

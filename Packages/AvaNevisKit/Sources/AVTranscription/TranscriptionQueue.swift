@@ -257,6 +257,18 @@ public actor TranscriptionQueue: TranscriptionService {
         await end(job, code: TranscriptionFailureCode.cancelled, message: "Transcription was cancelled.")
     }
 
+    public func dropJobIfDeleted(_ id: RecordingID) async {
+        await lockLedger()
+        defer { unlockLedger() }
+        await restoreJobs()
+        guard await isGone(id) else { return }
+        if let job = jobs.first(where: { $0.recordingID == id }) { dropNow(job) }
+        if let old = untold.removeValue(forKey: id) {
+            states[id] = nil
+            store.remove(old.id)
+        }
+    }
+
     public func resumePending() async {
         await lockLedger()
         await restoreJobs()

@@ -10,14 +10,16 @@ final class RecentlyDeletedModel {
 
     enum Question: Hashable {
         case deleteNow(DeletedRecording)
-        /// With the number the question names.
-        case deleteAll(Int)
+        /// Exactly the entries whose number the question names.
+        case deleteAll([DeletedRecordingID])
         case problem(title: String, message: String)
     }
 
     private(set) var phase = Phase.loading
     /// Most recently deleted first, as the library gives them.
     private(set) var entries: [DeletedRecording] = []
+    /// Kept, but not in `entries`, because they cannot be read right now.
+    private(set) var unreadableCount = 0
     /// What all entries together use.
     private(set) var byteCount: Int64 = 0
     /// When the list was read. The days left are counted from here.
@@ -53,9 +55,11 @@ final class RecentlyDeletedModel {
     func load() async {
         do {
             let loaded = try await library.recentlyDeleted()
+            let unreadable = try await library.recentlyDeletedUnreadableCount()
             // The library's own figure, so that Settings says the same.
             let size = try? await library.recentlyDeletedByteCount()
             entries = loaded
+            unreadableCount = unreadable
             byteCount = size ?? loaded.reduce(0) { $0 + $1.byteCount }
             readAt = now()
             phase = .ready
@@ -74,8 +78,12 @@ final class RecentlyDeletedModel {
             try await library.restore(entry.id)
         } catch {
             busy.remove(entry.id)
-            report(String(localized: "The recording was not restored"), error)
-            return await load()
+            await load()
+            // The list was changed, and only making sure of it failed: then it is restored.
+            guard case LibraryError.writeFailed = error, phase == .ready, unreadableCount == 0,
+                  !entries.contains(where: { $0.id == entry.id })
+            else { return report(String(localized: "The recording was not restored"), error) }
+            return await transcription.resumePending()
         }
         busy.remove(entry.id)
         await load()
@@ -87,7 +95,7 @@ final class RecentlyDeletedModel {
     func askDeleteAll() async {
         await load()
         guard phase == .ready, !entries.isEmpty else { return }
-        question = .deleteAll(entries.count)
+        question = .deleteAll(entries.map(\.id))
     }
 
     /// The user has confirmed.
@@ -104,10 +112,10 @@ final class RecentlyDeletedModel {
         await load()
     }
 
-    /// The user has confirmed.
-    func deleteAll() async {
+    /// The user has confirmed. What came in after the question stays.
+    func deleteAll(_ ids: [DeletedRecordingID]) async {
         do {
-            try await library.deleteAllRecentlyDeleted()
+            try await library.deletePermanently(ids)
         } catch {
             report(String(localized: "Some recordings were not deleted"), error)
         }

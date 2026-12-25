@@ -18,6 +18,12 @@ private struct RecentlyDeletedContent: View {
 
     var body: some View {
         List {
+            if model.unreadableCount > 0 {
+                Section {
+                    StatusLine(text: HistoryText.unreadableEntries(count: model.unreadableCount), tone: .warning)
+                        .listRowBackground(AvaTheme.surface)
+                }
+            }
             if !model.entries.isEmpty {
                 Section {
                     ForEach(model.entries) { row($0) }
@@ -83,7 +89,7 @@ private struct RecentlyDeletedContent: View {
             }
             .background(AvaTheme.background)
         case .ready:
-            if model.entries.isEmpty {
+            if model.entries.isEmpty, model.unreadableCount == 0 {
                 EmptyState(title: String(localized: "Nothing in Recently Deleted"), symbol: "trash",
                            message: String(localized: "A recording you delete in History is kept here for \(RecentlyDeleted.keepingDays) days. After that it is deleted for good."))
             }
@@ -139,10 +145,10 @@ private struct RecentlyDeletedQuestions: ViewModifier {
                         Task { await model.deleteNow(entry) }
                     }
                     Button("Cancel", role: .cancel) {}
-                case .deleteAll:
+                case .deleteAll(let ids):
                     Button("Delete all", role: .destructive) {
                         deletions += 1
-                        Task { await model.deleteAll() }
+                        Task { await model.deleteAll(ids) }
                     }
                     Button("Cancel", role: .cancel) {}
                 case .problem: Button("OK") {}
@@ -150,7 +156,7 @@ private struct RecentlyDeletedQuestions: ViewModifier {
             } message: { question in
                 switch question {
                 case .deleteNow: Text("The audio and transcript are deleted from this \(HistoryText.device) for good. This cannot be undone.")
-                case .deleteAll(let count): Text(HistoryText.deleteAllMessage(count: count))
+                case .deleteAll(let ids): Text(HistoryText.deleteAllMessage(count: ids.count))
                 case .problem(_, let message): Text(verbatim: message)
                 }
             }

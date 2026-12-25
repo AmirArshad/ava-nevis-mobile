@@ -98,20 +98,55 @@ import Testing
         // Another window has restored one since.
         await library.set(entries: [second])
         await model.askDeleteAll()
-        #expect(model.question == .deleteAll(1))
+        #expect(model.question == .deleteAll([second.id]))
         #expect(await library.calls.isEmpty, "asking deletes nothing")
 
+        // One comes in while the question is open. It was not asked about.
+        await library.set(entries: [first, second])
         await library.set(failure: .writeFailed("No access"))
-        await model.deleteAll()
+        await model.deleteAll([second.id])
         #expect(problem(model) == "No access")
         await library.set(failure: nil)
-        await model.deleteAll()
-        #expect(model.entries.isEmpty)
-        #expect(await library.calls == ["delete all", "delete all"])
+        await model.deleteAll([second.id])
+        #expect(model.entries == [first])
+        #expect(await library.calls == ["delete all entry-b", "delete all entry-b"])
 
         model.question = nil
+        await library.set(entries: [])
         await model.askDeleteAll()
         #expect(model.question == nil, "nothing to ask about")
+    }
+
+    @Test func whatCannotBeReadIsCounted() async {
+        await library.set(unreadable: 2)
+        let model = await loaded([])
+        #expect(model.phase == .ready && model.entries.isEmpty)
+        #expect(model.unreadableCount == 2)
+        // There is nothing that could be deleted.
+        await model.askDeleteAll()
+        #expect(model.question == nil)
+        await library.set(unreadable: 0)
+        await model.load()
+        #expect(model.unreadableCount == 0)
+    }
+
+    /// The library throws, and the recording is back all the same.
+    @Test func aRestoreInDoubtThatHappenedIsNotCalledFailed() async {
+        let model = await loaded()
+        await library.set(doubt: .writeFailed("Full"))
+        await model.restore(first)
+        #expect(model.question == nil)
+        #expect(model.entries == [second])
+        #expect(await jobs.resumes == 1)
+    }
+
+    @Test func aDeleteInDoubtThatHappenedIsNotCalledFailed() async {
+        await library.set(items: [sample("x")])
+        await library.set(doubt: .writeFailed("Full"))
+        let actions = RecordingActions(library: library, transcription: jobs)
+        await actions.delete(sample("x"))
+        #expect(actions.question == nil)
+        #expect(await jobs.calls == ["drop x"])
     }
 
     @Test(arguments: [
@@ -135,6 +170,8 @@ import Testing
         #expect(HistoryText.deleteMessage.contains("still uses storage"))
         #expect(HistoryText.deleteAllMessage(count: 1) == "This deletes 1 recording for good. This cannot be undone.")
         #expect(HistoryText.deleteAllMessage(count: 12) == "This deletes 12 recordings for good. This cannot be undone.")
+        #expect(HistoryText.unreadableEntries(count: 1) == "1 recording here cannot be read right now. It is kept.")
+        #expect(HistoryText.unreadableEntries(count: 3) == "3 recordings here cannot be read right now. They are kept.")
         let rule = HistoryText.recentlyDeletedRule(bytes: 5_000_000)
         #expect(rule.contains("30 days") && rule.contains(Int64(5_000_000).formatted(.byteCount(style: .file))))
     }
@@ -168,6 +205,15 @@ import Testing
         // The list still follows the library.
         try? await library.delete(RecordingID("a"))
         #expect(await eventually { model.rows.isEmpty && model.deletedCount == 1 })
+    }
+
+    /// The way there stays, also when nothing there can be read.
+    @Test func whatCannotBeReadCountsToo() async {
+        let library = LibraryDouble()
+        await library.set(unreadable: 1)
+        let model = HistoryModel(library: library, transcription: TranscriptionDouble())
+        await model.apply(.recentlyDeletedChanged)
+        #expect(model.deletedCount == 1)
     }
 
     @Test func anUnknownNumberIsNotZero() async {

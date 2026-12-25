@@ -49,6 +49,9 @@ public actor FileRecordingLibrary: RecordingLibrary {
     /// The list was found empty, and the files set aside that it cannot account for are
     /// not noted yet. That has to happen before a list with recordings replaces it.
     var leftoversAreUnjudged = false
+    /// The latest time seen, and what of it is on disk. See `noteTime`.
+    var latestTime: TimeMark?
+    var writtenTime: TimeMark?
     private var index: SearchIndex?
     var includedInBackup: Bool?
 
@@ -81,6 +84,7 @@ public actor FileRecordingLibrary: RecordingLibrary {
         // Fails when the file cannot be read, for example before the first unlock.
         // An unreadable library must never be taken for an empty one.
         _ = try load()
+        noteTime(now())
         var report = LibraryStartupReport()
         settleLeftovers(&report)
         report.damage = damage
@@ -337,7 +341,7 @@ public actor FileRecordingLibrary: RecordingLibrary {
             let id = RecordingID(RecordMapping.id(known))
             guard let audio = RecordMapping.fileName(known, "audioPath") else { throw LibraryError.audioMissing(id) }
             do {
-                if !hasWholeAudio(known) {
+                if try !hasWholeAudio(known) && !hasAudioAfterSettling(known) {
                     // Listed, but its audio is gone or cut off. The capture still has it.
                     guard sourceSize > 0 else { throw LibraryError.audioMissing(id) }
                     try copyAudio(from: capture.audioFile, size: sourceSize, to: audio)
@@ -424,6 +428,17 @@ public actor FileRecordingLibrary: RecordingLibrary {
         return RecordMapping.audioBytes(row).map { $0 == size } ?? true
     }
 
+    /// The audio of a listed recording can be in Recently Deleted, after a delete that failed
+    /// and could not put it back. To be asked before the capture's audio takes its place:
+    /// after that the entry would look like another recording. Throws while the audio is
+    /// there and cannot come back.
+    private func hasAudioAfterSettling(_ row: JSONObject) throws -> Bool {
+        guard try settleRecentlyDeleted(for: row) || hasWholeAudio(row) else {
+            throw LibraryError.writeFailed("An earlier change to this recording could not be finished yet.")
+        }
+        return hasWholeAudio(row)
+    }
+
     /// Makes sure that a listed recording is saved for good. An earlier call may
     /// have failed between the rename and the flush, or before the intent was gone.
     private func completeCommit(of session: String, audioName: String) throws {
@@ -442,6 +457,7 @@ public actor FileRecordingLibrary: RecordingLibrary {
         try start()
         let session = sessionID.rawValue
         if let row = try load().first(where: { RecordMapping.sessionID($0) == session }) {
+            if !hasWholeAudio(row) { _ = try settleRecentlyDeleted(for: row) }
             // Listed, but its audio is gone or cut off: the capture has the only whole copy.
             guard let audio = RecordMapping.fileName(row, "audioPath"), hasWholeAudio(row) else { return .notSaved }
             try completeCommit(of: session, audioName: audio)
@@ -648,16 +664,34 @@ public actor FileRecordingLibrary: RecordingLibrary {
         #"(?:opus|wav|m4a|mp3|flac|md|captions\.json|speakers\.json|summary\.json|summary\.md|transcript-[^/]+\.(?:md|json)|captions-[^/]+\.json)"#
     )
 
-    /// The files that go with a recording: those its record names, and those
-    /// that carry its ID. Files another recording refers to are left out.
+    private static let audioSuffixes: Set<String> = ["opus", "wav", "m4a", "mp3", "flac"]
+
+    /// The list itself and the copies of a damaged one. A recording can be named
+    /// `meetings.standup.opus`.
+    static func isLibraryFile(_ name: String) -> Bool {
+        let name = name.lowercased()
+        return name == LibraryFolder.libraryName || name.hasPrefix("meetings.corrupt.") && name.hasSuffix(".json")
+    }
+
+    /// The files that go with a recording: those its record names, those that carry its ID,
+    /// and its audio in another format. The desktop removes only what the record names, and
+    /// its scan then lists such audio as a new recording. Files another recording refers to,
+    /// or that carry the name of another one's audio, are left out.
     func ownedFiles(of row: JSONObject, others: [JSONObject]) throws -> [String] {
         let used = FileReferences(others)
         let named = FileReferences([row])
         let stem = RecordMapping.fileName(row, "audioPath").map(DesktopNaming.stem)
-        let prefix = stem.flatMap { DesktopNaming.id(fromStem: $0) != nil ? "\($0)." : nil }
+        let otherStems = Set(others.flatMap { row in
+            ["audioPath", "transcriptPath"].compactMap { RecordMapping.fileName(row, $0).map { DesktopNaming.stem($0).lowercased() } }
+        })
+        // The scan does not tell upper from lower case either.
+        let ownStem = stem.map { $0.lowercased() }.flatMap { otherStems.contains($0) ? nil : $0 }
+        let prefix = ownStem == nil ? nil : stem.flatMap { DesktopNaming.id(fromStem: $0) != nil ? "\($0)." : nil }
         return try folder.names().filter { name in
-            guard !name.hasPrefix("."), !name.hasPrefix("meetings."), !used.contains(name), folder.info(name) != nil else { return false }
+            guard !name.hasPrefix("."), !Self.isLibraryFile(name), !used.contains(name), folder.info(name) != nil else { return false }
             if named.contains(name) { return true }
+            let lower = name.lowercased()
+            if let ownStem, DesktopNaming.stem(lower) == ownStem, Self.audioSuffixes.contains(String(lower.dropFirst(ownStem.count + 1))) { return true }
             return prefix.map { name.hasPrefix($0) && Self.ownSuffix.wholeMatch(in: String(name.dropFirst($0.count))) != nil } ?? false
         }
     }

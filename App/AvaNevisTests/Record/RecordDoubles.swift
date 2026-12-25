@@ -147,6 +147,7 @@ actor RecordingQueue: TranscriptionService {
         requests.append(request)
     }
     func cancel(_ id: RecordingID) {}
+    func dropJobIfDeleted(_ id: RecordingID) {}
     func resumePending() {}
     func setAppActive(_ active: Bool) {}
     func jobState(for id: RecordingID) -> TranscriptionJobState? { .waiting(.queued) }

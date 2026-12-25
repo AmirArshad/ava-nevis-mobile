@@ -7,8 +7,9 @@ enum LibraryStep: Hashable, Sendable {
     case commitStarted, audioCopied, audioInPlace, noteWritten, metadataSaved
     case copyForgotten
     /// The move to Recently Deleted. Files are counted from 1.
-    case deletionNoted, entryWritten, fileMoved(Int), filesSetAside
-    case restorePlanned, fileRestored(Int), filesRestored
+    case deletionNoted, entryWritten, fileCopied(Int), fileMoved(Int), filesSetAside
+    /// `copyDropped`: a restored recording shares a file again, and the entry's own copy went.
+    case restorePlanned, fileRestored(Int), filesRestored, copyDropped(Int)
     /// `removalNoted`: a purge has written down that an entry is past its time.
     case removalNoted, removalDecided, fileRemoved(Int)
     case transcriptWritten
@@ -19,6 +20,8 @@ struct LibraryHooks: Sendable {
     /// Called before a file is written, to make that write fail. Before a move into a
     /// folder it gets `<folder>/<file>`, and before that folder is synced `<folder>/`.
     var willWrite: @Sendable (_ fileName: String) throws -> Void = { _ in }
+    /// Called when a written file has its name, to make the flush after that fail.
+    var didRename: @Sendable (_ fileName: String) throws -> Void = { _ in }
 }
 
 /// The files of the recordings folder. All names are single components: nothing
@@ -90,6 +93,7 @@ struct LibraryFolder: Sendable {
     func write(_ data: Data, to name: String) throws {
         try hooks.willWrite(name)
         try DurableFile.writeAtomically(data, to: self[name])
+        try hooks.didRename(name)
         Self.protect(self[name])
     }
 
@@ -105,6 +109,44 @@ struct LibraryFolder: Sendable {
         try hooks.willWrite("\(other.url.lastPathComponent)/\(newName)")
         guard renamex_np(self[name].path, other[newName].path, UInt32(RENAME_EXCL)) == 0 else {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+    }
+
+    /// Copies a file into another folder, never over an existing file. The copy has its
+    /// name only when it is whole and on disk. Where the file system can, it is a clone and
+    /// takes no room; `copyfile` makes an ordinary copy everywhere else.
+    func copy(_ name: String, to other: LibraryFolder) throws {
+        try hooks.willWrite("\(other.url.lastPathComponent)/\(name)")
+        let temporary = ".copy.tmp-\(UUID().uuidString)"
+        do {
+            guard copyfile(self[name].path, other[temporary].path, nil, copyfile_flags_t(COPYFILE_CLONE)) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+            guard let size = info(name)?.size, other.info(temporary)?.size == size else { throw POSIXError(.EIO) }
+            Self.protect(other[temporary])
+            try DurableFile.sync(other[temporary])
+            try other.rename(temporary, to: name)
+        } catch {
+            try? other.remove(temporary)
+            throw error
+        }
+    }
+
+    /// Whether two regular files hold the same bytes. Reads no more than it has to.
+    func hasSameBytes(_ name: String, as otherName: String, in other: LibraryFolder) throws -> Bool {
+        guard let size = info(name)?.size, let otherSize = other.info(otherName)?.size, size == otherSize else { return false }
+        let (first, second) = (try FileHandle(forReadingFrom: self[name]), try FileHandle(forReadingFrom: other[otherName]))
+        defer {
+            try? first.close()
+            try? second.close()
+        }
+        while true {
+            let isAtEnd = try autoreleasepool { () -> Bool? in
+                let (one, two) = (try first.read(upToCount: 1 << 20) ?? Data(), try second.read(upToCount: 1 << 20) ?? Data())
+                return one == two ? one.isEmpty : nil
+            }
+            guard let isAtEnd else { return false }
+            if isAtEnd { return true }
         }
     }
 

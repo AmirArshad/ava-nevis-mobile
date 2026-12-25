@@ -204,8 +204,13 @@ public protocol RecordingLibrary: FinishedCaptureSink {
 
     // MARK: Recently Deleted
 
-    /// Most recently deleted first.
+    /// Most recently deleted first. Without those that `recentlyDeletedUnreadableCount` counts.
     func recentlyDeleted() async throws -> [DeletedRecording]
+
+    /// How many deleted recordings are kept and cannot be read right now. They are
+    /// never removed, by time or by the user, while that is so. Recently Deleted is
+    /// empty only when this is 0 too.
+    func recentlyDeletedUnreadableCount() async throws -> Int
 
     /// Puts the recording and all its files back as they were, and returns its
     /// ID. The ID is another one only when a newer recording has taken the old
@@ -218,9 +223,10 @@ public protocol RecordingLibrary: FinishedCaptureSink {
     /// of the recording is left or comes back.
     func deletePermanently(_ id: DeletedRecordingID) async throws
 
-    /// Removes every entry for good, each one all or nothing. Tries them all
-    /// and throws afterwards when some could not be removed.
-    func deleteAllRecentlyDeleted() async throws
+    /// Removes these entries for good, each one all or nothing. Tries them all
+    /// and throws afterwards when some could not be removed. One that is already
+    /// gone is no failure. Pass exactly the entries the user was asked about.
+    func deletePermanently(_ ids: [DeletedRecordingID]) async throws
 
     /// Removes for good what is past its time, by the rules at `RecentlyDeleted`.
     /// Called at launch and when History opens. Returns how many were removed.

@@ -12,16 +12,26 @@ final class Switch: @unchecked Sendable {
     private let lock = NSLock()
     private var cutAt: LibraryStep?
     private var refused: @Sendable (String) -> Bool = { _ in false }
+    private var unflushed: String?
 
     func cut(at step: LibraryStep?) { lock.withLock { cutAt = step } }
     func refuse(_ match: @escaping @Sendable (String) -> Bool) { lock.withLock { refused = match } }
 
+    /// The write of this file fails after its rename.
+    func failFlush(of name: String?) { lock.withLock { unflushed = name } }
+
     var hooks: LibraryHooks {
         LibraryHooks(
             cut: { step in if self.lock.withLock({ self.cutAt == step }) { throw PowerCut() } },
-            willWrite: { name in if self.lock.withLock({ self.refused })(name) { throw diskRefusal } }
+            willWrite: { name in if self.lock.withLock({ self.refused })(name) { throw diskRefusal } },
+            didRename: { name in if self.lock.withLock({ self.unflushed == name }) { throw diskRefusal } }
         )
     }
+}
+
+extension FileRecordingLibrary {
+    /// What the screen does for "Delete all".
+    func deleteAllRecentlyDeleted() throws { try deletePermanently(recentlyDeleted().map(\.id)) }
 }
 
 /// A clock that stands still until a test moves it.

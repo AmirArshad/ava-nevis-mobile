@@ -45,6 +45,28 @@
         }
       }
     },
+    "%lld recordings here cannot be read right now. They are kept." : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld recording here cannot be read right now. It is kept."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld recordings here cannot be read right now. They are kept."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "“%@”." : {
 
     },
