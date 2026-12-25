@@ -27,36 +27,24 @@ final class LiveServices {
 
     /// Starts asked for by Siri, a shortcut, the Action Button or Control Center,
     /// on their way to the Record screen.
-    let startRequests = RecordingStartRequests()
+    let startRequests: RecordingStartRequests
     /// Shows the running recording on the Lock Screen and in the Dynamic Island.
     private let activity = RecordingActivityController()
 
     /// What the App Intents and the Live Activity's buttons act through. It uses
     /// the same recorder and the same hand-over to transcription as the Record screen.
-    private(set) lazy var recordingActions = AppRecordingActions(
-        recorder: recorder,
-        requests: startRequests,
-        queueTranscription: { [library, transcription] stopped in
-            _ = await TranscriptionHandoff(library: library, transcription: transcription).run(stopped.recordingID)
-        }
-    )
+    private(set) lazy var recordingActions = AppRecordingActions(services: services, requests: startRequests)
 
     /// The user's choices. One for the whole app.
-    let preferences = AppPreferences()
+    let preferences: AppPreferences
 
     /// What Settings, model setup and first launch need beyond `AppServices`.
     /// One for the whole app, so every window shares one lock.
-    private(set) lazy var settings = SettingsDependencies(
-        modelDetails: models,
-        speech: speechAssets,
-        backup: backup,
-        storage: DeviceStorage(directories: services.directories),
-        appLock: AppLockController(preferences: preferences)
-    )
+    let settings: SettingsDependencies
 
     /// What the library found when it started (damage, imported recordings).
     private(set) var libraryReport: LibraryStartupReport?
-    private var launched = false
+    private let launchSequence: LaunchSequence
 
     private init() throws {
         let directories = try AppDirectories.standard()
@@ -92,6 +80,28 @@ final class LiveServices {
             audioDecoder: decoder,
             directories: directories
         )
+
+        let preferences = AppPreferences()
+        let launchSequence = LaunchSequence()
+        let appLock = AppLockController(preferences: preferences)
+        let startRequests = RecordingStartRequests(access: {
+            .current(
+                isLoaded: launchSequence.isReadyToRecord,
+                firstLaunchDone: preferences.firstLaunchDone,
+                isLocked: appLock.isLocked
+            )
+        })
+        appLock.onLeavingApp = { startRequests.userLeftApp() }
+        self.preferences = preferences
+        self.launchSequence = launchSequence
+        self.startRequests = startRequests
+        settings = SettingsDependencies(
+            modelDetails: models,
+            speech: speechAssets,
+            backup: backup,
+            storage: DeviceStorage(directories: directories),
+            appLock: appLock
+        )
     }
 
     /// The audio a capture records.
@@ -108,15 +118,6 @@ final class LiveServices {
         #endif
     }
 
-    /// True when captures record a generated test signal, not a microphone.
-    static var recordsTestSignal: Bool {
-        #if targetEnvironment(simulator)
-        true
-        #else
-        false
-        #endif
-    }
-
     /// Captures that are kept on disk but cannot be recovered.
     static let damagedCaptureCount: @Sendable () async -> Int = {
         guard case .success(let live) = await shared else { return 0 }
@@ -126,23 +127,20 @@ final class LiveServices {
     /// Follows the recorder whatever screen is open. Kept for the life of the app.
     private var alerts: RecordingAlerts?
 
-    /// Start-up work, in the order that keeps recordings safe: the library
-    /// first, so the recorder can ask it which captures it already holds.
-    /// Nothing here opens a network connection.
     func launch() async {
-        guard !launched else { return }
-        launched = true
-        libraryReport = try? await library.start()
-        // Re-applied at every launch: the system can reset the setting, and
-        // unfinished captures and transcription jobs must stay out of backups.
-        try? await backup.applyAtLaunch(preferences.includeRecordingsInDeviceBackup)
-        await recorder.housekeeping()
-        activity.start(recorder: recorder, library: library)
-        let alerts = RecordingAlerts(services: services, preferences: preferences)
-        alerts.start()
-        self.alerts = alerts
-        await models.performHousekeeping()
-        await transcription.resumePending()
+        await launchSequence.run(LaunchSequence.Steps(
+            startLibrary: { self.libraryReport = try? await self.library.start() },
+            applyBackupChoice: { try? await self.backup.applyAtLaunch(self.preferences.includeRecordingsInDeviceBackup) },
+            settleCaptures: { await self.recorder.housekeeping() },
+            followRecorder: {
+                self.activity.start(recorder: self.recorder, library: self.library)
+                let alerts = RecordingAlerts(services: self.services, preferences: self.preferences)
+                alerts.start()
+                self.alerts = alerts
+            },
+            tidyModels: { await self.models.performHousekeeping() },
+            resumeTranscriptions: { await self.transcription.resumePending() }
+        ))
     }
 
     /// Called whenever a window becomes active or leaves the screen.

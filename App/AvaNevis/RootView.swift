@@ -58,8 +58,8 @@ struct RootView: View {
             if historyHost == nil { historyHost = makeHistoryHost() }
         }
         // A start asked for from outside the app is carried out by the Record screen.
-        .onChange(of: startRequests?.pending?.id, initial: true) { _, pending in
-            if pending != nil { tab = .record }
+        .onChange(of: startRequests?.ready?.id, initial: true) { _, request in
+            if request != nil { tab = .record }
         }
         .recoveryOffer(when: preferences.firstLaunchDone)
         .fullScreenCover(isPresented: firstLaunchShown) {

@@ -1,4 +1,5 @@
 import AVCore
+import AVIntents
 import SwiftUI
 
 extension View {
@@ -13,6 +14,11 @@ private struct AppLockModifier: ViewModifier {
     @Environment(SettingsDependencies.self) private var dependencies
     @State private var presenter = AppLockPresenter()
 
+    /// The cover only stops. It has no use for start requests of its own.
+    private var commands: RecordingCommands {
+        RecordingCommands(AppRecordingActions(services: services, requests: RecordingStartRequests()))
+    }
+
     func body(content: Content) -> some View {
         let lock = dependencies.appLock
         content
@@ -20,7 +26,7 @@ private struct AppLockModifier: ViewModifier {
             // of the first frame of a launch and out of VoiceOver.
             .opacity(lock.isLocked ? 0 : 1)
             .accessibilityHidden(lock.isLocked)
-            .background(WindowSceneReader { presenter.attach(to: $0, lock: lock) })
+            .background(WindowSceneReader { presenter.attach(to: $0, lock: lock, commands: commands) })
             .onChange(of: lock.isLocked) { presenter.update() }
             .task {
                 for await status in await services.recorder.statusStream() { lock.recorderStatus = status }
@@ -37,15 +43,17 @@ final class AppLockPresenter: NSObject {
     private weak var scene: UIWindowScene?
     private weak var previousKeyWindow: UIWindow?
     private var lock: AppLockController?
+    private var commands: RecordingCommands?
     private var window: UIWindow?
     /// The window is inactive, for example in the app switcher.
     private var isAway = false
 
-    func attach(to scene: UIWindowScene, lock: AppLockController) {
+    func attach(to scene: UIWindowScene, lock: AppLockController, commands: RecordingCommands) {
         guard self.scene !== scene else { return }
         detach()
         self.scene = scene
         self.lock = lock
+        self.commands = commands
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(willDeactivate), name: UIScene.willDeactivateNotification, object: scene)
         center.addObserver(self, selector: #selector(didActivate), name: UIScene.didActivateNotification, object: scene)
@@ -58,12 +66,12 @@ final class AppLockPresenter: NSObject {
     }
 
     func update() {
-        guard let lock, let scene else { return }
+        guard let lock, let commands, let scene else { return }
         guard lock.isLocked || isAway else { return hide() }
         if window == nil {
             let cover = UIWindow(windowScene: scene)
             cover.windowLevel = .alert + 1
-            let host = UIHostingController(rootView: AppLockCover(lock: lock))
+            let host = UIHostingController(rootView: AppLockCover(lock: lock, commands: commands))
             host.view.backgroundColor = UIColor(resource: .background)
             cover.rootViewController = host
             cover.accessibilityViewIsModal = true
@@ -143,6 +151,7 @@ private struct WindowSceneReader: UIViewRepresentable {
 
 struct AppLockCover: View {
     let lock: AppLockController
+    let commands: RecordingCommands
 
     var body: some View {
         ScrollView {
@@ -157,10 +166,10 @@ struct AppLockCover: View {
                     VStack(spacing: AvaTheme.gap) {
                         StatusLine(text: recording.text, tone: recording.tone, symbol: recording.symbol).font(.headline)
                         RecordingTimer(seconds: recording.elapsed)
-                        if lock.isLocked {
-                            Text("Unlock to stop or change it.").foregroundStyle(AvaTheme.secondary)
-                        }
+                        if lock.isLocked, recording.canStop { stopButton }
                     }
+                } else if let result = lock.stopResult {
+                    StatusLine(text: result.text, tone: result.isSaved ? .success : .warning)
                 }
                 if lock.isLocked {
                     if let message = lock.message { StatusLine(text: message, tone: .warning) }
@@ -180,5 +189,15 @@ struct AppLockCover: View {
         .defaultScrollAnchor(.center, for: .alignment)
         .scrollBounceBehavior(.basedOnSize)
         .background(AvaTheme.background)
+    }
+
+    private var stopButton: some View {
+        Button { Task { await lock.stopRecording(with: commands) } } label: {
+            Label("Stop and save", systemImage: "stop.fill")
+                .frame(maxWidth: 280, minHeight: AvaTheme.target)
+                .foregroundStyle(AvaTheme.background)
+        }
+        .buttonStyle(.borderedProminent).tint(AvaTheme.recording)
+        .disabled(lock.isStoppingRecording)
     }
 }

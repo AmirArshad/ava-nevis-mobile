@@ -26,7 +26,7 @@ import Testing
     @Test func onlyArrivingAudioIsCalledRecording() {
         let claims: Set<RecordingReply> = [.started, .resumed]
         let others: [RecordingReply] = [
-            .startedWithoutAudio, .startWaitsInApp, .startNotShown, .nothingToSave, .nothingRecording, .paused,
+            .startedWithoutAudio, .startWaitsInApp, .startNotShown, .startWaitsForUnlock, .startNeedsSetup, .nothingToSave, .nothingRecording, .paused,
             .alreadyPaused, .notMarkedWhile(.paused), .notMarkedWhile(.interrupted), .busy(.starting), .busy(.stopping),
         ]
         for reply in claims { #expect(String(localized: reply.text).hasPrefix("Recording")) }

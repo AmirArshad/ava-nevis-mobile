@@ -275,6 +275,17 @@ final class RecordModel {
         }
     }
 
+    /// A start that came from outside the app. It can be the first thing this model
+    /// does, so the recorder is asked what it is doing before anything is decided.
+    /// - Returns: false when a start or a recording is open already. Nothing was changed.
+    func startFromOutside(audioOnly: Bool?) async -> Bool {
+        subscribe()
+        receive(await recorder.status())
+        guard request == nil, startStep == nil, status.phase == .idle else { return false }
+        await startTapped(audioOnly: audioOnly)
+        return true
+    }
+
     func acceptReminder() async {
         guard startStep == .reminder else { return }
         preferences.recordingReminderSeen = true

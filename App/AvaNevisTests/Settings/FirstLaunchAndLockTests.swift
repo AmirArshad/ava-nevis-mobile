@@ -1,6 +1,8 @@
 import AVCore
+import AVIntents
 import AVLibrary
 import Foundation
+import LocalAuthentication
 import Testing
 @testable import AvaNevis
 
@@ -216,6 +218,70 @@ import Testing
         let shown = CoverRecordingStatus(lock.recorderStatus)
         #expect(shown?.text == "Recording in progress")
         #expect(shown?.elapsed == 754)
+    }
+
+    private func commands(_ recorder: SystemRecorderDouble) -> RecordingCommands {
+        RecordingCommands(AppRecordingActions(
+            recorder: recorder, requests: RecordingStartRequests(), queueTranscription: { _ in }
+        ))
+    }
+
+    @Test func stopWorksOnTheCoverAndTheAppStaysLocked() async {
+        let authenticator = ScriptedAuthenticator()
+        let (lock, _) = make(authenticator, enabled: true)
+        let recorder = SystemRecorderDouble()
+        let status = RecorderStatus(phase: .recording, sessionID: CaptureSessionID(), audioArriving: true)
+        await recorder.send(status)
+        lock.recorderStatus = status
+        await lock.stopRecording(with: commands(recorder))
+        #expect(await recorder.calls == ["stop"])
+        #expect(lock.stopResult == .init(text: "Recording saved, 1 minute, 5 seconds.", isSaved: true))
+        #expect(lock.isLocked)
+        #expect(authenticator.asked.isEmpty)
+    }
+
+    @Test func aFailedStopOnTheCoverIsNotCalledSaved() async {
+        let (lock, _) = make(ScriptedAuthenticator(), enabled: true)
+        let recorder = SystemRecorderDouble()
+        await recorder.set(stop: .failure(.saveFailed("disk")))
+        let status = RecorderStatus(phase: .paused, sessionID: CaptureSessionID())
+        await recorder.send(status)
+        lock.recorderStatus = status
+        await lock.stopRecording(with: commands(recorder))
+        #expect(lock.stopResult?.isSaved == false)
+        #expect(lock.stopResult?.text.contains("could not be saved") == true)
+        #expect(lock.stopResult?.text.contains("disk") == false)
+    }
+
+    @Test(arguments: [RecorderPhase.idle, .starting, .recording, .paused, .interrupted, .stopping, .cancelling])
+    func theCoverHasStopOnlyForAnOpenRecording(_ phase: RecorderPhase) {
+        let shown = CoverRecordingStatus(RecorderStatus(phase: phase, audioArriving: true))
+        #expect((shown?.canStop ?? false) == [.recording, .paused, .interrupted].contains(phase))
+    }
+
+    @Test func lockingNeverTouchesTheRecorder() async {
+        let (lock, _) = make(ScriptedAuthenticator(answers: [.success]), enabled: true)
+        let recorder = SystemRecorderDouble()
+        lock.windowEntered(id)
+        await lock.unlock()
+        await recorder.send(RecorderStatus(phase: .recording, sessionID: CaptureSessionID(), audioArriving: true))
+        lock.recorderStatus = await recorder.status()
+        lock.windowLeft(id)
+        clock.now += .seconds(60)
+        lock.windowEntered(id)
+        #expect(lock.isLocked)
+        #expect(await recorder.calls.isEmpty)
+        #expect(await recorder.status().phase == .recording)
+    }
+
+    @Test(arguments: [
+        (LAError.Code.userCancel, AuthenticationOutcome.cancelled), (.appCancel, .cancelled), (.systemCancel, .cancelled),
+        (.userFallback, .unavailable), (.biometryNotAvailable, .unavailable), (.biometryNotEnrolled, .unavailable),
+        (.biometryLockout, .unavailable), (.passcodeNotSet, .unavailable),
+        (.authenticationFailed, .failed), (.invalidContext, .failed), (.notInteractive, .failed),
+    ])
+    func theSystemsAnswersAreRead(_ code: LAError.Code, _ outcome: AuthenticationOutcome) {
+        #expect(DeviceOwnerAuthenticator.outcome(for: code) == outcome)
     }
 
     @Test func theCoverIsHonestAboutEveryPhase() {

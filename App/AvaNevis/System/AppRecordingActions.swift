@@ -19,7 +19,28 @@ struct AppRecordingActions: AVIntents.RecordingActions {
     /// Hands a saved recording to the transcription queue. The Record screen uses the
     /// same function; the rules for what is queued live there and nowhere else.
     let queueTranscription: @Sendable (StoppedRecording) async -> Void
-    var limits = Limits()
+    let limits: Limits
+
+    init(
+        recorder: any Recorder,
+        requests: RecordingStartRequests,
+        queueTranscription: @escaping @Sendable (StoppedRecording) async -> Void,
+        limits: Limits = Limits()
+    ) {
+        self.recorder = recorder
+        self.requests = requests
+        self.queueTranscription = queueTranscription
+        self.limits = limits
+    }
+
+    @MainActor init(services: AppServices, requests: RecordingStartRequests) {
+        self.init(
+            recorder: services.recorder, requests: requests,
+            queueTranscription: { [library = services.library, transcription = services.transcription] stopped in
+                _ = await TranscriptionHandoff(library: library, transcription: transcription).run(stopped.recordingID)
+            }
+        )
+    }
 
     func status() async -> RecorderStatus { await recorder.status() }
 
@@ -27,10 +48,23 @@ struct AppRecordingActions: AVIntents.RecordingActions {
         let phase = await recorder.status().phase
         guard phase == .idle else { return .alreadyOpen(phase) }
 
-        let request = await requests.submit(audioOnly: audioOnly)
+        let request: RecordingStartRequests.Request
+        switch await requests.submit(audioOnly: audioOnly) {
+        case .accepted(let accepted): request = accepted
+        case .waitsForUnlock: return .waitsForUnlock
+        case .alreadyStarting: return .alreadyStarting
+        case .needsSetup: return .needsSetup
+        }
+
         let clock = ContinuousClock()
         var deadline = clock.now + limits.take
-        while await requests.pending?.id == request.id {
+        waiting: while true {
+            switch await requests.state(of: request) {
+            case .waiting: break
+            case .waitingForUnlock: return .waitsForUnlock
+            case .dropped: return .notShown
+            case .taken, .declined: break waiting
+            }
             if clock.now >= deadline || Task.isCancelled {
                 if await requests.withdraw(request) { return .notShown }
                 break
@@ -41,6 +75,10 @@ struct AppRecordingActions: AVIntents.RecordingActions {
         deadline = clock.now + limits.start
         while true {
             let status = await recorder.status()
+            // Whatever is recording now, it is not this request.
+            if case .declined = await requests.state(of: request) {
+                return status.phase == .idle ? .alreadyStarting : .alreadyOpen(status.phase)
+            }
             if status.phase == .recording, status.audioArriving { return .recording }
             if clock.now >= deadline || Task.isCancelled {
                 return status.phase == .recording ? .openWithoutAudio : .waitingInApp

@@ -43,4 +43,11 @@ public enum RecordingStartOutcome: Hashable, Sendable {
     /// The Record screen did not come up. The request is withdrawn, so that it
     /// cannot start a recording later, when nobody expects one.
     case notShown
+    /// The app is locked. The Record screen gets the request when the user unlocks
+    /// soon; otherwise it is dropped.
+    case waitsForUnlock
+    /// An earlier start is still on its way. This one was not carried out.
+    case alreadyStarting
+    /// First launch is not finished. Nothing starts, now or later.
+    case needsSetup
 }
