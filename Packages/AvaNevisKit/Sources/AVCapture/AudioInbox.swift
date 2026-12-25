@@ -2,7 +2,8 @@ import AVCore
 import Foundation
 
 /// Hands events from the audio thread to the recorder, in order. It only appends
-/// under a short lock, so the audio thread never waits for the disk or encoder.
+/// under a short lock, so the audio thread never waits for the disk or encoder. The
+/// recorder is woken after the lock is free again.
 final class AudioInbox: @unchecked Sendable {
     struct Item: Sendable {
         var event: AudioSourceEvent
@@ -34,23 +35,26 @@ final class AudioInbox: @unchecked Sendable {
     }
 
     func deliver(_ event: AudioSourceEvent) {
-        lock.lock()
-        defer { lock.unlock() }
-        guard !isClosed else { return }
+        if lock.withLock({ append(event) }) { wake.yield() }
+    }
+
+    /// Whether there is something new to read.
+    private func append(_ event: AudioSourceEvent) -> Bool {
+        guard !isClosed else { return false }
         // Read under the lock, so that the times follow the queue's order when two
         // threads deliver at once.
         let arrival = clock.seconds()
         if case .audio(let samples) = event {
-            guard !samples.isEmpty else { return }
+            guard !samples.isEmpty else { return false }
             guard bufferedSamples + samples.count <= sampleLimit else {
                 dropped += samples.count
-                return
+                return false
             }
             bufferedSamples += samples.count
         }
         items.append(Item(event: event, arrival: arrival, dropped: dropped))
         dropped = 0
-        wake.yield()
+        return true
     }
 
     func next() -> Item? {
