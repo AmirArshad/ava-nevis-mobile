@@ -1,0 +1,283 @@
+#if DEBUG
+import AVCore
+import AVModels
+import SwiftUI
+
+// Scripted stand-ins for previews, the debug host and the tests. They hold no
+// audio, open no connection and are not part of a release build.
+
+/// A model store that does what the script says and counts what it was asked.
+actor ScriptedModelStore: ModelSetupService, ModelSetupDetailsProviding {
+    /// The states an install passes through. The last one stays.
+    var installScript: [ModelSetupState] = [.verifying, .ready]
+    var installError: ModelSetupError?
+    var removeError: ModelSetupError?
+    var filesAreGood = true
+    private(set) var facts: ModelFacts?
+    private(set) var details: ModelProgressDetails?
+    private(set) var current: ModelSetupState
+    private(set) var installCalls = 0
+    private(set) var cancelCalls = 0
+    private(set) var removeCalls = 0
+    private(set) var mobileDataAllowed: Bool?
+    private let broadcaster = Broadcaster<ModelSetupState>()
+
+    init(_ state: ModelSetupState = .notInstalled, staged: Int64 = 0, updateAvailable: Bool = false) {
+        current = state
+        // The real catalogue's facts: reading it needs no connection.
+        let pinned = (try? ModelCatalogue.bundled())?[ModelCatalogue.parakeetV3]
+        if let pinned {
+            let total = pinned.totalSizeBytes
+            facts = ModelFacts(
+                name: pinned.name, purpose: pinned.purpose, downloadBytes: total, sourceHost: pinned.host,
+                repository: pinned.repository, revision: String(pinned.revision.prefix(7)),
+                license: pinned.license, attribution: pinned.attribution
+            )
+            details = ModelProgressDetails(
+                stagedBytes: staged, totalBytes: total, neededBytes: total * 2 - staged + 200_000_000,
+                installedRevision: state == .ready ? pinned.revision : nil, updateAvailable: updateAvailable
+            )
+        }
+    }
+
+    func script(install: [ModelSetupState], error: ModelSetupError? = nil) { installScript = install; installError = error }
+    func setRemoveError(_ error: ModelSetupError?) { removeError = error }
+    func setFacts(_ change: @Sendable (inout ModelFacts) -> Void) { if var facts { change(&facts); self.facts = facts } }
+    func setDetails(_ change: @Sendable (inout ModelProgressDetails) -> Void) { if var details { change(&details); self.details = details } }
+    func set(_ state: ModelSetupState) { current = state; broadcaster.send(state) }
+
+    func models() -> [ModelDescriptor] { (try? ModelCatalogue.bundled())?.models.map(\.descriptor) ?? [] }
+    func state(of model: ModelID) -> ModelSetupState { current }
+    func stateStream(of model: ModelID) -> AsyncStream<ModelSetupState> { broadcaster.stream(initial: current) }
+    func install(_ model: ModelID) async throws(ModelSetupError) {
+        installCalls += 1
+        for state in installScript { set(state) }
+        if let installError { throw installError }
+    }
+    func cancel(_ model: ModelID) { cancelCalls += 1; set(.notInstalled) }
+    func remove(_ model: ModelID) async throws(ModelSetupError) {
+        removeCalls += 1
+        if let removeError { throw removeError }
+        details?.stagedBytes = 0
+        set(.notInstalled)
+    }
+    func installedLocation(of model: ModelID) -> URL? { nil }
+
+    func facts(for model: ModelID, deviceName: String) -> ModelFacts? { facts }
+    func progressDetails(of model: ModelID) -> ModelProgressDetails? { details }
+    func checkFiles(of model: ModelID) async throws(ModelSetupError) -> Bool {
+        set(.verifying)
+        set(filesAreGood ? .ready : .failed(code: "MODEL_VERIFICATION_FAILED", message: "A file is damaged."))
+        if !filesAreGood { throw .verificationFailed(file: "file") }
+        return true
+    }
+    func setMobileDataAllowed(_ allowed: Bool) { mobileDataAllowed = allowed }
+}
+
+actor ScriptedSpeech: SpeechLanguageSetup {
+    nonisolated let isDeviceSupported: Bool
+    static let languages = ["de-DE", "en-GB", "en-US", "es-ES", "fr-FR", "it-IT", "ja-JP", "ko-KR", "pt-BR", "zh-CN"]
+    private var installScript: [ModelSetupState]
+    private(set) var current: ModelSetupState
+    private(set) var installCalls: [String] = []
+    private(set) var cancelCalls = 0
+    private(set) var releaseCalls = 0
+    private let broadcaster = Broadcaster<ModelSetupState>()
+
+    init(_ state: ModelSetupState = .notInstalled, install: [ModelSetupState] = [.ready], isDeviceSupported: Bool = true) {
+        current = state
+        installScript = install
+        self.isDeviceSupported = isDeviceSupported
+    }
+
+    static func has(_ language: String) -> Bool { languages.contains { LanguageNames.base($0) == LanguageNames.base(language) } }
+
+    func descriptor(for language: String) -> ModelDescriptor? {
+        guard Self.has(language) else { return nil }
+        return ModelDescriptor(
+            id: ModelID(rawValue: "apple-speech-\(language)"), name: "Apple Speech: \(LanguageNames.name(language))",
+            purpose: "", kind: .systemAsset, downloadSize: nil, source: "Apple", revision: nil, license: nil, attribution: nil
+        )
+    }
+    func stateStream(for language: String) -> AsyncStream<ModelSetupState> { broadcaster.stream(initial: current) }
+    func set(_ state: ModelSetupState) { current = state; broadcaster.send(state) }
+    func install(language: String) async throws(ModelSetupError) {
+        installCalls.append(language)
+        for state in installScript { set(state) }
+        if case .failed(_, let message) = current { throw .downloadFailed(message) }
+    }
+    func cancel(language: String) { cancelCalls += 1; set(.notInstalled) }
+    func release(language: String) { releaseCalls += 1; set(.notInstalled) }
+}
+
+actor ScriptedTranscription: TranscriptionService {
+    /// Answers in place of the usual rules.
+    private var overrides: [EngineID: EngineAvailability]
+    private let models: ScriptedModelStore
+    private let speech: ScriptedSpeech
+    private(set) var enqueued = 0
+
+    init(models: ScriptedModelStore, speech: ScriptedSpeech, overrides: [EngineID: EngineAvailability] = [:]) {
+        self.models = models
+        self.speech = speech
+        self.overrides = overrides
+    }
+
+    func set(_ availability: EngineAvailability?, for engine: EngineID) { overrides[engine] = availability }
+
+    func engines() -> [EngineDescriptor] {
+        [
+            EngineDescriptor(
+                id: .appleSpeech, name: "Apple Speech",
+                summary: "Apple's speech model, running on this device. Needs a language model from Apple once per language.",
+                languages: speech.isDeviceSupported ? ScriptedSpeech.languages : [], requiredModel: nil
+            ),
+            EngineDescriptor(
+                id: .parakeetV3, name: "Parakeet v3",
+                summary: "Runs on this device after a one-time download. Detects 25 European languages by itself.",
+                languages: [], requiredModel: ModelCatalogue.parakeetV3
+            ),
+        ]
+    }
+
+    func availability(of engine: EngineID, language: String?) async -> EngineAvailability {
+        if let override = overrides[engine] { return override }
+        if engine == .appleSpeech {
+            guard speech.isDeviceSupported else {
+                return .unsupportedDevice(reason: "This device cannot run Apple's on-device speech model.")
+            }
+            if let language, !ScriptedSpeech.has(language) { return .unsupportedLanguage }
+            return await speech.current == .ready ? .ready : .needsSetup
+        }
+        let european: Set = ["bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de", "el", "hu", "it", "lv", "lt",
+                             "mt", "pl", "pt", "ro", "sk", "sl", "es", "sv", "ru", "uk"]
+        if let language, !european.contains(LanguageNames.base(language)) { return .unsupportedLanguage }
+        return await models.current == .ready ? .ready : .needsSetup
+    }
+
+    func enqueue(_ id: RecordingID, request: TranscriptionRequest) async throws(TranscriptionError) { enqueued += 1 }
+    func cancel(_ id: RecordingID) {}
+    func resumePending() {}
+    func setAppActive(_ active: Bool) {}
+    func jobState(for id: RecordingID) -> TranscriptionJobState? { nil }
+    func jobUpdates() -> AsyncStream<TranscriptionJobUpdate> { AsyncStream { $0.finish() } }
+}
+
+actor ScriptedBackup: BackupSettingApplying {
+    private(set) var applied: [Bool] = []
+    private var fails = false
+    func setFails(_ fails: Bool) { self.fails = fails }
+    func setIncludedInDeviceBackup(_ included: Bool) throws {
+        if fails { throw LibraryError.writeFailed("scripted") }
+        applied.append(included)
+    }
+}
+
+actor ScriptedStorage: StorageReporting {
+    private var free: Int64?
+    init(free: Int64? = 48_000_000_000) { self.free = free }
+    func setFree(_ free: Int64?) { self.free = free }
+    func usage() -> StorageUsage { StorageUsage(recordings: 212_400_000, models: 0, exports: 1_300_000, free: free) }
+    func freeBytes() -> Int64? { free }
+    func prepareExports() {}
+}
+
+@MainActor
+final class ScriptedAuthenticator: DeviceOwnerAuthenticating {
+    var available: AuthenticationMethod
+    /// Answers in order. With none left, the prompt counts as cancelled.
+    var answers: [AuthenticationOutcome]
+    private(set) var asked: [AuthenticationPolicy] = []
+
+    init(_ available: AuthenticationMethod = .biometrics(name: "Face ID"), answers: [AuthenticationOutcome] = []) {
+        self.available = available
+        self.answers = answers
+    }
+
+    func method() -> AuthenticationMethod { available }
+    func authenticate(with policy: AuthenticationPolicy, reason: String) async -> AuthenticationOutcome {
+        asked.append(policy)
+        return answers.isEmpty ? .cancelled : answers.removeFirst()
+    }
+}
+
+struct ScriptedRecorder: Recorder {
+    var current = RecorderStatus.idle
+    func status() async -> RecorderStatus { current }
+    func statusStream() async -> AsyncStream<RecorderStatus> { AsyncStream { $0.yield(current) } }
+    func levelStream() async -> AsyncStream<AudioLevel> { AsyncStream { $0.finish() } }
+    func eventStream() async -> AsyncStream<RecorderEvent> { AsyncStream { $0.finish() } }
+    func start(_ options: RecordingOptions) async throws(RecorderError) -> CaptureSessionID { throw .microphoneDenied }
+    func pause() async throws(RecorderError) {}
+    func resume() async throws(RecorderError) {}
+    func addMarker() async {}
+    func stop() async throws(RecorderError) -> StoppedRecording { throw .noAudio }
+    func discard() async throws(RecorderError) {}
+    func recoverableCaptures() async -> [RecoverableCapture] { [] }
+    func recover(_ id: CaptureSessionID) async throws(RecorderError) -> StoppedRecording { throw .noAudio }
+    func discardRecoverable(_ id: CaptureSessionID) async throws(RecorderError) {}
+}
+
+/// An empty library.
+struct EmptyLibrary: RecordingLibrary {
+    func recordings() async throws -> [Recording] { [] }
+    func recording(_ id: RecordingID) async throws -> Recording? { nil }
+    func changes() async -> AsyncStream<LibraryChange> { AsyncStream { $0.finish() } }
+    func rename(_ id: RecordingID, to title: String) async throws { throw LibraryError.notFound(id) }
+    func delete(_ id: RecordingID) async throws { throw LibraryError.notFound(id) }
+    func setTag(_ tag: String?, for id: RecordingID) async throws { throw LibraryError.notFound(id) }
+    func audioURL(for id: RecordingID) async throws -> URL { throw LibraryError.notFound(id) }
+    func transcript(for id: RecordingID) async throws -> Transcript? { nil }
+    func saveTranscript(_ transcript: Transcript, for id: RecordingID) async throws { throw LibraryError.notFound(id) }
+    func markTranscriptionPending(_ id: RecordingID, request: TranscriptionRequest) async throws { throw LibraryError.notFound(id) }
+    func markTranscriptionFailed(_ id: RecordingID, code: String, message: String?) async throws { throw LibraryError.notFound(id) }
+    func search(_ query: String) async throws -> [SearchHit] { [] }
+    func exportTranscript(_ id: RecordingID, as format: TranscriptExportFormat) async throws -> URL { throw LibraryError.notFound(id) }
+    func commit(_ capture: FinishedCapture) async throws -> RecordingID { throw LibraryError.writeFailed("scripted") }
+}
+
+struct NoAudioDecoder: AudioFileDecoding {
+    func openReader(for url: URL) throws -> any AudioFileReader { throw CocoaError(.fileNoSuchFile) }
+}
+
+/// Everything the screens need, scripted.
+@MainActor
+struct SettingsScript {
+    let preferences: AppPreferences
+    let models: ScriptedModelStore
+    let speech: ScriptedSpeech
+    let backup = ScriptedBackup()
+    let storage: ScriptedStorage
+    let services: AppServices
+    let dependencies: SettingsDependencies
+
+    init(
+        models: ScriptedModelStore = ScriptedModelStore(),
+        speech: ScriptedSpeech = ScriptedSpeech(),
+        storage: ScriptedStorage = ScriptedStorage(),
+        recorder: RecorderStatus = .idle,
+        authenticator: ScriptedAuthenticator = ScriptedAuthenticator(),
+        prepare: (AppPreferences) -> Void = { _ in }
+    ) {
+        // Its own empty defaults, never the app's.
+        let suite = "scripted-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite) ?? .standard
+        defaults.removePersistentDomain(forName: suite)
+        preferences = AppPreferences(defaults: defaults)
+        prepare(preferences)
+        self.models = models
+        self.speech = speech
+        self.storage = storage
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        services = AppServices(
+            recorder: ScriptedRecorder(current: recorder), library: EmptyLibrary(),
+            transcription: ScriptedTranscription(models: models, speech: speech), models: models,
+            audioDecoder: NoAudioDecoder(), directories: AppDirectories(root: folder, exports: folder.appendingPathComponent("Exports"))
+        )
+        dependencies = SettingsDependencies(
+            modelDetails: models, speech: speech, backup: backup, storage: storage,
+            appLock: AppLockController(preferences: preferences, authenticator: authenticator)
+        )
+    }
+}
+#endif

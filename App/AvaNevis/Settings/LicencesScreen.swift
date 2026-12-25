@@ -1,0 +1,95 @@
+import AVCore
+import AVEncoding
+import SwiftUI
+
+struct LicenceEntry: Hashable, Identifiable {
+    var name: String
+    var license: String
+    var credit: String?
+    /// The full text, where the licence asks for it to travel with the app.
+    var text: String?
+    var id: String { name }
+
+    /// Everything compiled into the app or downloaded by it. Throws when a text
+    /// is missing from the build, because leaving one out silently is not allowed.
+    static func all(models: [ModelDescriptor]) throws -> [LicenceEntry] {
+        var entries = [
+            LicenceEntry(name: "AvaNevis", license: "MIT", text: try bundled("licence-avanevis")),
+            LicenceEntry(
+                name: "FluidAudio", license: "Apache-2.0",
+                credit: "https://github.com/FluidInference/FluidAudio", text: try bundled("licence-fluidaudio")
+            ),
+            LicenceEntry(
+                name: "fastcluster", license: "BSD-2-Clause",
+                credit: String(localized: "Part of FluidAudio"), text: try bundled("licence-fastcluster")
+            ),
+        ]
+        entries += models.filter { $0.kind == .pinnedDownload }.map {
+            LicenceEntry(name: $0.name, license: $0.license ?? String(localized: "Unknown"), credit: $0.attribution, text: nil)
+        }
+        entries += try VendoredLibraryNotice.all().map {
+            LicenceEntry(name: "\($0.name) \($0.version)", license: "BSD", credit: $0.sourceURL, text: $0.text)
+        }
+        return entries
+    }
+
+    private static func bundled(_ name: String) throws -> String {
+        guard let url = Bundle.main.url(forResource: name, withExtension: "txt") else {
+            throw CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: "\(name).txt"])
+        }
+        return try String(contentsOf: url, encoding: .utf8)
+    }
+}
+
+struct LicencesScreen: View {
+    @Environment(AppServices.self) private var services
+    @State private var entries: [LicenceEntry]?
+    @State private var isMissing = false
+
+    var body: some View {
+        List {
+            Group {
+                if isMissing {
+                    StatusLine(text: String(localized: "A licence text is missing from this build."), tone: .error)
+                }
+                ForEach(entries ?? []) { entry in
+                    NavigationLink { LicenceDetail(entry: entry) } label: {
+                        VStack(alignment: .leading, spacing: AvaTheme.small) {
+                            Text(entry.name)
+                            Text(entry.license).font(.footnote).foregroundStyle(AvaTheme.secondary)
+                        }
+                    }
+                }
+            }
+            .listRowBackground(AvaTheme.surface)
+        }
+        .settingsForm()
+        .navigationTitle("Licences and credits")
+        .navigationBarTitleDisplayMode(.inline)
+        .task {
+            do { entries = try LicenceEntry.all(models: await services.models.models()) } catch { isMissing = true }
+        }
+    }
+}
+
+private struct LicenceDetail: View {
+    let entry: LicenceEntry
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: AvaTheme.inset) {
+                Text(entry.license).font(.headline)
+                if let credit = entry.credit { Text(credit).foregroundStyle(AvaTheme.secondary) }
+                if let text = entry.text { Text(verbatim: text).font(.footnote) }
+            }
+            .textSelection(.enabled)
+            .frame(maxWidth: 640, alignment: .leading)
+            .padding()
+            .frame(maxWidth: .infinity)
+        }
+        .foregroundStyle(AvaTheme.ink)
+        .background(AvaTheme.background)
+        .navigationTitle(entry.name)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}

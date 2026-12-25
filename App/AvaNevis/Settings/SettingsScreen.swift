@@ -1,0 +1,287 @@
+import AVCore
+import AVModels
+import SwiftUI
+
+/// The Settings tab, with its own navigation.
+struct SettingsScreen: View {
+    @Environment(AppServices.self) private var services
+    @Environment(SettingsDependencies.self) private var dependencies
+    @Environment(AppPreferences.self) private var preferences
+
+    var body: some View {
+        let device = SettingsDependencies.deviceName
+        NavigationStack {
+            SettingsForm(
+                engines: EngineChoiceModel(transcription: services.transcription, preferences: preferences, deviceName: device),
+                parakeet: ModelSetupModel(services: services, dependencies: dependencies, preferences: preferences),
+                speech: SpeechLanguageModel(speech: dependencies.speech, deviceName: device),
+                backup: BackupChoiceModel(backup: dependencies.backup, preferences: preferences)
+            )
+            .navigationTitle("Settings")
+            .centredTitleWhenWide()
+        }
+    }
+}
+
+extension View {
+    /// The app's background, and on a wide screen a readable width that still
+    /// scrolls from edge to edge.
+    func settingsForm() -> some View { modifier(ReadableForm()) }
+
+    func centredTitleWhenWide() -> some View { modifier(CentredTitle()) }
+}
+
+/// A large title sits at the window's edge, away from a centred column. On a
+/// wide screen the title goes into the bar.
+private struct CentredTitle: ViewModifier {
+    @Environment(\.horizontalSizeClass) private var width
+    func body(content: Content) -> some View {
+        content.navigationBarTitleDisplayMode(width == .regular ? .inline : .automatic)
+    }
+}
+
+private struct ReadableForm: ViewModifier {
+    @State private var width: CGFloat = 0
+    private static let readable: CGFloat = 720
+
+    func body(content: Content) -> some View {
+        content
+            .contentMargins(.horizontal, width > Self.readable + 40 ? (width - Self.readable) / 2 : nil, for: .scrollContent)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .scrollContentBackground(.hidden)
+            .background(AvaTheme.background)
+    }
+}
+
+private struct SettingsForm: View {
+    @State var engines: EngineChoiceModel
+    @State var parakeet: ModelSetupModel
+    @State var speech: SpeechLanguageModel
+    @State var backup: BackupChoiceModel
+    @State private var usage: StorageUsage?
+    @State private var exportsProblem = false
+    @Environment(SettingsDependencies.self) private var dependencies
+    @Environment(AppPreferences.self) private var preferences
+
+    private var device: String { SettingsDependencies.deviceName }
+
+    var body: some View {
+        Form {
+            Group {
+                transcription
+                models
+                storage
+                privacy
+                about
+            }
+            .listRowBackground(AvaTheme.surface)
+        }
+        .settingsForm()
+        .task(id: [preferences.transcriptionEngine?.rawValue, preferences.transcriptionLanguage]) { await engines.load() }
+        .task { await parakeet.observe() }
+        .task(id: preferences.transcriptionLanguage) { await speech.observe(preferences.transcriptionLanguage) }
+        .onChange(of: parakeet.state?.isBusy) { refresh() }
+        .onChange(of: speech.state?.isBusy) { refresh() }
+        .task {
+            do { try await dependencies.storage.prepareExports() } catch { exportsProblem = true }
+            usage = await dependencies.storage.usage()
+        }
+    }
+
+    private func refresh() {
+        Task {
+            await engines.load()
+            usage = await dependencies.storage.usage()
+        }
+    }
+
+    // MARK: Transcription
+
+    private var transcription: some View {
+        @Bindable var preferences = preferences
+        return Section {
+            NavigationLink { EngineChoiceScreen() } label: {
+                LabeledContent("Engine", value: engines.chosen?.name ?? preferences.transcriptionEngine?.rawValue ?? String(localized: "Not chosen"))
+            }
+            NavigationLink { LanguageScreen(engine: preferences.transcriptionEngine) } label: {
+                LabeledContent("Language", value: languageValue)
+            }
+            if let message = engines.unsupportedLanguageMessage { StatusLine(text: message, tone: .warning) }
+            Toggle("Record audio only", isOn: $preferences.recordAudioOnly).tint(AvaTheme.deep)
+        } header: { Text("Transcription") } footer: { Text(engines.summary) }
+    }
+
+    private var languageValue: String {
+        if let language = preferences.transcriptionLanguage { return LanguageNames.name(language) }
+        return preferences.transcriptionEngine == .parakeetV3
+            ? String(localized: "Detected automatically") : String(localized: "Not chosen")
+    }
+
+    // MARK: Models
+
+    private var models: some View {
+        Section {
+            NavigationLink { ModelSetupScreen(engine: .appleSpeech) } label: { speechRow }
+            NavigationLink { ModelSetupScreen(engine: .parakeetV3) } label: {
+                if parakeet.presentation?.title != nil, parakeet.state == .notInstalled {
+                    statusRow(String(localized: "Parakeet v3"), String(localized: "Partly downloaded"), symbol: "arrow.down.circle.dotted")
+                } else if let state = parakeet.state {
+                    ProgressRow(name: String(localized: "Parakeet v3"), state: state)
+                } else {
+                    statusRow(String(localized: "Parakeet v3"), String(localized: "Checking"), symbol: "hourglass")
+                }
+            }
+        } header: { Text("Models") } footer: { Text("Nothing is downloaded until you agree to it.") }
+    }
+
+    @ViewBuilder private var speechRow: some View {
+        if !speech.isDeviceSupported {
+            statusRow(String(localized: "Apple Speech"), String(localized: "Not available on this \(device)"), symbol: "xmark.circle")
+        } else if let language = preferences.transcriptionLanguage {
+            if speech.isUnsupported {
+                statusRow(String(localized: "Apple Speech"), String(localized: "Doesn’t have \(LanguageNames.name(language))"), symbol: "xmark.circle")
+            } else if let state = speech.state {
+                ProgressRow(name: speech.descriptor?.name ?? String(localized: "Apple Speech"), state: state)
+            } else {
+                statusRow(String(localized: "Apple Speech"), String(localized: "Checking"), symbol: "hourglass")
+            }
+        } else {
+            statusRow(String(localized: "Apple Speech"), String(localized: "Choose a language"), symbol: "globe")
+        }
+    }
+
+    private func statusRow(_ name: String, _ status: String, symbol: String) -> some View {
+        VStack(alignment: .leading, spacing: AvaTheme.gap) {
+            Text(name).font(.headline).foregroundStyle(AvaTheme.ink)
+            StatusLine(text: status, symbol: symbol).font(AvaTheme.metadata)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    // MARK: Storage
+
+    private var storage: some View {
+        Section {
+            Toggle("Include recordings in device backup", isOn: Binding {
+                backup.isIncluded
+            } set: { included in
+                Task { await backup.choose(included) }
+            })
+            .tint(AvaTheme.deep)
+            .disabled(backup.isApplying)
+            if let problem = backup.problem { StatusLine(text: problem, tone: .error) }
+            size("Recordings", usage?.recordings)
+            size("Downloaded models", usage?.models)
+            size("Exports", usage?.exports)
+            VStack(alignment: .leading, spacing: AvaTheme.small) {
+                Text("Find your exports")
+                Text("Open the Files app, then On My \(device), AvaNevis, Exports.")
+                    .font(.subheadline).foregroundStyle(AvaTheme.secondary)
+                if exportsProblem {
+                    StatusLine(text: String(localized: "The Exports folder could not be made. It appears with your first export."), tone: .warning)
+                }
+            }
+        } header: { Text("Recordings and storage") } footer: {
+            VStack(alignment: .leading, spacing: AvaTheme.gap) {
+                Text(backup.isAnswered ? BackupWording.short(included: backup.isIncluded, device: device) : BackupWording.unanswered)
+                Text(BackupWording.neverIncluded)
+                Text("iOS stores Apple Speech language packs. They are not counted here.")
+            }
+        }
+    }
+
+    private func size(_ label: LocalizedStringKey, _ bytes: Int64?) -> some View {
+        LabeledContent(label) {
+            if let bytes { Text(bytes, format: .byteCount(style: .file)).monospacedDigit() }
+            else { ProgressView().accessibilityLabel("Measuring") }
+        }
+    }
+
+    // MARK: Privacy and About
+
+    private var privacy: some View {
+        Section {
+            VStack(alignment: .leading, spacing: AvaTheme.gap) {
+                Text("What happens to your recordings").font(.headline)
+                ForEach(PrivacyWording.lines(device: device), id: \.self) { line in
+                    Label(line, systemImage: "checkmark").foregroundStyle(AvaTheme.secondary)
+                }
+            }
+            .padding(.vertical, AvaTheme.small)
+            AppLockSetting(lock: dependencies.appLock)
+        } header: { Text("Privacy") } footer: {
+            Text("When the lock is on, AvaNevis asks again after \(Int(AppLockController.gracePeriod.components.seconds)) seconds away. A recording goes on while the app is locked.")
+        }
+    }
+
+    private var about: some View {
+        Section {
+            LabeledContent("Version", value: AppVersion.text)
+            NavigationLink("Licences and credits") { LicencesScreen() }
+        } header: { Text("About") } footer: {
+            Text("This is a proof of concept, not a release. Keep a copy of recordings you can’t lose.")
+        }
+    }
+}
+
+enum BackupWording {
+    static func short(included: Bool, device: String) -> String {
+        included
+            ? String(localized: "Recordings are part of this \(device)’s backup. With iCloud Backup on, they are uploaded to your iCloud.")
+            : String(localized: "Recordings are kept only on this \(device). If it is lost, they are lost too.")
+    }
+
+    static var unanswered: String {
+        String(localized: "You haven’t chosen yet. Until you do, iOS includes recordings in the backup.")
+    }
+
+    static var neverIncluded: String { String(localized: "Models and unfinished recordings are never backed up.") }
+}
+
+enum PrivacyWording {
+    static func lines(device: String) -> [String] {
+        [
+            String(localized: "Recording and transcription happen on this \(device). Nothing is processed in the cloud."),
+            String(localized: "No analytics, no telemetry and no background uploads."),
+            String(localized: "AvaNevis uses the network only for a model download you start. iOS keeps installed Apple Speech packs up to date by itself."),
+        ]
+    }
+}
+
+enum AppVersion {
+    static var text: String {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info?["CFBundleVersion"] as? String ?? "?"
+        return "\(version) (\(build))"
+    }
+}
+
+/// The toggle follows the lock: it moves only after a successful authentication.
+struct AppLockSetting: View {
+    let lock: AppLockController
+
+    var body: some View {
+        Toggle(isOn: Binding { lock.isEnabled } set: { on in
+            if on { Task { await lock.enable() } } else { lock.disable() }
+        }) {
+            switch lock.method {
+            case .biometrics(let name): Text("Lock with \(name)")
+            case .passcodeOnly, .none: Text("Lock with passcode")
+            }
+        }
+        .tint(AvaTheme.deep)
+        .disabled(lock.isAuthenticating || (lock.method == .none && !lock.isEnabled))
+        switch lock.method {
+        case .biometrics:
+            EmptyView()
+        case .passcodeOnly:
+            Text("Face ID or Touch ID isn’t available to AvaNevis, so the lock uses the device passcode.")
+                .font(.footnote).foregroundStyle(AvaTheme.secondary)
+        case .none:
+            Text("The lock needs a device passcode. Set one in the Settings app first.")
+                .font(.footnote).foregroundStyle(AvaTheme.secondary)
+        }
+        if let message = lock.message { StatusLine(text: message, tone: .warning) }
+    }
+}
