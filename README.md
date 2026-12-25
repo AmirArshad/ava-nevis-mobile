@@ -48,7 +48,17 @@ scripts/test.sh host    # package tests on the Mac only (fast)
 
 The scripts use the full Xcode even when `xcode-select` points elsewhere, and they never ask the keychain for credentials, so they can run unattended.
 
-To run on a device, copy `App/Config/Local.xcconfig.example` to `App/Config/Local.xcconfig` and set your developer team. That file is never committed.
+### Run on an iPhone or iPad
+
+Set up once:
+
+1. Copy `App/Config/Local.xcconfig.example` to `App/Config/Local.xcconfig` and set your developer team. That file is never committed.
+2. Connect the device by cable, unlock it and tap Trust.
+3. Turn on Developer Mode in Settings > Privacy & Security, and restart the device when asked.
+
+Then open `AvaNevis.xcodeproj` in Xcode, choose the AvaNevis scheme and the device, and press Run. If the first build says a `.mobileprovision` file cannot be found, press Run again: Xcode may have replaced the file during the build.
+
+You need the device connected to install a new build, read its logs or profile it. You do not need it to write code, build for the simulator or run the tests, and the installed app works without the Mac.
 
 There is no hosted continuous integration while the repository is private.
 
@@ -56,7 +66,7 @@ There is no hosted continuous integration while the repository is private.
 
 Tests run on a Mac and in the simulator. They cover logic: saving and recovering a capture at every step, the library's file formats, downloads against a local test server, the transcription queue.
 
-They prove nothing about real audio, models, memory, heat or background behaviour. Those claims need a real iPhone or iPad, and none has been made yet.
+They prove nothing about real audio, models, memory, heat or background behaviour. Those claims need a real iPhone or iPad. So far the app has been installed and opened on an iPhone; none of those areas has been tested there yet.
 
 ## Licence and credits
 
