@@ -88,6 +88,17 @@ struct CaptureManifest: Codable, Hashable, Sendable {
     var frames: Int64 { pieces.reduce(0) { $0 + $1.frames } }
     var duration: TimeInterval { format.duration(ofFrames: frames) }
 
+    /// Stands for "not known" in a rebuilt manifest.
+    static let unknownStart = Date(timeIntervalSince1970: 0)
+
+    /// `startedAt`, when it is one that can be true and shown.
+    var statedStart: Date? { Self.stated(startedAt) }
+
+    static func stated(_ date: Date) -> Date? {
+        // Up to the year 9999.
+        date > unknownStart && date.timeIntervalSince1970 < 253_402_300_800 ? date : nil
+    }
+
     /// Positions can lie past the end when the last second never reached the disk.
     mutating func clampPositions() {
         let end = duration
@@ -127,6 +138,7 @@ enum ManifestReading {
         var state: CaptureManifest.State?
         var startedAt: Date?
         var audioOnly: Bool?
+        var recordingID: RecordingID?
     }
 
     init(_ data: Data) {
@@ -147,7 +159,8 @@ enum ManifestReading {
         self = .damaged(Remains(
             state: (object?["state"] as? String).flatMap(CaptureManifest.State.init(rawValue:)),
             startedAt: (object?["startedAt"] as? Double).map(Date.init(timeIntervalSince1970:)),
-            audioOnly: object?["audioOnly"] as? Bool
+            audioOnly: object?["audioOnly"] as? Bool,
+            recordingID: (object?["recordingID"] as? String).map(RecordingID.init(rawValue:))
         ))
     }
 }

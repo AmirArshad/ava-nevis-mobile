@@ -35,6 +35,8 @@ public struct KeptCapture: Hashable, Identifiable, Sendable {
 
     /// Whether the user may delete the capture for good, and if not, why not.
     public enum Deletion: String, Hashable, Codable, Sendable {
+        /// `discardRecoverable` looks again and still refuses when the audio of a capture
+        /// that was last shown as `unreadable` or `noAudioFound` can be read by then.
         case allowed
         /// The library could not be asked whether it has this recording. Deleting the
         /// capture would also remove an unfinished copy in the library: a guess.
@@ -127,7 +129,8 @@ public struct RawAudioExport: Hashable, Sendable {
     public var file: URL
     public var duration: TimeInterval
     public var byteCount: Int64
-    /// Raw pieces that could not be read and are missing from the copy.
+    /// Raw pieces that could not be read, or that are gone. The copy does not have them,
+    /// or not all of them.
     public var unreadablePieces: Int
 
     public init(file: URL, duration: TimeInterval, byteCount: Int64, unreadablePieces: Int = 0) {
@@ -163,16 +166,25 @@ public enum LibraryAttentionItem: Hashable, Identifiable, Sendable {
     /// recordings folder; `nil` means the copy could not be written, the damaged
     /// file was left alone, and nothing can be saved until that changes.
     case listDamaged(problem: String, backupName: String?, recordingsKept: Int)
-    /// A listed recording whose audio file is gone or empty.
+    /// A listed recording whose audio file is gone, empty, or not complete: it has
+    /// another size than when it was saved.
     case audioMissing(Recording)
-    /// Files that were set aside and that no list of recordings can account for
-    /// (the list was damaged, empty or lost when they were judged). They are kept.
+    /// Files in the recordings folder that belong to no listed recording, to no kept
+    /// capture and to nothing in Recently Deleted, and that are not added as recordings
+    /// either: files that were set aside and that no list can account for (the list was
+    /// damaged, empty or lost when they were judged), the copy of a capture that is gone,
+    /// and files of a kind the library does not import. They are kept.
     case filesKeptInDoubt(count: Int, byteCount: Int64)
+    /// Byte-exact copies of damaged lists from earlier starts, in the recordings folder.
+    /// The library goes on without them and never removes them. The copy of this
+    /// start's damage is not counted: see `listDamaged`.
+    case earlierDamagedLists(count: Int, byteCount: Int64)
     /// Entries of Recently Deleted that cannot be read. They are kept and are never
     /// removed by time or by the user.
     case unreadableDeletedRecordings(count: Int, byteCount: Int64?)
     /// Work from an earlier run that could not be finished and is tried again at the
-    /// next start. Each text names one thing; the texts are technical.
+    /// next start, and entries of Recently Deleted that miss a file. Each text names one
+    /// thing; the texts are technical.
     case unfinishedWork([String])
 
     public var id: String {
@@ -181,6 +193,7 @@ public enum LibraryAttentionItem: Hashable, Identifiable, Sendable {
         case .listDamaged: "list-damaged"
         case .audioMissing(let recording): "audio-missing-\(recording.id.rawValue)"
         case .filesKeptInDoubt: "files-in-doubt"
+        case .earlierDamagedLists: "earlier-damaged-lists"
         case .unreadableDeletedRecordings: "unreadable-deleted"
         case .unfinishedWork: "unfinished-work"
         }
@@ -212,25 +225,8 @@ public struct LibraryAttention: Hashable, Sendable {
 
 // MARK: - Until both sides are built
 //
-// These defaults let the package and the app compile while the recorder, the
-// library and the test doubles get their own. They are removed at integration.
-
-extension Recorder {
-    public func keptCaptures() async -> KeptCaptures {
-        KeptCaptures(captures: await recoverableCaptures().map {
-            KeptCapture(
-                id: $0.id, condition: .cutOff, startedAt: $0.startedAt, audioDuration: $0.recoverableDuration,
-                audioOnly: $0.audioOnly, canRecover: true, location: "captures/\($0.id.rawValue).capture"
-            )
-        })
-    }
-
-    public func exportRawAudio(
-        of id: CaptureSessionID, to directory: URL
-    ) async throws(RawAudioExportError) -> RawAudioExport {
-        throw .notFound
-    }
-}
+// This default lets the app and the test doubles of the library compile until they
+// have their own. It is removed at integration.
 
 extension RecordingLibrary {
     public func attention() async -> LibraryAttention { LibraryAttention() }
