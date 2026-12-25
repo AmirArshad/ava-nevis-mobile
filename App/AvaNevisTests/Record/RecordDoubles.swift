@@ -13,7 +13,10 @@ actor ScriptedRecorder: Recorder {
     private var current = RecorderStatus.idle
     private(set) var calls: [String] = []
     private(set) var startOptions: [RecordingOptions] = []
-    private var captures: [RecoverableCapture] = []
+    private var captures: [KeptCapture] = []
+    private var settled: [SettledCapture] = []
+    private var exportResult: Result<RawAudioExport, RawAudioExportError> = .failure(.noReadableAudio)
+    private(set) var exportFolders: [URL] = []
     private(set) var statusStreams = 0
     private(set) var levelStreams = 0
     private(set) var eventStreams = 0
@@ -28,13 +31,29 @@ actor ScriptedRecorder: Recorder {
     private var markersAreKept = true
     private var holdsStart = false
     private var holdsStop = false
+    private var holdsWork = false
     private var held: CheckedContinuation<Void, Never>?
 
     func fail(start error: RecorderError) { startError = error }
     func fail(commands error: RecorderError?) { commandError = error }
     func answer(stop result: Result<StoppedRecording, RecorderError>) { stopResult = result }
     func answer(recover result: Result<StoppedRecording, RecorderError>) { recoverResult = result }
-    func leave(_ captures: [RecoverableCapture]) { self.captures = captures }
+    func leave(_ captures: [KeptCapture]) { self.captures = captures }
+    func leave(_ captures: [RecoverableCapture]) { self.captures = captures.map { KeptCapture($0) } }
+    /// The capture is gone, and the recorder says why unless `outcome` is `nil`.
+    func settle(_ id: CaptureSessionID, _ outcome: SettledCapture.Outcome?) {
+        captures.removeAll { $0.id == id }
+        if let outcome { settled.append(SettledCapture(id: id, outcome: outcome)) }
+    }
+    func answer(export result: Result<RawAudioExport, RawAudioExportError>) { exportResult = result }
+    /// Recover, export and discard wait for `release()`.
+    func holdWork() { holdsWork = true }
+    var isHolding: Bool { held != nil }
+    private func waitIfHeld() async {
+        guard holdsWork else { return }
+        holdsWork = false
+        await withCheckedContinuation { held = $0 }
+    }
     func holdStart() { holdsStart = true }
     func holdStop() { holdsStop = true }
     func losesMarkers() { markersAreKept = false }
@@ -111,19 +130,44 @@ actor ScriptedRecorder: Recorder {
         set(.idle)
     }
 
-    func recoverableCaptures() -> [RecoverableCapture] { captures }
+    func recoverableCaptures() -> [RecoverableCapture] {
+        captures.filter { $0.condition == .cutOff || $0.condition == .saveFailed }.map {
+            RecoverableCapture(id: $0.id, startedAt: $0.startedAt ?? .now, recoverableDuration: $0.audioDuration ?? 0, audioOnly: $0.audioOnly ?? false)
+        }
+    }
+    func keptCaptures() -> KeptCaptures { KeptCaptures(captures: captures, settled: settled) }
+    func exportRawAudio(of id: CaptureSessionID, to directory: URL) async throws(RawAudioExportError) -> RawAudioExport {
+        calls.append("export")
+        exportFolders.append(directory)
+        await waitIfHeld()
+        var export = try exportResult.get()
+        export.file = directory.appending(path: "raw.wav")
+        do { try Data([1]).write(to: export.file) } catch { throw .failed("\(error)") }
+        return export
+    }
 
     func recover(_ id: CaptureSessionID) async throws(RecorderError) -> StoppedRecording {
         calls.append("recover")
+        await waitIfHeld()
         let result = try recoverResult.get()
-        captures.removeAll { $0.id == id }
+        settle(id, .saved(result.recordingID))
         return result
     }
 
     func discardRecoverable(_ id: CaptureSessionID) async throws(RecorderError) {
         calls.append("discardRecoverable")
+        await waitIfHeld()
         if let commandError { throw commandError }
-        captures.removeAll { $0.id == id }
+        settle(id, .discarded)
+    }
+}
+
+extension KeptCapture {
+    /// The facts the recorder gives for a capture it offers.
+    init(_ capture: RecoverableCapture) {
+        self.init(id: capture.id, condition: .cutOff, startedAt: capture.startedAt, audioDuration: capture.recoverableDuration,
+                  byteCount: 1_000, audioOnly: capture.audioOnly, canRecover: true, canExportRawAudio: true,
+                  location: "captures/\(capture.id.rawValue).capture")
     }
 }
 

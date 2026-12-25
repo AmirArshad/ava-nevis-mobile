@@ -57,7 +57,6 @@ final class RecordModel {
     private(set) var idleStorage: StorageEstimate?
     private(set) var plan: AfterStopPlan
     private(set) var microphoneIsDenied = false
-    private(set) var recoverableCount = 0
     private(set) var canAskForNotifications = false
 
     private var request: Request?
@@ -191,7 +190,6 @@ final class RecordModel {
         microphoneIsDenied = system.microphonePermission() == .denied
         expectedInput = system.expectedInput()
         idleStorage = await system.storage(services.directories)
-        recoverableCount = await recorder.recoverableCaptures().count
         await refreshPlan()
     }
 
@@ -248,9 +246,7 @@ final class RecordModel {
         case .endedEarlyUnsaved(let id, let reason):
             guard request != .stopping else { return }
             let why = RecordWording.endedEarly(reason, device: device) ?? ""
-            let captures = await recorder.recoverableCaptures()
-            recoverableCount = captures.count
-            let isKept = captures.contains { $0.id == id }
+            let isKept = await recorder.recoverableCaptures().contains { $0.id == id }
             pulse(.warning)
             show(.init(
                 title: String(localized: "Recording ended early and was not saved"),
@@ -437,8 +433,7 @@ final class RecordModel {
         } catch {
             receive(await recorder.status())
             request = nil
-            recoverableCount = await recorder.recoverableCaptures().count
-            report(error, during: .stop)
+                report(error, during: .stop)
         }
     }
 

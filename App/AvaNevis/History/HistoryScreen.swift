@@ -57,21 +57,25 @@ private struct HistoryPageView: View {
 struct HistoryList: View {
     @Binding var page: HistoryPage?
     @Environment(AppServices.self) private var services
+    @Environment(NeedsAttentionModel.self) private var attention
 
     init(page: Binding<HistoryPage?>) { _page = page }
 
-    var body: some View { HistoryListContent(services: services, page: $page) }
+    var body: some View { HistoryListContent(services: services, attention: attention, page: $page) }
 }
 
 private struct HistoryListContent: View {
     @Binding var page: HistoryPage?
     @State private var model: HistoryModel
     @State private var actions: RecordingActions
+    @State private var questions = AttentionQuestions()
+    private let attention: NeedsAttentionModel
     @State private var query = ""
     @Environment(HistoryHost.self) private var host: HistoryHost?
 
-    init(services: AppServices, page: Binding<HistoryPage?>) {
+    init(services: AppServices, attention: NeedsAttentionModel, page: Binding<HistoryPage?>) {
         _page = page
+        self.attention = attention
         _model = State(initialValue: HistoryModel(library: services.library, transcription: services.transcription))
         _actions = State(initialValue: RecordingActions(library: services.library, transcription: services.transcription))
     }
@@ -84,12 +88,21 @@ private struct HistoryListContent: View {
     var body: some View {
         List(selection: listSelection) {
             if model.search == .idle {
-                if isEmptyBesideDeleted {
-                    noRecordings
+                if !attention.isEmpty {
+                    NeedsAttentionSection(
+                        model: attention, questions: questions,
+                        open: { page = .recording(HistorySelection($0)) },
+                        deleteRecording: { actions.question = .delete($0) },
+                        checkAgain: checkAgain
+                    )
+                }
+                if placeholderIsRow {
+                    placeholder
+                        .frame(maxWidth: .infinity)
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
                 }
-                ForEach(model.rows) { row($0) }
+                if !hasFailed { ForEach(model.rows) { row($0) } }
                 if showsDeleted { Section { recentlyDeleted } }
             } else if case .found(let groups) = model.search {
                 ForEach(groups) { group in
@@ -102,10 +115,11 @@ private struct HistoryListContent: View {
         }
         .scrollContentBackground(.hidden)
         .background(AvaTheme.background)
-        .overlay { placeholder }
+        .overlay { if !placeholderIsRow { placeholder } }
         .navigationTitle("History")
         .searchable(text: $query, prompt: "Titles and transcripts")
         .task { await model.run() }
+        .task { await attention.load() }
         #if DEBUG
         .onAppear { query = UserDefaults.standard.string(forKey: "HistoryQuery") ?? query }
         #endif
@@ -120,6 +134,13 @@ private struct HistoryListContent: View {
             page = nil
         }
         .recordingActions(actions)
+        .attentionQuestions(questions, model: attention)
+    }
+
+    /// The list too: it cannot know by itself that the library can be read again.
+    private func checkAgain() async {
+        await attention.checkAgain()
+        if hasFailed { await model.reload() }
     }
 
     /// The recording that is open.
@@ -139,7 +160,14 @@ private struct HistoryListContent: View {
     /// always has the way there.
     private var showsDeleted: Bool { model.phase == .ready && model.deletedCount != 0 }
 
-    private var isEmptyBesideDeleted: Bool { showsDeleted && model.rows.isEmpty }
+    private var hasFailed: Bool { if case .failed = model.phase { true } else { false } }
+
+    /// Beside other rows, what stands for the recordings is a part of the list and not on
+    /// top of it.
+    private var placeholderIsRow: Bool {
+        guard model.search == .idle, hasFailed || model.rows.isEmpty else { return false }
+        return !attention.isEmpty || showsDeleted
+    }
 
     private var recentlyDeleted: some View {
         NavigationLink(value: HistoryPage.recentlyDeleted) {
@@ -187,10 +215,11 @@ private struct HistoryListContent: View {
     @ViewBuilder private var placeholder: some View {
         switch (model.phase, model.search) {
         case (.loading, _): ProgressView("Loading recordings")
-        case (.failed(let message), _): failure(message) { await model.reload() }
-        case (.ready, .idle) where model.rows.isEmpty:
-            // Beside the row for Recently Deleted it is part of the list, not on top of it.
-            if !isEmptyBesideDeleted { noRecordings }
+        case (.failed(let message), _): failure(message) {
+            await model.reload()
+            await attention.load()
+        }
+        case (.ready, .idle) where model.rows.isEmpty: noRecordings
         case (.ready, .found([])): ContentUnavailableView.search(text: query)
         case (.ready, .failed(let message)): failure(message) { await model.search(query) }
         case (.ready, _): EmptyView()

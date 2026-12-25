@@ -104,11 +104,17 @@ final class ShareModel {
     }
 
     private func temporaryFile(_ recording: Recording, fileExtension: String) throws -> URL {
-        Self.removeLeftovers(in: temporaryRoot)
-        let folder = temporaryRoot.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let folder = try Self.newFolder(in: temporaryRoot)
         temporary = folder
         return folder.appending(path: Self.fileName(recording.title) + "." + fileExtension, directoryHint: .notDirectory)
+    }
+
+    /// An empty folder for one shared copy. Whoever asks for it removes it.
+    nonisolated static func newFolder(in root: URL) throws -> URL {
+        removeLeftovers(in: root)
+        let folder = root.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
     }
 
     private func discard() {
@@ -273,7 +279,7 @@ private extension ShareFormat {
     }
 }
 
-private struct SystemShareSheet: UIViewControllerRepresentable {
+struct SystemShareSheet: UIViewControllerRepresentable {
     let url: URL
     let finished: () -> Void
 

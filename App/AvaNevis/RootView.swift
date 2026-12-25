@@ -18,6 +18,7 @@ struct RootView: View {
     @State private var historyOpening: HistorySelection?
     @State private var historyToken = 0
     @Environment(AppServices.self) private var services
+    @Environment(NeedsAttentionModel.self) private var attention
     @Environment(RecordingStartRequests.self) private var startRequests: RecordingStartRequests?
 
     var body: some View {
@@ -48,6 +49,8 @@ struct RootView: View {
                     .id(historyToken)
                     .environment(historyHost)
             }
+            // Only a number: what it counts is behind the app lock with the rest of History.
+            .badge(attention.count)
             Tab("Settings", systemImage: "gearshape", value: AppTab.settings) {
                 SettingsScreen()
             }
@@ -70,7 +73,6 @@ struct RootView: View {
             historyToken += 1
             tab = .history
         }
-        .damagedCaptureCount { [damaged = LiveServices.damagedCaptureCount] in await damaged() }
     }
 
     /// First launch is shown until it is finished or skipped. It sets

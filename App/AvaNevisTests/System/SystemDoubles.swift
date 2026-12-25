@@ -68,6 +68,8 @@ actor SystemRecorderDouble: Recorder {
     }
     func recover(_ id: CaptureSessionID) throws(RecorderError) -> StoppedRecording { throw .noAudio }
     func discardRecoverable(_ id: CaptureSessionID) throws(RecorderError) { calls.append("discardRecoverable") }
+    func keptCaptures() -> KeptCaptures { KeptCaptures(captures: recoverable.map { KeptCapture($0) }) }
+    func exportRawAudio(of id: CaptureSessionID, to directory: URL) throws(RawAudioExportError) -> RawAudioExport { throw .notFound }
 }
 
 @MainActor

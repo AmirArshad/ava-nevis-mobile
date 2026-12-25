@@ -27,6 +27,12 @@ actor LibraryDouble: RecordingLibrary {
     var hits: [SearchHit] = []
     var failure: LibraryError?
     var unreadable = 0
+    /// Recently Deleted entries that cannot be read, one by one.
+    var unreadableEntries: [UnreadableDeletedEntry] = []
+    /// Everything else "Needs attention" says about the library.
+    var found = LibraryAttention()
+    var saveStates: [CaptureSessionID: CaptureSaveState] = [:]
+    var removalFailure: LibraryError?
     /// Set: a delete and a restore happen, and then this is thrown.
     var doubt: LibraryError?
     /// Only the purge fails.
@@ -43,6 +49,10 @@ actor LibraryDouble: RecordingLibrary {
     func set(items: [Recording]) { self.items = items }
     func set(entries: [DeletedRecording]) { self.entries = entries }
     func set(unreadable: Int) { self.unreadable = unreadable }
+    func set(unreadableEntries: [UnreadableDeletedEntry]) { self.unreadableEntries = unreadableEntries }
+    func set(found: LibraryAttention) { self.found = found }
+    func set(_ state: CaptureSaveState, for capture: CaptureSessionID) { saveStates[capture] = state }
+    func set(removalFailure: LibraryError?) { self.removalFailure = removalFailure }
     func set(doubt: LibraryError?) { self.doubt = doubt }
     func set(purgeFailure: LibraryError?) { self.purgeFailure = purgeFailure }
     func set(log: CallLog) { self.log = log }
@@ -52,7 +62,20 @@ actor LibraryDouble: RecordingLibrary {
     func send(_ change: LibraryChange) { listeners.forEach { $0.yield(change) } }
     private func check() throws { if let failure { throw failure } }
 
-    func recordingID(forCapture sessionID: CaptureSessionID) -> CaptureSaveState { .notSaved }
+    func attention() -> LibraryAttention {
+        var answer = found
+        if !unreadableEntries.isEmpty { answer.items.append(.unreadableDeletedRecordings(unreadableEntries)) }
+        return answer
+    }
+    func unreadableRecentlyDeleted() throws -> [UnreadableDeletedEntry] { try check(); return unreadableEntries }
+    func removeUnreadableDeleted(_ id: DeletedRecordingID) throws {
+        calls.append("remove anyway \(id)")
+        if let removalFailure { throw removalFailure }
+        guard unreadableEntries.contains(where: { $0.id == id }) else { throw LibraryError.notInRecentlyDeleted(id) }
+        unreadableEntries.removeAll { $0.id == id }
+        send(.recentlyDeletedChanged)
+    }
+    func recordingID(forCapture sessionID: CaptureSessionID) -> CaptureSaveState { saveStates[sessionID] ?? .notSaved }
     func forgetUnfinishedCommit(of sessionID: CaptureSessionID) {}
     func recordings() throws -> [Recording] { listReads += 1; try check(); return items }
     func recording(_ id: RecordingID) throws -> Recording? { try check(); return items.first { $0.id == id } }
@@ -116,7 +139,7 @@ actor LibraryDouble: RecordingLibrary {
         send(.recentlyDeletedChanged)
         return due
     }
-    func recentlyDeletedUnreadableCount() throws -> Int { try check(); return unreadable }
+    func recentlyDeletedUnreadableCount() throws -> Int { try check(); return max(unreadable, unreadableEntries.count) }
     func recentlyDeletedByteCount() throws -> Int64 { try check(); return entries.reduce(0) { $0 + $1.byteCount } }
     func setTag(_ tag: String?, for id: RecordingID) {}
     func audioURL(for id: RecordingID) throws -> URL { throw LibraryError.audioMissing(id) }
@@ -211,6 +234,8 @@ actor RecorderDouble: Recorder {
     func recoverableCaptures() -> [RecoverableCapture] { [] }
     func recover(_ id: CaptureSessionID) throws(RecorderError) -> StoppedRecording { throw .invalidState(.idle) }
     func discardRecoverable(_ id: CaptureSessionID) throws(RecorderError) {}
+    func keptCaptures() -> KeptCaptures { KeptCaptures() }
+    func exportRawAudio(of id: CaptureSessionID, to directory: URL) throws(RawAudioExportError) -> RawAudioExport { throw .notFound }
 }
 
 // MARK: - Player

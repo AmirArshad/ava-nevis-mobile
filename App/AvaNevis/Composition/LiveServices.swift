@@ -44,7 +44,11 @@ final class LiveServices {
 
     /// What the library found when it started (damage, imported recordings).
     private(set) var libraryReport: LibraryStartupReport?
+    /// Kept captures and what the library found. One for the whole app, so that every
+    /// window, the tab and the recovery sheet say the same.
+    let needsAttention: NeedsAttentionModel
     private let launchSequence: LaunchSequence
+    private let launchedAt = Date()
     private let memoryWarnings: MemoryWarnings
 
     private init() throws {
@@ -85,6 +89,7 @@ final class LiveServices {
             directories: directories
         )
         memoryWarnings = MemoryWarnings(handler: transcription)
+        needsAttention = NeedsAttentionModel(services: services)
 
         let preferences = AppPreferences()
         let launchSequence = LaunchSequence()
@@ -133,12 +138,6 @@ final class LiveServices {
         #endif
     }
 
-    /// Captures that are kept on disk but cannot be recovered.
-    static let damagedCaptureCount: @Sendable () async -> Int = {
-        guard case .success(let live) = await shared else { return 0 }
-        return await live.recorder.damagedCaptures().count
-    }
-
     /// Follows the recorder whatever screen is open. Kept for the life of the app.
     private var alerts: RecordingAlerts?
 
@@ -152,9 +151,14 @@ final class LiveServices {
                 let alerts = RecordingAlerts(services: self.services, preferences: self.preferences)
                 alerts.start()
                 self.alerts = alerts
+                self.needsAttention.follow()
             },
             purgeRecentlyDeleted: { _ = try await self.library.purgeExpiredRecentlyDeleted() },
-            tidyModels: { await self.models.performHousekeeping() },
+            tidyModels: {
+                // Copies an earlier process was sharing. A raw one can be very large.
+                ShareModel.removeLeftovers(in: ShareModel.defaultRoot, olderThan: Date().timeIntervalSince(self.launchedAt))
+                await self.models.performHousekeeping()
+            },
             resumeTranscriptions: { await self.transcription.resumePending() }
         ))
     }
@@ -163,5 +167,7 @@ final class LiveServices {
     func sceneBecameActive(_ active: Bool) async {
         if active { await recorder.applicationDidBecomeActive() }
         await transcription.setAppActive(active)
+        // Before the launch sequence is that far, following starts with a first look.
+        if active, needsAttention.isFollowing { await needsAttention.load() }
     }
 }

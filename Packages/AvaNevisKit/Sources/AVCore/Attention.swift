@@ -240,16 +240,3 @@ public struct LibraryAttention: Hashable, Sendable {
         self.recentlyDeletedLocation = recentlyDeletedLocation
     }
 }
-
-// MARK: - Until both sides are built
-//
-// This default lets the app and the test doubles of the library compile until they
-// have their own. It is removed at integration.
-
-extension RecordingLibrary {
-    public func attention() async -> LibraryAttention { LibraryAttention() }
-    public func unreadableRecentlyDeleted() async throws -> [UnreadableDeletedEntry] { [] }
-    public func removeUnreadableDeleted(_ id: DeletedRecordingID) async throws {
-        throw LibraryError.notInRecentlyDeleted(id)
-    }
-}
