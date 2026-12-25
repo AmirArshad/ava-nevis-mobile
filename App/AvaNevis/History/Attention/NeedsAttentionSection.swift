@@ -73,7 +73,7 @@ struct NeedsAttentionSection: View {
                     VStack(alignment: .leading, spacing: AvaTheme.gap) { buttons(entry.actions, capture) }
                 }
                 if entry.actions.contains(.checkAgain), let checkedAt = model.checkedAt, !model.isChecking {
-                    Text("Last checked at \(checkedAt, format: .dateTime.hour().minute().second()). It is still the same.")
+                    Text("Last checked at \(checkedAt, format: .dateTime.hour().minute().second()).")
                         .font(.footnote).foregroundStyle(AvaTheme.secondary)
                 }
             }

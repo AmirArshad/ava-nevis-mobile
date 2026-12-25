@@ -870,7 +870,7 @@
     "It is in History, but its audio file is missing or incomplete. It has no transcript." : {
 
     },
-    "It is in History, but its audio file is missing or incomplete. Its transcript is still there." : {
+    "It is in History, but its audio file is missing or incomplete. It is listed with a transcript." : {
 
     },
     "It is kept in Recently Deleted, uses storage and is not removed after %lld days." : {
@@ -937,7 +937,7 @@
     "Large, not compressed" : {
 
     },
-    "Last checked at %@. It is still the same." : {
+    "Last checked at %@." : {
 
     },
     "Later" : {

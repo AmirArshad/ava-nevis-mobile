@@ -28,9 +28,11 @@ final class RawAudioModel {
     }
 
     func prepare() async {
+        // Closed is for good: a "Try again" that starts after the sheet went away
+        // must not write a copy that nobody removes.
+        guard !isClosed else { return }
         phase = .preparing
         discard()
-        isClosed = false
         let folder: URL
         do {
             folder = try ShareModel.newFolder(in: temporaryRoot)
@@ -41,16 +43,20 @@ final class RawAudioModel {
         self.folder = folder
         do {
             let export = try await attention.exportRawAudio(of: capture.id, to: folder)
-            // Closed while the file was being written.
-            guard !isClosed else { return discard() }
+            // Closed while the file was being written. Closing has forgotten the
+            // folder, and the export made it again.
+            guard !isClosed else { return Self.remove(folder) }
             phase = .ready(export)
             // What is missing has to be read first; then the user opens it.
             isSharing = export.unreadablePieces == 0 && AttentionWording.shorter(export, than: capture) == nil
         } catch {
-            discard()
+            Self.remove(folder)
+            if self.folder == folder { self.folder = nil }
             phase = .failed(AttentionWording.message(for: error))
         }
     }
+
+    private static func remove(_ folder: URL) { try? FileManager.default.removeItem(at: folder) }
 
     /// Sharing is over.
     func close() {

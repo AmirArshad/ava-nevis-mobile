@@ -137,7 +137,7 @@ enum AttentionWording {
                 title: String(localized: "“\(recording.title)” has no complete audio file"),
                 facts: line([date(recording.date), RecordWording.length(recording.duration)]),
                 reason: recording.transcription == .completed || recording.engineRun != nil
-                    ? String(localized: "It is in History, but its audio file is missing or incomplete. Its transcript is still there.")
+                    ? String(localized: "It is in History, but its audio file is missing or incomplete. It is listed with a transcript.")
                     : String(localized: "It is in History, but its audio file is missing or incomplete. It has no transcript."),
                 actions: [.open(recording.id), .deleteRecording(recording)]
             )
