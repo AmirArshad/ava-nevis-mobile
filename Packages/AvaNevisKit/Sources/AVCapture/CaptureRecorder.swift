@@ -21,8 +21,11 @@ import os
 /// `CaptureLocks`. The captures folder is left out of device backups.
 ///
 /// Audio is written and forced to disk about once per second, and only then
-/// counted in the manifest and in the timer. Frame counts are the truth, never
-/// clock values. While recording, the same committed audio also feeds the encoder,
+/// counted in the timer. The manifest is written with the same commit when it has
+/// something new to say: a piece that begins or is full, a marker, a gap, another
+/// input. The count of the piece being written waits for the next such moment, for a
+/// pause, an interruption or the end, because recovery reads that piece to its last
+/// whole frame. Frame counts are the truth, never clock values. While recording, the same committed audio also feeds the encoder,
 /// so that Stop is quick. If that encoder fails, Stop encodes from the pieces.
 ///
 /// # Saving, in this order
@@ -291,7 +294,7 @@ public actor CaptureRecorder: Recorder {
         guard let s = current else { throw .invalidState(.idle) }
         guard s.phase == .recording || s.phase == .interrupted else { throw .invalidState(s.phase) }
         audioStopped(s)
-        commit(s)
+        commitAndCount(s)
         // That write can have ended the recording.
         guard s.phase == .recording || s.phase == .interrupted else { throw .invalidState(s.phase) }
         newPlan(s)
@@ -320,7 +323,7 @@ public actor CaptureRecorder: Recorder {
     private func commitRest(_ s: Session) {
         drain()
         guard current === s, s.phase == .paused || s.phase == .interrupted else { return }
-        commit(s)
+        commitAndCount(s)
         guard s.phase == .paused || s.phase == .interrupted else { return }
         announcePhase(s)
     }
@@ -526,7 +529,7 @@ public actor CaptureRecorder: Recorder {
         await hook?(.microphoneClosed)
         drain()
         s.inbox.close()
-        commit(s)
+        commitAndCount(s)
         s.writer.closePiece()
         await hook?(.lastAudioCommitted)
 
@@ -1274,7 +1277,7 @@ public actor CaptureRecorder: Recorder {
     private func interrupt(_ s: Session, closing: Bool = true) {
         audioStopped(s)
         // The system may suspend the app any moment now.
-        commit(s)
+        commitAndCount(s)
         // That write can have ended the recording.
         guard s.phase == .recording || s.phase == .interrupted else { return }
         newPlan(s)
@@ -1347,6 +1350,14 @@ public actor CaptureRecorder: Recorder {
         watchingTheDisk { write(s.pending, s) }
     }
 
+    /// Before a stretch without new audio, or the end: the manifest then also has the
+    /// exact count.
+    private func commitAndCount(_ s: Session) {
+        commit(s)
+        guard !s.storageRanOut, s.writer.manifestLacksFrames else { return }
+        watchingTheDisk { writeManifest(s) }
+    }
+
     /// Everything that writes while recording goes through here. See `StatusBoard`.
     private func watchingTheDisk(_ work: () -> Void) {
         board.writeBegins(at: clock.seconds())
@@ -1375,7 +1386,7 @@ public actor CaptureRecorder: Recorder {
         s.pending.removeAll(keepingCapacity: true)
         s.lastCommit = clock.seconds()
         encode(samples, s)
-        writeManifest(s)
+        writeManifest(s, evenIfOnlyCounted: false)
         s.writer.rollIfNeeded()
         publish()
     }
@@ -1391,9 +1402,10 @@ public actor CaptureRecorder: Recorder {
         endEarly(s, .storageFull)
     }
 
-    private func writeManifest(_ s: Session) {
+    /// - Parameter evenIfOnlyCounted: false leaves it when only the open piece has grown.
+    private func writeManifest(_ s: Session, evenIfOnlyCounted: Bool = true) {
         do {
-            try s.writer.writeManifest()
+            if evenIfOnlyCounted { try s.writer.writeManifest() } else { try s.writer.writeManifestIfNeeded() }
         } catch {
             // The audio itself is on disk, and recovery finds it there. The next
             // commit writes the manifest again.

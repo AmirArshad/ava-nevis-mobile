@@ -214,7 +214,7 @@ extension CaptureFolder {
     /// Brings the manifest in line with the files.
     ///
     /// - The last piece, while open, counts with every whole frame it holds, also
-    ///   beyond the committed count. The file is only ever appended to by one
+    ///   beyond the count, which is not kept up to date. The file is only ever appended to by one
     ///   writer, so those bytes are audio in the right order, and when only the
     ///   app died they are all good. After a power cut the last second may be
     ///   incomplete, which is better than leaving it out.
@@ -223,7 +223,9 @@ extension CaptureFolder {
     ///   later piece was begun before a manifest had closed this one. So what it holds
     ///   beyond the old count is in no other piece.
     /// - A closed piece counts with the committed frames only.
-    /// - Audio that was committed and is gone becomes a gap at its place.
+    /// - Audio that the manifest counts and that is gone becomes a gap at its place. For
+    ///   an open piece the count is the one of the last manifest, so there the gap can be
+    ///   shorter than the loss, or missing. No crash and no power cut takes committed audio.
     private func correct(_ manifest: CaptureManifest, framesOnDisk: [Int: Int64]) -> CaptureManifest {
         var result = manifest
         result.state = .recording

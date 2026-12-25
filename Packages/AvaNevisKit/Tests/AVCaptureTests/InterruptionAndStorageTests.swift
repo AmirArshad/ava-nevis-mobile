@@ -621,9 +621,9 @@ private final class ClosingSource: AudioSource, @unchecked Sendable {
         let bench = Bench()
         let recorder = bench.recorder()
         var events = await recorder.eventStream().makeAsyncIterator()
-        let id = try await recorder.start(RecordingOptions())
+        _ = try await recorder.start(RecordingOptions())
         await bench.record(recorder, seconds: 3)
-        let committed = try bench.manifest(id).duration
+        let committed = await recorder.status().capturedDuration
         let attempts = bench.disk.writeAttempts
         bench.disk.failAllWrites(ENOSPC)
         await bench.record(recorder, seconds: 3)
@@ -638,7 +638,8 @@ private final class ClosingSource: AudioSource, @unchecked Sendable {
 
     @Test func aFullDiskAtTheManifestAlsoEndsTheRecording() async throws {
         let bench = Bench()
-        let recorder = bench.recorder()
+        // A new piece each second, so that there is a manifest to write.
+        let recorder = bench.recorder(configure: { $0.pieceDuration = 1 })
         var events = await recorder.eventStream().makeAsyncIterator()
         _ = try await recorder.start(RecordingOptions())
         await bench.record(recorder, seconds: 1)
@@ -683,7 +684,7 @@ private final class ClosingSource: AudioSource, @unchecked Sendable {
         let copy = Bench()
         try FileManager.default.createDirectory(at: copy.root, withIntermediateDirectories: true)
         try FileManager.default.copyItem(at: bench.directories.captures, to: copy.directories.captures)
-        let committed = try bench.manifest(id).duration
+        let committed = await recorder.status().capturedDuration
         _ = try await copy.recorder().recover(id)
         #expect(isPattern(copy.library.saved.first?.samples, seconds: committed))
 
@@ -695,9 +696,9 @@ private final class ClosingSource: AudioSource, @unchecked Sendable {
         let bench = Bench()
         let recorder = bench.recorder()
         var events = await recorder.eventStream().makeAsyncIterator()
-        let id = try await recorder.start(RecordingOptions())
+        _ = try await recorder.start(RecordingOptions())
         await bench.record(recorder, seconds: 2)
-        let committed = try bench.manifest(id).duration
+        let committed = await recorder.status().capturedDuration
         let attempts = bench.disk.writeAttempts
         bench.disk.failAllWrites(EIO)
         await bench.record(recorder, seconds: 5)

@@ -119,7 +119,7 @@ import Testing
         let first = bench.recorder()
         let id = try await first.start(RecordingOptions())
         await bench.record(first, seconds: 2)
-        let committed = try bench.manifest(id).duration
+        let committed = await first.status().capturedDuration
 
         let crash = CrashPoint(step)
         let second = bench.recorder(hook: crash.hook)
@@ -297,7 +297,8 @@ import Testing
         _ = try await next.recover(id)
         let entry = try #require(bench.library.saved.first)
         #expect(isPattern(entry.samples, seconds: 3.1))
-        #expect(entry.capture.gaps.count == 1 && near(entry.capture.gaps.first?.duration, 0.4))
+        // The manifest was last written when this piece began, with exactly these frames.
+        #expect(entry.capture.gaps.isEmpty)
     }
 
     @Test func wholeFramesBeyondTheManifestAreUsed() async throws {

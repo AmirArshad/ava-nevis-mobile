@@ -337,10 +337,11 @@ import Testing
     /// Audio that was forced to disk is gone from the piece being written. No crash and no
     /// power cut does that, only a damaged file system or a drive that lies.
     ///
-    /// The piece is the first one. It was committed ten times, a tenth of a second each.
+    /// The piece is the first one. It was committed ten times, a tenth of a second each. The
+    /// manifest knows of the first commit only, so the rest of the loss is not reported.
     @Test(arguments: [
         // Kept seconds, then the gap that recovery reports.
-        (kept: 0.5, missing: 0.5), (kept: 0.05, missing: 0.95),
+        (kept: 0.5, missing: 0), (kept: 0.05, missing: 0.05),
     ]) func committedAudioThatIsGoneFromTheOpenPiece(kept: TimeInterval, missing: TimeInterval) async throws {
         let bench = Bench()
         let recorder = bench.recorder(configure: { $0.commitInterval = 0 })
@@ -355,7 +356,7 @@ import Testing
         let recorder = bench.recorder(configure: { $0.pieceDuration = 1; $0.commitInterval = 0 })
         let id = try await recorder.start(RecordingOptions())
         await bench.record(recorder, seconds: 1.5)
-        try await expectGone(bench, id, piece: 2, kept: nil, from: 1, missing: 0.5)
+        try await expectGone(bench, id, piece: 2, kept: nil, from: 1, missing: 0.1)
     }
 
     /// While paused or interrupted, nothing more is written, and the count is exact.
