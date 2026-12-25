@@ -148,6 +148,25 @@ import Testing
         #expect(try files.names() == ["meetings.json"])
     }
 
+    /// The audio of one delete cannot be removed yet. The next delete empties the list and
+    /// writes its own note, and from then on nothing says that the first audio may go.
+    @Test func aFileThatCouldNotBeRemovedIsRemovedAfterAnotherDelete() async throws {
+        let files = try seeded()
+        let library = files.open()
+        files.failures.cut(at: .metadataSaved)
+        await #expect(throws: PowerCut.self) { try await library.delete(id) }
+        files.failures.cut(at: nil)
+        let audio = files[try #require(files.names { $0.hasPrefix(".meeting_\(id).opus.deleting.") }.first)]
+        #expect(chflags(audio.path, UInt32(UF_IMMUTABLE)) == 0)
+        defer { chflags(audio.path, 0) }
+        try await library.delete(RecordingID(other))
+        chflags(audio.path, 0)
+        for _ in 0..<2 { try await files.open().start() }
+        withKnownIssue("The second delete replaces the note that names the first one's file, and an empty list cannot judge it") {
+            #expect(!FileManager.default.fileExists(atPath: audio.path))
+        }
+    }
+
     @Test func aFailedSavePutsTheFilesBackAtOnce() async throws {
         let files = try seeded()
         let names = try files.names()
