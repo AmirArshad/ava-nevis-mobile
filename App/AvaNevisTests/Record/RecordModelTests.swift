@@ -1,0 +1,379 @@
+import AVCore
+import Foundation
+import Testing
+@testable import AvaNevis
+
+@MainActor
+@Suite struct RecordStartTests {
+    @Test func theOrderIsReminderPermissionStart() async {
+        let bench = RecordBench(permission: .undetermined, reminderSeen: false)
+        await bench.follow()
+        await bench.model.startTapped()
+        #expect(bench.model.startStep == .reminder)
+        #expect(!bench.preferences.recordingReminderSeen)
+        #expect(bench.permission.asked == 0)
+
+        await bench.model.acceptReminder()
+        #expect(bench.preferences.recordingReminderSeen)
+        #expect(bench.model.startStep == .microphone)
+        #expect(bench.permission.asked == 0, "the system asks only after the explanation")
+        #expect(await bench.recorder.calls.isEmpty)
+
+        await bench.model.askForMicrophone()
+        #expect(bench.permission.asked == 1)
+        #expect(bench.model.startStep == nil)
+        #expect(await bench.recorder.calls == ["start"])
+        #expect(bench.model.display.controls == .session)
+    }
+
+    @Test func theReminderComesOnce() async {
+        let bench = RecordBench(reminderSeen: false)
+        await bench.follow()
+        await bench.model.startTapped()
+        await bench.model.acceptReminder()
+        await bench.model.stop()
+        await bench.model.startTapped()
+        #expect(bench.model.startStep == nil)
+        #expect(await bench.recorder.calls == ["start", "stop", "start"])
+    }
+
+    @Test func closingTheReminderStartsNothingAndShowsItAgain() async {
+        let bench = RecordBench(reminderSeen: false)
+        await bench.follow()
+        await bench.model.startTapped()
+        bench.model.dismissStartSheet()
+        #expect(!bench.preferences.recordingReminderSeen)
+        #expect(await bench.recorder.calls.isEmpty)
+        await bench.model.startTapped()
+        #expect(bench.model.startStep == .reminder)
+    }
+
+    @Test func aRefusedMicrophoneStartsNothing() async {
+        let bench = RecordBench(permission: .undetermined)
+        await bench.follow()
+        bench.permission.answer = false
+        await bench.model.startTapped()
+        await bench.model.askForMicrophone()
+        #expect(bench.model.startStep == .denied)
+        #expect(bench.model.display.line.text == "Microphone access is off")
+        #expect(await bench.recorder.calls.isEmpty)
+    }
+
+    @Test func aDeniedMicrophoneIsNotAskedForAgain() async {
+        let bench = RecordBench(permission: .denied)
+        await bench.follow()
+        await bench.model.startTapped()
+        #expect(bench.model.startStep == .denied)
+        #expect(bench.permission.asked == 0)
+    }
+
+    @Test func whileTheMicrophoneOpensItSaysStartingAndNotRecording() async {
+        let bench = RecordBench()
+        await bench.follow()
+        await bench.recorder.holdStart()
+        let start = Task { await bench.model.startTapped() }
+        #expect(await eventually { await bench.recorder.calls == ["start"] })
+        #expect(bench.model.display.controls == .starting)
+        #expect(bench.model.display.line.text == "Starting")
+        await bench.model.startTapped()
+        #expect(await bench.recorder.calls == ["start"], "a second tap does nothing")
+        await bench.recorder.release()
+        await start.value
+        #expect(bench.model.display.waveform == .live)
+    }
+
+    @Test func aCancelledStartNeverRecords() async {
+        let bench = RecordBench()
+        await bench.follow()
+        await bench.recorder.holdStart()
+        let start = Task { await bench.model.startTapped() }
+        #expect(await eventually { await bench.recorder.status().phase == .starting })
+        // Worst case: the microphone opens in spite of the cancel.
+        await bench.recorder.fail(commands: .superseded)
+        await bench.model.cancelStart()
+        await bench.recorder.fail(commands: nil)
+        await bench.recorder.release()
+        await start.value
+        #expect(await bench.recorder.status().phase == .idle)
+        #expect(bench.model.notice == nil)
+        #expect(await bench.queue.enqueued.isEmpty)
+    }
+
+    @Test(arguments: [
+        (RecorderError.storageFull, "Not enough storage to record"),
+        (.startFailed("The microphone is busy."), "Recording did not start"),
+        (.invalidState(.recording), "Recording did not start"),
+    ])
+    func aFailedStartIsReported(_ error: RecorderError, _ title: String) async {
+        let bench = RecordBench()
+        await bench.follow()
+        await bench.recorder.fail(start: error)
+        await bench.model.startTapped()
+        #expect(bench.problem?.title == title)
+        #expect(bench.model.display.controls == .start)
+        #expect(bench.model.haptic.kind == .warning)
+    }
+
+    @Test func aDenialFoundByTheRecorderOpensTheSettingsSheet() async {
+        let bench = RecordBench()
+        await bench.follow()
+        await bench.recorder.fail(start: .microphoneDenied)
+        await bench.model.startTapped()
+        #expect(bench.model.startStep == .denied)
+    }
+
+    @Test func theChoicesAreFixedAtStart() async {
+        let bench = RecordBench(engine: .parakeetV3)
+        await bench.follow()
+        await bench.model.startTapped()
+        #expect(await bench.recorder.startOptions == [
+            RecordingOptions(audioOnly: false, transcription: .init(engine: .parakeetV3)),
+        ])
+        await bench.model.stop()
+        bench.preferences.recordAudioOnly = true
+        await bench.model.startTapped()
+        #expect(await bench.recorder.startOptions.last == RecordingOptions(audioOnly: true, transcription: nil))
+    }
+
+    @Test func thePlanSaysWhatHappensAfterStop() async {
+        let bench = RecordBench()
+        await bench.follow()
+        await bench.model.refreshPlan()
+        #expect(bench.model.plan == .noEngine)
+        bench.preferences.transcriptionEngine = .parakeetV3
+        await bench.model.refreshPlan()
+        #expect(bench.model.plan == .transcribe(engine: "Parakeet v3"))
+        await bench.queue.set(.needsSetup)
+        await bench.model.refreshPlan()
+        #expect(bench.model.plan == .needsSetup(engine: "Parakeet v3"))
+        bench.preferences.recordAudioOnly = true
+        await bench.model.refreshPlan()
+        #expect(bench.model.plan == .audioOnly)
+    }
+}
+
+@MainActor
+@Suite struct RecordSessionTests {
+    @Test func stopSavesThenQueuesOnce() async {
+        let bench = await RecordBench.recording(engine: .parakeetV3)
+        await bench.model.stop()
+        #expect(bench.saved?.duration == 65)
+        #expect(bench.saved?.transcription == .queued(engine: "Parakeet v3", state: .waiting(.queued)))
+        #expect(await bench.queue.enqueued == [RecordingID("20261225_120000")])
+        #expect(await bench.queue.requests == [TranscriptionRequest(engine: .parakeetV3)])
+
+        bench.queue.updates.send(.init(recordingID: RecordingID("20261225_120000"), engine: .parakeetV3, state: .running(fraction: 0.2)))
+        #expect(await eventually {
+            bench.saved?.transcription == .queued(engine: "Parakeet v3", state: .running(fraction: 0.2))
+        })
+    }
+
+    @Test func withoutAnEngineNothingIsQueued() async {
+        let bench = await RecordBench.recording()
+        await bench.model.stop()
+        #expect(bench.saved?.transcription == .noEngine)
+        #expect(await bench.queue.enqueued.isEmpty)
+    }
+
+    @Test func audioOnlyIsNeverQueuedAlsoWithAnEngine() async {
+        let bench = await RecordBench.recording(engine: .parakeetV3, audioOnly: true)
+        await bench.model.stop()
+        #expect(bench.saved?.transcription == .audioOnly)
+        #expect(await bench.queue.enqueued.isEmpty)
+    }
+
+    @Test func aRefusedQueueDoesNotHideThatTheRecordingIsSaved() async {
+        let bench = await RecordBench.recording(engine: .parakeetV3)
+        await bench.queue.fail(.engineFailed("No room."))
+        await bench.model.stop()
+        #expect(bench.saved?.transcription == .notQueued("No room."))
+    }
+
+    @Test func itSaysSavingUntilStopReturns() async {
+        let bench = await RecordBench.recording()
+        await bench.recorder.holdStop()
+        let stop = Task { await bench.model.stop() }
+        #expect(await eventually { await bench.recorder.calls.last == "stop" })
+        #expect(bench.model.display.line.text == "Saving")
+        #expect(bench.model.display.controls == .finishing)
+        #expect(bench.model.notice == nil)
+        // Nothing else gets through meanwhile.
+        await bench.model.togglePause()
+        await bench.model.discard()
+        await bench.model.stop()
+        #expect(await bench.recorder.calls == ["start", "stop"])
+        await bench.recorder.release()
+        await stop.value
+        #expect(bench.saved != nil)
+        #expect(bench.model.display.controls == .start)
+    }
+
+    @Test func aFailedSaveOffersRecoveryAndQueuesNothing() async {
+        let bench = await RecordBench.recording(engine: .parakeetV3)
+        await bench.recorder.answer(stop: .failure(.saveFailed("Disk.")))
+        await bench.model.stop()
+        #expect(bench.saved == nil)
+        #expect(bench.problem?.title == "Recording not saved")
+        #expect(bench.problem?.remedy == .recovery)
+        #expect(await bench.queue.enqueued.isEmpty)
+    }
+
+    @Test func supersededIsNotAnErrorToShow() async {
+        let bench = await RecordBench.recording()
+        await bench.recorder.answer(stop: .failure(.superseded))
+        await bench.model.stop()
+        #expect(bench.model.notice == nil)
+    }
+
+    @Test func discardSavesNothingQueuesNothingAndShowsNothingToOpen() async {
+        let bench = await RecordBench.recording(engine: .parakeetV3)
+        await bench.model.discard()
+        #expect(await bench.recorder.calls == ["start", "discard"])
+        #expect(bench.model.notice == nil)
+        #expect(await bench.queue.enqueued.isEmpty)
+        #expect(bench.model.display.controls == .start)
+    }
+
+    @Test func aFailedDiscardSaysTheAudioIsStillThere() async {
+        let bench = await RecordBench.recording()
+        await bench.recorder.fail(commands: .saveFailed("Disk."))
+        await bench.model.discard()
+        #expect(bench.problem?.title == "Recording not deleted")
+    }
+
+    @Test func pauseAndResume() async {
+        let bench = await RecordBench.recording()
+        await bench.model.togglePause()
+        #expect(bench.model.display.waveform == .paused)
+        await bench.model.togglePause()
+        #expect(await bench.recorder.calls == ["start", "pause", "resume"])
+        #expect(bench.model.display.waveform == .live)
+    }
+
+    @Test func aMomentIsConfirmedForAWhile() async {
+        let bench = await RecordBench.recording()
+        await bench.model.mark()
+        #expect(bench.model.markedPosition == 12)
+        #expect(bench.model.haptic.kind == .mark)
+        #expect(await eventually { bench.model.markedPosition == nil })
+    }
+
+    @Test func aMomentThatWasNotKeptIsNotConfirmed() async {
+        let bench = await RecordBench.recording()
+        await bench.recorder.losesMarkers()
+        await bench.model.mark()
+        #expect(bench.model.markedPosition == nil)
+        #expect(bench.model.haptic.kind != .mark)
+    }
+
+    @Test func levelsDrawTheWaveformAndOldBarsGoWhenAudioStops() async {
+        let bench = await RecordBench.recording()
+        bench.recorder.levels.send(AudioLevel(peak: 0.5, rms: 0.2))
+        #expect(await eventually { bench.model.waveform[0] == 0.5 })
+        var status = await bench.recorder.status()
+        status.audioArriving = false
+        status.warnings = [.noAudioArriving]
+        await bench.recorder.set(status)
+        #expect(await eventually { bench.model.display.waveform == .noAudio })
+        #expect(bench.model.waveform[0] == 0)
+        #expect(bench.spoken.texts.contains { $0.hasPrefix("No audio arriving") })
+        #expect(bench.model.haptic.kind == .warning)
+    }
+
+    @Test func aNewModelPicksUpARunningSession() async {
+        let bench = await RecordBench.recording()
+        let other = RecordBench(recorder: bench.recorder)
+        await other.model.activate()
+        #expect(other.model.display.waveform == .live)
+        await other.model.stop()
+        #expect(other.saved != nil)
+    }
+}
+
+@MainActor
+@Suite struct RecordEventTests {
+    private let ended = StoppedRecording(recordingID: RecordingID("20261225_130000"), duration: 30, endReason: .inputLost)
+
+    @Test func anInterruptionIsAnnouncedAndItsGapShown() async {
+        let bench = await RecordBench.recording()
+        var status = await bench.recorder.status()
+        status.phase = .interrupted
+        status.audioArriving = false
+        await bench.recorder.set(status)
+        bench.recorder.events.send(.interrupted)
+        #expect(await eventually { bench.spoken.texts.contains { $0.hasPrefix("Recording interrupted") } })
+        #expect(await eventually { bench.model.display.waveform == .interrupted })
+        #expect(bench.model.lastGap == nil)
+
+        status.phase = .recording
+        status.audioArriving = true
+        status.gaps = [CaptureGap(position: 10, duration: 42, reason: .interruption)]
+        await bench.recorder.set(status)
+        bench.recorder.events.send(.resumedAfterInterruption(gap: 42))
+        #expect(await eventually { bench.model.lastGap?.duration == 42 })
+        #expect(await eventually { bench.spoken.texts.contains { $0.hasPrefix("Recording continues") } })
+    }
+
+    @Test func aRecordingThatEndedByItselfIsShownAsSaved() async {
+        let bench = await RecordBench.recording()
+        await bench.recorder.set(.idle)
+        bench.recorder.events.send(.endedEarly(ended))
+        #expect(await eventually { bench.saved?.endReason == .inputLost })
+    }
+
+    @Test func anEarlyEndThatWasNotSavedSaysWhetherItCanBeRecovered() async {
+        let bench = await RecordBench.recording()
+        let id = CaptureSessionID()
+        bench.recorder.events.send(.endedEarlyUnsaved(id, .storageFull))
+        #expect(await eventually { bench.problem != nil })
+        #expect(bench.problem?.title == "Recording ended early and was not saved")
+        #expect(bench.problem?.remedy == RecordNotice.Problem.Remedy.none)
+
+        bench.model.dismissNotice()
+        await bench.recorder.leave([.init(id: id, startedAt: .now, recoverableDuration: 5, audioOnly: false)])
+        bench.recorder.events.send(.endedEarlyUnsaved(id, .storageFull))
+        #expect(await eventually { bench.problem?.remedy == .recovery })
+    }
+
+    @Test(arguments: [true, false])
+    func notificationsComeOnlyWhileTheAppIsNotActive(_ isActive: Bool) async {
+        let sent = Mailbox()
+        let bench = RecordBench()
+        let alerts = RecordingAlerts(
+            services: bench.services, preferences: bench.preferences,
+            notifier: RecordingNotifier { await sent.add($0) }, isAppActive: { isActive }
+        )
+        alerts.start()
+        #expect(await eventually { await bench.recorder.eventStreams == 1 })
+        bench.recorder.events.send(.interrupted)
+        if !isActive {
+            #expect(await eventually { await sent.alerts.map(\.title) == ["Recording interrupted"] })
+        }
+        // `handle` returns when everything is done, so an empty list is final.
+        await alerts.handle(.interrupted)
+        #expect(await sent.alerts.count == (isActive ? 0 : 2))
+    }
+
+    @Test(arguments: [true, false])
+    func appLockHidesTheTitle(_ isLocked: Bool) async throws {
+        let directories = AppDirectories.temporary()
+        let (library, id) = try await savedRecording(in: directories, request: .init(engine: .parakeetV3))
+        try await library.rename(id, to: "Salary talk")
+        let bench = RecordBench(directories: directories, library: library)
+        bench.preferences.appLockEnabled = isLocked
+        let sent = Mailbox()
+        let alerts = RecordingAlerts(
+            services: bench.services, preferences: bench.preferences,
+            notifier: RecordingNotifier { await sent.add($0) }, isAppActive: { false }
+        )
+        await alerts.handle(.endedEarly(.init(recordingID: id, duration: 1, endReason: .inputLost)))
+        let alert = try #require(await sent.alerts.first)
+        #expect((alert.title + alert.body).contains("Salary talk") == !isLocked)
+        #expect(await bench.queue.enqueued == [id], "with the engine saved in the recording, not today's choice")
+    }
+}
+
+actor Mailbox {
+    private(set) var alerts: [RecordingNotifier.Alert] = []
+    func add(_ alert: RecordingNotifier.Alert) { alerts.append(alert) }
+}
