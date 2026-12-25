@@ -86,9 +86,10 @@ public actor CaptureRecorder: Recorder {
     /// Captures from an earlier run that are being saved or discarded now.
     private var busy: Set<CaptureSessionID> = []
     private var settling: Task<Void, Never>?
-    /// The library had these at a commit in this process. Never offered again, also
-    /// when their folder could not be removed yet.
-    private var savedCaptures: Set<CaptureSessionID> = []
+    /// The library was found to have these, at a commit or when asked. Never offered
+    /// again, also when their folder could not be removed yet, and a late Recover or
+    /// Discard gets a true answer although the folder is gone.
+    private var savedCaptures: [CaptureSessionID: StoppedRecording] = [:]
     /// The library's last answer about these was that it does not have them.
     private var unsavedCaptures: Set<CaptureSessionID> = []
 
@@ -434,6 +435,7 @@ public actor CaptureRecorder: Recorder {
         }
         // Removing the copy can have made room for the marker.
         isMarked = isMarked || mark()
+        if isForgotten { await hook?(.copyForgotten) }
         if isMarked {
             if isForgotten {
                 do { try folder.delete() } catch { log.error("Discarded capture not deleted yet: \(error)") }
@@ -531,21 +533,31 @@ public actor CaptureRecorder: Recorder {
 
         // Whether it works or not, an earlier answer is out of date.
         unsavedCaptures.remove(folder.id)
-        let recordingID = try await library.commit(FinishedCapture(
-            sessionID: folder.id,
-            audioFile: file.url,
-            startedAt: manifest.startedAt,
-            duration: manifest.duration,
-            audioOnly: manifest.audioOnly,
-            endReason: reason,
-            gaps: manifest.gaps,
-            markers: manifest.markers,
-            input: manifest.input,
-            transcription: manifest.transcription
-        ))
+        let recordingID: RecordingID
+        do {
+            recordingID = try await library.commit(FinishedCapture(
+                sessionID: folder.id,
+                audioFile: file.url,
+                startedAt: manifest.startedAt,
+                duration: manifest.duration,
+                audioOnly: manifest.audioOnly,
+                endReason: reason,
+                gaps: manifest.gaps,
+                markers: manifest.markers,
+                input: manifest.input,
+                transcription: manifest.transcription
+            ))
+        } catch {
+            // It can fail after the new list is in place. Only the library knows, and
+            // `saved` promises that everything is on disk.
+            guard case .saved(let id)? = try? await library.recordingID(forCapture: folder.id) else { throw error }
+            log.error("The commit failed after it had saved: \(error)")
+            recordingID = id
+        }
         // The recording is safe now. Nothing after this line may report a failed save;
         // what is left over goes with the next housekeeping.
-        savedCaptures.insert(folder.id)
+        let saved = StoppedRecording(recordingID: recordingID, duration: manifest.duration, endReason: reason)
+        savedCaptures[folder.id] = saved
         await hook?(.libraryCommitted)
 
         manifest.state = .saved
@@ -557,7 +569,7 @@ public actor CaptureRecorder: Recorder {
         } catch {
             log.error("Saved capture not removed yet: \(error)")
         }
-        return StoppedRecording(recordingID: recordingID, duration: manifest.duration, endReason: reason)
+        return saved
     }
 
     /// Encoding hours of audio takes minutes, so it does not block this actor.
@@ -645,9 +657,14 @@ public actor CaptureRecorder: Recorder {
         // While waiting, the user may have begun to recover it.
         guard isIdle(folder.id) else { return }
         switch answer {
-        case .notSaved: unsavedCaptures.insert(folder.id)
+        case .notSaved:
+            unsavedCaptures.insert(folder.id)
+            // Saved once, but the library's audio is gone since: this is the only copy.
+            if FileManager.default.fileExists(atPath: folder.manifestURL.path) { savedCaptures[folder.id] = nil }
         case .saved(let id): remove(folder, as: .saved, id)
-        case .deleted: remove(folder, as: .discarded, nil)
+        case .deleted:
+            savedCaptures[folder.id] = nil
+            remove(folder, as: .discarded, nil)
         }
     }
 
@@ -658,6 +675,12 @@ public actor CaptureRecorder: Recorder {
             case .recoverable(let found, _, mayBeSaved: true): manifest = found
             case .damaged(_, mayBeSaved: true): manifest = CaptureManifest(sessionID: folder.id, startedAt: clock.date(), audioOnly: false)
             default: return
+            }
+            if let recordingID, savedCaptures[folder.id] == nil {
+                savedCaptures[folder.id] = StoppedRecording(
+                    recordingID: recordingID, duration: manifest.duration,
+                    endReason: manifest.endReason ?? .recoveredAfterInterruption
+                )
             }
             manifest.state = state
             manifest.recordingID = recordingID
@@ -673,7 +696,7 @@ public actor CaptureRecorder: Recorder {
         await housekeeping()
         guard ownsCaptures else { return [] }
         return idleFolders().compactMap { folder in
-            guard !savedCaptures.contains(folder.id),
+            guard savedCaptures[folder.id] == nil,
                   case .recoverable(let manifest, _, let mayBeSaved) = look(folder),
                   !mayBeSaved || unsavedCaptures.contains(folder.id)
             else { return nil }
@@ -691,7 +714,7 @@ public actor CaptureRecorder: Recorder {
         await housekeeping()
         guard ownsCaptures else { return [] }
         return idleFolders().compactMap { folder in
-            guard !savedCaptures.contains(folder.id) else { return nil }
+            guard savedCaptures[folder.id] == nil else { return nil }
             switch look(folder) {
             case .damaged(let reason, _):
                 return DamagedCapture(id: folder.id, reason: reason)
@@ -738,9 +761,9 @@ public actor CaptureRecorder: Recorder {
     /// Opens a capture from an earlier run. The caller ends it with `letGo`.
     private func open(_ id: CaptureSessionID) throws(RecorderError) -> CaptureFolder? {
         if !ownsCaptures || !isIdle(id) { throw .superseded }
+        if savedCaptures[id] != nil { throw .superseded }
         // Taking the folder from the listing also means that `id` is never used as a path.
         guard let folder = idleFolders().first(where: { $0.id == id }) else { return nil }
-        if savedCaptures.contains(id) { throw .superseded }
         switch locks.take(folder) {
         case .held: break
         case .gone: return nil
@@ -758,6 +781,13 @@ public actor CaptureRecorder: Recorder {
 
     public func recover(_ id: CaptureSessionID) async throws(RecorderError) -> StoppedRecording {
         await housekeeping()
+        if let saved = savedCaptures[id], ownsCaptures, isIdle(id) {
+            // Saved already, perhaps from another window. The user may have deleted it since.
+            let recording: CaptureSaveState
+            do { recording = try await library.recordingID(forCapture: id) } catch { throw .saveFailed("\(error)") }
+            guard case .saved(saved.recordingID) = recording else { throw .noAudio }
+            return saved
+        }
         guard let folder = try open(id) else { throw .noAudio }
         defer { letGo(id) }
         guard case .recoverable(var manifest, var file, _) = folder.inspect() else { throw .noAudio }
@@ -778,7 +808,8 @@ public actor CaptureRecorder: Recorder {
 
     public func discardRecoverable(_ id: CaptureSessionID) async throws(RecorderError) {
         await housekeeping()
-        // Already gone is what was asked for.
+        // Already gone is what was asked for, but not when it was saved: `open` then
+        // throws `superseded`, because the recording is in the library.
         guard let folder = try open(id) else { return }
         defer { letGo(id) }
         let manifest: CaptureManifest
@@ -1257,6 +1288,7 @@ enum CaptureStep: Hashable, Sendable {
     case markedSaved
     case willMarkDiscarded
     case markedDiscarded
+    case copyForgotten
 }
 
 /// Why nothing is recorded in phase `interrupted`.

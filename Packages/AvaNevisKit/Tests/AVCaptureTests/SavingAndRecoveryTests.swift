@@ -36,7 +36,9 @@ import Testing
         #expect(entry.capture.markers.allSatisfy { $0 <= committed })
         #expect(!bench.exists(id))
         #expect(await next.recoverableCaptures().isEmpty)
-        #expect(await failure { () async throws(RecorderError) in try await next.recover(id) } == .noAudio)
+        // Asked again, for example from another window, the answer is the same recording.
+        #expect(try await next.recover(id).recordingID == bench.library.saved.first?.id)
+        #expect(bench.library.calls == 1)
     }
 
     @Test(arguments: [CaptureStep.microphoneClosed, .lastAudioCommitted, .encoded, .markedEncoded])

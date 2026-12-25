@@ -271,10 +271,12 @@ public protocol Recorder: Sendable {
     /// discarded capture.
     func recoverableCaptures() async -> [RecoverableCapture]
 
-    /// Saves a capture found at launch as a recording that "ended early".
+    /// Saves a capture found at launch as a recording that "ended early". Answers with
+    /// the same recording when it has been saved already.
     func recover(_ id: CaptureSessionID) async throws(RecorderError) -> StoppedRecording
 
-    /// Discards a capture found at launch. It can never come back.
+    /// Discards a capture found at launch. It can never come back. Throws
+    /// `superseded` when it has been saved meanwhile: the library has the recording.
     func discardRecoverable(_ id: CaptureSessionID) async throws(RecorderError)
 }
 
@@ -340,8 +342,8 @@ public struct FinishedCapture: Hashable, Codable, Sendable {
 /// What the library knows about a capture.
 public enum CaptureSaveState: Hashable, Sendable {
     /// The library does not have it. Also when a recording lists the capture but
-    /// its audio file is gone: the capture then holds the only copy, and
-    /// `commit` puts it back.
+    /// its audio file is gone or not complete: the capture then holds the only whole
+    /// copy, and `commit` puts it back.
     case notSaved
     /// The library has it, forced to disk. The capture is no longer needed.
     case saved(RecordingID)

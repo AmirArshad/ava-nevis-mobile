@@ -314,12 +314,13 @@ public actor FileRecordingLibrary: RecordingLibrary {
         let sourceSize = source.info(capture.audioFile.lastPathComponent)?.size ?? 0
         let intentName = CommitIntent.fileName(sessionID: session)
 
-        if let known = rows.first(where: { RecordMapping.sessionID($0) == session }) {
+        if let index = rows.firstIndex(where: { RecordMapping.sessionID($0) == session }) {
+            let known = rows[index]
             let id = RecordingID(RecordMapping.id(known))
             guard let audio = RecordMapping.fileName(known, "audioPath") else { throw LibraryError.audioMissing(id) }
             do {
-                if folder.info(audio)?.size ?? 0 == 0 {
-                    // Listed, but its audio is gone. The capture still has it.
+                if !hasWholeAudio(known) {
+                    // Listed, but its audio is gone or cut off. The capture still has it.
                     guard sourceSize > 0 else { throw LibraryError.audioMissing(id) }
                     try copyAudio(from: capture.audioFile, size: sourceSize, to: audio)
                 }
@@ -327,6 +328,12 @@ public actor FileRecordingLibrary: RecordingLibrary {
                 throw error
             } catch {
                 throw LibraryError.writeFailed("The recording could not be saved: \(error.localizedDescription)")
+            }
+            if let bytes = RecordMapping.audioBytes(known), let size = folder.info(audio)?.size, size != bytes {
+                // Encoded again, so the replacement has another size.
+                var changed = rows
+                RecordMapping.setAudioBytes(size, in: &changed[index])
+                try saveReporting(changed)
             }
             try completeCommit(of: session, audioName: audio)
             return id
@@ -383,12 +390,20 @@ public actor FileRecordingLibrary: RecordingLibrary {
         try folder.hooks.cut(.noteWritten)
 
         // On failure the copy and its intent stay: the next call takes them up again.
-        let row = mapping.row(for: capture, id: id, audioPath: folder[audioName].path, notePath: folder[noteName].path)
+        var row = mapping.row(for: capture, id: id, audioPath: folder[audioName].path, notePath: folder[noteName].path)
+        RecordMapping.setAudioBytes(sourceSize, in: &row)
         try saveReporting([row] + rows)
         try folder.hooks.cut(.metadataSaved)
         broadcaster.send(.added(RecordingID(id)))
         try removeIntent(intentName)
         return RecordingID(id)
+    }
+
+    /// The audio is there with the size it was saved with. Nothing in the app changes a
+    /// saved audio file. An older record does not say the size; then it must not be empty.
+    private func hasWholeAudio(_ row: JSONObject) -> Bool {
+        guard let name = RecordMapping.fileName(row, "audioPath"), let size = folder.info(name)?.size, size > 0 else { return false }
+        return RecordMapping.audioBytes(row).map { $0 == size } ?? true
     }
 
     /// Makes sure that a listed recording is saved for good. An earlier call may
@@ -409,8 +424,8 @@ public actor FileRecordingLibrary: RecordingLibrary {
         try start()
         let session = sessionID.rawValue
         if let row = try load().first(where: { RecordMapping.sessionID($0) == session }) {
-            // Listed, but its audio is gone: the capture has the only copy.
-            guard let audio = RecordMapping.fileName(row, "audioPath"), folder.info(audio)?.size ?? 0 > 0 else { return .notSaved }
+            // Listed, but its audio is gone or cut off: the capture has the only whole copy.
+            guard let audio = RecordMapping.fileName(row, "audioPath"), hasWholeAudio(row) else { return .notSaved }
             try completeCommit(of: session, audioName: audio)
             return .saved(RecordingID(RecordMapping.id(row)))
         }
@@ -437,6 +452,7 @@ public actor FileRecordingLibrary: RecordingLibrary {
                 if !references.contains(note) { try folder.remove(note) }
                 try folder.sync()
             }
+            try folder.hooks.cut(.copyForgotten)
             try folder.remove(intentName)
             try folder.sync()
         } catch {
@@ -638,9 +654,13 @@ public actor FileRecordingLibrary: RecordingLibrary {
             try? folder.sync()
             if let session { forgetDeletedCapture(session) }
         }
+        // A leftover capture of this recording must never bring it back.
+        do { if let session { try rememberDeletedCapture(session) } } catch {
+            putBack()
+            throw LibraryError.writeFailed("The recording could not be deleted: \(error.localizedDescription)")
+        }
+        try folder.hooks.cut(.deletionNoted)
         do {
-            // A leftover capture of this recording must never bring it back.
-            if let session { try rememberDeletedCapture(session) }
             for name in try ownedFiles(of: row, others: rows) {
                 let tombstone = folder.tombstoneName(for: name)
                 try folder.rename(name, to: tombstone)
