@@ -13,9 +13,19 @@ import Testing
         var current = ModelSetupState.notInstalled
         var folder: URL?
         var isDamaged = false
+        private(set) var verifications = 0
+        let variant: String?
         let states = Broadcaster<ModelSetupState>()
 
+        init(variant: String? = "int8-v2") { self.variant = variant }
+
         func damage() { isDamaged = true }
+
+        /// An older set is on the device. Its folder is not offered.
+        func requireUpdate() {
+            current = .updateRequired
+            states.send(.updateRequired)
+        }
 
         func finish(_ folder: URL) {
             self.folder = folder
@@ -23,18 +33,119 @@ import Testing
             states.send(.ready)
         }
 
-        func models() -> [ModelDescriptor] { [] }
+        func models() -> [ModelDescriptor] {
+            [ModelDescriptor(
+                id: ParakeetEngine.model, name: "", purpose: "", kind: .pinnedDownload, downloadSize: 1,
+                source: nil, revision: "rev", variant: variant, license: nil, attribution: nil
+            )]
+        }
         func state(of model: ModelID) -> ModelSetupState { current }
         func stateStream(of model: ModelID) -> AsyncStream<ModelSetupState> { states.stream(initial: current) }
         func install(_ model: ModelID) async throws(ModelSetupError) { Issue.record("The engine must never install") }
         func cancel(_ model: ModelID) {}
         func remove(_ model: ModelID) async throws(ModelSetupError) { Issue.record("The engine must never remove") }
         func installedLocation(of model: ModelID) -> URL? { folder }
-        func verifiedLocation(of model: ModelID) -> URL? { isDamaged ? nil : folder }
+        func verifiedLocation(of model: ModelID) -> URL? {
+            verifications += 1
+            return isDamaged ? nil : folder
+        }
     }
 
+    /// A folder with empty model folders and a vocabulary that is not one.
+    private func modelFolder(encoderFile: String) throws -> URL {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        for name in ["Preprocessor.mlmodelc", encoderFile, "Decoder.mlmodelc", "JointDecisionv3.mlmodelc"] {
+            try FileManager.default.createDirectory(at: folder.appendingPathComponent(name), withIntermediateDirectories: true)
+        }
+        try Data("{}".utf8).write(to: folder.appendingPathComponent("parakeet_vocab.json"))
+        return folder
+    }
+
+    // MARK: Which encoder
+
+    @Test(arguments: [
+        (ParakeetEncoder.palettized, "int8", "Encoder.mlmodelc"),
+        (.corrected, "int8-v2", "Encoder_v2.mlmodelc"),
+        (.int4, "int4", "EncoderInt4.mlmodelc"),
+    ])
+    func eachEncoderHasItsOwnFilesAndTheLibraryAgrees(encoder: ParakeetEncoder, variant: String, file: String) throws {
+        #expect(encoder.rawValue == variant)
+        #expect(ParakeetEncoder(rawValue: variant) == encoder)
+        #expect(encoder.requiredFiles.count == 5)
+        #expect(Set(encoder.requiredFiles) == ["Preprocessor.mlmodelc", file, "Decoder.mlmodelc", "JointDecisionv3.mlmodelc", "parakeet_vocab.json"])
+        let library = ParakeetEngine.libraryNames(for: encoder)
+        #expect(library.variant == variant && library.encoderFile == file)
+
+        // Complete for this encoder, and for no other.
+        let folder = try modelFolder(encoderFile: file)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for other in ParakeetEncoder.allCases {
+            #expect(ParakeetEngine.missingFile(in: folder, encoder: other) == (other == encoder ? nil : other.fileName))
+        }
+    }
+
+    @Test(arguments: ["", "int8v2", "INT8-V2", "int8-v3", "Encoder_v2.mlmodelc"])
+    func anUnknownVariantHasNoEncoder(variant: String) {
+        #expect(ParakeetEncoder(rawValue: variant) == nil)
+    }
+
+    @Test func whatIsStoredNamesTheEncoder() async {
+        var identities: [ParakeetEncoder: EngineModelIdentity] = [:]
+        var keys: Set<String> = []
+        for encoder in ParakeetEncoder.allCases {
+            let engine = ParakeetEngine(setup: FakeSetup(variant: encoder.rawValue), encoder: encoder)
+            identities[encoder] = await engine.identity(language: nil)
+            keys.insert(await engine.loadKey(language: nil))
+        }
+        let name = "parakeet-tdt-0.6b-v3-coreml"
+        #expect(identities == [
+            .palettized: EngineModelIdentity(model: name, revision: "rev", variant: "Encoder.mlmodelc"),
+            .corrected: EngineModelIdentity(model: "\(name) (int8-v2)", revision: "rev", variant: "Encoder_v2.mlmodelc"),
+            .int4: EngineModelIdentity(model: "\(name) (int4)", revision: "rev", variant: "EncoderInt4.mlmodelc"),
+        ])
+        #expect(keys.count == 3)
+    }
+
+    @Test func anOlderInstalledSetNeedsSetup() async {
+        let setup = FakeSetup()
+        await setup.requireUpdate()
+        let engine = ParakeetEngine(setup: setup, encoder: .corrected)
+        #expect(await engine.availability(language: nil) == .needsSetup)
+        await #expect(throws: EngineFailure.modelNotInstalled) { _ = try await engine.prepare(language: nil) }
+    }
+
+    @Test(arguments: ["int8", "int4", nil] as [String?])
+    func anotherPinnedVariantIsNeitherReadyNorLoaded(variant: String?) async throws {
+        // Even when the right files are there.
+        let folder = try modelFolder(encoderFile: "Encoder_v2.mlmodelc")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let setup = FakeSetup(variant: variant)
+        await setup.finish(folder)
+        let engine = ParakeetEngine(setup: setup, encoder: .corrected)
+        #expect(await engine.availability(language: nil) == .needsSetup)
+        await #expect(throws: EngineFailure.loadFailed("The pinned model variant is \(variant ?? "unknown"), this engine needs int8-v2")) {
+            _ = try await engine.prepare(language: nil)
+        }
+        #expect(await setup.verifications == 0)
+    }
+
+    /// The exact message is the adapter's own: the library was not reached.
+    @Test(arguments: [(ParakeetEncoder.corrected, ParakeetEncoder.palettized), (.palettized, .corrected)])
+    func aFolderWithTheOtherSetIsNotLoaded(encoder: ParakeetEncoder, onDisk: ParakeetEncoder) async throws {
+        let folder = try modelFolder(encoderFile: onDisk.fileName)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let setup = FakeSetup(variant: encoder.rawValue)
+        await setup.finish(folder)
+        let engine = ParakeetEngine(setup: setup, encoder: encoder)
+        await #expect(throws: EngineFailure.loadFailed("Missing model file: \(encoder.fileName)")) {
+            _ = try await engine.prepare(language: nil)
+        }
+    }
+
+    // MARK: Setup and loading
+
     @Test func theNetworkIsOffOnceAnEngineExists() {
-        _ = ParakeetEngine(setup: FakeSetup(), encoder: .standard)
+        _ = ParakeetEngine(setup: FakeSetup(), encoder: .corrected)
         #expect(ParakeetEngine.networkIsOff)
     }
 
@@ -50,7 +161,7 @@ import Testing
 
     @Test func availabilityFollowsSetupAndLanguage() async {
         let setup = FakeSetup()
-        let engine = ParakeetEngine(setup: setup, encoder: .standard)
+        let engine = ParakeetEngine(setup: setup, encoder: .corrected)
         #expect(await engine.availability(language: nil) == .needsSetup)
         #expect(await engine.availability(language: "fa") == .unsupportedLanguage)
         var signals = await engine.readySignals(language: nil).makeAsyncIterator()
@@ -63,19 +174,17 @@ import Testing
         let setup = FakeSetup()
         await setup.finish(URL(fileURLWithPath: "/nowhere"))
         await setup.damage()
-        let engine = ParakeetEngine(setup: setup, encoder: .standard)
+        let engine = ParakeetEngine(setup: setup, encoder: .corrected)
         await #expect(throws: EngineFailure.modelNotInstalled) { _ = try await engine.prepare(language: nil) }
     }
 
     @Test func aBrokenModelFolderIsReportedAndLeftAsItIs() async throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let folder = try modelFolder(encoderFile: "Encoder_v2.mlmodelc")
         defer { try? FileManager.default.removeItem(at: folder) }
-        for name in ["Preprocessor", "Encoder", "Decoder", "JointDecisionv3"] {
-            try FileManager.default.createDirectory(at: folder.appendingPathComponent("\(name).mlmodelc"), withIntermediateDirectories: true)
-        }
+        try FileManager.default.removeItem(at: folder.appendingPathComponent("parakeet_vocab.json"))
         let setup = FakeSetup()
         await setup.finish(folder)
-        let engine = ParakeetEngine(setup: setup, encoder: .standard)
+        let engine = ParakeetEngine(setup: setup, encoder: .corrected)
         await #expect(throws: EngineFailure.loadFailed("Missing model file: parakeet_vocab.json")) { _ = try await engine.prepare(language: nil) }
 
         // Goes into FluidAudio's own loader, which refuses the vocabulary.

@@ -114,8 +114,11 @@ public actor TranscriptionQueue: TranscriptionService {
 
     /// The queue with both engines of the app.
     ///
-    /// - Parameter initiallyActive: `false` when the app was launched in the
-    ///   background and is not on screen yet.
+    /// - Parameters:
+    ///   - parakeetEncoder: The encoder of the variant that `modelSetup` pins. With
+    ///     another one, Parakeet jobs wait for setup and nothing is loaded.
+    ///   - initiallyActive: `false` when the app was launched in the background and
+    ///     is not on screen yet.
     public init(
         library: any RecordingLibrary,
         decoder: any AudioFileDecoding,
@@ -124,7 +127,7 @@ public actor TranscriptionQueue: TranscriptionService {
         gate: HeavyWorkGate,
         directories: AppDirectories,
         environment: RunEnvironment = .current(),
-        parakeetEncoder: ParakeetEncoder = .standard,
+        parakeetEncoder: ParakeetEncoder = .corrected,
         activityPolicy: TranscriptionActivityPolicy = .pauseWhenInactive,
         initiallyActive: Bool = true
     ) {

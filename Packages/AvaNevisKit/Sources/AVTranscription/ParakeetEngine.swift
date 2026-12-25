@@ -6,22 +6,40 @@ import Foundation
 // Parakeet v3 through FluidAudio. This is the only file that may import
 // FluidAudio, and `FluidAudioRuntime` the only type that may call it.
 //
-// NOT PROVEN: nothing here has run against real model files. Only the token
-// mapping, the file check and the offline switch are covered by tests.
+// NOT PROVEN: nothing here has run against real model files, neither the corrected
+// encoder nor the older ones. Tests cover the choice of files, the checks before a
+// load, what is stored about a run, the token mapping and the offline switch.
 
-/// Which encoder file the pinned model set holds. Must match what model setup
-/// installs: the engine never looks for another one.
-public enum ParakeetEncoder: Sendable {
-    /// `Encoder.mlmodelc`. FluidAudio calls this precision "int8"; its source says
-    /// the weights are 6-bit palettized.
-    case standard
+/// Which encoder the engine is built for. The raw value is the variant id in the
+/// model catalogue, so `ParakeetEncoder(rawValue:)` finds the encoder of a pinned
+/// variant, and `nil` means that this version of the app cannot run it. The engine
+/// never looks for another encoder than its own.
+public enum ParakeetEncoder: String, CaseIterable, Sendable {
+    /// `Encoder.mlmodelc`, the original file. FluidAudio calls it "int8"; its source
+    /// says the weights are 6-bit palettized and that it can corrupt words, depending
+    /// on the audio that follows (its issue #760).
+    case palettized = "int8"
+    /// `Encoder_v2.mlmodelc`, rebuilt with 8-bit weights. FluidAudio's source says it
+    /// avoids that fault. What the app uses.
+    case corrected = "int8-v2"
     /// `EncoderInt4.mlmodelc`, the smaller download.
     case int4
 
     var fileName: String {
         switch self {
-        case .standard: "Encoder.mlmodelc"
+        case .palettized: "Encoder.mlmodelc"
+        case .corrected: "Encoder_v2.mlmodelc"
         case .int4: "EncoderInt4.mlmodelc"
+        }
+    }
+
+    /// The model name stored with a transcript. It is the only field there that can
+    /// name the encoder: all variants share one revision. The original encoder has no
+    /// suffix, so transcripts that were stored without one keep their meaning.
+    var modelName: String {
+        switch self {
+        case .palettized: ParakeetEngine.model.rawValue
+        case .corrected, .int4: "\(ParakeetEngine.model.rawValue) (\(rawValue))"
         }
     }
 
@@ -71,6 +89,14 @@ private struct FluidAudioRuntime: Sendable {
 
     static var isOffline: Bool { ModelHub.offlineMode }
 
+    static func precision(for encoder: ParakeetEncoder) -> ParakeetEncoderPrecision {
+        switch encoder {
+        case .palettized: .int8
+        case .corrected: .int8V2
+        case .int4: .int4
+        }
+    }
+
     func load(from folder: URL, encoder: ParakeetEncoder) async throws -> AsrManager {
         let models = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<AsrModels, any Error>) in
             // Blocks for up to a minute or more on the first load, so not on a
@@ -83,7 +109,7 @@ private struct FluidAudioRuntime: Sendable {
                         from: folder,
                         version: .v3,
                         configuration: configuration,
-                        encoderPrecision: encoder == .int4 ? .int4 : .int8
+                        encoderPrecision: Self.precision(for: encoder)
                     )
                 })
             }
@@ -142,6 +168,13 @@ actor ParakeetEngine: TranscriptionEngine {
     /// For the test that the switch is on once an engine exists.
     static var networkIsOff: Bool { FluidAudioRuntime.isOffline }
 
+    /// FluidAudio's own names for what is loaded for `encoder`, for the test that
+    /// they are the same as ours.
+    static func libraryNames(for encoder: ParakeetEncoder) -> (variant: String, encoderFile: String) {
+        let precision = FluidAudioRuntime.precision(for: encoder)
+        return (precision.rawValue, precision.encoderFileName)
+    }
+
     func descriptor() -> EngineDescriptor {
         EngineDescriptor(
             id: id,
@@ -152,12 +185,19 @@ actor ParakeetEngine: TranscriptionEngine {
         )
     }
 
+    /// An older installed set (`updateRequired`) and a pinned set with another
+    /// encoder both need setup: neither can be used by this engine.
     func availability(language: String?) async -> EngineAvailability {
         guard Self.supports(language) else { return .unsupportedLanguage }
         guard await setup.state(of: Self.model) == .ready,
+              await pinned()?.variant == encoder.rawValue,
               await setup.installedLocation(of: Self.model) != nil
         else { return .needsSetup }
         return .ready
+    }
+
+    private func pinned() async -> ModelDescriptor? {
+        await setup.models().first { $0.id == Self.model }
     }
 
     /// No choice and "auto" both mean that the model detects the language.
@@ -178,18 +218,22 @@ actor ParakeetEngine: TranscriptionEngine {
     }
 
     func identity(language: String?) async -> EngineModelIdentity {
-        let installed = await setup.models().first { $0.id == Self.model }?.revision
-        return EngineModelIdentity(
-            model: Self.model.rawValue + (encoder == .int4 ? " (int4)" : ""),
-            revision: installed ?? Self.pinnedRevision,
+        EngineModelIdentity(
+            model: encoder.modelName,
+            revision: await pinned()?.revision ?? Self.pinnedRevision,
             variant: encoder.fileName
         )
     }
 
-    /// The language is only a label: one loaded model serves all.
+    /// The language is only a label: one loaded model serves all. Another encoder is
+    /// another model.
     func loadKey(language: String?) -> String { encoder.fileName }
 
     func prepare(language: String?) async throws -> EngineCompute {
+        let variant = await pinned()?.variant
+        guard variant == encoder.rawValue else {
+            throw EngineFailure.loadFailed("The pinned model variant is \(variant ?? "unknown"), this engine needs \(encoder.rawValue)")
+        }
         guard let folder = await setup.verifiedLocation(of: Self.model) else { throw EngineFailure.modelNotInstalled }
         if let missing = Self.missingFile(in: folder, encoder: encoder) {
             throw EngineFailure.loadFailed("Missing model file: \(missing)")
