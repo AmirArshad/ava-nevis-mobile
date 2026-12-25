@@ -58,6 +58,16 @@ Set up once:
 
 Then open `AvaNevis.xcodeproj` in Xcode, choose the AvaNevis scheme and the device, and press Run. If the first build says a `.mobileprovision` file cannot be found, press Run again: Xcode may have replaced the file during the build.
 
+For speed, heat and battery, use the optimised build:
+
+```sh
+scripts/device.sh              # build Release, install it on the device and open it
+scripts/device.sh --replace    # the same, even if the app is open on the device
+scripts/device.sh --simulator  # the Release build in the simulator
+```
+
+If no device is reachable, the script opens the Release build in the simulator instead and says so. That shows the screens; it is not a device test. Installing closes the app, so the script stops if AvaNevis is open on the device: a recording may be running.
+
 You need the device connected to install a new build, read its logs or profile it. You do not need it to write code, build for the simulator or run the tests, and the installed app works without the Mac.
 
 There is no hosted continuous integration while the repository is private.
