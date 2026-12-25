@@ -4,27 +4,27 @@ import Foundation
 import Testing
 
 @Suite(.timeLimit(.minutes(1))) struct UpdateTests {
-    @Test func oldRevisionServesUntilTheNewOneIsVerified() async throws {
+    @Test func oldRevisionStaysUnusedUntilTheNewOneIsVerified() async throws {
         let rig = try await Rig()
         let old = try rig.publish()
         try await rig.store(old).install(Rig.id)
         let new = try rig.publish(revision: Rig.revisionB, seed: 50)
         let store = try rig.store(new)
         try await expectOld(store, rig)
-        #expect(await store.details(of: Rig.id)?.updateAvailable == true)
 
         // A failed update.
         let vocab = Rig.address("vocab.json", Rig.revisionB)
         rig.server.plan([.body(Rig.bytes(1_234, seed: 7))], for: vocab)
         await #expect(throws: ModelSetupError.verificationFailed(file: "vocab.json")) { try await store.install(Rig.id) }
-        #expect(await store.installedLocation(of: Rig.id)?.lastPathComponent == Rig.revisionA)
+        try await expectOld(store, rig)
         try await expectOld(try rig.store(new), rig)
 
         // A cancelled one.
         rig.server.plan([.stall(after: 100)], for: vocab)
         let install = Task { try await store.install(Rig.id) }
         while FileState.of(rig.partialFile(new, "vocab.json")).size != 100 { try await Task.sleep(for: .milliseconds(5)) }
-        #expect(await store.installedLocation(of: Rig.id)?.lastPathComponent == Rig.revisionA)
+        #expect(await store.installedLocation(of: Rig.id) == nil)
+        try rig.expectFirstSetOnDisk()
         await store.cancel(Rig.id)
         await #expect(throws: ModelSetupError.cancelled) { try await install.value }
         try await expectOld(store, rig)
@@ -46,10 +46,11 @@ import Testing
     }
 
     private func expectOld(_ store: PinnedModelStore, _ rig: Rig) async throws {
-        #expect(await store.state(of: Rig.id) == .ready)
-        #expect(await store.installedLocation(of: Rig.id)?.lastPathComponent == Rig.revisionA)
-        #expect(try Data(contentsOf: rig.installFolder().appendingPathComponent(Rig.big)) == Rig.contents()[1].data)
-        #expect(try await store.verifyInstalled(Rig.id))
+        try await rig.expectUpdateRequired(store)
+        // It cannot be loaded, so it is not checked and never shown as loading.
+        #expect(try await store.verifyInstalled(Rig.id) == false)
+        await store.markPreparing(Rig.id)
+        try await rig.expectUpdateRequired(store)
     }
 }
 
@@ -106,11 +107,13 @@ import Testing
             let new = try rig.publish(revision: Rig.revisionB, seed: 50)
             await #expect(throws: ModelSetupError.self) { try await rig.store(new, crashAt: step).install(Rig.id) }
             let store = try rig.store(new)
-            let expected = step == .allVerified ? Rig.revisionA : Rig.revisionB
-            #expect(await store.state(of: Rig.id) == .ready)
-            #expect(await store.installedLocation(of: Rig.id)?.lastPathComponent == expected)
-            #expect(rig.exists(rig.installFolder(Rig.revisionA)) == (step == .allVerified))
-            #expect(try await store.verifyInstalled(Rig.id))
+            if step == .allVerified {
+                try await rig.expectUpdateRequired(store)
+            } else {
+                try await rig.expectInstalled(store, new, seed: 50)
+                #expect(!rig.exists(rig.installFolder(Rig.revisionA)))
+                #expect(try await store.verifyInstalled(Rig.id))
+            }
         }
     }
 
