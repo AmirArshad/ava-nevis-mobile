@@ -180,12 +180,26 @@ public actor AppleSpeechAssets {
     }
 }
 
-/// The real system. NOT PROVEN: never run, because a status or install call may
-/// make the system fetch an asset.
+/// The calls that change what the app holds of the system's speech assets. Apart
+/// from `SystemSpeechAssets` so that their order can be tested.
+protocol SpeechAssetInventory: Sendable {
+    /// The languages this app has a claim on. The system allows only a few per app.
+    func reservedLocales() async -> [Locale]
+    func reserve(_ locale: Locale) async throws
+    /// Returns at once when the asset is already on the device.
+    func downloadAndInstall(_ locale: Locale, progress: @escaping @Sendable (Double) -> Void) async throws
+    func release(_ locale: Locale) async
+}
+
+/// The real system. The order of the calls in `install` is tested with a fake
+/// inventory. The rest is NOT PROVEN: never run, because a status or install call
+/// may make the system fetch an asset.
 ///
 /// API as in the iOS 27.3 SDK interface and Apple's documentation for
 /// `AssetInventory` and `SpeechTranscriber`.
 struct SystemSpeechAssets: SpeechAssetSystem {
+    var inventory: any SpeechAssetInventory = SystemSpeechInventory()
+
     var isAvailable: Bool { SpeechTranscriber.isAvailable }
 
     func supportedLocales() async -> [Locale] { await SpeechTranscriber.supportedLocales }
@@ -206,9 +220,34 @@ struct SystemSpeechAssets: SpeechAssetSystem {
     }
 
     func install(_ locale: Locale, progress: @escaping @Sendable (Double) -> Void) async throws {
-        // The app's claim on the language. `assetInstallationRequest` makes it too,
-        // but not when another app has already installed the asset.
-        try await AssetInventory.reserve(locale: locale)
+        // A claim from an earlier install is the user's, and stays whatever happens here.
+        let code = locale.identifier(.bcp47)
+        let wasReserved = await inventory.reservedLocales().contains { $0.identifier(.bcp47) == code }
+        // The app's claim on the language. The install request makes it too, but not
+        // when another app has already installed the asset.
+        try await inventory.reserve(locale)
+        do {
+            try Task.checkCancellation()
+            try await inventory.downloadAndInstall(locale, progress: progress)
+        } catch {
+            // Only an installed language can be removed in Settings, so a claim left
+            // behind here would use up one of the few places for good. In a task of
+            // its own, because this one may be cancelled.
+            if !wasReserved { await Task { [inventory] in await inventory.release(locale) }.value }
+            throw error
+        }
+    }
+
+    func release(_ locale: Locale) async { await inventory.release(locale) }
+}
+
+/// NOT PROVEN, as above: nothing here has run.
+private struct SystemSpeechInventory: SpeechAssetInventory {
+    func reservedLocales() async -> [Locale] { await AssetInventory.reservedLocales }
+
+    func reserve(_ locale: Locale) async throws { try await AssetInventory.reserve(locale: locale) }
+
+    func downloadAndInstall(_ locale: Locale, progress: @escaping @Sendable (Double) -> Void) async throws {
         guard let request = try await AssetInventory.assetInstallationRequest(
             supporting: [AppleSpeechEngine.transcriber(for: locale)]
         ) else { return }
@@ -223,7 +262,5 @@ struct SystemSpeechAssets: SpeechAssetSystem {
         }
     }
 
-    func release(_ locale: Locale) async {
-        await AssetInventory.release(reservedLocale: locale)
-    }
+    func release(_ locale: Locale) async { await AssetInventory.release(reservedLocale: locale) }
 }
