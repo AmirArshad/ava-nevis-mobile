@@ -15,8 +15,8 @@ struct RecordingRow: View {
                 VStack(alignment: .leading) { date; DurationText(seconds: recording.duration) }
             }
             .foregroundStyle(AvaTheme.secondary)
-            if let reason = recording.endReason, reason != .stopped {
-                StatusLine(text: "Ended early", tone: .warning)
+            if let reason = recording.endReason?.earlyEndText {
+                StatusLine(text: reason, tone: .warning)
             }
             status
             if let run = recording.engineRun {
@@ -34,31 +34,46 @@ struct RecordingRow: View {
 
     @ViewBuilder private var status: some View {
         if recording.audioOnly || recording.transcription.isAudioOnly {
-            StatusLine(text: "Audio only", symbol: "waveform")
+            StatusLine(text: String(localized: "Audio only"), symbol: "waveform")
         } else {
             switch job ?? savedState {
+            // Pending in the library, and no job in the queue.
+            case nil: StatusLine(text: String(localized: "Not transcribed yet"), symbol: "text.bubble")
             case .waiting(let reason):
                 switch reason {
-                case .appNotActive: StatusLine(text: "Transcription paused", symbol: "pause.circle")
-                case .needsModelSetup: StatusLine(text: "Waiting for model setup", symbol: "arrow.down.circle")
-                case .queued: StatusLine(text: "Waiting to transcribe", symbol: "clock")
-                case .deviceBusy: StatusLine(text: "Waiting for device", symbol: "clock")
+                case .appNotActive: StatusLine(text: String(localized: "Transcription paused"), symbol: "pause.circle")
+                case .needsModelSetup: StatusLine(text: String(localized: "Waiting for model setup"), symbol: "arrow.down.circle")
+                case .queued: StatusLine(text: String(localized: "Waiting to transcribe"), symbol: "clock")
+                case .deviceBusy: StatusLine(text: String(localized: "Waiting for device"), symbol: "clock")
                 }
-            case .preparing: StatusLine(text: "Preparing to transcribe", symbol: "hourglass")
-            case .running(let fraction): FractionProgress(title: "Transcribing", fraction: fraction)
+            case .preparing: StatusLine(text: String(localized: "Preparing to transcribe"), symbol: "hourglass")
+            case .running(let fraction): FractionProgress(title: String(localized: "Transcribing"), fraction: fraction)
             case .completed:
-                if recording.engineRun == nil { StatusLine(text: "Transcript engine unknown", tone: .warning) }
+                if recording.engineRun == nil { StatusLine(text: String(localized: "Transcript engine unknown"), tone: .warning) }
             case .failed(_, let message):
-                StatusLine(text: message ?? "Transcription failed", tone: .error)
+                StatusLine(text: message ?? String(localized: "Transcription failed"), tone: .error)
             }
         }
     }
 
-    private var savedState: TranscriptionJobState {
+    private var savedState: TranscriptionJobState? {
         switch recording.transcription {
-        case .pending: .waiting(.queued)
+        case .pending: nil
         case .completed: .completed
         case .failed(let code, let message): .failed(code: code, message: message)
+        }
+    }
+}
+
+extension CaptureEndReason {
+    /// "Ended early" and why, in words. `nil` after a normal Stop.
+    var earlyEndText: String? {
+        switch self {
+        case .stopped: nil
+        case .interruptionNotResumed: String(localized: "Ended early · Interrupted and not resumed")
+        case .inputLost: String(localized: "Ended early · Microphone lost")
+        case .storageFull: String(localized: "Ended early · Storage full")
+        case .recoveredAfterInterruption: String(localized: "Ended early · Recovered after the app closed")
         }
     }
 }
