@@ -59,6 +59,25 @@ struct LibraryFolder: Sendable {
         return String(decoding: data, as: UTF8.self)
     }
 
+    /// The bytes of a regular file. Links are not followed. The error says why it failed.
+    func contents(_ name: String) throws(POSIXError) -> Data {
+        func failure() -> POSIXError { POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        // Without O_NONBLOCK the open of a pipe would wait for a writer.
+        let descriptor = open(self[name].path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        guard descriptor >= 0 else { throw failure() }
+        defer { close(descriptor) }
+        var value = stat()
+        guard fstat(descriptor, &value) == 0 else { throw failure() }
+        guard value.st_mode & S_IFMT == S_IFREG else { throw POSIXError(.EFTYPE) }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 65_536)
+        while true {
+            let count = read(descriptor, &buffer, buffer.count)
+            if count == 0 { return data }
+            if count > 0 { data.append(contentsOf: buffer[..<count]) } else if errno != EINTR { throw failure() }
+        }
+    }
+
     func write(_ data: Data, to name: String) throws {
         try hooks.willWrite(name)
         try DurableFile.writeAtomically(data, to: self[name])

@@ -180,6 +180,62 @@ import Testing
         #expect(try await files.open().recordingID(forCapture: capture.sessionID) == .deleted)
     }
 
+    private static let note = ".deleted-captures.json"
+
+    /// Keeping an unsaved recording from the user is worse than offering a deleted one
+    /// again. The note itself is kept aside.
+    @Test(arguments: ["no access", "a folder", "a link", "not a list"])
+    func aNoteThatStaysUnreadableIsSetAside(_ kind: String) async throws {
+        let files = try TestLibrary()
+        try files.seedDesktop()
+        switch kind {
+        case "no access":
+            try files.write("[\"old\"]", to: Self.note)
+            chmod(files[Self.note].path, 0)
+        case "a folder": try FileManager.default.createDirectory(at: files[Self.note], withIntermediateDirectories: true)
+        case "a link":
+            // The recording would count as deleted if the link were followed.
+            let target = files.base.appendingPathComponent("elsewhere.json")
+            try Data("[\"session-1\"]".utf8).write(to: target)
+            try FileManager.default.createSymbolicLink(at: files[Self.note], withDestinationURL: target)
+        default: try files.write("{\"schemaVersion\": 2}", to: Self.note)
+        }
+        let id = try await files.open().commit(files.capture())
+        #expect(try await files.open().recordings().contains { $0.id == id })
+        #expect(!files.exists(Self.note))
+        #expect(try files.names { $0.hasPrefix(".deleted-captures.unreadable.") }.count == 1)
+    }
+
+    /// As before the first unlock: nothing in the folder can be read. That passes, and
+    /// a note set aside then would bring deleted recordings back.
+    @Test func whileNothingCanBeReadTheNoteStays() async throws {
+        let files = try TestLibrary()
+        try files.seedDesktop()
+        let library = files.open()
+        let capture = try files.capture()
+        let id = try await library.commit(capture)
+        try await library.delete(id)
+        func setMode(_ mode: mode_t) { for name in [Self.note, "meetings.json"] { chmod(files[name].path, mode) } }
+        setMode(0)
+        defer { setMode(0o644) }
+        await #expect(throws: (any Error).self) { try await library.recordingID(forCapture: capture.sessionID) }
+        await #expect(throws: LibraryError.self) { try await library.commit(files.capture("new")) }
+        setMode(0o644)
+        #expect(try await library.recordingID(forCapture: capture.sessionID) == .deleted)
+        _ = try await library.commit(files.capture("new"))
+    }
+
+    /// Names in the note are looked up as folders and must not lead out of the captures folder.
+    @Test func aNoteCannotPointOutsideTheCaptures() async throws {
+        let files = try TestLibrary()
+        try files.seedDesktop()
+        _ = try files.capture("kept")
+        try FileManager.default.createDirectory(at: files.directories.root.appendingPathComponent("x.capture"), withIntermediateDirectories: true)
+        try files.write("[\"../x\", \"\", \"kept\"]", to: Self.note)
+        try await files.open().start()
+        #expect(try JSONDecoder().decode([String].self, from: Data(contentsOf: files[Self.note])) == ["kept"])
+    }
+
     @Test func aGapOfUnknownLengthIsKept() async throws {
         let files = try TestLibrary()
         var capture = try files.capture()

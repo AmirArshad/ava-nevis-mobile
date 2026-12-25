@@ -17,13 +17,44 @@ extension FileRecordingLibrary {
     static let deletedCapturesName = ".deleted-captures.json"
     static let deletedCapturesLimit = 1_000
 
-    /// Throws when the list is there and cannot be read now. A list with damaged
-    /// content counts as empty: offering a deleted recording again is bad, keeping an
-    /// unsaved one from the user is worse.
+    /// Throws when the list is there and cannot be read for a reason that passes. A
+    /// list that stays unreadable is set aside and counts as empty: offering a deleted
+    /// recording again is bad, keeping an unsaved one from the user is worse.
     func deletedCaptures() throws -> [String] {
         guard folder.exists(Self.deletedCapturesName) else { return [] }
-        let data = try Data(contentsOf: folder[Self.deletedCapturesName])
-        return (try? JSONDecoder().decode([String].self, from: data)) ?? []
+        do {
+            let data = try folder.contents(Self.deletedCapturesName)
+            if let sessions = try? JSONDecoder().decode([String].self, from: data) { return sessions }
+        } catch where Self.passes(error.code) || !isLibraryReadable() {
+            throw error
+        } catch {}
+        try setDeletedCapturesAside()
+        return []
+    }
+
+    /// The process or the system is short of something.
+    private static func passes(_ code: POSIXErrorCode) -> Bool {
+        [.EINTR, .EAGAIN, .EBUSY, .EMFILE, .ENFILE, .ENOMEM, .ETIMEDOUT].contains(code)
+    }
+
+    /// Before the first unlock no file can be read, and the error is the same as for a
+    /// file without permission. The library file has the same protection, so it tells
+    /// the two apart. Asked for now: its rows can come from memory.
+    private func isLibraryReadable() -> Bool {
+        guard folder.exists(LibraryFolder.libraryName) else { return true }
+        return (try? folder.contents(LibraryFolder.libraryName)) != nil
+    }
+
+    private func setDeletedCapturesAside() throws {
+        let base = ".deleted-captures.unreadable.\(naming.baseID(for: now()))"
+        var name = "\(base).json"
+        var counter = 1
+        while folder.exists(name) {
+            name = "\(base)_\(counter).json"
+            counter += 1
+        }
+        try folder.rename(Self.deletedCapturesName, to: name)
+        try folder.sync()
     }
 
     /// Called before the delete becomes real, so that no crash can come in between.
@@ -58,8 +89,10 @@ extension FileRecordingLibrary {
         }
     }
 
-    /// False only when the folder is certainly not there.
+    /// False only when the folder is certainly not there. A session ID is the name of a
+    /// folder; any other text could lead out of the captures folder and names no capture.
     private func captureMayExist(_ session: String) -> Bool {
+        guard DesktopNaming.fileName(inPath: session) == session else { return false }
         var info = stat()
         let url = directories.captures.appendingPathComponent("\(session).capture")
         return lstat(url.path, &info) == 0 || (errno != ENOENT && errno != ENOTDIR)

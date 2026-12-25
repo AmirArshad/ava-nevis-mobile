@@ -898,20 +898,19 @@ private final class LateFailures: FinishedCaptureSink, @unchecked Sendable {
         try await expectAudio(library, id, seconds: 1)
     }
 
-    @Test func aNoteAboutDeletionsThatCannotBeReadStopsEverySave() async throws {
+    @Test func aNoteAboutDeletionsThatCannotBeReadNeverCostsANewRecording() async throws {
         let bench = try RealBench()
         try await bench.addEarlierRecording()
         let note = bench.directories.recordings.appendingPathComponent(".deleted-captures.json")
         try Data("[]".utf8).write(to: note)
         chmod(note.path, 0)
-        let recorder = bench.recorder(bench.library())
+        let library = bench.library()
+        let recorder = bench.recorder(library)
         let session = try await recorder.start(RecordingOptions())
         await bench.record(recorder, seconds: 1)
-        let result = await attempt { () async throws(RecorderError) in try await recorder.stop() }
-        withKnownIssue("While the note exists and cannot be read, the library accepts no capture; the captures stay") {
-            _ = try result.get()
-        }
-        #expect(bench.exists(session))
+        let id = try await recorder.stop().recordingID
+        try await expectAudio(library, id, seconds: 1)
+        #expect(!bench.exists(session))
     }
 
     // MARK: Locks
