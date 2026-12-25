@@ -264,6 +264,12 @@ public actor FileRecordingLibrary: RecordingLibrary {
         return try load().first { RecordMapping.id($0) == id.rawValue }.map(recording)
     }
 
+    /// `async` although it never waits: see `attention()`.
+    public func recording(savedFrom sessionID: CaptureSessionID) async throws -> Recording? {
+        try start()
+        return try load().first { RecordMapping.sessionID($0) == sessionID.rawValue }.map(recording)
+    }
+
     func recording(_ row: JSONObject) -> Recording { recording(row, in: folder) }
 
     /// - Parameter folder: where the files of the recording are.
