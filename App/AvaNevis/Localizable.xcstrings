@@ -1,0 +1,1611 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "“%@”." : {
+
+    },
+    "%@ · %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ · %2$@"
+          }
+        }
+      }
+    },
+    "%@ at %@ · %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ at %2$@ · %3$@"
+          }
+        }
+      }
+    },
+    "%@ at %@ · length unknown" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ at %2$@ · length unknown"
+          }
+        }
+      }
+    },
+    "%@ at %@, gap of %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ at %2$@, gap of %3$@"
+          }
+        }
+      }
+    },
+    "%@ at %@, length unknown" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ at %2$@, length unknown"
+          }
+        }
+      }
+    },
+    "%@ bytes" : {
+
+    },
+    "%@ can’t be transcribed on this %@ yet. Your recordings are kept, and you can transcribe them later on a computer." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ can’t be transcribed on this %2$@ yet. Your recordings are kept, and you can transcribe them later on a computer."
+          }
+        }
+      }
+    },
+    "%@ can’t transcribe new recordings with these settings. They are saved." : {
+
+    },
+    "%@ does not have the chosen language." : {
+
+    },
+    "%@ is not available." : {
+
+    },
+    "%@ microphone" : {
+
+    },
+    "%@ No audio that can be recovered was found." : {
+
+    },
+    "%@ of %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ of %2$@"
+          }
+        }
+      }
+    },
+    "%@ of %@ are already on this %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ of %2$@ are already on this %3$@."
+          }
+        }
+      }
+    },
+    "%@ of audio can be saved" : {
+
+    },
+    "%@ of audio is on this %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ of audio is on this %2$@."
+          }
+        }
+      }
+    },
+    "%@ The audio so far is on this %@ and can be recovered." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ The audio so far is on this %2$@ and can be recovered."
+          }
+        }
+      }
+    },
+    "%@, %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@, %2$@"
+          }
+        }
+      }
+    },
+    "%lld languages and regions" : {
+
+    },
+    "A gap of %@ is marked." : {
+
+    },
+    "A licence text is missing from this build." : {
+
+    },
+    "A newer version is available. The installed one keeps working until the new one is checked." : {
+
+    },
+    "A room, a lecture, an interview or your own notes." : {
+
+    },
+    "About" : {
+
+    },
+    "About %@ left" : {
+
+    },
+    "About 6 hours left" : {
+
+    },
+    "After you stop, the audio is saved on this %@. It is not transcribed." : {
+
+    },
+    "After you stop, the recording is saved and waits. Set up %@ in Settings to transcribe it on this %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "After you stop, the recording is saved and waits. Set up %1$@ in Settings to transcribe it on this %2$@."
+          }
+        }
+      }
+    },
+    "After you stop, the recording is saved but not transcribed. %@ cannot run on this %@: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "After you stop, the recording is saved but not transcribed. %1$@ cannot run on this %2$@: %3$@"
+          }
+        }
+      }
+    },
+    "After you stop, the recording is saved but not transcribed. %@ does not have the chosen language." : {
+
+    },
+    "After you stop, the recording is saved on this %@ and not transcribed yet. Choose a transcription engine in Settings." : {
+
+    },
+    "After you stop, the recording is saved, then transcribed on this %@ with %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "After you stop, the recording is saved, then transcribed on this %1$@ with %2$@."
+          }
+        }
+      }
+    },
+    "Allow the microphone" : {
+
+    },
+    "Another recording is still open. Stop it first." : {
+
+    },
+    "Another recording is transcribed first, or this one is about to start." : {
+
+    },
+    "Any available" : {
+
+    },
+    "App reopened" : {
+
+    },
+    "App version" : {
+
+    },
+    "Apple doesn’t report the download size. After you install it, iOS keeps this language pack up to date by itself." : {
+
+    },
+    "Apple Speech" : {
+
+    },
+    "Apple Speech doesn’t have %@. Your recordings are kept, and you can transcribe them later on a computer." : {
+
+    },
+    "Apple Speech is chosen for new recordings." : {
+
+    },
+    "Apple Speech needs to know the language, and one language pack for it." : {
+
+    },
+    "Audio" : {
+
+    },
+    "Audio gap" : {
+
+    },
+    "Audio is transcribed on this %@." : {
+
+    },
+    "Audio only" : {
+
+    },
+    "Audio only. It is not transcribed." : {
+
+    },
+    "Available on this %@" : {
+
+    },
+    "AvaNevis" : {
+
+    },
+    "AvaNevis cannot open its storage" : {
+
+    },
+    "AvaNevis cannot record until you allow it in Settings." : {
+
+    },
+    "AvaNevis cannot record. Nothing was recorded. Allow the microphone for AvaNevis in Settings. If it cannot be changed there, a restriction on this %@ blocks it." : {
+
+    },
+    "AvaNevis is locked" : {
+
+    },
+    "AvaNevis keeps the recording on this %@." : {
+
+    },
+    "AvaNevis needs the microphone to record. Your %@ asks you next." : {
+
+    },
+    "AvaNevis no longer keeps this language pack. iOS deletes it when no other app uses it, so it can stay ready for a while." : {
+
+    },
+    "AvaNevis uses the network only for a model download you start. iOS keeps installed Apple Speech packs up to date by itself." : {
+
+    },
+    "Back 15 seconds" : {
+
+    },
+    "Before you record" : {
+
+    },
+    "Cancel" : {
+
+    },
+    "Cancel download" : {
+
+    },
+    "Check files" : {
+
+    },
+    "Check storage again" : {
+
+    },
+    "Checking" : {
+
+    },
+    "Checking what is installed" : {
+
+    },
+    "Choose a language" : {
+
+    },
+    "Choose a recording to read its transcript or listen to it." : {
+
+    },
+    "Choose how recordings become text. Both ways run on this %@. You can also record now and decide later." : {
+
+    },
+    "Chosen for new recordings" : {
+
+    },
+    "Close" : {
+
+    },
+    "Components" : {
+
+    },
+    "Continue" : {
+
+    },
+    "Continue download" : {
+
+    },
+    "Current line" : {
+
+    },
+    "Damaged captures that cannot be recovered: %lld. They are kept on this %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Damaged captures that cannot be recovered: %1$lld. They are kept on this %2$@."
+          }
+        }
+      }
+    },
+    "Decide later" : {
+
+    },
+    "Decide later and record now" : {
+
+    },
+    "Delete" : {
+
+    },
+    "Delete “%@”?" : {
+
+    },
+    "Delete partial download" : {
+
+    },
+    "Delete the partial download?" : {
+
+    },
+    "Deleting" : {
+
+    },
+    "Deleting the recording" : {
+
+    },
+    "Design gallery" : {
+
+    },
+    "Detect automatically" : {
+
+    },
+    "Detected automatically" : {
+
+    },
+    "Device" : {
+
+    },
+    "Device backup" : {
+
+    },
+    "Discard" : {
+
+    },
+    "Discard recording" : {
+
+    },
+    "Discard recording…" : {
+
+    },
+    "Discard this recording?" : {
+
+    },
+    "Dismiss" : {
+
+    },
+    "Doesn’t have %@" : {
+
+    },
+    "Doesn’t have this language" : {
+
+    },
+    "Done" : {
+
+    },
+    "Download" : {
+
+    },
+    "Download size: %@" : {
+
+    },
+    "Download update" : {
+
+    },
+    "Downloaded models" : {
+
+    },
+    "Edits the name of this recording" : {
+
+    },
+    "Elapsed time" : {
+
+    },
+    "Elapsed: %@" : {
+
+    },
+    "Ended early · Interrupted and not resumed" : {
+
+    },
+    "Ended early · Microphone lost" : {
+
+    },
+    "Ended early · Recovered after the app closed" : {
+
+    },
+    "Ended early · Storage full" : {
+
+    },
+    "Engine" : {
+
+    },
+    "Enter a name of up to 200 characters." : {
+
+    },
+    "Every file is as it should be." : {
+
+    },
+    "Every file is compared with its expected size and fingerprint before it is used." : {
+
+    },
+    "Exact size" : {
+
+    },
+    "Exports" : {
+
+    },
+    "Face ID or Touch ID isn’t available to AvaNevis, so the lock uses the device passcode." : {
+
+    },
+    "Find your exports" : {
+
+    },
+    "Finished" : {
+
+    },
+    "First launch" : {
+
+    },
+    "Follow playback" : {
+
+    },
+    "Forward 15 seconds" : {
+
+    },
+    "Free space available" : {
+
+    },
+    "Free space needed" : {
+
+    },
+    "From %@" : {
+
+    },
+    "Gap of %@ marked at %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Gap of %1$@ marked at %2$@"
+          }
+        }
+      }
+    },
+    "Garden interview" : {
+
+    },
+    "History" : {
+
+    },
+    "If storage runs out, the recording ends early. The audio so far stays on this %@." : {
+
+    },
+    "If you cancel, iOS may still finish a download it shares with other apps." : {
+
+    },
+    "If you cancel, what has arrived is kept." : {
+
+    },
+    "Include recordings" : {
+
+    },
+    "Include recordings in device backup" : {
+
+    },
+    "Include recordings in this device’s backup?" : {
+
+    },
+    "Include them, and a backup can bring them back if this %@ is lost. With iCloud Backup on, they are uploaded to your iCloud." : {
+
+    },
+    "Installed and checked. It needs no connection." : {
+
+    },
+    "Installed on this %@. iOS keeps it up to date by itself." : {
+
+    },
+    "Installed, but not chosen for new recordings." : {
+
+    },
+    "Interrupted" : {
+
+    },
+    "iOS keeps the sound of calls and other apps on the same %@ away from every app." : {
+
+    },
+    "iOS reports progress but not the size." : {
+
+    },
+    "iOS stores Apple Speech language packs. They are not counted here." : {
+
+    },
+    "It can’t record other apps or calls" : {
+
+    },
+    "It goes on only when you tap Continue download." : {
+
+    },
+    "It records what the microphone hears" : {
+
+    },
+    "Its audio is transcribed on this %@ and stays here." : {
+
+    },
+    "Jump to %@" : {
+
+    },
+    "Jump to marked moment at %@" : {
+
+    },
+    "Keep" : {
+
+    },
+    "Keep out of backups" : {
+
+    },
+    "Keep recording" : {
+
+    },
+    "Keep them out, and they exist only on this %@." : {
+
+    },
+    "Language" : {
+
+    },
+    "Large, not compressed" : {
+
+    },
+    "Later" : {
+
+    },
+    "Less than a minute left" : {
+
+    },
+    "Licence" : {
+
+    },
+    "Licences" : {
+
+    },
+    "Licences and credits" : {
+
+    },
+    "Loading languages" : {
+
+    },
+    "Loading recording" : {
+
+    },
+    "Loading recordings" : {
+
+    },
+    "Lock with %@" : {
+
+    },
+    "Lock with passcode" : {
+
+    },
+    "M4A" : {
+
+    },
+    "Main processor" : {
+
+    },
+    "Main processor and graphics" : {
+
+    },
+    "Main processor and Neural Engine" : {
+
+    },
+    "Making a copy" : {
+
+    },
+    "Mark this moment" : {
+
+    },
+    "Markdown" : {
+
+    },
+    "Marked at %@" : {
+
+    },
+    "Marked moment · %@" : {
+
+    },
+    "Marked moments" : {
+
+    },
+    "Measuring" : {
+
+    },
+    "Microphone access is off" : {
+
+    },
+    "Microphone changed" : {
+
+    },
+    "Microphone input" : {
+
+    },
+    "Microphone level" : {
+
+    },
+    "Microphone: %@" : {
+
+    },
+    "Model" : {
+
+    },
+    "Models" : {
+
+    },
+    "Models and unfinished recordings are never backed up." : {
+
+    },
+    "Moment marked at %@" : {
+
+    },
+    "More" : {
+
+    },
+    "More recording actions" : {
+
+    },
+    "Needs a download first" : {
+
+    },
+    "Needs a language pack first" : {
+
+    },
+    "Needs a language. Choose one first." : {
+
+    },
+    "Needs exact line timings" : {
+
+    },
+    "Needs setup" : {
+
+    },
+    "New recordings are saved and wait until %@ is set up." : {
+
+    },
+    "New recordings are saved without a transcript." : {
+
+    },
+    "New recordings are transcribed on this %@ with %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "New recordings are transcribed on this %1$@ with %2$@."
+          }
+        }
+      }
+    },
+    "No analytics, no telemetry and no background uploads." : {
+
+    },
+    "No audio arrived, so there was nothing to save." : {
+
+    },
+    "No audio arriving" : {
+
+    },
+    "No audio arriving. The recording is still open, but nothing is being recorded." : {
+
+    },
+    "No audio is lost, but saving will take longer after you stop." : {
+
+    },
+    "No audio that can be recovered was found." : {
+
+    },
+    "No audio that can be saved was found." : {
+
+    },
+    "No engine for now" : {
+
+    },
+    "No engine is chosen. New recordings are saved and wait until you choose one." : {
+
+    },
+    "No more audio could be written to this %@’s storage, so the recording ended early." : {
+
+    },
+    "No recording is open." : {
+
+    },
+    "No recording saved" : {
+
+    },
+    "No recording selected" : {
+
+    },
+    "No recordings yet" : {
+
+    },
+    "No speech transcribed" : {
+
+    },
+    "Not available on this %@" : {
+
+    },
+    "Not available on this %@ yet" : {
+
+    },
+    "Not chosen" : {
+
+    },
+    "Not enough free storage. %@ more is needed." : {
+
+    },
+    "Not enough storage to record" : {
+
+    },
+    "Not recorded" : {
+
+    },
+    "Not reported by iOS" : {
+
+    },
+    "Not reported by the system" : {
+
+    },
+    "Not transcribed yet" : {
+
+    },
+    "Not transcribed yet. Choose a transcription engine in Settings." : {
+
+    },
+    "Not transcribed. %@" : {
+
+    },
+    "Nothing is being recorded." : {
+
+    },
+    "Nothing is being recorded. It continues when the microphone is free again. If it does not, open AvaNevis." : {
+
+    },
+    "Nothing is downloaded until you agree to it." : {
+
+    },
+    "Nothing to save" : {
+
+    },
+    "Nothing was recorded. Allow the microphone for AvaNevis in Settings." : {
+
+    },
+    "Nothing was recorded. Free some space on this %@, then try again." : {
+
+    },
+    "Nothing was recorded. The microphone could not be opened: %@" : {
+
+    },
+    "Notify me if a recording is interrupted" : {
+
+    },
+    "OK" : {
+
+    },
+    "Open AvaNevis" : {
+
+    },
+    "Open in History" : {
+
+    },
+    "Open Settings" : {
+
+    },
+    "Open the Files app, then On My %@, AvaNevis, Exports." : {
+
+    },
+    "Opening the microphone. Nothing is being recorded yet." : {
+
+    },
+    "Opens in any app" : {
+
+    },
+    "Opens the AvaNevis page in Settings" : {
+
+    },
+    "Opens the recording at this line" : {
+
+    },
+    "Original" : {
+
+    },
+    "Parakeet v3" : {
+
+    },
+    "Parakeet v3 detects the language by itself. For it, a language you choose is only a label." : {
+
+    },
+    "Parakeet v3 is chosen for new recordings." : {
+
+    },
+    "Part of FluidAudio" : {
+
+    },
+    "Partly downloaded" : {
+
+    },
+    "Pause" : {
+
+    },
+    "Pause or resume" : {
+
+    },
+    "Paused" : {
+
+    },
+    "Paused, and writing audio failed" : {
+
+    },
+    "Paused, storage is almost full" : {
+
+    },
+    "Paused, storage is low" : {
+
+    },
+    "Plain text" : {
+
+    },
+    "Play" : {
+
+    },
+    "Playback is off while you are recording." : {
+
+    },
+    "Playback position" : {
+
+    },
+    "Playback speed" : {
+
+    },
+    "Played" : {
+
+    },
+    "Preparing to transcribe" : {
+
+    },
+    "Privacy" : {
+
+    },
+    "Private text in a sheet" : {
+
+    },
+    "Processor asked for" : {
+
+    },
+    "Processor used" : {
+
+    },
+    "Ready" : {
+
+    },
+    "Ready on this %@" : {
+
+    },
+    "Ready to record" : {
+
+    },
+    "Record" : {
+
+    },
+    "Record audio only" : {
+
+    },
+    "Record audio only · No download" : {
+
+    },
+    "Recorded with %@" : {
+
+    },
+    "Recording" : {
+
+    },
+    "Recording and transcription happen on this %@. Nothing is processed in the cloud." : {
+
+    },
+    "Recording cannot continue. The audio so far is on this %@. Allow the microphone for AvaNevis in Settings, or stop to save it." : {
+
+    },
+    "Recording continues" : {
+
+    },
+    "Recording continues. A gap of %@ is marked." : {
+
+    },
+    "Recording could not be read" : {
+
+    },
+    "Recording deleted" : {
+
+    },
+    "Recording did not continue" : {
+
+    },
+    "Recording did not start" : {
+
+    },
+    "Recording ended early and was not saved" : {
+
+    },
+    "Recording ended early and was saved" : {
+
+    },
+    "Recording ended early and was saved, %@" : {
+
+    },
+    "Recording in progress" : {
+
+    },
+    "Recording interrupted" : {
+
+    },
+    "Recording interrupted. Nothing is being recorded." : {
+
+    },
+    "Recording name" : {
+
+    },
+    "Recording not deleted" : {
+
+    },
+    "Recording not saved" : {
+
+    },
+    "Recording other people may need their permission. The law differs from place to place." : {
+
+    },
+    "Recording paused" : {
+
+    },
+    "Recording saved" : {
+
+    },
+    "Recording saved, %@" : {
+
+    },
+    "Recording, but no audio is arriving" : {
+
+    },
+    "Recording, but writing audio failed" : {
+
+    },
+    "Recording, storage is almost full" : {
+
+    },
+    "Recording, storage is low" : {
+
+    },
+    "Recordings" : {
+
+    },
+    "Recordings and storage" : {
+
+    },
+    "Recordings and transcripts stay. iOS deletes the pack later, when no other app uses it." : {
+
+    },
+    "Recordings are kept only on this %@. If it is lost, they are lost too." : {
+
+    },
+    "Recordings are part of this %@’s backup. With iCloud Backup on, they are uploaded to your iCloud." : {
+
+    },
+    "Recordings are saved and transcribed here. Nothing is processed in the cloud. You decide next whether your device backup includes them." : {
+
+    },
+    "Recordings are saved and wait until you choose one." : {
+
+    },
+    "Recordings are saved and wait until you choose." : {
+
+    },
+    "Recordings could not be read" : {
+
+    },
+    "Recordings to recover: %lld" : {
+
+    },
+    "Recover" : {
+
+    },
+    "Recover audio" : {
+
+    },
+    "Recover recordings" : {
+
+    },
+    "Remaining: %@" : {
+
+    },
+    "Remove %@?" : {
+
+    },
+    "Remove language pack" : {
+
+    },
+    "Remove model" : {
+
+    },
+    "Remove this language pack?" : {
+
+    },
+    "Rename" : {
+
+    },
+    "Rename recording" : {
+
+    },
+    "Resume" : {
+
+    },
+    "Retry transcription" : {
+
+    },
+    "Revision" : {
+
+    },
+    "Saved with the transcript when it was made." : {
+
+    },
+    "Saved, %@" : {
+
+    },
+    "Saved, %@. Marked as ended early." : {
+
+    },
+    "Saving" : {
+
+    },
+    "Saving the audio. A long recording can take minutes. You can close this; keep AvaNevis open." : {
+
+    },
+    "Saving the recording" : {
+
+    },
+    "Saving the recording on this %@." : {
+
+    },
+    "Screens" : {
+
+    },
+    "Search languages" : {
+
+    },
+    "Set up %@" : {
+
+    },
+    "Set up model" : {
+
+    },
+    "Set up the model in Settings." : {
+
+    },
+    "Settings" : {
+
+    },
+    "Setup" : {
+
+    },
+    "Setup did not finish" : {
+
+    },
+    "Share" : {
+
+    },
+    "Share audio" : {
+
+    },
+    "Share transcript" : {
+
+    },
+    "Shows what made this transcript" : {
+
+    },
+    "Skip setup" : {
+
+    },
+    "Small, plays everywhere" : {
+
+    },
+    "Speaker, %@" : {
+
+    },
+    "Start a recording in Record. Your audio and transcripts will appear here." : {
+
+    },
+    "Start recording" : {
+
+    },
+    "Started %@" : {
+
+    },
+    "Starting" : {
+
+    },
+    "Starting a recording" : {
+
+    },
+    "Status" : {
+
+    },
+    "Stop and save" : {
+
+    },
+    "Storage is not keeping up" : {
+
+    },
+    "Storage left is unknown" : {
+
+    },
+    "Storage on this %@: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Storage on this %1$@: %2$@"
+          }
+        }
+      }
+    },
+    "Storage too slow, audio lost" : {
+
+    },
+    "Subtitles, SRT" : {
+
+    },
+    "Subtitles, WebVTT" : {
+
+    },
+    "System" : {
+
+    },
+    "That didn’t work. Try again." : {
+
+    },
+    "That was not possible" : {
+
+    },
+    "The audio and transcript are removed from this %@. This cannot be undone." : {
+
+    },
+    "The audio could not be converted." : {
+
+    },
+    "The audio file could not be read." : {
+
+    },
+    "The audio file is damaged or in a format this app cannot read." : {
+
+    },
+    "The audio file of this recording is missing." : {
+
+    },
+    "The audio is safe on this %@ and will be offered for recovery. %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "The audio is safe on this %1$@ and will be offered for recovery. %2$@"
+          }
+        }
+      }
+    },
+    "The audio is still on this %@ and may be offered for recovery. %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "The audio is still on this %1$@ and may be offered for recovery. %2$@"
+          }
+        }
+      }
+    },
+    "The audio is still on this %@, and you can try again. %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "The audio is still on this %1$@, and you can try again. %2$@"
+          }
+        }
+      }
+    },
+    "The audio output could not be started. Try again." : {
+
+    },
+    "The audio so far is on this %@. Open AvaNevis to recover it." : {
+
+    },
+    "The audio so far is stored on this %@." : {
+
+    },
+    "The audio will be deleted. It cannot be recovered." : {
+
+    },
+    "The backup choice could not be applied. Nothing was changed. Try again." : {
+
+    },
+    "The copy could not be written." : {
+
+    },
+    "The copy is also kept in the Exports folder in the Files app." : {
+
+    },
+    "The details of this download are missing, so it can’t be started." : {
+
+    },
+    "The download runs only while AvaNevis is open. If you leave, you can continue it here later." : {
+
+    },
+    "The download starts when this %@ is connected." : {
+
+    },
+    "The earlier transcript is shown below." : {
+
+    },
+    "The engine you chose needs its model before it can start." : {
+
+    },
+    "The Exports folder could not be made. It appears with your first export." : {
+
+    },
+    "The language pack is busy. Try again in a moment." : {
+
+    },
+    "The library file is damaged. A copy was kept. %@" : {
+
+    },
+    "The lock needs a device passcode. Set one in the Settings app first." : {
+
+    },
+    "The microphone could not be opened: %@ The audio so far is on this %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "The microphone could not be opened: %1$@ The audio so far is on this %2$@."
+          }
+        }
+      }
+    },
+    "The microphone is shown once recording starts" : {
+
+    },
+    "The microphone was lost and could not be opened again, so the recording ended early." : {
+
+    },
+    "The model is busy. Try again in a moment." : {
+
+    },
+    "The model is loading. The first time can take more than a minute." : {
+
+    },
+    "The model stays on this %@ and is used only here." : {
+
+    },
+    "The model stays on this %@ and transcribes only here." : {
+
+    },
+    "The recording is busy. Try again in a moment." : {
+
+    },
+    "The recording is open, but no audio is arriving yet." : {
+
+    },
+    "The recording is still open, but nothing is being recorded. Check the microphone." : {
+
+    },
+    "The recording was cut off before you stopped it, so it ended early." : {
+
+    },
+    "The recording was interrupted and could not continue, so it ended early." : {
+
+    },
+    "The recording was not deleted" : {
+
+    },
+    "The recording was not renamed" : {
+
+    },
+    "The recording will be deleted. It cannot be recovered." : {
+
+    },
+    "The saved file, not converted" : {
+
+    },
+    "The saved recording could not be read just now. Try again from History." : {
+
+    },
+    "The system paused the recording. It continues when the microphone is free again, and the gap is marked." : {
+
+    },
+    "The transcript file is missing." : {
+
+    },
+    "The transcription was cancelled." : {
+
+    },
+    "The whole download is %@. When this is off, it waits for Wi-Fi." : {
+
+    },
+    "There is not enough free storage." : {
+
+    },
+    "These are copies. They leave AvaNevis only when you share them." : {
+
+    },
+    "These recordings were cut off before they were saved. Their audio is still on this %@." : {
+
+    },
+    "This %@ can’t run Apple’s on-device speech model. Your recordings are not affected." : {
+
+    },
+    "This %@ is loading the model for the first time. It can take over a minute." : {
+
+    },
+    "This %@ is not writing audio fast enough. Audio is being held in memory and some may be lost. Any lost part is marked as a gap." : {
+
+    },
+    "This %@’s storage refused a write. The audio counted in the timer is stored. Stop soon to save it." : {
+
+    },
+    "This connection is mobile data, a personal hotspot, or in Low Data Mode. The download starts on Wi-Fi." : {
+
+    },
+    "This deletes the model’s files (%@) from this %@. Recordings and transcripts stay. To use it again you download it again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "This deletes the model’s files (%1$@) from this %2$@. Recordings and transcripts stay. To use it again you download it again."
+          }
+        }
+      }
+    },
+    "This deletes what has arrived so far. Recordings and transcripts stay." : {
+
+    },
+    "This device has no passcode. Set one in the Settings app, then try again." : {
+
+    },
+    "This engine does not have the language of this recording." : {
+
+    },
+    "This engine doesn’t have %@. Choose another engine or language." : {
+
+    },
+    "This is a proof of concept, not a release. Keep a copy of recordings you can’t lose." : {
+
+    },
+    "This language isn’t available yet" : {
+
+    },
+    "This model is transcribing a recording. Remove it when that is done." : {
+
+    },
+    "This recording cannot be transcribed here" : {
+
+    },
+    "This recording is no longer in the library." : {
+
+    },
+    "This recording was saved as audio only." : {
+
+    },
+    "This version of AvaNevis does not know this model." : {
+
+    },
+    "Titles and transcripts" : {
+
+    },
+    "Transcribe" : {
+
+    },
+    "Transcribe “%@”?" : {
+
+    },
+    "Transcribed by %@" : {
+
+    },
+    "Transcribed on this %@ with %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Transcribed on this %1$@ with %2$@."
+          }
+        }
+      }
+    },
+    "Transcribing" : {
+
+    },
+    "Transcribing on this %@ with %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Transcribing on this %1$@ with %2$@."
+          }
+        }
+      }
+    },
+    "Transcribing on this %@. Keep AvaNevis on screen." : {
+
+    },
+    "Transcript" : {
+
+    },
+    "Transcript could not be read" : {
+
+    },
+    "Transcript details" : {
+
+    },
+    "Transcript engine unknown" : {
+
+    },
+    "Transcription" : {
+
+    },
+    "Transcription did not start" : {
+
+    },
+    "Transcription failed" : {
+
+    },
+    "Transcription failed. %@" : {
+
+    },
+    "Transcription goes on when AvaNevis is on screen." : {
+
+    },
+    "Transcription is paused. It continues while AvaNevis is open." : {
+
+    },
+    "Transcription paused" : {
+
+    },
+    "Transcription was cancelled." : {
+
+    },
+    "Try again" : {
+
+    },
+    "Try removing again" : {
+
+    },
+    "Try to continue now" : {
+
+    },
+    "Turn on the app lock" : {
+
+    },
+    "Turns recordings in %@ into text on this %@. iOS downloads the speech model from Apple." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Turns recordings in %1$@ into text on this %2$@. iOS downloads the speech model from Apple."
+          }
+        }
+      }
+    },
+    "Unfinished or damaged files are never used." : {
+
+    },
+    "Unknown" : {
+
+    },
+    "Unlock" : {
+
+    },
+    "Unlock to stop or change it." : {
+
+    },
+    "Upcoming" : {
+
+    },
+    "Update available" : {
+
+    },
+    "Use %@" : {
+
+    },
+    "Use %@ after setup" : {
+
+    },
+    "Use for new recordings" : {
+
+    },
+    "Use mobile data" : {
+
+    },
+    "Version" : {
+
+    },
+    "Waiting for audio" : {
+
+    },
+    "Waiting for device" : {
+
+    },
+    "Waiting for model setup" : {
+
+    },
+    "Waiting to be transcribed on this %@ with %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Waiting to be transcribed on this %1$@ with %2$@."
+          }
+        }
+      }
+    },
+    "Waiting to be transcribed. Set up %@ in Settings first." : {
+
+    },
+    "Waiting to transcribe" : {
+
+    },
+    "WAV" : {
+
+    },
+    "Welcome" : {
+
+    },
+    "What happens to your recordings" : {
+
+    },
+    "When the lock is on, AvaNevis asks again after %lld seconds away. A recording goes on while the app is locked." : {
+
+    },
+    "With title and timestamps" : {
+
+    },
+    "You can change this in Settings." : {
+
+    },
+    "You can change this in Settings. If you skip it, iOS includes recordings in the backup." : {
+
+    },
+    "You can’t recover the audio after discarding it." : {
+
+    },
+    "You chose not to transcribe this recording. You can still do it now, on this %@." : {
+
+    },
+    "You haven’t chosen yet. Until you do, iOS includes recordings in the backup." : {
+
+    },
+    "You saved this recording as audio only. Its audio is transcribed on this %@ and stays here." : {
+
+    },
+    "Your recordings stay on this %@" : {
+
+    }
+  },
+  "version" : "1.0"
+}
