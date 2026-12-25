@@ -35,8 +35,17 @@ private extension TestLibrary {
     func files() throws -> [String: Data] {
         let root = directories.root.path
         return Dictionary(uniqueKeysWithValues: try FileManager.default.subpathsOfDirectory(atPath: root).filter { !$0.hasPrefix("search") }.map {
-            ($0, FileManager.default.contents(atPath: "\(root)/\($0)") ?? Data())
+            ($0, Self.content(FileManager.default.contents(atPath: "\(root)/\($0)") ?? Data(), isJSON: $0.hasSuffix(".json")))
         })
+    }
+
+    /// A JSON file says the same with its keys in another order, and the clock file is
+    /// written without an order.
+    private static func content(_ data: Data, isJSON: Bool) -> Data {
+        guard isJSON, let object = try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed),
+              let sorted = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .fragmentsAllowed])
+        else { return data }
+        return sorted
     }
 
     /// Asks both ways, each as the first look of a new launch and then again. `after` runs
@@ -64,7 +73,9 @@ private extension TestLibrary {
         }
         // The same is settled and written.
         for files in [one, two] { for entry in files.entries { chmod(entry.path, 0o755) } }
-        #expect(try one.files() == two.files(), "\(label)")
+        let (left, right) = (try one.files(), try two.files())
+        let unequal = Set(left.keys).union(right.keys).filter { left[$0] != right[$0] }.sorted()
+        #expect(unequal.isEmpty, "\(label): \(unequal.map { "\($0): \(String(decoding: left[$0] ?? Data(), as: UTF8.self).prefix(400)) | \(String(decoding: right[$0] ?? Data(), as: UTF8.self).prefix(400))" })")
         return try #require(last)
     }
 }
