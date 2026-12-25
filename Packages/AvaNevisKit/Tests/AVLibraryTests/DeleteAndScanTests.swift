@@ -358,4 +358,19 @@ import Testing
         #expect(AudioProbe.duration(of: files["c.wav"]) == 1)
         #expect(AudioProbe.duration(of: files["none.opus"]) == nil)
     }
+
+    /// Without a limit a file of empty chunks costs a read for every eight bytes.
+    @Test func onlyTheFirstThousandChunksOfAWaveFileAreRead() throws {
+        let files = try TestLibrary()
+        func wav(emptyChunks: Int) -> Data {
+            var data = Data("RIFF".utf8) + Data([0, 0, 0, 0]) + Data("WAVEfmt ".utf8)
+            data += Data([16, 0, 0, 0, 1, 0, 1, 0, 0x80, 0xBB, 0, 0, 0, 0x77, 1, 0, 2, 0, 16, 0])
+            for _ in 0..<emptyChunks { data += Data("junk".utf8) + Data(count: 4) }
+            return data + Data("data".utf8) + Data([0, 0x77, 1, 0]) + Data(count: 96_000)
+        }
+        try wav(emptyChunks: 998).write(to: files["a.wav"])
+        #expect(AudioProbe.duration(of: files["a.wav"]) == 1)
+        try wav(emptyChunks: 999).write(to: files["b.wav"])
+        #expect(AudioProbe.duration(of: files["b.wav"]) == nil)
+    }
 }
