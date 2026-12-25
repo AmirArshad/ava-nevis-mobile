@@ -1,0 +1,291 @@
+import AVCore
+import AVEncoding
+import SwiftUI
+import UIKit
+
+/// A file format the recording can leave the app in.
+enum ShareFormat: Hashable, Identifiable, Sendable {
+    case transcript(TranscriptExportFormat)
+    case originalAudio
+    case convertedAudio(AudioExporter.Format)
+
+    var id: Self { self }
+
+    static let transcripts: [ShareFormat] = [.transcript(.markdown), .transcript(.plainText), .transcript(.srt), .transcript(.vtt)]
+    static let audio: [ShareFormat] = [.convertedAudio(.m4a), .convertedAudio(.wav), .originalAudio]
+}
+
+/// Makes the copy that is shared.
+///
+/// Transcripts go to the Exports folder, which the Files app shows. Audio goes
+/// to a temporary folder that is removed when sharing is over.
+@MainActor
+@Observable
+final class ShareModel {
+    enum Phase: Hashable {
+        case choosing
+        /// `fraction` is `nil` when the work is too short to measure.
+        case preparing(ShareFormat, fraction: Double?)
+        case ready(URL)
+        case failed(String)
+    }
+
+    private(set) var phase = Phase.choosing
+    @ObservationIgnored private let library: any RecordingLibrary
+    @ObservationIgnored private let decoder: any AudioFileDecoding
+    @ObservationIgnored private let temporaryRoot: URL
+    @ObservationIgnored private var temporary: URL?
+    @ObservationIgnored private var work: Task<Void, Never>?
+
+    init(library: any RecordingLibrary, decoder: any AudioFileDecoding, temporaryRoot: URL = ShareModel.defaultRoot) {
+        self.library = library
+        self.decoder = decoder
+        self.temporaryRoot = temporaryRoot
+    }
+
+    nonisolated static var defaultRoot: URL { FileManager.default.temporaryDirectory.appending(path: "Sharing", directoryHint: .isDirectory) }
+
+    func prepare(_ recording: Recording, as format: ShareFormat) {
+        work?.cancel()
+        work = Task { await make(recording, as: format) }
+    }
+
+    func make(_ recording: Recording, as format: ShareFormat) async {
+        discard()
+        phase = .preparing(format, fraction: nil)
+        do {
+            let url = try await file(recording, format)
+            try Task.checkCancellation()
+            phase = .ready(url)
+        } catch {
+            discard()
+            phase = error is CancellationError || Task.isCancelled ? .choosing : .failed(HistoryText.message(for: error))
+        }
+    }
+
+    /// Stops a conversion and removes what it made.
+    func cancel() {
+        work?.cancel()
+        discard()
+        phase = .choosing
+    }
+
+    private func file(_ recording: Recording, _ format: ShareFormat) async throws -> URL {
+        switch format {
+        case .transcript(let format):
+            return try await library.exportTranscript(recording.id, as: format)
+        case .originalAudio:
+            let source = try await library.audioURL(for: recording.id)
+            let destination = try temporaryFile(recording, fileExtension: source.pathExtension)
+            // A copy, so that nothing outside can hold the library's own file.
+            try await Task.detached { try FileManager.default.copyItem(at: source, to: destination) }.value
+            return destination
+        case .convertedAudio(let audio):
+            let source = try await library.audioURL(for: recording.id)
+            let destination = try temporaryFile(recording, fileExtension: audio.fileExtension)
+            phase = .preparing(format, fraction: 0)
+            let (progress, continuation) = AsyncStream.makeStream(of: Double.self, bufferingPolicy: .bufferingNewest(1))
+            let exporter = AudioExporter(decoder: decoder)
+            async let export: Void = {
+                defer { continuation.finish() }
+                try await Self.convert(exporter, source, destination, audio) { continuation.yield($0) }
+            }()
+            for await fraction in progress where !Task.isCancelled { phase = .preparing(format, fraction: fraction) }
+            try await export
+            return destination
+        }
+    }
+
+    @concurrent private nonisolated static func convert(
+        _ exporter: AudioExporter, _ source: URL, _ destination: URL, _ format: AudioExporter.Format,
+        progress: @escaping @Sendable (Double) -> Void
+    ) async throws {
+        try await exporter.export(source, to: destination, as: format, progress: progress)
+    }
+
+    private func temporaryFile(_ recording: Recording, fileExtension: String) throws -> URL {
+        Self.removeLeftovers(in: temporaryRoot)
+        let folder = temporaryRoot.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        temporary = folder
+        return folder.appending(path: Self.fileName(recording.title) + "." + fileExtension, directoryHint: .notDirectory)
+    }
+
+    private func discard() {
+        if let temporary { try? FileManager.default.removeItem(at: temporary) }
+        temporary = nil
+    }
+
+    /// Copies of an app that was killed while sharing. Another window's copy is younger.
+    nonisolated static func removeLeftovers(in root: URL, olderThan age: TimeInterval = 86_400) {
+        let folders = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.creationDateKey])) ?? []
+        for folder in folders {
+            let created = (try? folder.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? .distantPast
+            if created.timeIntervalSinceNow < -age { try? FileManager.default.removeItem(at: folder) }
+        }
+    }
+
+    /// The title as a file name that every system takes.
+    nonisolated static func fileName(_ title: String) -> String {
+        let bad = CharacterSet(charactersIn: "/\\:*?\"<>|").union(.controlCharacters).union(.newlines)
+        let clean = title.components(separatedBy: bad).joined(separator: " ")
+            .split(separator: " ").joined(separator: " ")
+        // File systems count bytes: 255 with the extension.
+        var name = ""
+        for character in clean.drop(while: { $0 == "." }) {
+            guard name.utf8.count + String(character).utf8.count <= 200 else { break }
+            name.append(character)
+        }
+        name = name.trimmingCharacters(in: .whitespaces)
+        return name.isEmpty ? String(localized: "Recording") : name
+    }
+}
+
+/// Picks a format, makes the copy and opens the system share sheet.
+struct ShareRecordingSheet: View {
+    let recording: Recording
+    let audioOnly: Bool
+    @Environment(AppServices.self) private var services
+
+    var body: some View {
+        ShareRecordingContent(recording: recording, audioOnly: audioOnly,
+                              model: ShareModel(library: services.library, decoder: services.audioDecoder))
+    }
+}
+
+private struct ShareRecordingContent: View {
+    let recording: Recording
+    let audioOnly: Bool
+    @State private var model: ShareModel
+    @Environment(\.dismiss) private var dismiss
+
+    init(recording: Recording, audioOnly: Bool, model: ShareModel) {
+        self.recording = recording
+        self.audioOnly = audioOnly
+        _model = State(initialValue: model)
+    }
+
+    private struct SharedFile: Identifiable {
+        let url: URL
+        var id: URL { url }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if case .failed(let message) = model.phase {
+                    Section { StatusLine(text: message, tone: .error) }
+                }
+                if !audioOnly, recording.engineRun != nil {
+                    Section {
+                        ForEach(ShareFormat.transcripts) { row($0) }
+                    } header: { Text("Transcript") } footer: { Text("The copy is also kept in the Exports folder in the Files app.") }
+                }
+                Section {
+                    ForEach(ShareFormat.audio) { row($0) }
+                } header: { Text("Audio") } footer: {
+                    Text("These are copies. They leave AvaNevis only when you share them.")
+                }
+            }
+            .navigationTitle(audioOnly ? "Share audio" : "Share")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Close", systemImage: "xmark") { dismiss() } }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .sheet(item: shared) { file in
+            SystemShareSheet(url: file.url) { model.cancel() }.presentationDetents([.medium, .large])
+        }
+        .onDisappear { model.cancel() }
+    }
+
+    private var shared: Binding<SharedFile?> {
+        Binding {
+            if case .ready(let url) = model.phase { SharedFile(url: url) } else { nil }
+        } set: { if $0 == nil { model.cancel() } }
+    }
+
+    @ViewBuilder private func row(_ format: ShareFormat) -> some View {
+        if case .preparing(format, let fraction) = model.phase {
+            HStack {
+                if let fraction {
+                    FractionProgress(title: String(localized: "Making a copy"), fraction: fraction)
+                } else {
+                    ProgressView()
+                    Text("Making a copy").foregroundStyle(AvaTheme.secondary)
+                    Spacer()
+                }
+                Button("Cancel") { model.cancel() }.buttonStyle(.bordered)
+            }
+        } else {
+            Button { model.prepare(recording, as: format) } label: {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(format.name).foregroundStyle(AvaTheme.ink)
+                        Text(format.explanation).font(.subheadline)
+                    }
+                    Spacer()
+                    Text(verbatim: format.fileExtension)
+                }
+                .foregroundStyle(AvaTheme.secondary)
+                .accessibilityElement(children: .combine)
+            }
+            .disabled(isPreparing)
+        }
+    }
+
+    private var isPreparing: Bool {
+        if case .preparing = model.phase { true } else { false }
+    }
+}
+
+private extension ShareFormat {
+    var name: LocalizedStringKey {
+        switch self {
+        case .transcript(.markdown): "Markdown"
+        case .transcript(.plainText): "Plain text"
+        case .transcript(.srt): "Subtitles, SRT"
+        case .transcript(.vtt): "Subtitles, WebVTT"
+        case .convertedAudio(.m4a): "M4A"
+        case .convertedAudio(.wav): "WAV"
+        case .originalAudio: "Original"
+        }
+    }
+
+    var explanation: LocalizedStringKey {
+        switch self {
+        case .transcript(.markdown): "With title and timestamps"
+        case .transcript(.plainText): "Opens in any app"
+        case .transcript(.srt), .transcript(.vtt): "Needs exact line timings"
+        case .convertedAudio(.m4a): "Small, plays everywhere"
+        case .convertedAudio(.wav): "Large, not compressed"
+        case .originalAudio: "The saved file, not converted"
+        }
+    }
+
+    var fileExtension: String {
+        switch self {
+        case .transcript(let format): "." + format.fileExtension
+        case .convertedAudio(let format): "." + format.fileExtension
+        case .originalAudio: ".opus"
+        }
+    }
+}
+
+private struct SystemShareSheet: UIViewControllerRepresentable {
+    let url: URL
+    let finished: () -> Void
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        // Only now may the copy be removed: an app may still be reading it before.
+        sheet.completionWithItemsHandler = { activity, completed, _, _ in
+            // Closing one activity returns to the sheet; the sheet itself stays open.
+            if completed || activity == nil { finished() }
+        }
+        return sheet
+    }
+
+    func updateUIViewController(_ sheet: UIActivityViewController, context: Context) {}
+}

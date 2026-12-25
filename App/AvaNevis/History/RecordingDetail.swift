@@ -1,0 +1,401 @@
+import AVCore
+import SwiftUI
+
+/// One recording: its name and facts, the transcript or why there is none, and
+/// the player.
+struct RecordingDetail: View {
+    let id: RecordingID
+    var position: TimeInterval?
+    @Environment(AppServices.self) private var services
+
+    init(id: RecordingID, position: TimeInterval? = nil) {
+        self.id = id
+        self.position = position
+    }
+
+    var body: some View {
+        // A new recording is a new screen: its own player, scroll place and edits.
+        RecordingDetailContent(id: id, position: position, services: services).id(id)
+    }
+}
+
+@MainActor
+@Observable
+final class RecordingDetailModel {
+    enum Phase: Hashable { case loading, ready, gone, failed(String) }
+
+    let id: RecordingID
+    private(set) var phase = Phase.loading
+    private(set) var recording: Recording?
+    private(set) var transcript: Transcript?
+    /// Why a transcript that should be there cannot be read.
+    private(set) var transcriptProblem: String?
+    private(set) var timeline = ReadingTimeline(segments: [], gaps: [], markers: [])
+    private var job: TranscriptionJobState?
+
+    @ObservationIgnored private let library: any RecordingLibrary
+    @ObservationIgnored private let transcription: any TranscriptionService
+
+    init(id: RecordingID, library: any RecordingLibrary, transcription: any TranscriptionService) {
+        self.id = id
+        self.library = library
+        self.transcription = transcription
+    }
+
+    var row: HistoryRow? { recording.map { HistoryRow(recording: $0, job: job) } }
+
+    func run() async {
+        let changes = await library.changes()
+        let updates = await transcription.jobUpdates()
+        job = await transcription.jobState(for: id)
+        await load()
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask {
+                for await change in changes {
+                    switch change {
+                    case .updated(self.id), .deleted(self.id), .reloaded: await self.load()
+                    default: break
+                    }
+                }
+            }
+            group.addTask {
+                for await update in updates where update.recordingID == self.id { await self.apply(update.state) }
+            }
+        }
+    }
+
+    func apply(_ state: TranscriptionJobState) { job = state }
+
+    func load() async {
+        do {
+            guard let loaded = try await library.recording(id) else {
+                phase = .gone
+                return
+            }
+            var text: Transcript?
+            var problem: String?
+            do { text = try await library.transcript(for: id) } catch { problem = HistoryText.message(for: error) }
+            recording = loaded
+            if transcript != text { transcript = text }
+            transcriptProblem = problem
+            let next = ReadingTimeline(segments: text?.segments ?? [], gaps: loaded.gaps, markers: loaded.markers)
+            if timeline != next { timeline = next }
+            phase = .ready
+        } catch {
+            phase = .failed(HistoryText.message(for: error))
+        }
+    }
+}
+
+private struct RecordingDetailContent: View {
+    let id: RecordingID
+    let position: TimeInterval?
+    private let library: any RecordingLibrary
+    @State private var model: RecordingDetailModel
+    @State private var player: PlayerModel
+    @State private var actions: RecordingActions
+    @State private var titleHidden = false
+    @FocusState private var editingTitle: Bool
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.isPresented) private var isPresented
+
+    init(id: RecordingID, position: TimeInterval?, services: AppServices) {
+        self.id = id
+        self.position = position
+        library = services.library
+        _model = State(initialValue: RecordingDetailModel(id: id, library: services.library, transcription: services.transcription))
+        _player = State(initialValue: PlayerModel(services: services))
+        _actions = State(initialValue: RecordingActions(library: services.library, transcription: services.transcription))
+    }
+
+    var body: some View {
+        Group {
+            switch model.phase {
+            case .loading: ProgressView("Loading recording")
+            case .gone:
+                EmptyState(title: String(localized: "Recording deleted"), symbol: "trash",
+                           message: String(localized: "This recording is no longer in the library."))
+            case .failed(let message):
+                ContentUnavailableView {
+                    Label("Recording could not be read", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(verbatim: message)
+                } actions: {
+                    Button("Try again") { Task { await model.load() } }.buttonStyle(.bordered)
+                }
+            case .ready:
+                if let row = model.row { reader(row) }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(AvaTheme.background)
+        .navigationTitle(model.recording?.title ?? "")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await model.run() }
+        // Back to the list. Beside the list there is nothing to go back to; the page then says it is gone.
+        .onChange(of: model.phase) { if model.phase == .gone, isPresented { dismiss() } }
+        .recordingActions(actions)
+    }
+
+    private func reader(_ row: HistoryRow) -> some View {
+        TranscriptReader(timeline: model.timeline, player: player, openAt: position) {
+            RecordingHeader(row: row, timeline: model.timeline, actions: actions, player: player, editing: $editingTitle)
+                .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).minY < -40 } action: { titleHidden = $0 }
+            TranscriptStatus(row: row, transcript: model.transcript, problem: model.transcriptProblem, actions: actions)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) { PlayerBar(player: player, markers: model.timeline.markers) }
+        .toolbar {
+            // The name is in the page. The bar repeats it once the page has scrolled away.
+            ToolbarItem(placement: .principal) {
+                Text(verbatim: row.recording.title).font(.headline).lineLimit(1)
+                    .opacity(titleHidden ? 1 : 0).accessibilityHidden(!titleHidden)
+            }
+            ToolbarItem(placement: .primaryAction) {
+                Button("Share", systemImage: "square.and.arrow.up") {
+                    actions.sheet = .share(row.recording, audioOnly: false)
+                }
+            }
+            ToolbarItem(placement: .primaryAction) {
+                Menu("More", systemImage: "ellipsis") { DetailMenu(row: row, actions: actions, editing: $editingTitle) }
+            }
+        }
+        .onChange(of: model.timeline, initial: true) { player.show(model.timeline.lines) }
+        // Ends with the screen, and the sound with it.
+        .task { await player.run { try await library.audioURL(for: id) } }
+        #if DEBUG
+        .task(id: player.isReady) {
+            if player.isReady, UserDefaults.standard.bool(forKey: "HistoryAutoplay") { player.togglePlayback() }
+        }
+        #endif
+    }
+}
+
+private struct DetailMenu: View {
+    let row: HistoryRow
+    let actions: RecordingActions
+    let editing: FocusState<Bool>.Binding
+    @Environment(HistoryHost.self) private var host: HistoryHost?
+
+    var body: some View {
+        Button("Rename", systemImage: "pencil") { editing.wrappedValue = true }
+        TranscriptionButton(row: row, actions: actions, host: host)
+        if let run = row.recording.engineRun {
+            Button("Transcript details", systemImage: "info.circle") { actions.sheet = .engine(run) }
+        }
+        Divider()
+        Button("Delete", systemImage: "trash", role: .destructive) { actions.question = .delete(row.recording) }
+    }
+}
+
+/// Name, date, length, microphone, how it ended and which engine wrote it down.
+private struct RecordingHeader: View {
+    let row: HistoryRow
+    let timeline: ReadingTimeline
+    let actions: RecordingActions
+    let player: PlayerModel
+    let editing: FocusState<Bool>.Binding
+    @State private var title = ""
+
+    private var recording: Recording { row.recording }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AvaTheme.gap) {
+            TextField("Recording name", text: $title, axis: .vertical)
+                .font(.largeTitle.bold())
+                .foregroundStyle(AvaTheme.ink)
+                .focused(editing)
+                .submitLabel(.done)
+                .accessibilityLabel("Recording name")
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityHint("Edits the name of this recording")
+                // Return ends the edit; a name has one line, however it wraps.
+                .onChange(of: title) {
+                    guard title.contains(where: \.isNewline) else { return }
+                    title = title.split(whereSeparator: \.isNewline).joined(separator: " ")
+                    editing.wrappedValue = false
+                }
+                .onChange(of: recording.title, initial: true) { if !editing.wrappedValue { title = recording.title } }
+                .onChange(of: editing.wrappedValue) { if !editing.wrappedValue { commit() } }
+            VStack(alignment: .leading, spacing: AvaTheme.gap) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: AvaTheme.inset) { date; length }
+                    VStack(alignment: .leading, spacing: AvaTheme.gap) { date; length }
+                }
+                if let input = recording.inputName, !input.isEmpty {
+                    Label { Text(verbatim: input) } icon: { Image(systemName: "mic") }
+                        .accessibilityLabel("Recorded with \(input)")
+                }
+                if let reason = recording.endReason?.earlyEndText {
+                    StatusLine(text: reason, tone: .warning)
+                }
+            }
+            .font(AvaTheme.metadata)
+            .foregroundStyle(AvaTheme.secondary)
+            if let run = recording.engineRun {
+                Button { actions.sheet = .engine(run) } label: {
+                    HStack(spacing: AvaTheme.gap) {
+                        EngineBadge(name: run.engineLabel)
+                        Image(systemName: "info.circle").foregroundStyle(AvaTheme.secondary).accessibilityHidden(true)
+                    }
+                    .frame(minHeight: AvaTheme.target)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Shows what made this transcript")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, AvaTheme.inset)
+    }
+
+    private var date: some View {
+        Text(recording.date, format: .dateTime.month().day().year().hour().minute())
+    }
+
+    private var length: some View {
+        DurationText(seconds: recording.duration)
+    }
+
+    private func commit() {
+        let wanted = title
+        Task {
+            if await !actions.rename(recording, to: wanted) { title = recording.title }
+        }
+    }
+}
+
+/// What the queue is doing and what is missing, above the text or in its place.
+private struct TranscriptStatus: View {
+    let row: HistoryRow
+    let transcript: Transcript?
+    let problem: String?
+    let actions: RecordingActions
+    @Environment(HistoryHost.self) private var host: HistoryHost?
+
+    var body: some View {
+        let state = TranscriptState(row: row, transcript: transcript, problem: problem)
+        if state != .complete {
+            VStack(alignment: .leading, spacing: AvaTheme.inset) {
+                line(state)
+                if let note = state.note(hasTranscript: transcript != nil) {
+                    Text(verbatim: note).foregroundStyle(AvaTheme.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                if state == .needsSetup {
+                    if let host {
+                        Button("Set up model", systemImage: "arrow.down.circle") { host.openModelSetup() }.buttonStyle(.bordered)
+                    } else {
+                        Text("Set up the model in Settings.").foregroundStyle(AvaTheme.secondary)
+                    }
+                }
+                TranscriptionButton(row: row, actions: actions, host: host).buttonStyle(.bordered)
+            }
+            .controlSize(.large)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(AvaTheme.inset)
+            .background(AvaTheme.surface, in: .rect(cornerRadius: AvaTheme.radius))
+        }
+    }
+
+    @ViewBuilder private func line(_ state: TranscriptState) -> some View {
+        switch state {
+        case .complete: EmptyView()
+        case .noSpeech: StatusLine(text: String(localized: "No speech transcribed"), symbol: "text.bubble")
+        case .notStarted: StatusLine(text: String(localized: "Not transcribed yet"), symbol: "text.bubble")
+        case .audioOnly: StatusLine(text: String(localized: "Audio only"), symbol: "waveform")
+        case .queued: StatusLine(text: String(localized: "Waiting to transcribe"), symbol: "clock")
+        case .paused: StatusLine(text: String(localized: "Transcription paused"), symbol: "pause.circle")
+        case .needsSetup: StatusLine(text: String(localized: "Waiting for model setup"), symbol: "arrow.down.circle")
+        case .deviceBusy: StatusLine(text: String(localized: "Waiting for device"), symbol: "clock")
+        case .preparing: StatusLine(text: String(localized: "Preparing to transcribe"), symbol: "hourglass")
+        case .running(let fraction): FractionProgress(title: String(localized: "Transcribing"), fraction: fraction)
+        case .failed: StatusLine(text: String(localized: "Transcription failed"), tone: .error)
+        case .unreadable: StatusLine(text: String(localized: "Transcript could not be read"), tone: .error)
+        }
+    }
+}
+
+/// Why the reader shows what it shows.
+enum TranscriptState: Hashable {
+    /// The transcript is there and nothing else is going on.
+    case complete
+    case noSpeech, notStarted, audioOnly
+    case queued, paused, needsSetup, deviceBusy, preparing
+    case running(Double)
+    case failed(String?)
+    case unreadable(String)
+
+    init(row: HistoryRow, transcript: Transcript?, problem: String?) {
+        switch row.job {
+        case .waiting(.queued): self = .queued
+        case .waiting(.appNotActive): self = .paused
+        case .waiting(.needsModelSetup): self = .needsSetup
+        case .waiting(.deviceBusy): self = .deviceBusy
+        case .preparing: self = .preparing
+        case .running(let fraction): self = .running(fraction)
+        case .failed(_, let message): self = .failed(message)
+        case .completed, nil:
+            if row.recording.audioOnly { self = .audioOnly; return }
+            switch row.recording.transcription {
+            case .failed(TranscriptionStatus.audioOnlyCode, _): self = .audioOnly
+            case .failed(_, let message): self = .failed(message)
+            case .pending: self = .notStarted
+            case .completed:
+                if let problem {
+                    self = .unreadable(problem)
+                } else if let transcript {
+                    self = transcript.segments.isEmpty ? .noSpeech : .complete
+                } else {
+                    self = .unreadable(String(localized: "The transcript file is missing."))
+                }
+            }
+        }
+    }
+
+    /// A sentence under the state. An earlier transcript stays readable below a new attempt.
+    @MainActor func note(hasTranscript: Bool) -> String? {
+        let earlier = hasTranscript ? String(localized: "The earlier transcript is shown below.") : nil
+        return switch self {
+        case .complete, .noSpeech, .notStarted, .deviceBusy: earlier.flatMap { self == .complete || self == .noSpeech ? nil : $0 }
+        case .audioOnly: String(localized: "You chose not to transcribe this recording. You can still do it now, on this \(HistoryText.device).")
+        case .queued: earlier ?? String(localized: "Another recording is transcribed first, or this one is about to start.")
+        case .paused: String(localized: "Transcription goes on when AvaNevis is on screen.")
+        case .needsSetup: String(localized: "The engine you chose needs its model before it can start.")
+        case .preparing: String(localized: "The model is loading. The first time can take more than a minute.")
+        case .running: earlier ?? String(localized: "Transcribing on this \(HistoryText.device). Keep AvaNevis on screen.")
+        case .failed(let message): [message, earlier].compactMap(\.self).joined(separator: "\n").nilIfEmpty
+        case .unreadable(let message): message
+        }
+    }
+}
+
+private extension String {
+    var nilIfEmpty: String? { isEmpty ? nil : self }
+}
+
+/// The stored facts about what made a transcript.
+struct EngineInfoSheet: View {
+    let run: EngineRun
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    ForEach(EngineFact.all(for: run)) { fact in
+                        LabeledContent {
+                            Text(verbatim: fact.value).textSelection(.enabled)
+                        } label: {
+                            Text(verbatim: fact.label)
+                        }
+                    }
+                } footer: {
+                    Text("Saved with the transcript when it was made.")
+                }
+            }
+            .navigationTitle("Transcript details")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}

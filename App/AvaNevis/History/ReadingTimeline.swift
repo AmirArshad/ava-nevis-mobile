@@ -1,0 +1,81 @@
+import AVCore
+import Foundation
+
+/// The line at a playback position.
+struct LineCursor: Hashable, Sendable {
+    /// The last line that has started.
+    var index: Int
+    /// False in the silence after the line.
+    var isInside: Bool
+
+    /// `segments` in time order. `nil` before the first line.
+    init?(at position: TimeInterval, in segments: [TranscriptSegment]) {
+        var low = 0
+        var high = segments.count
+        while low < high {
+            let middle = (low + high) / 2
+            if segments[middle].start <= position { low = middle + 1 } else { high = middle }
+        }
+        guard low > 0 else { return nil }
+        index = low - 1
+        isInside = position < segments[index].end
+    }
+
+    static func state(ofLine index: Int, at cursor: LineCursor?) -> TimestampChip.State {
+        guard let cursor, index <= cursor.index else { return .upcoming }
+        return index == cursor.index && cursor.isInside ? .active : .played
+    }
+}
+
+/// What the reader shows from top to bottom: lines, with gaps and marked
+/// moments where they happened.
+struct ReadingTimeline: Hashable, Sendable {
+    enum Entry: Hashable, Identifiable, Sendable {
+        case line(Int, TranscriptSegment)
+        case gap(Int, CaptureGap)
+        case marker(Int, TimeInterval)
+
+        var id: String {
+            switch self {
+            case .line(let index, _): Self.lineID(index)
+            case .gap(let index, _): "gap-\(index)"
+            case .marker(let index, _): "marker-\(index)"
+            }
+        }
+
+        static func lineID(_ index: Int) -> String { "line-\(index)" }
+
+        fileprivate var position: TimeInterval {
+            switch self {
+            case .line(_, let segment): segment.start
+            case .gap(_, let gap): gap.position
+            case .marker(_, let position): position
+            }
+        }
+    }
+
+    let lines: [TranscriptSegment]
+    let markers: [TimeInterval]
+    let entries: [Entry]
+    /// In the order they first speak.
+    let speakers: [String]
+
+    init(segments: [TranscriptSegment], gaps: [CaptureGap], markers: [TimeInterval]) {
+        lines = segments.enumerated().sorted { ($0.element.start, $0.offset) < ($1.element.start, $1.offset) }.map(\.element)
+        var heard = Set<String>()
+        speakers = lines.compactMap(\.speaker).filter { heard.insert($0).inserted }
+        self.markers = markers.sorted()
+        // At the same position a gap comes first, then a mark, then what was said after it.
+        let ranked = gaps.sorted { $0.position < $1.position }.enumerated().map { (0, Entry.gap($0.offset, $0.element)) }
+            + self.markers.enumerated().map { (1, Entry.marker($0.offset, $0.element)) }
+            + lines.enumerated().map { (2, Entry.line($0.offset, $0.element)) }
+        entries = ranked.enumerated()
+            .sorted { ($0.element.1.position, $0.element.0, $0.offset) < ($1.element.1.position, $1.element.0, $1.offset) }
+            .map(\.element.1)
+    }
+
+    /// The line a search hit at `position` points to.
+    func lineIndex(startingNear position: TimeInterval) -> Int? {
+        LineCursor(at: position + 0.001, in: lines)?.index
+    }
+}

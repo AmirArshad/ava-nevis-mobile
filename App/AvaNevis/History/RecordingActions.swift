@@ -1,0 +1,213 @@
+import AVCore
+import Foundation
+import SwiftUI
+
+/// What the user can do to a recording, the same from the list and the detail.
+/// Holds the question on screen and carries out the answer.
+@MainActor
+@Observable
+final class RecordingActions {
+    struct EngineChoice: Hashable, Identifiable {
+        var name: String
+        var request: TranscriptionRequest
+        var needsSetup: Bool
+        var id: EngineID { request.engine }
+    }
+
+    enum Question: Hashable {
+        case rename(Recording)
+        case delete(Recording)
+        case transcribe(Recording, [EngineChoice])
+        case problem(title: String, message: String)
+    }
+
+    enum Sheet: Hashable, Identifiable {
+        case share(Recording, audioOnly: Bool)
+        case engine(EngineRun)
+        var id: Self { self }
+    }
+
+    var question: Question?
+    var sheet: Sheet?
+    /// The text in the rename alert.
+    var newTitle = ""
+
+    @ObservationIgnored private let library: any RecordingLibrary
+    @ObservationIgnored private let transcription: any TranscriptionService
+
+    init(library: any RecordingLibrary, transcription: any TranscriptionService) {
+        self.library = library
+        self.transcription = transcription
+    }
+
+    func askRename(_ recording: Recording) {
+        newTitle = recording.title
+        question = .rename(recording)
+    }
+
+    /// Returns whether the title was changed or needed no change.
+    @discardableResult
+    func rename(_ recording: Recording, to title: String) async -> Bool {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard title != recording.title else { return true }
+        do {
+            try await library.rename(recording.id, to: title)
+            return true
+        } catch {
+            report(String(localized: "The recording was not renamed"), error)
+            return false
+        }
+    }
+
+    func delete(_ recording: Recording) async {
+        // The queue must not work on a file that is going away. Without a job this does nothing.
+        await transcription.cancel(recording.id)
+        do {
+            try await library.delete(recording.id)
+        } catch LibraryError.notFound {
+            // Already gone, which is what was asked for.
+        } catch {
+            report(String(localized: "The recording was not deleted"), error)
+        }
+    }
+
+    // MARK: - Transcribing
+
+    /// Retries with the engine the recording asked for. Without one, or for an
+    /// audio-only recording, the user chooses: no engine is picked silently.
+    func startTranscription(_ recording: Recording, preferred: TranscriptionRequest? = nil) async {
+        if !recording.audioOnly, let request = recording.transcriptionRequest {
+            await transcribe(recording, request)
+            return
+        }
+        var choices: [EngineChoice] = []
+        var reasons: [String] = []
+        for engine in await transcription.engines() {
+            let request = preferred?.engine == engine.id
+                ? preferred ?? TranscriptionRequest(engine: engine.id)
+                : TranscriptionRequest(engine: engine.id, language: Self.language(for: engine))
+            let availability = await transcription.availability(of: engine.id, language: request.language)
+            switch availability {
+            case .ready, .needsSetup:
+                choices.append(EngineChoice(name: engine.name, request: request, needsSetup: availability == .needsSetup))
+            case .unsupportedLanguage, .unsupportedDevice:
+                reasons.append("\(engine.name): \(HistoryText.unavailable(availability))")
+            }
+        }
+        if let first = choices.firstIndex(where: { $0.id == preferred?.engine }) { choices.insert(choices.remove(at: first), at: 0) }
+        question = choices.isEmpty
+            ? .problem(title: String(localized: "This recording cannot be transcribed here"), message: reasons.joined(separator: "\n"))
+            : .transcribe(recording, choices)
+    }
+
+    /// The user's language, for engines that must be told one.
+    static func language(for engine: EngineDescriptor, preferred: [String] = Locale.preferredLanguages) -> String? {
+        for language in preferred {
+            if engine.languages.contains(language) { return language }
+            let code = Locale(identifier: language).language.languageCode?.identifier
+            if let match = engine.languages.first(where: { Locale(identifier: $0).language.languageCode?.identifier == code }) { return match }
+        }
+        return nil
+    }
+
+    func transcribe(_ recording: Recording, _ request: TranscriptionRequest) async {
+        // The queue refuses audio-only recordings. The user has just lifted that choice.
+        let wasAudioOnly = recording.audioOnly
+        do {
+            if wasAudioOnly { try await library.markTranscriptionPending(recording.id, request: request) }
+            try await transcription.enqueue(recording.id, request: request)
+        } catch {
+            if wasAudioOnly {
+                try? await library.markTranscriptionFailed(recording.id, code: TranscriptionStatus.audioOnlyCode, message: nil)
+            }
+            report(String(localized: "Transcription did not start"), error)
+        }
+    }
+
+    private func report(_ title: String, _ error: any Error) {
+        question = .problem(title: title, message: HistoryText.message(for: error))
+    }
+}
+
+extension View {
+    /// Shows the questions and sheets of `actions`.
+    func recordingActions(_ actions: RecordingActions) -> some View { modifier(RecordingActionsPresenter(actions: actions)) }
+}
+
+private struct RecordingActionsPresenter: ViewModifier {
+    @Bindable var actions: RecordingActions
+    @State private var deletions = 0
+
+    func body(content: Content) -> some View {
+        content
+            .alert(title, isPresented: isAsking, presenting: actions.question) { question in
+                buttons(question)
+            } message: { question in
+                message(question)
+            }
+            .sheet(item: $actions.sheet) { sheet in
+                switch sheet {
+                case .share(let recording, let audioOnly): ShareRecordingSheet(recording: recording, audioOnly: audioOnly)
+                case .engine(let run): EngineInfoSheet(run: run)
+                }
+            }
+            .sensoryFeedback(.warning, trigger: deletions)
+    }
+
+    private var isAsking: Binding<Bool> {
+        Binding { actions.question != nil } set: { if !$0 { actions.question = nil } }
+    }
+
+    private var title: Text {
+        switch actions.question {
+        case .rename: Text("Rename recording")
+        case .delete(let recording): Text("Delete “\(recording.title)”?")
+        case .transcribe(let recording, _): Text("Transcribe “\(recording.title)”?")
+        case .problem(let title, _): Text(verbatim: title)
+        case nil: Text(verbatim: "")
+        }
+    }
+
+    @ViewBuilder private func buttons(_ question: RecordingActions.Question) -> some View {
+        switch question {
+        case .rename(let recording):
+            TextField("Recording name", text: $actions.newTitle)
+            Button("Cancel", role: .cancel) {}
+            Button("Rename") {
+                let title = actions.newTitle
+                Task { await actions.rename(recording, to: title) }
+            }
+        case .delete(let recording):
+            Button("Delete", role: .destructive) {
+                deletions += 1
+                Task { await actions.delete(recording) }
+            }
+            Button("Cancel", role: .cancel) {}
+        case .transcribe(let recording, let choices):
+            ForEach(choices) { choice in
+                Button {
+                    Task { await actions.transcribe(recording, choice.request) }
+                } label: {
+                    choice.needsSetup ? Text("Use \(choice.name) after setup") : Text("Use \(choice.name)")
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        case .problem:
+            Button("OK") {}
+        }
+    }
+
+    @ViewBuilder private func message(_ question: RecordingActions.Question) -> some View {
+        switch question {
+        case .rename: EmptyView()
+        case .delete: Text("The audio and transcript are removed from this \(HistoryText.device). This cannot be undone.")
+        case .transcribe(let recording, _):
+            if recording.audioOnly {
+                Text("You saved this recording as audio only. Its audio is transcribed on this \(HistoryText.device) and stays here.")
+            } else {
+                Text("Its audio is transcribed on this \(HistoryText.device) and stays here.")
+            }
+        case .problem(_, let message): Text(verbatim: message)
+        }
+    }
+}

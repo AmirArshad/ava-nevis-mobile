@@ -91,25 +91,34 @@ struct EngineBadge: View {
 struct GapMarker: View {
     let gap: CaptureGap
 
-    private var reason: String {
-        switch gap.reason {
-        case .userPause: "Paused"
-        case .interruption: "Interrupted"
-        case .routeChange: "Microphone changed"
-        case .appRelaunch: "App reopened"
-        case .unknown: "Audio gap"
-        }
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: AvaTheme.gap) {
             Hairline()
-            StatusLine(text: "\(reason) at \(formatTranscriptTimestamp(gap.position)) · \(DurationText.spoken(gap.duration))",
-                       tone: .warning, symbol: "waveform.slash")
+            StatusLine(text: gap.text, tone: .warning, symbol: "waveform.slash")
                 .font(AvaTheme.metadata)
-                .accessibilityLabel("\(reason) at \(DurationText.spoken(gap.position)), gap of \(DurationText.spoken(gap.duration))")
+                .accessibilityLabel(gap.spokenText)
             Hairline()
         }
         .padding(.horizontal, AvaTheme.inset)
+    }
+}
+
+extension CaptureGap {
+    private var name: String {
+        switch reason {
+        case .userPause: String(localized: "Paused")
+        case .interruption: String(localized: "Interrupted")
+        case .routeChange: String(localized: "Microphone changed")
+        case .appRelaunch: String(localized: "App reopened")
+        case .unknown: String(localized: "Audio gap")
+        }
+    }
+
+    @MainActor var text: String {
+        String(localized: "\(name) at \(formatTranscriptTimestamp(position)) · \(DurationText.spoken(duration))")
+    }
+
+    @MainActor var spokenText: String {
+        String(localized: "\(name) at \(DurationText.spoken(position)), gap of \(DurationText.spoken(duration))")
     }
 }
