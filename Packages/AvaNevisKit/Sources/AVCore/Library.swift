@@ -228,6 +228,19 @@ public protocol RecordingLibrary: FinishedCaptureSink {
     /// gone is no failure. Pass exactly the entries the user was asked about.
     func deletePermanently(_ ids: [DeletedRecordingID]) async throws
 
+    /// The entries `recentlyDeletedUnreadableCount` counts, one by one.
+    func unreadableRecentlyDeleted() async throws -> [UnreadableDeletedEntry]
+
+    /// "Remove anyway": removes for good one entry that cannot be read. The app
+    /// cannot tell what it holds, and it cannot be undone.
+    ///
+    /// Removes only that entry's own folder: never a file in the recordings folder,
+    /// and nothing that a listed recording or a readable entry still uses. All or
+    /// nothing across a crash, like `deletePermanently`. Throws
+    /// `notInRecentlyDeleted` when the entry is gone or can be read by now: a
+    /// readable entry is removed with `deletePermanently`, never with this.
+    func removeUnreadableDeleted(_ id: DeletedRecordingID) async throws
+
     /// Removes for good what is past its time, by the rules at `RecentlyDeleted`.
     /// Called at launch and when History opens. Returns how many were removed.
     @discardableResult
