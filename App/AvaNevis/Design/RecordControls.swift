@@ -31,7 +31,6 @@ struct RecordControls: View {
 
     var body: some View {
         if typeSize.isAccessibilitySize, width == .compact {
-            // The words above need the room of a second row.
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: AvaTheme.gap) {
                     // Balances the menu, so that Stop stays in the centre.
@@ -39,6 +38,9 @@ struct RecordControls: View {
                     transport
                     more.labelStyle(.iconOnly)
                 }
+                // Symbols alone. Larger ones would not fit in one row, and a second row
+                // would cover the words above.
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                 rows
             }
         } else {
