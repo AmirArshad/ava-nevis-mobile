@@ -1,0 +1,4 @@
+module COpusFile {
+    header "opusfile.h"
+    export *
+}
