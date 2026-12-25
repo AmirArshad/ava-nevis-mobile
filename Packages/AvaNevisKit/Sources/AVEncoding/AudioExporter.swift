@@ -189,15 +189,16 @@ private final class M4AWriter: ExportWriter {
 
     func write(_ samples: [Int16]) throws {
         guard let file else { throw AudioFileError.closed }
-        var samples = samples
         let frames = samples.count / format.channels
-        try samples.withUnsafeMutableBytes { bytes in
+        try samples.withUnsafeBytes { bytes in
             var list = AudioBufferList(
                 mNumberBuffers: 1,
                 mBuffers: AudioBuffer(
                     mNumberChannels: UInt32(format.channels),
                     mDataByteSize: UInt32(bytes.count),
-                    mData: bytes.baseAddress
+                    // The type has no read-only form. `ExtAudioFileWrite` takes the
+                    // list as `const` and only reads the audio.
+                    mData: UnsafeMutableRawPointer(mutating: bytes.baseAddress)
                 )
             )
             try check(ExtAudioFileWrite(file, UInt32(frames), &list))
