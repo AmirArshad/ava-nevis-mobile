@@ -174,7 +174,10 @@ struct TimeMark: Hashable, Codable {
 ///   in between, also of the list, found it not past its time.
 ///
 /// The limit: without a trusted time a clock left wrong for more than a day, with no look
-/// at the right time, cannot be told from real time.
+/// at the right time, cannot be told from real time. Nor can two different wrong clocks
+/// with no look at the right time between them: deleted with the clock ahead, and the next
+/// look with the clock much too early. The time then runs from that early look, and at the
+/// right time the entry is past it: the second check, a day after the first, removes it.
 struct RecentlyDeletedClock: Hashable {
     enum Verdict { case keep, remove }
 
@@ -371,7 +374,7 @@ extension FileRecordingLibrary {
         let place = entryFolder(entry.token)
         let references = FileReferences(rows)
         if let plan = entry.plan {
-            if isListed(plan.row, plan.files, in: place, rows) {
+            if try isListed(plan.row, plan.files, in: place, rows) {
                 // The restore became real.
                 try finishReturn(plan.files + plan.shared.map { .init(name: $0, newName: $0) }, from: place, &settled)
                 return nil
@@ -382,7 +385,7 @@ extension FileRecordingLibrary {
             // When this fails the old plan stays, and there is nothing left to undo by it.
             try? write(entry)
         }
-        if isListed(entry.row, entry.ownPlaces, in: place, rows) {
+        if try isListed(entry.row, entry.ownPlaces, in: place, rows) {
             // The move never became real, or an older list is back.
             try finishReturn(entry.ownPlaces + entry.sharedPlaces, from: place, &settled)
             return nil
@@ -401,17 +404,21 @@ extension FileRecordingLibrary {
     }
 
     /// Whether the list has this very recording, and not another one that took its ID.
-    /// Then its audio would be in both folders. `files` are those that were moved: a copy
-    /// of a shared file says nothing.
-    private func isListed(_ row: JSONObject, _ files: [DeletedEntry.Plan.Move], in place: LibraryFolder, _ rows: [JSONObject]) -> Bool {
+    /// Then its audio would be in both folders, with other bytes. The same bytes are its own
+    /// audio, which the entry of a recording that shared it has put back first. `files` are
+    /// those that were moved: a copy of a shared file says nothing. Throws when the bytes
+    /// cannot be compared.
+    private func isListed(_ row: JSONObject, _ files: [DeletedEntry.Plan.Move], in place: LibraryFolder, _ rows: [JSONObject]) throws -> Bool {
         let audio = RecordMapping.fileName(row, "audioPath")?.lowercased()
         guard rows.contains(where: {
             RecordMapping.id($0) == RecordMapping.id(row) && RecordMapping.sessionID($0) == RecordMapping.sessionID(row)
                 && RecordMapping.fileName($0, "audioPath")?.lowercased() == audio
         }) else { return false }
-        func isInBoth(_ file: DeletedEntry.Plan.Move) -> Bool { place.exists(file.name) && folder.exists(file.newName) }
-        if let audio = files.first(where: { $0.newName.lowercased() == audio }) { return !isInBoth(audio) }
-        return !files.contains(where: isInBoth)
+        func isAnother(_ file: DeletedEntry.Plan.Move) throws -> Bool {
+            try place.exists(file.name) && folder.exists(file.newName) && !place.hasSameBytes(file.name, as: file.newName, in: folder)
+        }
+        if let audio = files.first(where: { $0.newName.lowercased() == audio }) { return try !isAnother(audio) }
+        return try !files.contains(where: isAnother)
     }
 
     /// Files that are in the recordings folder and missing in the entry go into the entry.
@@ -559,6 +566,7 @@ extension FileRecordingLibrary {
                 token: token, clock: .init(deletedAt: isBehind ? latest : now, wasBehind: isBehind), row: row,
                 files: files(names), sharedFiles: files(shared)
             )
+            guard canBeReadBack(entry) else { throw LibraryError.writeFailed("The recording could not be deleted: its record could not be read back.") }
             try makeFolder(directories.recentlyDeleted)
             repeatBackupChoice(directories.recentlyDeleted)
             try writeMoveNote(token, names)
@@ -604,6 +612,21 @@ extension FileRecordingLibrary {
         broadcaster.send(.recentlyDeletedChanged)
     }
 
+    /// Whether the record of a new entry says the same after it was written and read.
+    private func canBeReadBack(_ entry: DeletedEntry) -> Bool {
+        guard canBeStored(entry.clock.deletedAt),
+              let read = DeletedEntry(token: entry.token, data: entry.serialized(naming), naming: naming)
+        else { return false }
+        return read.row == entry.row && read.files == entry.files && read.sharedFiles == entry.sharedFiles
+    }
+
+    /// Whether a record can hold this date. It has four digits for the year.
+    private func canBeStored(_ date: Date) -> Bool {
+        // Far outside of the calendar, also not finite: such a number cannot even be written.
+        guard abs(date.timeIntervalSince1970) < 1e12, let read = naming.parse(naming.isoUTC(date)) else { return false }
+        return abs(read.timeIntervalSince(date)) < 1
+    }
+
     /// A save failed after its rename. Screens read again what is true.
     private func announceDoubt() {
         broadcaster.send(.reloaded)
@@ -622,11 +645,13 @@ extension FileRecordingLibrary {
     }
 
     /// Notes one look at the clock and returns the latest time seen. A file that cannot be
-    /// read or written costs nothing but this knowledge.
+    /// read or written costs nothing but this knowledge, and so does a time in it that no
+    /// record can hold.
     @discardableResult
     func noteTime(_ now: Date) -> Date {
         let (folder, name) = clockFile
-        let stored = latestTime ?? (try? folder.contents(name)).flatMap { try? JSONDecoder().decode(TimeMark.self, from: $0) }
+        let known = latestTime ?? (try? folder.contents(name)).flatMap { try? JSONDecoder().decode(TimeMark.self, from: $0) }
+        let stored = known.flatMap { canBeStored($0.value) && $0.earlierSince.map(canBeStored) ?? true ? $0 : nil }
         var mark = stored ?? TimeMark(value: now)
         mark.look(now)
         mark.value = max(mark.value, now)

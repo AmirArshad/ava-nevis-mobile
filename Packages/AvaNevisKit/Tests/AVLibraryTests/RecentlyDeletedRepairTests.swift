@@ -236,6 +236,35 @@ private extension TestLibrary {
         }
     }
 
+    /// No record can hold such a time. It is ignored, and the time runs from the delete.
+    @Test(arguments: [#"{"value": 900000000000}"#, #"{"value": 1e300}"#, #"{"value": -1e300}"#, #"{"value": 1000, "earlierSince": 1e300}"#])
+    func aLatestTimeThatNoRecordCanHoldIsIgnored(_ content: String) async throws {
+        let files = try TestLibrary()
+        try await files.saved()
+        try Data(content.utf8).write(to: files.directories.root.appendingPathComponent("library-clock.json"))
+        try await files.open().delete(id)
+        #expect(try await files.open().recentlyDeleted().map(\.deletedAt) == [files.time.now])
+    }
+
+    /// The device's clock is after the year 9999. A record with that date could not be read.
+    @Test func aDeleteWhoseRecordCouldNotBeReadBackChangesNothing() async throws {
+        let files = try TestLibrary()
+        try await files.saved()
+        let before = try files.names()
+        let list = try Data(contentsOf: files["meetings.json"])
+        let library = files.open()
+        let right = files.time.now
+        files.time.now = Date(timeIntervalSince1970: 300_000_000_000)
+        await #expect(throws: LibraryError.self) { try await library.delete(id) }
+        #expect(try files.names() == before)
+        #expect(try Data(contentsOf: files["meetings.json"]) == list)
+        #expect(!FileManager.default.fileExists(atPath: files.directories.recentlyDeleted.path))
+        // With a right clock it works again, also without a new launch.
+        files.time.now = right
+        try await library.delete(id)
+        #expect(try await library.recentlyDeleted().map(\.deletedAt) == [right])
+    }
+
     // MARK: A listed recording and an entry that still has a file of it
 
     @Test func aFileInTheWayBlocksNoLaterDelete() async throws {
