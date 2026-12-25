@@ -563,6 +563,9 @@ public actor TranscriptionQueue: TranscriptionService {
                 return
             }
             guard let compute = loaded?.compute else { return }
+            // From reading the audio to the checkpoint on disk, however it ends.
+            let interval = Signposts.begin("transcription.window")
+            defer { Signposts.end("transcription.window", interval) }
             setState(.running(fraction: Double(checkpoint.position) / Double(total)), for: job)
 
             let window: PlannedWindow
