@@ -6,4 +6,8 @@ import Testing
     @Test func theBundleIdentifierIsTheProofOfConceptOne() {
         #expect(Bundle.main.bundleIdentifier == "com.avanevis.app.poc")
     }
+
+    @MainActor @Test func theLaunchIsMeasuredUpToTheFirstScreen() async {
+        #expect(await eventually { FirstFrame.isMeasured })
+    }
 }

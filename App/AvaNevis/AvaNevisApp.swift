@@ -1,12 +1,14 @@
 import AVCore
 import AVIntents
 import SwiftUI
+import os
 
 @main
 struct AvaNevisApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
+        FirstFrame.begin()
         // iOS can start the app in the background only to run an intent, before
         // any window exists. The intents must find their actions by then.
         switch LiveServices.shared {
@@ -26,6 +28,7 @@ struct AvaNevisApp: App {
                     .environment(live.needsAttention)
                     .environment(live.services)
                     .environment(live.preferences)
+                    .onAppear { FirstFrame.end() }
                     .task {
                         await live.launch()
                         #if DEBUG
@@ -43,8 +46,26 @@ struct AvaNevisApp: App {
                     systemImage: "externaldrive.badge.exclamationmark",
                     description: Text(error.localizedDescription)
                 )
+                .onAppear { FirstFrame.end() }
             }
         }
+    }
+}
+
+/// The interval `launch.firstFrame`: from the first line of the app's own code to its
+/// first screen, once per process.
+@MainActor
+enum FirstFrame {
+    private static var interval: OSSignpostIntervalState?
+    private(set) static var isMeasured = false
+
+    static func begin() { interval = Signposts.begin("launch.firstFrame") }
+
+    static func end() {
+        guard let begun = interval else { return }
+        interval = nil
+        Signposts.end("launch.firstFrame", begun)
+        isMeasured = true
     }
 }
 
