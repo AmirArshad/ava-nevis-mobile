@@ -326,6 +326,8 @@ extension FileRecordingLibrary {
     /// so that nothing of a listed recording can be shown as deleted or be removed.
     private func settleEntries(_ rows: [JSONObject]) throws -> Settled {
         var settled = Settled()
+        // For all entries: nothing below changes the rows, and it holds only the names in them.
+        lazy var references = FileReferences(rows)
         func keepUnread(_ token: String, _ problem: String) {
             settled.unreadable.append(token)
             settled.problems.append("An entry of Recently Deleted \(problem)")
@@ -352,7 +354,7 @@ extension FileRecordingLibrary {
                 continue
             }
             do {
-                guard let deleted = try settle(entry, rows, &settled) else { continue }
+                guard let deleted = try settle(entry, rows, references, &settled) else { continue }
                 settled.deleted.append(deleted)
                 let missing = (deleted.files + deleted.sharedFiles.filter { $0.size >= 0 }).filter { !place.exists($0.name) }.map(\.name)
                 if !missing.isEmpty {
@@ -374,10 +376,11 @@ extension FileRecordingLibrary {
     }
 
     /// `nil` when the entry belongs to a listed recording. Its files are then back with it.
-    private func settle(_ entry: DeletedEntry, _ rows: [JSONObject], _ settled: inout Settled) throws -> DeletedEntry? {
+    private func settle(
+        _ entry: DeletedEntry, _ rows: [JSONObject], _ references: FileReferences, _ settled: inout Settled
+    ) throws -> DeletedEntry? {
         var entry = entry
         let place = entryFolder(entry.token)
-        let references = FileReferences(rows)
         if let plan = entry.plan {
             if try isListed(plan.row, plan.files, in: place, rows) {
                 // The restore became real.
@@ -679,7 +682,24 @@ extension FileRecordingLibrary {
         try start()
         let now = self.now()
         noteTime(now)
-        let entries = try settleEntries(try load()).deleted.compactMap { stored -> DeletedRecording? in
+        return shown(try settleEntries(try load()), now)
+    }
+
+    /// `async` although it never waits: see `attention()`.
+    public func recentlyDeletedSummary() async throws -> RecentlyDeletedSummary {
+        try start()
+        let now = self.now()
+        noteTime(now)
+        let rows = try load()
+        let settled = try settleEntries(rows)
+        // The storage last: the entries can be written before.
+        return RecentlyDeletedSummary(
+            entries: shown(settled, now), unreadable: try unreadableEntries(rows, settled).entries, byteCount: try? recentlyDeletedByteCount()
+        )
+    }
+
+    private func shown(_ settled: Settled, _ now: Date) -> [DeletedRecording] {
+        let entries = settled.deleted.compactMap { stored -> DeletedRecording? in
             var entry = stored
             entry.clock.settle(now)
             // When this fails the date shown is right all the same, and is written the next time.
@@ -729,16 +749,22 @@ extension FileRecordingLibrary {
     public func unreadableRecentlyDeleted() async throws -> [UnreadableDeletedEntry] {
         try start()
         let rows = try load()
-        _ = try settleEntries(rows)
-        return try unreadableEntries(rows).entries
+        return try unreadableEntries(rows, settleEntries(rows)).entries
+    }
+
+    /// After a look that settled. No other entry can be one of these: it was read, and is not stuck.
+    private func unreadableEntries(_ rows: [JSONObject], _ settled: Settled) throws -> Unreadable {
+        try unreadableEntries(rows, among: (settled.unreadable + settled.stuck.map(\.token)).sorted())
     }
 
     /// Finds what `recentlyDeletedUnreadableCount` counts, without settling anything.
-    func unreadableEntries(_ rows: [JSONObject]) throws -> Unreadable {
+    ///
+    /// - Parameter tokens: the entries to look at. `nil`: all.
+    func unreadableEntries(_ rows: [JSONObject], among tokens: [String]? = nil) throws -> Unreadable {
         var found = Unreadable()
         found.beingRemoved = try deletedNames().count { $0.hasPrefix(DeletedEntry.removingPrefix) }
         let listed = Set(rows.map(RecordMapping.id))
-        for token in try entryTokens() {
+        for token in try tokens ?? entryTokens() {
             let place = entryFolder(token)
             let names = try? place.names()
             let entry = (try? place.contents(DeletedEntry.recordName)).flatMap { DeletedEntry(token: token, data: $0, naming: naming) }

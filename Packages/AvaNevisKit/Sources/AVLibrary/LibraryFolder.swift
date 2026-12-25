@@ -15,6 +15,8 @@ enum LibraryStep: Hashable, Sendable {
     /// A new transcript, or the removal of an older one. `transcriptFilesNoted`: the files that
     /// may be left over are written down. `transcriptFilesDropped`: those left over are gone.
     case transcriptFilesNoted, transcriptWritten, transcriptFilesDropped
+    /// The files for a part of a new search index were read. Counted from 1.
+    case indexPartRead(Int)
 }
 
 struct LibraryHooks: Sendable {
@@ -90,6 +92,18 @@ struct LibraryFolder: Sendable {
             if count == 0 { return data }
             if count > 0 { data.append(contentsOf: buffer[..<count]) } else if errno != EINTR { throw failure() }
         }
+    }
+
+    /// The first bytes of a regular file, `nil` when it cannot be read. Links are not followed.
+    func start(of name: String, count: Int) -> [UInt8]? {
+        let descriptor = open(self[name].path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        guard descriptor >= 0 else { return nil }
+        defer { close(descriptor) }
+        var value = stat()
+        guard fstat(descriptor, &value) == 0, value.st_mode & S_IFMT == S_IFREG else { return nil }
+        var bytes = [UInt8](repeating: 0, count: count)
+        let found = pread(descriptor, &bytes, count, 0)
+        return found < 0 ? nil : Array(bytes.prefix(found))
     }
 
     func write(_ data: Data, to name: String) throws {

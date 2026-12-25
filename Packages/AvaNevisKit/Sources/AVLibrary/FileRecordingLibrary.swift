@@ -25,7 +25,8 @@ public struct LibraryStartupReport: Hashable, Sendable {
 /// `meeting_<id>.*`, Markdown transcripts and caption timing files.
 ///
 /// There is one process and one writer, so there are no lock files. Every
-/// function runs without giving up the actor, so no two changes can mix.
+/// function runs without giving up the actor, so no two changes can mix. Only
+/// `search` gives it up, while the first index is made, and changes nothing else.
 /// `meetings.json` is the truth: a file belongs to the library when a record
 /// lists it, and each change becomes real with one atomic write of that file.
 ///
@@ -55,6 +56,8 @@ public actor FileRecordingLibrary: RecordingLibrary {
     /// From the last time the entries of Recently Deleted were settled.
     var entryState = EntryState()
     private var index: SearchIndex?
+    /// Makes the first index. Every search that comes in the meantime waits for it.
+    private var building: Task<Void, Never>?
     var includedInBackup: Bool?
 
     public init(directories: AppDirectories) {
@@ -83,6 +86,8 @@ public actor FileRecordingLibrary: RecordingLibrary {
         if let startup { return startup }
         try makeFolder(directories.recordings)
         try makeSearchFolder()
+        // An earlier run ended while it made one.
+        Self.removeIndex(newIndexURL)
         // Fails when the file cannot be read, for example before the first unlock.
         // An unreadable library must never be taken for an empty one.
         _ = try load()
@@ -248,7 +253,7 @@ public actor FileRecordingLibrary: RecordingLibrary {
 
     public func recordings() throws -> [Recording] {
         try start()
-        return Self.newestFirst(try load().map(recording), date: \.date)
+        return try Signposts.interval("library.list") { Self.newestFirst(try load().map(recording), date: \.date) }
     }
 
     /// Of one date, the one that comes first in the list stays first.
@@ -264,13 +269,19 @@ public actor FileRecordingLibrary: RecordingLibrary {
         return try load().first { RecordMapping.id($0) == id.rawValue }.map(recording)
     }
 
+    /// `async` although it never waits: see `attention()`.
+    public func recording(savedFrom sessionID: CaptureSessionID) async throws -> Recording? {
+        try start()
+        return try load().first { RecordMapping.sessionID($0) == sessionID.rawValue }.map(recording)
+    }
+
     func recording(_ row: JSONObject) -> Recording { recording(row, in: folder) }
 
     /// - Parameter folder: where the files of the recording are.
     func recording(_ row: JSONObject, in folder: LibraryFolder) -> Recording {
         let size = RecordMapping.fileName(row, "audioPath").flatMap { folder.info($0)?.size }
         // A new attempt that waits or failed leaves the earlier transcript in place.
-        let hasTranscript = RecordMapping.status(row) == .completed || transcriptText(row, in: folder) != nil
+        let hasTranscript = RecordMapping.status(row) == .completed || hasTranscriptText(row, in: folder)
         return mapping.recording(row, hasTranscript: hasTranscript, audioByteCount: size)
     }
 
@@ -284,13 +295,23 @@ public actor FileRecordingLibrary: RecordingLibrary {
         return folder[name]
     }
 
+    private func transcriptName(_ row: JSONObject) -> String? {
+        RecordMapping.fileName(row, "transcriptPath").flatMap { $0.lowercased().hasSuffix(".md") ? $0 : nil }
+    }
+
     /// The saved Markdown, or `nil` when there is only the note.
     func transcriptText(_ row: JSONObject, in place: LibraryFolder? = nil) -> String? {
         let folder = place ?? self.folder
-        guard let name = RecordMapping.fileName(row, "transcriptPath"), name.lowercased().hasSuffix(".md"),
-              let text = folder.text(name), !TextRules.trimmed(text).isEmpty, TranscriptMarkdown.note(in: text) == nil
-        else { return nil }
+        guard let name = transcriptName(row), let text = folder.text(name), Self.isTranscript(text) else { return nil }
         return text
+    }
+
+    private static func isTranscript(_ text: String) -> Bool { !TextRules.trimmed(text).isEmpty && TranscriptMarkdown.note(in: text) == nil }
+
+    /// Whether `transcriptText` finds one. The first bytes of nearly every transcript tell.
+    private func hasTranscriptText(_ row: JSONObject, in place: LibraryFolder) -> Bool {
+        guard let name = transcriptName(row), let bytes = place.start(of: name, count: TranscriptMarkdown.noteStart.count) else { return false }
+        return TranscriptMarkdown.isTranscript(startingWith: bytes) || transcriptText(row, in: place) != nil
     }
 
     func captionsName(_ row: JSONObject) -> String? {
@@ -299,11 +320,13 @@ public actor FileRecordingLibrary: RecordingLibrary {
         return name.flatMap { $0.lowercased().hasSuffix(".json") ? $0 : nil }
     }
 
+    private func captionsData(_ row: JSONObject) -> Data? {
+        captionsName(row).flatMap { folder.info($0) != nil ? try? Data(contentsOf: folder[$0]) : nil }
+    }
+
     /// The timings that belong to exactly this transcript text.
-    private func captions(_ row: JSONObject, for markdown: String) throws(TranscriptExportError) -> CaptionSidecar {
-        guard let name = captionsName(row), folder.info(name) != nil, let data = try? Data(contentsOf: folder[name]) else {
-            throw .subtitleTimingsMissing
-        }
+    private static func captions(_ data: Data?, for markdown: String) throws(TranscriptExportError) -> CaptionSidecar {
+        guard let data else { throw .subtitleTimingsMissing }
         do throws(CaptionSidecar.Problem) {
             return try CaptionSidecar(data: data, transcriptHash: TextRules.transcriptHash(markdown))
         } catch {
@@ -313,7 +336,11 @@ public actor FileRecordingLibrary: RecordingLibrary {
 
     /// With the labels of the engine as speakers.
     func labelledSegments(_ row: JSONObject, markdown: String) -> [TranscriptSegment] {
-        let segments = (try? captions(row, for: markdown))?.transcriptSegments ?? []
+        Self.labelledSegments(markdown, captions: captionsData(row))
+    }
+
+    private static func labelledSegments(_ markdown: String, captions data: Data?) -> [TranscriptSegment] {
+        let segments = (try? captions(data, for: markdown))?.transcriptSegments ?? []
         return segments.isEmpty ? TranscriptMarkdown.segments(markdown) : segments
     }
 
@@ -328,7 +355,7 @@ public actor FileRecordingLibrary: RecordingLibrary {
 
     public func transcript(for id: RecordingID) throws -> Transcript? {
         let row = try row(id)
-        return transcriptText(row).map { transcript(row, markdown: $0) }
+        return Signposts.interval("library.loadTranscript") { transcriptText(row).map { transcript(row, markdown: $0) } }
     }
 
     func transcript(_ row: JSONObject, markdown: String) -> Transcript {
@@ -735,6 +762,9 @@ public actor FileRecordingLibrary: RecordingLibrary {
 
     private var indexURL: URL { directories.search.appendingPathComponent("library-index.sqlite", isDirectory: false) }
 
+    /// A new index until it is whole.
+    private var newIndexURL: URL { directories.search.appendingPathComponent("library-index-new.sqlite", isDirectory: false) }
+
     func openIndex() throws -> SearchIndex {
         // An index file that was deleted under an open connection would be written to unseen.
         if let index, FileManager.default.fileExists(atPath: indexURL.path) { return index }
@@ -748,8 +778,18 @@ public actor FileRecordingLibrary: RecordingLibrary {
 
     func discardIndex() {
         index = nil
-        for suffix in ["", "-journal", "-wal", "-shm"] {
-            try? FileManager.default.removeItem(atPath: indexURL.path + suffix)
+        Self.removeIndex(indexURL)
+    }
+
+    private static func removeIndex(_ url: URL) {
+        for suffix in ["", "-journal", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: url.path + suffix) }
+    }
+
+    /// Also when it was damaged: then it is discarded.
+    private func isIndexEmpty() -> Bool {
+        do { return try openIndex().isEmpty() } catch {
+            discardIndex()
+            return true
         }
     }
 
@@ -765,21 +805,54 @@ public actor FileRecordingLibrary: RecordingLibrary {
         ].joined(separator: "\n")
     }
 
-    private func searchableLines(_ row: JSONObject) -> [SearchableLine] {
-        let title = SearchableLine(position: nil, text: RecordMapping.title(row))
-        guard let markdown = transcriptText(row) else { return [title] }
-        return [title] + segments(row, markdown: markdown).map { SearchableLine(position: $0.start, text: $0.text) }
+    /// What the lines of a recording are made of, read in one go. Making them needs no library.
+    private struct SearchSource: Sendable {
+        var title: String
+        var text: String?
+        var captions: Data?
+
+        var lines: [SearchableLine] {
+            let title = SearchableLine(position: nil, text: title)
+            guard let text, FileRecordingLibrary.isTranscript(text) else { return [title] }
+            return [title] + FileRecordingLibrary.labelledSegments(text, captions: captions).map { SearchableLine(position: $0.start, text: $0.text) }
+        }
     }
+
+    private func searchSource(_ row: JSONObject) -> SearchSource {
+        SearchSource(title: RecordMapping.title(row), text: transcriptName(row).flatMap(folder.text), captions: captionsData(row))
+    }
+
+    private func searchableLines(_ row: JSONObject) -> [SearchableLine] { searchSource(row).lines }
 
     /// Recordings newest first; in each, the title and then the lines by time.
     /// A line matches when it holds every word of the query, also as part of a word.
-    public func search(_ query: String) throws -> [SearchHit] {
+    public func search(_ query: String) async throws -> [SearchHit] {
         let words = SearchText.words(query)
         guard !words.isEmpty else { return [] }
         try start()
+        if let hits = try hits(words, mayWait: true) { return hits }
+        await building?.value
+        return try hits(words, mayWait: false) ?? []
+    }
+
+    /// Brings the index in line with the library and asks it, without giving up the actor in
+    /// between: the answer is always that of the whole library.
+    ///
+    /// - Parameter mayWait: without any index `nil` is returned, and `building` is under way.
+    private func hits(_ words: [String], mayWait: Bool) throws -> [SearchHit]? {
+        if mayWait, building != nil { return nil }
+        let state = Signposts.begin("library.searchQuery")
+        defer { Signposts.end("library.searchQuery", state) }
         let list = try load()
         let rows = Dictionary(list.map { (RecordMapping.id($0), $0) }, uniquingKeysWith: { first, _ in first })
         let signatures = rows.mapValues(signature)
+        if mayWait, !signatures.isEmpty, isIndexEmpty() {
+            building = Task {
+                await buildIndex(signatures.keys.sorted())
+                building = nil
+            }
+            return nil
+        }
         var found: [String: [SearchableLine]]?
         for _ in 0..<2 where found == nil {
             do {
@@ -801,6 +874,44 @@ public actor FileRecordingLibrary: RecordingLibrary {
                 // The same words at the same position are one place to jump to.
                 .filter { seen.insert($0.id).inserted }
         }
+    }
+
+    /// Makes the first index in a file of its own, outside of the actor: everything else in the
+    /// library goes on, and nothing can ask an index that is not whole. The file takes its place
+    /// when it is done. It says for which state of each recording it stands, so the search that
+    /// waits brings in what has changed since. Without it that search makes the index itself.
+    private func buildIndex(_ ids: [String]) async {
+        let state = Signposts.begin("library.searchColdBuild")
+        defer { Signposts.end("library.searchColdBuild", state) }
+        let url = newIndexURL
+        Self.removeIndex(url)
+        do {
+            try await fillIndex(at: url, ids)
+            LibraryFolder.protect(url)
+            discardIndex()
+            try FileManager.default.moveItem(at: url, to: indexURL)
+        } catch {
+            Self.removeIndex(url)
+        }
+    }
+
+    @concurrent nonisolated private func fillIndex(at url: URL, _ ids: [String]) async throws {
+        let index = try SearchIndex(url: url)
+        try index.begin()
+        // Few at a time: timing files are large.
+        let size = 8
+        for start in stride(from: 0, to: ids.count, by: size) {
+            let sources = try await searchSources(Set(ids[start..<min(start + size, ids.count)]), part: start / size + 1)
+            try index.add(sources.map { ($0.id, $0.signature, $0.source.lines) })
+        }
+        try index.commit()
+    }
+
+    /// The files and their signature belong together, so they are read in one turn.
+    private func searchSources(_ ids: Set<String>, part: Int) throws -> [(id: String, signature: String, source: SearchSource)] {
+        let sources = try load().filter { ids.contains(RecordMapping.id($0)) }.map { (RecordMapping.id($0), signature($0), searchSource($0)) }
+        try folder.hooks.cut(.indexPartRead(part))
+        return sources
     }
 
     // MARK: - Exports
@@ -825,7 +936,7 @@ public actor FileRecordingLibrary: RecordingLibrary {
         case .markdown: text = names.applied(toMarkdown: markdown)
         case .plainText: text = TranscriptExport.plainText(names.applied(toMarkdown: markdown))
         case .srt, .vtt:
-            let cues = try captions(row, for: markdown).cues
+            let cues = try Self.captions(captionsData(row), for: markdown).cues
             guard !cues.isEmpty else { throw TranscriptExportError.subtitleTimingsMissing }
             text = format == .srt ? TranscriptExport.srt(cues, names: names) : TranscriptExport.vtt(cues, names: names)
         }

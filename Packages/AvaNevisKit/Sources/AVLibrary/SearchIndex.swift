@@ -58,7 +58,8 @@ enum SearchText {
 /// that parts of words are found in every script, also in those without spaces.
 /// The library's files are the truth; any error here means "delete and rebuild".
 ///
-/// Used from inside the library actor only.
+/// Used from inside the library actor only, except that a new one is filled outside of it,
+/// in a file of its own that nothing else has open.
 final class SearchIndex {
     struct Failure: Error { var message: String }
 
@@ -108,7 +109,11 @@ final class SearchIndex {
 
     /// `values` has one entry for each parameter, so nothing of an earlier run is left.
     private func run(_ statement: OpaquePointer, _ values: [Any?], row: (OpaquePointer) -> Void = { _ in }) throws {
-        defer { sqlite3_reset(statement) }
+        defer {
+            sqlite3_reset(statement)
+            // The words of the last row are not kept until the next one.
+            sqlite3_clear_bindings(statement)
+        }
         for (offset, value) in values.enumerated() {
             let index = Int32(offset + 1)
             let status = switch value {
@@ -178,24 +183,65 @@ final class SearchIndex {
         let changed = signatures.filter { known[$0.key] != $0.value }
         guard !gone.isEmpty || !changed.isEmpty else { return }
         try transaction {
-            for id in gone { try removeRows(id) }
-            try prepared("INSERT INTO lines(recording, position, text, folded) VALUES (?, ?, ?, ?)") { insert in
+            try withStatements { statements in
+                for id in gone { try removeRows(id, statements) }
                 for (id, signature) in changed {
-                    try removeRows(id)
-                    for line in lines(id) { try run(insert, [id, line.position, line.text, SearchText.folded(line.text)]) }
-                    try query("INSERT INTO recordings(id, signature) VALUES (?, ?)", [id, signature])
+                    try replaceRows(id, signature, lines(id), statements)
                 }
             }
         }
     }
 
-    func remove(_ id: String) throws {
-        try transaction { try removeRows(id) }
+    func isEmpty() throws -> Bool {
+        var isEmpty = true
+        try query("SELECT 1 FROM recordings LIMIT 1") { _ in isEmpty = false }
+        return isEmpty
     }
 
-    private func removeRows(_ id: String) throws {
-        try query("DELETE FROM lines WHERE recording = ?", [id])
-        try query("DELETE FROM recordings WHERE id = ?", [id])
+    /// For a new index that is filled in parts: `begin`, `add` for each part, `commit`. Without
+    /// the last nothing is in the file.
+    func begin() throws { try execute("BEGIN IMMEDIATE") }
+
+    func add(_ recordings: [(id: String, signature: String, lines: [SearchableLine])]) throws {
+        try withStatements { statements in
+            for recording in recordings { try replaceRows(recording.id, recording.signature, recording.lines, statements) }
+        }
+    }
+
+    func commit() throws { try execute("COMMIT") }
+
+    func remove(_ id: String) throws {
+        try transaction { try withStatements { try removeRows(id, $0) } }
+    }
+
+    private struct Statements {
+        var removeLines, removeRecording, addLine, addRecording: OpaquePointer
+    }
+
+    /// All that changes rows, compiled once for as many recordings as `body` has.
+    private func withStatements(_ body: (Statements) throws -> Void) throws {
+        try prepared("DELETE FROM lines WHERE recording = ?") { removeLines in
+            try prepared("DELETE FROM recordings WHERE id = ?") { removeRecording in
+                try prepared("INSERT INTO lines(recording, position, text, folded) VALUES (?, ?, ?, ?)") { addLine in
+                    try prepared("INSERT INTO recordings(id, signature) VALUES (?, ?)") { addRecording in
+                        try body(Statements(
+                            removeLines: removeLines, removeRecording: removeRecording, addLine: addLine, addRecording: addRecording
+                        ))
+                    }
+                }
+            }
+        }
+    }
+
+    private func replaceRows(_ id: String, _ signature: String, _ lines: [SearchableLine], _ statements: Statements) throws {
+        try removeRows(id, statements)
+        for line in lines { try run(statements.addLine, [id, line.position, line.text, SearchText.folded(line.text)]) }
+        try run(statements.addRecording, [id, signature])
+    }
+
+    private func removeRows(_ id: String, _ statements: Statements) throws {
+        try run(statements.removeLines, [id])
+        try run(statements.removeRecording, [id])
     }
 
     /// Lines with every word, the title first and then by position.
