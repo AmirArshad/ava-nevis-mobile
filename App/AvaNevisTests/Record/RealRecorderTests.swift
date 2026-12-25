@@ -58,6 +58,7 @@ func abandonedCapture(in directories: AppDirectories, request: TranscriptionRequ
         let bench = RecordBench(engine: .parakeetV3, recorder: recorder, directories: directories, library: library)
         let model = bench.model
         await model.activate()
+        let screen = LevelScreen(model)
         await model.startTapped()
         #expect(model.display.controls == .session)
         #expect(model.display.waveform == .noAudio, "open, but nothing has arrived")
@@ -81,6 +82,7 @@ func abandonedCapture(in directories: AppDirectories, request: TranscriptionRequ
         #expect(await eventually { model.display.waveform == .live })
 
         await model.stop()
+        await screen.leave()
         let saved = try #require(bench.saved)
         #expect(saved.endReason == .stopped)
         #expect(abs(saved.duration - 3) < 0.05)

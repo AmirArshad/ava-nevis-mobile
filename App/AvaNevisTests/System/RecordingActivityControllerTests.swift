@@ -1,6 +1,7 @@
 import AVCapture
 import AVCore
 import AVEncoding
+import AVIntents
 import AVLibrary
 import Foundation
 import Testing
@@ -86,6 +87,105 @@ import Testing
         await recorder.send(status(.paused))
         await recorder.send(status(.recording, arriving: true))
         #expect(await becomesTrue { sink.updates.last?.isLive == true && sink.updates.last?.levels == [] })
+        withExtendedLifetime(controller) {}
+    }
+
+    /// Against the way the bars were made before: every level appended as it came, and
+    /// begun from nothing by the same statuses.
+    @Test func theBarsAreThoseOfAFollowerAndNobodyFollows() async {
+        let controller = await makeController(saved: .init(duration: 12, endReason: .stopped))
+        var random = SystemRandomNumberGenerator()
+        var expected = LevelHistory()
+        var open = status(.recording, arriving: true)
+        var isOpen = false
+        var wasLive = false
+        var handled = 0
+        var livesCompared = 0
+        for step in 0..<120 {
+            if step % 40 == 39 {
+                // The next status belongs to a new recording.
+                await recorder.send(.idle)
+                #expect(await becomesTrue { sink.ends.count == step / 40 + 1 })
+                open.sessionID = CaptureSessionID()
+                isOpen = false
+                wasLive = false
+            }
+            for _ in 0..<Int.random(in: 0...60, using: &random) {
+                let level = AudioLevel(peak: .random(in: 0...1, using: &random), rms: 0)
+                await recorder.send(level)
+                expected.append(level)
+            }
+            // Never the same silent state twice: that would be no update to wait for.
+            let isLive = !wasLive || Int.random(in: 0..<4, using: &random) > 0
+            open.phase = isLive || Bool.random(using: &random) ? .recording : .paused
+            open.audioArriving = isLive
+            if !isOpen || !isLive { expected = LevelHistory() }
+            isOpen = true
+            wasLive = isLive
+            clock.now += 40
+            let reads = recorder.levels.reads
+            await recorder.send(open)
+            handled += 1
+            #expect(await becomesTrue { sink.states.count == handled })
+            #expect(sink.states.last?.isLive == isLive)
+            #expect(sink.states.last?.levels == (isLive ? expected.levels : []))
+            // Where the next bars begin is known before more levels come.
+            #expect(await becomesTrue { recorder.levels.reads > reads })
+            if isLive, !expected.levels.isEmpty { livesCompared += 1 }
+        }
+        #expect(livesCompared > 20)
+        #expect(recorder.levels.followers == 0)
+        withExtendedLifetime(controller) {}
+    }
+
+    @Test func aRecorderThatDoesNotAnswerHoldsUpNoStatus() async {
+        let controller = await makeController()
+        await beginRecording()
+        for _ in 0..<12 { await recorder.send(AudioLevel(peak: 0.5, rms: 0.1)) }
+        await recorder.hang()
+        clock.now += 5
+        // An update with levels is due just as the disk begins to hang.
+        await recorder.send(status(.recording, arriving: true))
+        await recorder.send(status(.recording, arriving: false, warnings: [.noAudioArriving]))
+        #expect(await becomesTrue { sink.updates.last?.isLive == false })
+        #expect(sink.updates.map(\.isLive) == [true, false])
+        #expect(sink.updates.first?.levels == [])
+
+        await recorder.recoverFromHang()
+        clock.now += 5
+        await recorder.send(status(.recording, arriving: true))
+        #expect(await becomesTrue { sink.updates.last?.isLive == true })
+        #expect(sink.updates.last?.levels == [], "nothing from before the hang")
+        withExtendedLifetime(controller) {}
+    }
+
+    /// The level is looked at for an update, not with every status.
+    @Test func levelsAreReadOnlyForAnUpdate() async {
+        let controller = await makeController()
+        await beginRecording()
+        let reads = recorder.levels.reads
+        for second in 1...4 {
+            clock.now += 1
+            await recorder.send(status(.recording, arriving: true, duration: 10 + Double(second)))
+        }
+        clock.now += 1
+        await recorder.send(status(.recording, arriving: true, duration: 15))
+        #expect(await becomesTrue { sink.updates.count == 1 })
+        #expect(recorder.levels.reads == reads + 1)
+        withExtendedLifetime(controller) {}
+    }
+
+    @Test func theLibraryIsAskedForTheSessionAndNotForItsWholeList() async {
+        let library = LibraryDouble([sample("other"), sample("mine")])
+        await library.set(savedFrom: session, RecordingID("mine"))
+        let controller = RecordingActivityController(sink: sink) { [clock] in clock.now }
+        controller.start(recorder: recorder, library: library)
+        #expect(await becomesTrue { await recorder.isWatched })
+        await beginRecording()
+        await recorder.send(.idle)
+        #expect(await becomesTrue { !sink.ends.isEmpty })
+        #expect(sink.ends == [.init(id: "activity-1", outcome: .saved, duration: 60, dismissal: .after(900))])
+        #expect(await library.listReads == 0)
         withExtendedLifetime(controller) {}
     }
 
@@ -232,8 +332,8 @@ import Testing
         withExtendedLifetime(controller) {}
     }
 
-    /// The real recorder and library with a generated signal: "Saved" depends on
-    /// finding the recording in the library by its start.
+    /// The real recorder and library with a generated signal: "Saved" depends on the
+    /// library knowing the recording by the session the recorder names in its status.
     @Test func theRealRecorderAndLibraryEndAsSaved() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -245,7 +345,11 @@ import Testing
             makeSource: { SyntheticAudioSource.continuous() }
         )
         let controller = RecordingActivityController(sink: sink)
-        controller.start(recorder: recorder, library: library)
+        controller.start(recorder: recorder) { session in
+            guard case .saved(let id)? = try? await library.recordingID(forCapture: session),
+                  let found = try? await library.recording(id) else { return nil }
+            return .init(duration: found.duration, endReason: found.endReason)
+        }
 
         _ = try await recorder.start(RecordingOptions())
         #expect(await becomesTrue { sink.updates.contains { $0.isLive } || sink.requested.contains { $0.isLive } })

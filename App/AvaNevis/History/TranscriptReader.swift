@@ -25,8 +25,9 @@ struct TranscriptReader<Header: View>: View {
                     LazyVStack(alignment: .leading, spacing: AvaTheme.inset) {
                         ForEach(timeline.entries) { entry in
                             switch entry {
-                            case .line(let index, let segment):
-                                TranscriptLine(segment: segment, state: LineCursor.state(ofLine: index, at: player.cursor),
+                            case .line(let index, let segment, let isRightToLeft):
+                                TranscriptLine(segment: segment, isRightToLeft: isRightToLeft,
+                                               state: LineCursor.state(ofLine: index, at: player.cursor),
                                                speakerColor: color(of: segment.speaker)) { jump(to: segment.start) }
                             case .gap(_, let gap): GapMarker(gap: gap)
                             case .marker(_, let position): MomentMarker(position: position) { jump(to: position) }

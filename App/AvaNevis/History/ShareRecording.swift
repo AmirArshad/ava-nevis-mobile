@@ -129,10 +129,21 @@ final class ShareModel {
 
     /// Copies of an app that was killed while sharing. Another window's copy is younger.
     nonisolated static func removeLeftovers(in root: URL, olderThan age: TimeInterval = 86_400) {
+        removeLeftovers(in: root, madeBefore: Date(timeIntervalSinceNow: -age))
+    }
+
+    /// Copies an earlier process was sharing, once at launch. It may come late: what this
+    /// process makes is younger than its launch, whenever this runs.
+    @discardableResult
+    nonisolated static func removeLeftoversInBackground(in root: URL, launchedAt: Date) -> Task<Void, Never> {
+        Task.detached(priority: .utility) { removeLeftovers(in: root, madeBefore: launchedAt) }
+    }
+
+    nonisolated static func removeLeftovers(in root: URL, madeBefore date: Date) {
         let folders = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.creationDateKey])) ?? []
         for folder in folders {
             let created = (try? folder.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? .distantPast
-            if created.timeIntervalSinceNow < -age { try? FileManager.default.removeItem(at: folder) }
+            if created < date { try? FileManager.default.removeItem(at: folder) }
         }
     }
 

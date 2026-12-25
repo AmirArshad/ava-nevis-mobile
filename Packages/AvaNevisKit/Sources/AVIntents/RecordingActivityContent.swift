@@ -47,6 +47,17 @@ public struct LevelHistory: Sendable {
 
     public init() {}
 
+    /// The same bars as appending every level the recorder has sent since it had sent
+    /// `begin` of them, for a reader that looks only now and then. The recorder keeps
+    /// enough levels for all bars.
+    public init(_ recent: RecentAudioLevels, after begin: Int) {
+        let sent = max(0, recent.total - begin)
+        let levels = recent.levels.suffix(sent)
+        // Where the oldest level is gone, begin with the next whole bar.
+        let missing = sent - levels.count
+        for level in levels.dropFirst((Self.readingsPerBar - missing % Self.readingsPerBar) % Self.readingsPerBar) { append(level) }
+    }
+
     public mutating func append(_ level: AudioLevel) {
         let peak = level.peak.isFinite ? min(1, max(0, Double(level.peak))) : 0
         pending.append(peak)

@@ -31,13 +31,14 @@ struct LineCursor: Hashable, Sendable {
 /// moments where they happened.
 struct ReadingTimeline: Hashable, Sendable {
     enum Entry: Hashable, Identifiable, Sendable {
-        case line(Int, TranscriptSegment)
+        /// With the direction of its text, `nil` where it has none.
+        case line(Int, TranscriptSegment, isRightToLeft: Bool?)
         case gap(Int, CaptureGap)
         case marker(Int, TimeInterval)
 
         var id: String {
             switch self {
-            case .line(let index, _): Self.lineID(index)
+            case .line(let index, _, _): Self.lineID(index)
             case .gap(let index, _): "gap-\(index)"
             case .marker(let index, _): "marker-\(index)"
             }
@@ -47,7 +48,7 @@ struct ReadingTimeline: Hashable, Sendable {
 
         fileprivate var position: TimeInterval {
             switch self {
-            case .line(_, let segment): segment.start
+            case .line(_, let segment, _): segment.start
             case .gap(_, let gap): gap.position
             case .marker(_, let position): position
             }
@@ -68,7 +69,7 @@ struct ReadingTimeline: Hashable, Sendable {
         // At the same position a gap comes first, then a mark, then what was said after it.
         let ranked = gaps.sorted { $0.position < $1.position }.enumerated().map { (0, Entry.gap($0.offset, $0.element)) }
             + self.markers.enumerated().map { (1, Entry.marker($0.offset, $0.element)) }
-            + lines.enumerated().map { (2, Entry.line($0.offset, $0.element)) }
+            + lines.enumerated().map { (2, Entry.line($0.offset, $0.element, isRightToLeft: $0.element.text.isRightToLeft)) }
         entries = ranked.enumerated()
             .sorted { ($0.element.1.position, $0.element.0, $0.offset) < ($1.element.1.position, $1.element.0, $1.offset) }
             .map(\.element.1)

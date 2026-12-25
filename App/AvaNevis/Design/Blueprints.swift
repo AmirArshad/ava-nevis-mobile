@@ -178,7 +178,7 @@ private struct ReaderPreview: View {
                     if line.start == 18 {
                         GapMarker(gap: .init(position: 18, duration: 42, reason: .interruption))
                     }
-                    TranscriptLine(segment: line,
+                    TranscriptLine(segment: line, isRightToLeft: line.text.isRightToLeft,
                                    state: position < line.start ? .upcoming : position < line.end ? .active : .played,
                                    speakerColor: line.speaker == "Maya" ? AvaTheme.companion : AvaTheme.success) {
                         position = line.start

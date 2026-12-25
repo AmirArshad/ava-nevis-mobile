@@ -127,10 +127,10 @@ struct ComponentsPreview: View {
                     }
                 default:
                     EngineBadge(name: "Apple Speech")
-                    TranscriptLine(segment: .init(start: 5, end: 12, text: "جلسه ساعت ۱۰ شروع شد. فایل Notes را دیدید؟", speaker: "سارا"), state: .played) {}
-                    TranscriptLine(segment: .init(start: 12, end: 20, text: "Yes, I saw یادداشت‌ها in the shared folder."), state: .active) {}
+                    TranscriptLine(segment: .init(start: 5, end: 12, text: "جلسه ساعت ۱۰ شروع شد. فایل Notes را دیدید؟", speaker: "سارا"), isRightToLeft: true, state: .played) {}
+                    TranscriptLine(segment: .init(start: 12, end: 20, text: "Yes, I saw یادداشت‌ها in the shared folder."), isRightToLeft: false, state: .active) {}
                     GapMarker(gap: .init(position: 20, duration: 62, reason: .interruption))
-                    TranscriptLine(segment: .init(start: 20, end: 28, text: "هل نبدأ الآن؟"), state: .upcoming) {}
+                    TranscriptLine(segment: .init(start: 20, end: 28, text: "هل نبدأ الآن؟"), isRightToLeft: true, state: .upcoming) {}
                 }
             }
             .frame(maxWidth: 640, alignment: .leading).padding()

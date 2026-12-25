@@ -27,11 +27,14 @@ actor LibraryDouble: RecordingLibrary {
     var hits: [SearchHit] = []
     var failure: LibraryError?
     var unreadable = 0
+    /// Storage the library counts and no entry names.
+    var extraBytes: Int64 = 0
     /// Recently Deleted entries that cannot be read, one by one.
     var unreadableEntries: [UnreadableDeletedEntry] = []
     /// Everything else "Needs attention" says about the library.
     var found = LibraryAttention()
     var saveStates: [CaptureSessionID: CaptureSaveState] = [:]
+    private var sessions: [CaptureSessionID: RecordingID] = [:]
     var removalFailure: LibraryError?
     /// Set: a delete and a restore happen, and then this is thrown.
     var doubt: LibraryError?
@@ -49,6 +52,10 @@ actor LibraryDouble: RecordingLibrary {
     private(set) var purges = 0
     /// How often the whole list was read.
     private(set) var listReads = 0
+    /// Every separate question about what is in Recently Deleted.
+    private(set) var deletedReads = 0
+    /// Only the figure for the storage cannot be found out.
+    var byteCountFailure: LibraryError?
     private var listeners: [AsyncStream<LibraryChange>.Continuation] = []
 
     init(_ items: [Recording] = []) { self.items = items }
@@ -56,6 +63,8 @@ actor LibraryDouble: RecordingLibrary {
     func set(items: [Recording]) { self.items = items }
     func set(entries: [DeletedRecording]) { self.entries = entries }
     func set(unreadable: Int) { self.unreadable = unreadable }
+    func set(byteCountFailure: LibraryError?) { self.byteCountFailure = byteCountFailure }
+    func set(extraBytes: Int64) { self.extraBytes = extraBytes }
     func set(unreadableEntries: [UnreadableDeletedEntry]) { self.unreadableEntries = unreadableEntries }
     func set(found: LibraryAttention) { self.found = found }
     func set(_ state: CaptureSaveState, for capture: CaptureSessionID) { saveStates[capture] = state }
@@ -80,7 +89,7 @@ actor LibraryDouble: RecordingLibrary {
         if !unreadableEntries.isEmpty { answer.items.append(.unreadableDeletedRecordings(unreadableEntries)) }
         return answer
     }
-    func unreadableRecentlyDeleted() throws -> [UnreadableDeletedEntry] { try check(); return unreadableEntries }
+    func unreadableRecentlyDeleted() throws -> [UnreadableDeletedEntry] { deletedReads += 1; try check(); return unreadableEntries }
     func removeUnreadableDeleted(_ id: DeletedRecordingID) throws {
         calls.append("remove anyway \(id)")
         if let removalFailure { throw removalFailure }
@@ -92,6 +101,11 @@ actor LibraryDouble: RecordingLibrary {
     func forgetUnfinishedCommit(of sessionID: CaptureSessionID) {}
     func recordings() throws -> [Recording] { listReads += 1; try check(); return items }
     func recording(_ id: RecordingID) throws -> Recording? { try check(); return items.first { $0.id == id } }
+    func set(savedFrom session: CaptureSessionID, _ id: RecordingID) { sessions[session] = id }
+    func recording(savedFrom sessionID: CaptureSessionID) throws -> Recording? {
+        try check()
+        return items.first { $0.id == sessions[sessionID] }
+    }
     func changes() -> AsyncStream<LibraryChange> {
         let (stream, continuation) = AsyncStream.makeStream(of: LibraryChange.self)
         listeners.append(continuation)
@@ -115,7 +129,7 @@ actor LibraryDouble: RecordingLibrary {
         send(.recentlyDeletedChanged)
         if let doubt { throw doubt }
     }
-    func recentlyDeleted() throws -> [DeletedRecording] { try check(); return entries }
+    func recentlyDeleted() throws -> [DeletedRecording] { deletedReads += 1; try check(); return entries }
     private func take(_ id: DeletedRecordingID) throws -> DeletedRecording {
         guard let index = entries.firstIndex(where: { $0.id == id }) else { throw LibraryError.notInRecentlyDeleted(id) }
         return entries.remove(at: index)
@@ -152,8 +166,24 @@ actor LibraryDouble: RecordingLibrary {
         send(.recentlyDeletedChanged)
         return due
     }
-    func recentlyDeletedUnreadableCount() throws -> Int { try check(); return max(unreadable, unreadableEntries.count) }
-    func recentlyDeletedByteCount() throws -> Int64 { try check(); return entries.reduce(0) { $0 + $1.byteCount } }
+    func recentlyDeletedUnreadableCount() throws -> Int { deletedReads += 1; try check(); return max(unreadable, unreadableEntries.count) }
+    func recentlyDeletedByteCount() throws -> Int64 {
+        deletedReads += 1
+        try check()
+        if let byteCountFailure { throw byteCountFailure }
+        return entries.reduce(0) { $0 + $1.byteCount } + extraBytes
+    }
+    /// One look. Entries that are only counted get a name here.
+    func recentlyDeletedSummary() throws -> RecentlyDeletedSummary {
+        deletedReads += 1
+        try check()
+        let unnamed = max(0, unreadable - unreadableEntries.count)
+        return RecentlyDeletedSummary(
+            entries: entries,
+            unreadable: unreadableEntries + (0..<unnamed).map { UnreadableDeletedEntry(id: DeletedRecordingID("unreadable-\($0)")) },
+            byteCount: byteCountFailure == nil ? entries.reduce(0) { $0 + $1.byteCount } + extraBytes : nil
+        )
+    }
     func setTag(_ tag: String?, for id: RecordingID) {}
     func audioURL(for id: RecordingID) throws -> URL { throw LibraryError.audioMissing(id) }
     func transcript(for id: RecordingID) -> Transcript? { transcripts[id] }
@@ -196,6 +226,10 @@ actor TranscriptionDouble: TranscriptionService {
     var availabilities: [EngineID: EngineAvailability] = [:]
     var failure: TranscriptionError?
     var log: CallLog?
+    /// Every separate question about jobs.
+    private(set) var stateReads = 0
+    private var holdsStates = false
+    private var held: CheckedContinuation<Void, Never>?
     private(set) var resumes = 0
     private(set) var requests: [TranscriptionRequest] = []
     private(set) var calls: [String] = []
@@ -223,8 +257,27 @@ actor TranscriptionDouble: TranscriptionService {
     func dropJobIfDeleted(_ id: RecordingID) async { calls.append("drop \(id)"); await log?.add("queue drop \(id)") }
     func resumePending() async { resumes += 1; await log?.add("queue resume") }
     func setAppActive(_ active: Bool) {}
-    func jobState(for id: RecordingID) -> TranscriptionJobState? { states[id] }
-    func jobStates() -> [RecordingID: TranscriptionJobState] { states }
+    func jobState(for id: RecordingID) async -> TranscriptionJobState? {
+        stateReads += 1
+        let answer = states[id]
+        await holdAnswer()
+        return answer
+    }
+    func jobStates() async -> [RecordingID: TranscriptionJobState] {
+        stateReads += 1
+        let answer = states
+        await holdAnswer()
+        return answer
+    }
+    private func holdAnswer() async {
+        guard holdsStates else { return }
+        holdsStates = false
+        await withCheckedContinuation { held = $0 }
+    }
+    /// The next answer about jobs says what is true when it is asked, and arrives late.
+    func holdStates() { holdsStates = true }
+    var isHolding: Bool { held != nil }
+    func releaseStates() { held?.resume(); held = nil }
     func jobUpdates() -> AsyncStream<TranscriptionJobUpdate> {
         let (stream, continuation) = AsyncStream.makeStream(of: TranscriptionJobUpdate.self)
         listeners.append(continuation)

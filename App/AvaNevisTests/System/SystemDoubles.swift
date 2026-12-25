@@ -7,7 +7,9 @@ actor SystemRecorderDouble: Recorder {
     private var current = RecorderStatus.idle
     private var statuses: [AsyncStream<RecorderStatus>.Continuation] = []
     private var events: [AsyncStream<RecorderEvent>.Continuation] = []
-    private var levels: [AsyncStream<AudioLevel>.Continuation] = []
+    nonisolated let levels = LevelFeed()
+    private var hangs = false
+    private var hung: [CheckedContinuation<Void, Never>] = []
     private var recoverable: [RecoverableCapture] = []
     private(set) var calls: [String] = []
     /// How often somebody asked what can be recovered.
@@ -16,15 +18,15 @@ actor SystemRecorderDouble: Recorder {
         StoppedRecording(recordingID: RecordingID("20260102_030405"), duration: 65, endReason: .stopped)
     )
 
-    /// True once the controller listens to everything.
-    var isWatched: Bool { !statuses.isEmpty && !events.isEmpty && !levels.isEmpty }
+    /// True once the controller listens to the status and the events.
+    var isWatched: Bool { !statuses.isEmpty && !events.isEmpty }
 
     func send(_ status: RecorderStatus) {
         current = status
         statuses.forEach { $0.yield(status) }
     }
     func send(_ event: RecorderEvent) { events.forEach { $0.yield(event) } }
-    func send(_ level: AudioLevel) { levels.forEach { $0.yield(level) } }
+    func send(_ level: AudioLevel) { levels.send(level) }
     func keep(_ id: CaptureSessionID) {
         recoverable.append(RecoverableCapture(id: id, startedAt: .now, recoverableDuration: 5, audioOnly: false))
     }
@@ -37,11 +39,19 @@ actor SystemRecorderDouble: Recorder {
         statuses.append(continuation)
         return stream
     }
-    func levelStream() -> AsyncStream<AudioLevel> {
-        let (stream, continuation) = AsyncStream.makeStream(of: AudioLevel.self)
-        levels.append(continuation)
-        return stream
+    func levelStream() -> AsyncStream<AudioLevel> { levels.follow().stream }
+    func recentLevels() async -> RecentAudioLevels {
+        if hangs { await withCheckedContinuation { hung.append($0) } }
+        return levels.recent()
     }
+    /// As with a disk that hangs: no answer about levels, while the status still comes.
+    func hang() { hangs = true }
+    func recoverFromHang() {
+        hangs = false
+        hung.forEach { $0.resume() }
+        hung = []
+    }
+    func followLevels() -> (recent: RecentAudioLevels, stream: AsyncStream<AudioLevel>) { levels.follow() }
     func eventStream() -> AsyncStream<RecorderEvent> {
         let (stream, continuation) = AsyncStream.makeStream(of: RecorderEvent.self)
         events.append(continuation)
@@ -95,6 +105,8 @@ final class SinkDouble: RecordingActivitySink {
     private(set) var attempts = 0
     private(set) var requested: [RecordingActivityState] = []
     private(set) var updates: [RecordingActivityState] = []
+    /// Everything shown while recording, in order.
+    private(set) var states: [RecordingActivityState] = []
     private(set) var ends: [End] = []
 
     func openActivities() -> [String] { open }
@@ -102,9 +114,13 @@ final class SinkDouble: RecordingActivitySink {
         attempts += 1
         if refuses { throw Refused() }
         requested.append(state)
+        states.append(state)
         return "activity-\(requested.count)"
     }
-    func update(_ id: String, to state: RecordingActivityState) { updates.append(state) }
+    func update(_ id: String, to state: RecordingActivityState) {
+        updates.append(state)
+        states.append(state)
+    }
     func end(_ id: String, with state: RecordingActivityState?, dismissal: RecordingActivityDismissal) {
         ends.append(End(id: id, outcome: state?.outcome, duration: state?.capturedDuration, dismissal: dismissal))
     }

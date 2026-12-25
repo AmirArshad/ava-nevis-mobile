@@ -311,6 +311,7 @@ import Testing
 
     @Test func levelsDrawTheWaveformAndOldBarsGoWhenAudioStops() async {
         let bench = await RecordBench.recording()
+        let screen = await bench.showLevels()
         bench.recorder.levels.send(AudioLevel(peak: 0.5, rms: 0.2))
         #expect(await eventually { bench.model.waveform[0] == 0.5 })
         var status = await bench.recorder.status()
@@ -321,6 +322,7 @@ import Testing
         #expect(bench.model.waveform[0] == 0)
         #expect(bench.spoken.texts.contains { $0.hasPrefix("No audio arriving") })
         #expect(bench.model.haptic.kind == .warning)
+        await screen.leave()
     }
 
     @Test func aNewModelPicksUpARunningSession() async {

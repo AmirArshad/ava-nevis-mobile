@@ -78,6 +78,14 @@ final class RecordModel {
     /// The last status of an open session: the timer stands still on it while the
     /// recording is saved, although the recorder is idle already.
     @ObservationIgnored private var lastSession = RecorderStatus.idle
+    /// How many levels the recorder had sent when the waveform last began from nothing.
+    /// Older ones are never drawn again.
+    @ObservationIgnored private var waveformBegin = Task { 0 }
+    /// How many levels the recorder has sent, as far as they were drawn. `nil` while
+    /// nobody looks at the waveform.
+    @ObservationIgnored private(set) var levelsDrawn: Int?
+    /// The latest call of `followLevels()`. An earlier one draws nothing more.
+    @ObservationIgnored private var follower = 0
 
     private var recorder: any Recorder { services.recorder }
 
@@ -172,18 +180,56 @@ final class RecordModel {
                 }
             },
             Task { [weak self] in
-                for await level in await recorder.levelStream() {
-                    guard let self else { return }
-                    self.waveform.append(level)
-                }
-            },
-            Task { [weak self] in
                 for await event in await recorder.eventStream() {
                     guard let self else { return }
                     await self.receive(event)
                 }
             },
         ]
+    }
+
+    /// Draws the levels until the task is cancelled. Call it only while the waveform can
+    /// be seen: twenty readings per second are a waste behind a locked screen. The status
+    /// and the events are followed all the time and do not depend on it.
+    func followLevels() async {
+        follower += 1
+        let me = follower
+        // What it showed when it was last seen may be long over.
+        waveform = WaveformBuffer()
+        let (recent, stream) = await recorder.followLevels()
+        // It can begin anew once more while the recorder is asked.
+        var asked: Task<Int, Never>
+        var begin: Int
+        repeat {
+            asked = waveformBegin
+            begin = await asked.value
+        } while asked != waveformBegin
+        guard me == follower, !Task.isCancelled else { return }
+
+        // The last seconds, as if it had been looked at all along.
+        var refilled = WaveformBuffer()
+        for level in recent.levels.suffix(max(0, recent.total - begin)) { refilled.append(level) }
+        waveform = refilled
+        var count = recent.total
+        levelsDrawn = count
+        defer { if me == follower { levelsDrawn = nil } }
+        for await level in stream {
+            guard me == follower, !Task.isCancelled else { return }
+            count += 1
+            levelsDrawn = count
+            if count > begin { waveform.append(level) }
+        }
+    }
+
+    /// Old bars must not come back as if they were new sound, also not with a screen that
+    /// was away.
+    private func clearWaveform() {
+        waveform = WaveformBuffer()
+        if let levelsDrawn {
+            waveformBegin = Task { levelsDrawn }
+        } else {
+            waveformBegin = Task { [recorder] in await recorder.recentLevels().total }
+        }
     }
 
     private func refreshIdle() async {
@@ -215,10 +261,7 @@ final class RecordModel {
         status = new
         if new.phase != .idle { lastSession = new }
         if new.sessionID != old.sessionID { markedPosition = nil }
-        // Old bars must not come back as if they were new sound.
-        if new.sessionID != old.sessionID || (wasLive && LiveWaveform.State(status: new) != .live) {
-            waveform = WaveformBuffer()
-        }
+        if new.sessionID != old.sessionID || (wasLive && LiveWaveform.State(status: new) != .live) { clearWaveform() }
 
         if new.warnings.contains(.noAudioArriving), !old.warnings.contains(.noAudioArriving) {
             warn(String(localized: "No audio arriving. The recording is still open, but nothing is being recorded."))
@@ -334,7 +377,7 @@ final class RecordModel {
         subscribe()
         request = .starting
         cancelRequested = false
-        waveform = WaveformBuffer()
+        clearWaveform()
         let audioOnly = audioOnlyOverride ?? preferences.recordAudioOnly
         audioOnlyOverride = nil
         let options = RecordingOptions(audioOnly: audioOnly, transcription: audioOnly ? nil : preferences.transcriptionRequest)

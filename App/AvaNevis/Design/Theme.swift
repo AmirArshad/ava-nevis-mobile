@@ -41,13 +41,46 @@ struct Hairline: View {
     }
 }
 
+/// Durations in words, each made once. While something plays, the same few are asked for
+/// ten times a second, and only a new whole second has new words.
+@MainActor
+final class SpokenDurations {
+    private static let limit = 256
+
+    private let locale: () -> Locale
+    private let format: (TimeInterval, Locale) -> String
+    private var texts: [TimeInterval: String] = [:]
+    private var textsLocale: Locale?
+
+    init(
+        locale: @escaping () -> Locale = { .current },
+        format: @escaping (TimeInterval, Locale) -> String = { seconds, locale in
+            Duration.seconds(seconds)
+                .formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide).locale(locale))
+        }
+    ) {
+        self.locale = locale
+        self.format = format
+    }
+
+    func text(for seconds: TimeInterval) -> String {
+        let whole = max(0, seconds.isFinite ? seconds.rounded(.down) : 0)
+        let locale = locale()
+        if locale != textsLocale || texts.count >= Self.limit { texts = [:] }
+        textsLocale = locale
+        if let text = texts[whole] { return text }
+        let text = format(whole, locale)
+        texts[whole] = text
+        return text
+    }
+}
+
 struct DurationText: View {
     let seconds: TimeInterval
 
-    static func spoken(_ seconds: TimeInterval) -> String {
-        Duration.seconds(max(0, seconds.isFinite ? seconds.rounded(.down) : 0))
-            .formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide))
-    }
+    private static let words = SpokenDurations()
+
+    static func spoken(_ seconds: TimeInterval) -> String { words.text(for: seconds) }
 
     var body: some View {
         Text(verbatim: formatTranscriptTimestamp(seconds))

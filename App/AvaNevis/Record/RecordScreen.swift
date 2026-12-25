@@ -58,6 +58,8 @@ private struct RecordContent: View {
 
     @Environment(NeedsAttentionModel.self) private var attention
     @Environment(AppPreferences.self) private var preferences
+    /// For the app lock, which covers this screen. Absent in previews.
+    @Environment(SettingsDependencies.self) private var settings: SettingsDependencies?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.horizontalSizeClass) private var width
@@ -122,6 +124,10 @@ private struct RecordContent: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await model.activate() } }
         }
+        // Ends by itself on another tab.
+        .task(id: canSeeWaveform) {
+            if canSeeWaveform { await model.followLevels() }
+        }
         .task(id: Choices(audioOnly: preferences.recordAudioOnly, request: preferences.transcriptionRequest)) {
             await model.refreshPlan()
         }
@@ -139,6 +145,8 @@ private struct RecordContent: View {
             RecoverySheet(model: RecoveryModel(attention: attention))
         }
     }
+
+    private var canSeeWaveform: Bool { scenePhase == .active && settings?.appLock.isLocked != true }
 
     private func waveformHeight(_ display: RecordDisplay) -> CGFloat {
         // Without sound there is only a line, and more words need the room.

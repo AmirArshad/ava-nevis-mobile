@@ -155,8 +155,8 @@ final class LiveServices {
             },
             purgeRecentlyDeleted: { _ = try await self.library.purgeExpiredRecentlyDeleted() },
             tidyModels: {
-                // Copies an earlier process was sharing. A raw one can be very large.
-                ShareModel.removeLeftovers(in: ShareModel.defaultRoot, olderThan: Date().timeIntervalSince(self.launchedAt))
+                // A raw copy can be very large.
+                ShareModel.removeLeftoversInBackground(in: ShareModel.defaultRoot, launchedAt: self.launchedAt)
                 await self.models.performHousekeeping()
             },
             resumeTranscriptions: { await self.transcription.resumePending() }

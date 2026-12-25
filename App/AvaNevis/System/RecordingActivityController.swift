@@ -25,6 +25,9 @@ final class RecordingActivityController {
         var savedShownFor: TimeInterval = 15 * 60
         /// The recorder reports an early end just after it has become idle.
         var eventWait = Duration.seconds(1)
+        /// How long an update waits for the levels. A recorder whose disk hangs does not
+        /// answer, but its status still comes, and that must not wait behind the levels.
+        var levelWait = Duration.milliseconds(500)
     }
 
     /// What the library says about a session that is over.
@@ -47,10 +50,13 @@ final class RecordingActivityController {
 
     private var tasks: [Task<Void, Never>] = []
     private var recorder: (any Recorder)?
-    private var savedRecording: (@Sendable (Date) async -> SavedRecording?)?
+    private var savedRecording: (@Sendable (CaptureSessionID) async -> SavedRecording?)?
 
     private var shown: Shown?
-    private var levels = LevelHistory()
+    /// How many levels the recorder had sent when the bars last began from nothing. The
+    /// levels are not followed: twenty readings per second for one update every few
+    /// seconds. The recorder keeps the last ones, and they are read for an update.
+    private var levelsBegin = Task { 0 }
     /// The last snapshot of a session that is still open.
     private var session: RecorderStatus?
     private var lastRequest: (session: CaptureSessionID, at: Date)?
@@ -69,18 +75,15 @@ final class RecordingActivityController {
     /// Starts watching, once per process. Call it at launch, before anything can
     /// start a recording.
     func start(recorder: any Recorder, library: any RecordingLibrary) {
-        start(recorder: recorder) { startedAt in
-            // The recorder and the library keep the same start time, the library's file
-            // to the second.
-            guard let found = try? await library.recordings().first(where: { abs($0.date.timeIntervalSince(startedAt)) < 1.5 })
-            else { return nil }
+        start(recorder: recorder) { session in
+            guard let found = try? await library.recording(savedFrom: session) else { return nil }
             return SavedRecording(duration: found.duration, endReason: found.endReason)
         }
     }
 
-    /// - Parameter savedRecording: finds the saved recording of a session by its start.
-    ///   "Saved" is shown only when it answers.
-    func start(recorder: any Recorder, savedRecording: @escaping @Sendable (Date) async -> SavedRecording?) {
+    /// - Parameter savedRecording: finds the saved recording of a session. "Saved" is
+    ///   shown only when it answers.
+    func start(recorder: any Recorder, savedRecording: @escaping @Sendable (CaptureSessionID) async -> SavedRecording?) {
         guard tasks.isEmpty else { return }
         self.recorder = recorder
         self.savedRecording = savedRecording
@@ -91,9 +94,6 @@ final class RecordingActivityController {
         tasks = [
             Task { [weak self] in
                 for await event in await recorder.eventStream() { self?.receive(event) }
-            },
-            Task { [weak self] in
-                for await level in await recorder.levelStream() { self?.levels.append(level) }
             },
             // One status after the other, so that updates cannot overtake each other.
             Task { [weak self] in
@@ -123,8 +123,8 @@ final class RecordingActivityController {
         }
         // A new session without an idle in between: the old one is over.
         if let session, session.sessionID != id { await finish(session) }
-        if session == nil {
-            levels = LevelHistory()
+        let isNew = session == nil
+        if isNew {
             // The event of an early end can come after the end was dealt with, or
             // without an activity to show it. Nobody asks about older sessions again.
             endedUnsaved.formIntersection([id])
@@ -135,19 +135,40 @@ final class RecordingActivityController {
             // Also for a recording that ends by itself while the app is off screen.
             backgroundTime = BackgroundTime("Finish recording")
         }
+        let state = RecordingActivityState(status: status, at: now())
         // Old bars must not come back as if they were new sound.
-        if !RecordingActivityState(status: status, at: now()).isLive { levels = LevelHistory() }
-        let state = RecordingActivityState(status: status, levels: levels.levels, at: now())
+        if isNew || !state.isLive { levelsBegin = Task { [recorder] in await recorder?.recentLevels().total ?? 0 } }
 
         if let current = shown, now().timeIntervalSince(current.requestedAt) >= timing.lifetime {
             await renew(current)
         }
         if shown == nil {
-            requestIfPossible(status, state)
+            await requestIfPossible(status, state)
         } else if let current = shown, isDue(state, after: current.state) {
             shown?.state = state
-            await sink.update(current.id, to: state)
+            await sink.update(current.id, to: withLevels(state))
         }
+    }
+
+    /// The state with its bars, or with none when the recorder does not answer in time.
+    private func withLevels(_ state: RecordingActivityState) async -> RecordingActivityState {
+        guard state.isLive, let recorder else { return state }
+        let (answers, answer) = AsyncStream.makeStream(of: [Double].self)
+        Task { [levelsBegin] in
+            let begin = await levelsBegin.value
+            answer.yield(LevelHistory(await recorder.recentLevels(), after: begin).levels)
+        }
+        let limit = Task { [timing] in
+            guard (try? await Task.sleep(for: timing.levelWait)) != nil else { return }
+            answer.yield([])
+        }
+        defer { limit.cancel() }
+        var state = state
+        for await levels in answers {
+            state.levels = levels
+            break
+        }
+        return state
     }
 
     private func isDue(_ state: RecordingActivityState, after last: RecordingActivityState) -> Bool {
@@ -158,11 +179,12 @@ final class RecordingActivityController {
 
     /// Fails harmlessly when Live Activities are off, when there are too many, or when
     /// the app is not on screen. Then it is tried again now and then while recording.
-    private func requestIfPossible(_ status: RecorderStatus, _ state: RecordingActivityState) {
+    private func requestIfPossible(_ status: RecorderStatus, _ state: RecordingActivityState) async {
         guard status.phase == .recording, let id = status.sessionID, sink.isEnabled else { return }
         if let lastRequest, lastRequest.session == id,
            now().timeIntervalSince(lastRequest.at) < timing.requestInterval { return }
         lastRequest = (id, now())
+        let state = await withLevels(state)
         do {
             let activity = try sink.request(sessionID: id, startedAt: status.startedAt ?? now(), state: state)
             shown = Shown(id: activity, session: id, requestedAt: now(), state: state)
@@ -211,7 +233,7 @@ final class RecordingActivityController {
     /// The recorder tells only the caller of `stop()` how it went, and that may be
     /// another screen. So the library and the recovery list are asked.
     private func outcome(of last: RecorderStatus) async -> (RecordingActivityState.Outcome, TimeInterval) {
-        if let startedAt = last.startedAt, let saved = await savedRecording?(startedAt) {
+        if let id = last.sessionID, let saved = await savedRecording?(id) {
             let isOrdinary = saved.endReason == nil || saved.endReason == .stopped
             return (isOrdinary ? .saved : .endedEarlySaved, saved.duration)
         }
