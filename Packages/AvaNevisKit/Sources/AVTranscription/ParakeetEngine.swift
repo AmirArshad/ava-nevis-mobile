@@ -44,7 +44,8 @@ public enum ParakeetEncoder: String, CaseIterable, Sendable {
     }
 
     /// The names `AsrModels.loadLocal` opens for version v3 (`getModelFileNames`
-    /// in AsrModels.swift, `ModelNames.ASR` in ModelNames.swift, 0.18.8).
+    /// in AsrModels.swift, `ModelNames.ASR` in ModelNames.swift, 0.18.8). It also
+    /// opens `CtcHead.mlmodelc` if that is there; see `unexpectedModel`.
     var requiredFiles: [String] {
         ["Preprocessor.mlmodelc", fileName, "Decoder.mlmodelc", "JointDecisionv3.mlmodelc", "parakeet_vocab.json"]
     }
@@ -238,6 +239,9 @@ actor ParakeetEngine: TranscriptionEngine {
         if let missing = Self.missingFile(in: folder, encoder: encoder) {
             throw EngineFailure.loadFailed("Missing model file: \(missing)")
         }
+        if let unexpected = Self.unexpectedModel(in: folder, encoder: encoder) {
+            throw EngineFailure.loadFailed("Unexpected model file: \(unexpected)")
+        }
         do { manager = try await runtime.load(from: folder, encoder: encoder) } catch {
             throw EngineFailure.loadFailed(String(describing: error))
         }
@@ -249,6 +253,13 @@ actor ParakeetEngine: TranscriptionEngine {
 
     static func missingFile(in folder: URL, encoder: ParakeetEncoder) -> String? {
         encoder.requiredFiles.first { !FileManager.default.fileExists(atPath: folder.appendingPathComponent($0).path) }
+    }
+
+    /// A model beside the pinned ones. The store hashes only the files it pinned, so
+    /// nobody has checked this one, and FluidAudio may open it.
+    static func unexpectedModel(in folder: URL, encoder: ParakeetEncoder) -> String? {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        return names.sorted().first { $0.lowercased().hasSuffix(".mlmodelc") && !encoder.requiredFiles.contains($0) }
     }
 
     func transcribe(_ window: AudioWindow) async throws -> EngineOutput {

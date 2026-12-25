@@ -142,6 +142,20 @@ import Testing
         }
     }
 
+    /// The library opens this one too when it is there. No pinned set lists it, so
+    /// the store has not checked it.
+    @Test func aModelTheSetDoesNotListIsNotLoaded() async throws {
+        let folder = try modelFolder(encoderFile: "Encoder_v2.mlmodelc")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("CtcHead.mlmodelc"), withIntermediateDirectories: true)
+        let setup = FakeSetup()
+        await setup.finish(folder)
+        let engine = ParakeetEngine(setup: setup, encoder: .corrected)
+        await #expect(throws: EngineFailure.loadFailed("Unexpected model file: CtcHead.mlmodelc")) {
+            _ = try await engine.prepare(language: nil)
+        }
+    }
+
     // MARK: With the queue
 
     @Test func aWaitingJobStartsWhenTheUpdateIsInstalled() async throws {
