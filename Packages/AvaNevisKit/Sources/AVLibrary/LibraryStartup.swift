@@ -17,6 +17,9 @@ extension FileRecordingLibrary {
             settleInterruptedDeletes(rows, canRemove: canJudge, &report)
             let waiting = settleInterruptedCommits(rows, canRemove: canJudge, &report)
             try importUnlisted(rows, waiting: waiting, &report)
+            do { try pruneDeletedCaptures(rows) } catch {
+                report.problems.append("The list of deleted captures could not be tidied up: \(error.localizedDescription)")
+            }
             // Write the sound rows back, now that the damaged file has its copy.
             if damage?.backupName != nil, report.imported.isEmpty { try save(rows) }
         } catch {
@@ -83,8 +86,10 @@ extension FileRecordingLibrary {
 
     /// Returns the audio names that belong to a capture and are not imported.
     ///
-    /// Without its metadata a copy is not a recording yet. While the capture is
-    /// there, the recorder saves or discards it. When the capture is gone and
+    /// The rule is the table at `FinishedCaptureSink` in AVCore, which the recorder
+    /// follows too. Without its metadata a copy is not a recording yet. While the
+    /// capture is there, also when it is marked discarded or locked by a running
+    /// recorder, the recorder saves or discards it. When the capture is gone and
     /// was never listed, it was discarded, and a discarded recording must not
     /// come back through its copy.
     private func settleInterruptedCommits(_ rows: [JSONObject], canRemove: Bool, _ report: inout LibraryStartupReport) -> Set<String> {

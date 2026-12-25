@@ -27,12 +27,18 @@ public enum CaptureGapReason: String, Codable, Sendable {
     case interruption
     case routeChange
     case appRelaunch
+    /// The storage did not keep up: audio was held in memory until there was no
+    /// more room for it, and this much was dropped.
+    case storageStall
     case unknown
 }
 
 /// A stretch of wall-clock time inside a recording with no audio. The saved
 /// file does not contain silence for it: `position` is where the gap sits in
 /// the saved audio, and `duration` is how long it lasted in real time.
+///
+/// A `duration` of 0 means "length not known", never "nothing is missing": raw
+/// audio was lost together with the record of how much it was (reason `unknown`).
 public struct CaptureGap: Hashable, Codable, Sendable {
     public var position: TimeInterval
     public var duration: TimeInterval
@@ -73,6 +79,11 @@ public enum RecorderWarning: String, Codable, Sendable {
     case liveEncodingFailed
     /// Writing audio to disk failed. The recording keeps what was committed.
     case writeFailed
+    /// The storage is not keeping up; audio is being held in memory and may be
+    /// lost. The write may still succeed, so this is not `writeFailed`. It goes
+    /// away when writes flow again; what was dropped shows as a gap with reason
+    /// `storageStall`.
+    case storageSlow
 }
 
 /// How much recording time the free storage allows.
@@ -97,7 +108,8 @@ public struct RecorderStatus: Hashable, Sendable {
     /// Audio captured and committed to disk so far. This is the timer the user
     /// sees: it stands still while paused or interrupted.
     public var capturedDuration: TimeInterval
-    /// True only while audio has arrived within the watchdog's window.
+    /// True only while audio has arrived within the watchdog's window and is
+    /// reaching the disk.
     public var audioArriving: Bool
     public var input: AudioInputDescriptor?
     public var storage: StorageEstimate?
@@ -224,6 +236,8 @@ public enum RecorderEvent: Hashable, Sendable {
     case endedEarlyUnsaved(CaptureSessionID, CaptureEndReason)
 }
 
+/// The app builds exactly one recorder per process and keeps it: a capture
+/// belongs to the recorder that has it open.
 public protocol Recorder: Sendable {
     func status() async -> RecorderStatus
 
@@ -265,6 +279,24 @@ public protocol Recorder: Sendable {
 }
 
 // MARK: - Library seam (implemented by AVLibrary, used by AVCapture)
+//
+// Who may remove or show the audio of a capture. This is the one place where the
+// recorder and the library agree on it; both refer to it.
+//
+// A commit in progress leaves an intent file in the recordings folder that ties
+// the copied audio to the capture's session ID. The capture folder
+// `<captures>/<sessionID>.capture` stays until everything about it is settled.
+//
+// | Capture folder | Library | Meaning, and who acts |
+// |---|---|---|
+// | there, in any state, locked or not | intent, not listed | The capture belongs to the recorder. The library never imports or removes the copy, not even to look at the state or the lock. |
+// | `encoded` | listed | Saved. The recorder removes the folder and never offers it. |
+// | `encoded` | deleted by the user | The recorder removes the folder and never offers it. |
+// | `discarded` | intent, not listed | The recorder calls `forgetUnfinishedCommit`, which removes copy and intent, and only then removes the folder. |
+// | gone | intent, not listed | Discarded where even the marker could not be written. The library never imports the copy, and removes it once its list is sound. |
+//
+// So the audio of a discarded capture always has either the folder or the intent
+// against it, and the library's search for unlisted audio skips it in both cases.
 
 /// A finished, encoded capture on its way into the library.
 public struct FinishedCapture: Hashable, Codable, Sendable {
@@ -305,6 +337,18 @@ public struct FinishedCapture: Hashable, Codable, Sendable {
     }
 }
 
+/// What the library knows about a capture.
+public enum CaptureSaveState: Hashable, Sendable {
+    /// The library does not have it. Also when a recording lists the capture but
+    /// its audio file is gone: the capture then holds the only copy, and
+    /// `commit` puts it back.
+    case notSaved
+    /// The library has it, forced to disk. The capture is no longer needed.
+    case saved(RecordingID)
+    /// It was saved and the user deleted the recording. It must not come back.
+    case deleted
+}
+
 public protocol FinishedCaptureSink: Sendable {
     /// Adds the capture to the library.
     ///
@@ -314,5 +358,20 @@ public protocol FinishedCaptureSink: Sendable {
     ///   to disk.
     /// - Idempotent by `sessionID`: a second call for a capture that is already
     ///   in the library returns the same recording and adds nothing.
+    /// - Throws for a capture whose recording the user has deleted.
     func commit(_ capture: FinishedCapture) async throws -> RecordingID
+
+    /// The recording this capture was saved as, if the library has it.
+    ///
+    /// The recorder deletes the capture on the answers `saved` and `deleted`, so
+    /// they are given only when that is safe: `saved` means that audio and
+    /// metadata are forced to disk. Throws when the library cannot tell.
+    func recordingID(forCapture sessionID: CaptureSessionID) async throws -> CaptureSaveState
+
+    /// Removes what an unfinished commit of this capture left behind (a copied audio
+    /// file that no recording lists). Does nothing to a saved recording.
+    ///
+    /// Returns only after the removal is forced to disk. Called for every discarded
+    /// capture, so usually there is nothing to do.
+    func forgetUnfinishedCommit(of sessionID: CaptureSessionID) async throws
 }

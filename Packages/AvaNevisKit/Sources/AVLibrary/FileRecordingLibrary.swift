@@ -94,7 +94,7 @@ public actor FileRecordingLibrary: RecordingLibrary {
 
     private func makeFolder(_ url: URL) throws {
         do {
-            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            try DurableFile.createDirectory(url)
         } catch {
             throw LibraryError.writeFailed("The folder \(url.lastPathComponent) could not be made: \(error.localizedDescription)")
         }
@@ -323,17 +323,21 @@ public actor FileRecordingLibrary: RecordingLibrary {
                     guard sourceSize > 0 else { throw LibraryError.audioMissing(id) }
                     try copyAudio(from: capture.audioFile, size: sourceSize, to: audio)
                 }
-                // The first call may have failed between the rename and the flush.
-                try DurableFile.sync(folder[audio])
-                try DurableFile.sync(folder[LibraryFolder.libraryName])
-                try folder.sync()
             } catch let error as LibraryError {
                 throw error
             } catch {
                 throw LibraryError.writeFailed("The recording could not be saved: \(error.localizedDescription)")
             }
-            try removeIntent(intentName)
+            try completeCommit(of: session, audioName: audio)
             return id
+        }
+        // Deletion is the user's last word.
+        let deleted: [String]
+        do { deleted = try deletedCaptures() } catch {
+            throw LibraryError.writeFailed("The recording could not be saved: \(error.localizedDescription)")
+        }
+        guard !deleted.contains(session) else {
+            throw LibraryError.writeFailed("The recording of this capture was deleted.")
         }
 
         guard sourceSize > 0 else {
@@ -387,6 +391,61 @@ public actor FileRecordingLibrary: RecordingLibrary {
         return RecordingID(id)
     }
 
+    /// Makes sure that a listed recording is saved for good. An earlier call may
+    /// have failed between the rename and the flush, or before the intent was gone.
+    private func completeCommit(of session: String, audioName: String) throws {
+        do {
+            try DurableFile.sync(folder[audioName])
+            try DurableFile.sync(folder[LibraryFolder.libraryName])
+            try folder.sync()
+        } catch {
+            throw LibraryError.writeFailed("The recording could not be saved: \(error.localizedDescription)")
+        }
+        let intentName = CommitIntent.fileName(sessionID: session)
+        if folder.exists(intentName) { try removeIntent(intentName) }
+    }
+
+    public func recordingID(forCapture sessionID: CaptureSessionID) throws -> CaptureSaveState {
+        try start()
+        let session = sessionID.rawValue
+        if let row = try load().first(where: { RecordMapping.sessionID($0) == session }) {
+            // Listed, but its audio is gone: the capture has the only copy.
+            guard let audio = RecordMapping.fileName(row, "audioPath"), folder.info(audio)?.size ?? 0 > 0 else { return .notSaved }
+            try completeCommit(of: session, audioName: audio)
+            return .saved(RecordingID(RecordMapping.id(row)))
+        }
+        return try deletedCaptures().contains(session) ? .deleted : .notSaved
+    }
+
+    public func forgetUnfinishedCommit(of sessionID: CaptureSessionID) throws {
+        try start()
+        let session = sessionID.rawValue
+        let intentName = CommitIntent.fileName(sessionID: session)
+        guard folder.exists(intentName) else { return }
+        let rows = try load()
+        guard !rows.contains(where: { RecordMapping.sessionID($0) == session }) else { return }
+        guard let intent = intent(intentName), intent.sessionID == session else {
+            throw LibraryError.writeFailed("The unfinished copy of the capture could not be identified.")
+        }
+        do {
+            let references = FileReferences(rows)
+            // The intent goes last: until then it says whose copy this is.
+            if !references.contains(intent.audioName) {
+                let note = "\(DesktopNaming.stem(intent.audioName)).md"
+                try folder.remove(Self.temporaryCopyName(intent.audioName))
+                try folder.remove(intent.audioName)
+                if !references.contains(note) { try folder.remove(note) }
+                try folder.sync()
+            }
+            try folder.remove(intentName)
+            try folder.sync()
+        } catch {
+            throw LibraryError.writeFailed("The unfinished copy of the capture could not be removed: \(error.localizedDescription)")
+        }
+    }
+
+    private static func temporaryCopyName(_ name: String) -> String { ".\(name).copying" }
+
     /// Part of the commit, not tidying up. Once `commit` has returned, the recorder
     /// deletes the capture. An intent still there without its capture means
     /// "discarded" to a later start, which then removes the audio, the only copy, if
@@ -404,7 +463,7 @@ public actor FileRecordingLibrary: RecordingLibrary {
     /// Copies under a temporary name, forces the copy to disk, checks it, and
     /// only then gives it its name.
     private func copyAudio(from source: URL, size: Int64, to name: String) throws {
-        let temporary = ".\(name).copying"
+        let temporary = Self.temporaryCopyName(name)
         try folder.remove(temporary)
         do {
             try folder.hooks.willWrite(temporary)
@@ -572,12 +631,16 @@ public actor FileRecordingLibrary: RecordingLibrary {
         var rows = try load()
         guard let index = rows.firstIndex(where: { RecordMapping.id($0) == id.rawValue }) else { throw LibraryError.notFound(id) }
         let row = rows.remove(at: index)
+        let session = RecordMapping.sessionID(row)
         var aside: [(tombstone: String, original: String)] = []
         func putBack() {
             for file in aside.reversed() { try? folder.rename(file.tombstone, to: file.original) }
             try? folder.sync()
+            if let session { forgetDeletedCapture(session) }
         }
         do {
+            // A leftover capture of this recording must never bring it back.
+            if let session { try rememberDeletedCapture(session) }
             for name in try ownedFiles(of: row, others: rows) {
                 let tombstone = folder.tombstoneName(for: name)
                 try folder.rename(name, to: tombstone)
@@ -598,7 +661,7 @@ public actor FileRecordingLibrary: RecordingLibrary {
         }
         try folder.hooks.cut(.metadataSaved)
         for file in aside { try? folder.remove(file.tombstone) }
-        if let session = RecordMapping.sessionID(row) { try? folder.remove(CommitIntent.fileName(sessionID: session)) }
+        if let session { try? folder.remove(CommitIntent.fileName(sessionID: session)) }
         do { try openIndex().remove(id.rawValue) } catch { discardIndex() }
         broadcaster.send(.deleted(id))
     }

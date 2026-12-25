@@ -67,6 +67,8 @@ actor FakeLibrary: RecordingLibrary {
 
     func search(_ query: String) async throws -> [SearchHit] { [] }
     func exportTranscript(_ id: RecordingID, as format: TranscriptExportFormat) async throws -> URL { file(id) }
+    func recordingID(forCapture sessionID: CaptureSessionID) async throws -> CaptureSaveState { .notSaved }
+    func forgetUnfinishedCommit(of sessionID: CaptureSessionID) async throws {}
     func commit(_ capture: FinishedCapture) async throws -> RecordingID { fatalError("not used") }
 }
 

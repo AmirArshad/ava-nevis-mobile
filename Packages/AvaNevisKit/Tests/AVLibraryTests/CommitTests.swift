@@ -129,6 +129,65 @@ import Testing
         #expect(try Data(contentsOf: await library.audioURL(for: id)) == TestLibrary.audio)
     }
 
+    @Test func theLibraryTellsWhatBecameOfACapture() async throws {
+        let files = try TestLibrary()
+        var library = files.open()
+        let capture = try files.capture()
+        let session = capture.sessionID
+        #expect(try await library.recordingID(forCapture: session) == .notSaved)
+        let id = try await library.commit(capture)
+        #expect(try await library.recordingID(forCapture: session) == .saved(id))
+        // Nothing to forget: the recording stays.
+        try await library.forgetUnfinishedCommit(of: session)
+        #expect(try Data(contentsOf: await library.audioURL(for: id)) == TestLibrary.audio)
+
+        try await library.delete(id)
+        for _ in 0..<2 {
+            #expect(try await library.recordingID(forCapture: session) == .deleted)
+            await #expect(throws: LibraryError.self) { try await library.commit(capture) }
+            #expect(try await library.recordings().isEmpty)
+            library = files.open()
+        }
+        // The capture is gone, so there is nothing left to remember.
+        try FileManager.default.removeItem(at: capture.audioFile.deletingLastPathComponent())
+        #expect(try await files.open().recordingID(forCapture: session) == .notSaved)
+        #expect(try files.names() == ["meetings.json"])
+    }
+
+    /// The note about a deletion is written first. If the deletion then does not
+    /// happen, the note must not cost the recording anything.
+    @Test(arguments: [true, false]) func aDeleteThatDidNotHappenIsNotRemembered(crash: Bool) async throws {
+        let files = try TestLibrary()
+        let library = files.open()
+        let capture = try files.capture()
+        let id = try await library.commit(capture)
+        if crash { files.failures.cut(at: .filesSetAside) } else { files.failures.refuse { $0 == "meetings.json" } }
+        await #expect(throws: (any Error).self) { try await library.delete(id) }
+        files.failures.cut(at: nil)
+        files.failures.refuse { _ in false }
+        #expect(try await files.open().recordingID(forCapture: capture.sessionID) == .saved(id))
+        #expect(try files.hidden().isEmpty)
+    }
+
+    /// A crash right after the deletion became real.
+    @Test func aDeleteCutShortIsRemembered() async throws {
+        let files = try TestLibrary()
+        let capture = try files.capture()
+        let id = try await files.open().commit(capture)
+        files.failures.cut(at: .metadataSaved)
+        await #expect(throws: PowerCut.self) { try await files.open().delete(id) }
+        files.failures.cut(at: nil)
+        #expect(try await files.open().recordingID(forCapture: capture.sessionID) == .deleted)
+    }
+
+    @Test func aGapOfUnknownLengthIsKept() async throws {
+        let files = try TestLibrary()
+        var capture = try files.capture()
+        capture.gaps = [CaptureGap(position: 4, duration: 0, reason: .unknown), CaptureGap(position: 5, duration: 2, reason: .storageStall)]
+        let id = try await files.open().commit(capture)
+        #expect(try await files.open().recording(id)?.gaps == capture.gaps)
+    }
+
     @Test func aDiscardedCaptureDoesNotComeBackThroughItsCopy() async throws {
         let files = try TestLibrary()
         _ = try await files.open().commit(files.capture("other", at: TestLibrary.clock - 60))

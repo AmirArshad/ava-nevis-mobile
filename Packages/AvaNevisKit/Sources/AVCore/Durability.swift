@@ -6,15 +6,44 @@ public enum DurableFile {
     public enum Failure: Error, Hashable, Sendable {
         case open(path: String, errno: Int32)
         case sync(path: String, errno: Int32)
+        case makeDirectory(path: String, errno: Int32)
     }
 
     /// Forces a file's contents to the storage device. On Apple systems a plain
-    /// `fsync` may stop at the drive's cache, so this asks for `F_FULLFSYNC` and
-    /// falls back to `fsync` where the volume does not support it.
+    /// `fsync` may stop at the drive's cache (fsync(2)), so this asks for
+    /// `F_FULLFSYNC` and falls back to `fsync` only where the volume does not
+    /// support it. Any other error is thrown: after a failed flush the data may be
+    /// lost, and an `fsync` that then succeeds would hide it.
     public static func sync(fileDescriptor fd: Int32, path: String = "") throws {
-        if fcntl(fd, F_FULLFSYNC) == 0 { return }
-        if fsync(fd) == 0 { return }
-        throw Failure.sync(path: path, errno: errno)
+        try sync(
+            path: path,
+            full: { fcntl(fd, F_FULLFSYNC) == 0 ? 0 : errno },
+            plain: { fsync(fd) == 0 ? 0 : errno }
+        )
+    }
+
+    /// The errors of `F_FULLFSYNC` that say "not supported here".
+    ///
+    /// fcntl(2) says that it is implemented on HFS, FAT, UDF and APFS only and does
+    /// not name the error of other file systems. `ENOTSUP` ("operation not
+    /// supported") was seen on this system's devfs. `ENOTTY` is the general answer
+    /// to a control request that a file system does not know (ioctl(2)). `EINVAL` is
+    /// fsync(2)'s word for a file type that cannot be synced; `fsync` then says it
+    /// again and it is thrown. `EIO`, `ENOSPC`, `EBADF`, `ENXIO` and `ENODEV` (the
+    /// device is gone) are real failures.
+    static let fullSyncUnsupported: Set<Int32> = [ENOTSUP, ENOTTY, EINVAL]
+
+    /// The rule without the system calls, for tests. Both return 0 or an `errno`.
+    static func sync(path: String, full: () -> Int32, plain: () -> Int32) throws {
+        func uninterrupted(_ call: () -> Int32) -> Int32 {
+            while true {
+                let code = call()
+                if code != EINTR { return code }
+            }
+        }
+        var code = uninterrupted(full)
+        if fullSyncUnsupported.contains(code) { code = uninterrupted(plain) }
+        guard code == 0 else { throw Failure.sync(path: path, errno: code) }
     }
 
     public static func sync(_ url: URL) throws {
@@ -27,6 +56,38 @@ public enum DurableFile {
     /// Forces a directory entry (a new file, a rename, a delete) to disk.
     public static func syncDirectory(_ url: URL) throws {
         try sync(url)
+    }
+
+    /// Makes a directory and the missing ones above it, and forces each new entry
+    /// to disk by syncing its parent. Without that a power cut can take away the
+    /// folder with everything in it. Does nothing when the directory exists.
+    public static func createDirectory(_ url: URL) throws {
+        var info = stat()
+        if stat(url.path, &info) == 0 {
+            guard info.st_mode & S_IFMT == S_IFDIR else {
+                throw Failure.makeDirectory(path: url.lastPathComponent, errno: ENOTDIR)
+            }
+            return
+        }
+        guard errno == ENOENT else { throw Failure.makeDirectory(path: url.lastPathComponent, errno: errno) }
+        let parent = url.deletingLastPathComponent()
+        guard parent.path != url.path else { throw Failure.makeDirectory(path: url.path, errno: ENOENT) }
+        try createDirectory(parent)
+        guard mkdir(url.path, 0o755) == 0 else {
+            let code = errno
+            // Somebody else was faster.
+            if code == EEXIST, stat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR {
+                return try syncDirectory(parent)
+            }
+            throw Failure.makeDirectory(path: url.lastPathComponent, errno: code)
+        }
+        do {
+            try syncDirectory(parent)
+        } catch {
+            // Otherwise the next call would find it and never force it to disk.
+            rmdir(url.path)
+            throw error
+        }
     }
 
     /// Writes `data` so that the file at `url` is either the old content or the

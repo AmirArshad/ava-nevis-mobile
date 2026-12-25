@@ -26,6 +26,40 @@ import Testing
         #expect(PCMFormat.capture.duration(ofFrames: 24_000) == 0.5)
     }
 
+    @Test func onlyAnUnsupportedFullSyncFallsBack() throws {
+        for code in [ENOTSUP, ENOTTY, EINVAL] {
+            var plain = 0
+            try DurableFile.sync(path: "f", full: { code }, plain: { plain += 1; return 0 })
+            #expect(plain == 1)
+            #expect(throws: DurableFile.Failure.sync(path: "f", errno: EIO)) {
+                try DurableFile.sync(path: "f", full: { code }, plain: { EIO })
+            }
+        }
+        for code in [EIO, ENOSPC, EBADF, ENXIO] {
+            var plain = 0
+            #expect(throws: DurableFile.Failure.sync(path: "f", errno: code)) {
+                try DurableFile.sync(path: "f", full: { code }, plain: { plain += 1; return 0 })
+            }
+            #expect(plain == 0)
+        }
+        var answers = [EINTR, 0]
+        try DurableFile.sync(path: "f", full: { answers.removeFirst() }, plain: { EIO })
+        #expect(answers.isEmpty)
+    }
+
+    @Test func directoriesAreMadeWithTheirParents() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("avcore-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let deep = root.appendingPathComponent("a/b", isDirectory: true)
+        try DurableFile.createDirectory(deep)
+        try DurableFile.createDirectory(deep)
+        var isDirectory: ObjCBool = false
+        #expect(FileManager.default.fileExists(atPath: deep.path, isDirectory: &isDirectory) && isDirectory.boolValue)
+        let file = root.appendingPathComponent("file")
+        try Data().write(to: file)
+        #expect(throws: DurableFile.Failure.makeDirectory(path: "file", errno: ENOTDIR)) { try DurableFile.createDirectory(file) }
+    }
+
     @Test func atomicWriteReplacesTheWholeFile() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("avcore-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
