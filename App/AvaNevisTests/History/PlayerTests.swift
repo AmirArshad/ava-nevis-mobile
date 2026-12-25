@@ -1,3 +1,4 @@
+import AVCapture
 import AVCore
 import AVFAudio
 import Foundation
@@ -42,6 +43,54 @@ import Testing
         func route(_ reason: AVAudioSession.RouteChangeReason) -> [AnyHashable: Any] { [AVAudioSessionRouteChangeReasonKey: reason.rawValue] }
         #expect(PlaybackSessionEvent(routeChange: route(.oldDeviceUnavailable)) == .outputRemoved)
         #expect(PlaybackSessionEvent(routeChange: route(.newDeviceAvailable)) == nil)
+    }
+}
+
+@Suite struct PlaybackSessionTests {
+    private final class Changes: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _made: [Bool] = []
+        var made: [Bool] { lock.withLock { _made } }
+        func add(_ isActive: Bool) { lock.withLock { _made.append(isActive) } }
+    }
+
+    @Test func aRecordingKeepsThePlayerAwayFromTheSession() throws {
+        let gate = AudioSessionGate()
+        let changes = Changes()
+        let session = SystemPlaybackSession(gate: gate) { changes.add($0) }
+        try session.activate()
+        #expect(changes.made == [true])
+
+        gate.recordingBegins()
+        #expect(throws: PlaybackFailure.recordingInProgress) { try session.activate() }
+        session.deactivate()
+        #expect(changes.made == [true], "neither changed nor closed under the recording")
+
+        gate.recordingEnded()
+        try session.activate()
+        session.deactivate()
+        #expect(changes.made == [true, true, false])
+    }
+
+    @Test func aFailureOfTheSystemIsPassedOn() {
+        let session = SystemPlaybackSession(gate: AudioSessionGate()) { _ in throw PlaybackFailure.outputUnavailable }
+        #expect(throws: PlaybackFailure.outputUnavailable) { try session.activate() }
+        session.deactivate()
+    }
+
+    /// Interleaved 16-bit samples become one float channel each.
+    @Test func samplesReachTheirChannels() throws {
+        let stereo = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
+        let buffer = try #require(SystemPlaybackOutput.buffer([0, 16_384, -32_768, 32_767, 8_192, -8_192], format: stereo))
+        #expect(buffer.frameLength == 3)
+        let data = try #require(buffer.floatChannelData)
+        #expect((0..<3).map { data[0][$0] } == [0, -1, 0.25])
+        #expect((0..<3).map { data[1][$0] } == [0.5, 32_767 / 32_768, -0.25])
+
+        let mono = try #require(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
+        let single = try #require(SystemPlaybackOutput.buffer([1, 2, 3], format: mono))
+        #expect(single.frameLength == 3)
+        #expect((0..<3).map { single.floatChannelData![0][$0] * 32_768 } == [1, 2, 3])
     }
 }
 
@@ -178,6 +227,93 @@ import Testing
         #expect(!output.isRunning)
         await engine.perform(.play)
         await engine.handle(.outputRemoved)
+        #expect(!output.isRunning)
+    }
+
+    @Test func aSessionThatWasRefusedIsNotGivenBack() async throws {
+        let engine = engine()
+        try await engine.load(file)
+        session.refuse(PlaybackFailure.outputUnavailable)
+        await engine.perform(.play)
+        #expect(await now(engine).phase == .paused)
+        #expect(await now(engine).problem == .outputUnavailable)
+        #expect(session.calls == ["activate"], "it was never taken, so it may be somebody else's")
+    }
+
+    @Test func aRecordingThatStartsWhilePlayWaitsKeepsTheSession() async throws {
+        let engine = engine()
+        try await engine.load(file)
+        let watcher = Task { await engine.watchRecorder() }
+        defer { watcher.cancel() }
+        await recorder.holdStatus()
+        let play = Task { await engine.perform(.play) }
+        #expect(await eventually { await recorder.waiting == 1 })
+        await recorder.set(.starting)
+        #expect(await eventually { await now(engine).problem == .recordingInProgress })
+        await recorder.releaseStatus()
+        await play.value
+        #expect(session.calls.isEmpty)
+        #expect(await now(engine).phase == .paused)
+        #expect(await now(engine).problem == .recordingInProgress)
+    }
+
+    @Test(arguments: [true, false])
+    func aStopWhilePlayWaitsWins(byUser: Bool) async throws {
+        let engine = engine()
+        try await engine.load(file)
+        await recorder.holdStatus()
+        let play = Task { await engine.perform(.play) }
+        #expect(await eventually { await recorder.waiting == 1 })
+        if byUser { await engine.perform(.pause) } else { await engine.handle(.outputRemoved) }
+        await recorder.releaseStatus()
+        await play.value
+        #expect(!output.isRunning)
+        #expect(await now(engine).phase == .paused)
+    }
+
+    @Test func aPauseDuringAnInterruptionLastsBeyondIt() async throws {
+        let engine = engine()
+        try await engine.load(file)
+        await engine.perform(.play)
+        await recorder.holdStatus()
+        let interruption = Task { await engine.handle(.interrupted) }
+        #expect(await eventually { await recorder.waiting == 1 })
+        let pause = Task { await engine.perform(.pause) }
+        #expect(await eventually { await recorder.waiting == 2 })
+        await recorder.releaseStatus()
+        await interruption.value
+        await pause.value
+        await engine.handle(.interruptionEnded(shouldResume: true))
+        #expect(!output.isRunning)
+    }
+
+    @Test func aHardwareChangeGoesOnFromWhereItWas() async throws {
+        let engine = engine()
+        try await engine.load(file)
+        await engine.perform(.play)
+        output.play(buffers: 3)
+        output.changeHardware()
+        #expect(await eventually { output.isRunning && output.queuedSamples.first == 300 })
+        #expect(await now(engine).phase == .playing)
+    }
+
+    @Test func aHardwareChangeAtTheEndEndsPlayback() async throws {
+        let engine = engine(CountingDecoder(frameCount: 250))
+        try await engine.load(file)
+        await engine.perform(.play)
+        // Everything was heard, but the last buffer has not reported back.
+        output.idle(frames: 250)
+        output.changeHardware()
+        #expect(await eventually(within: .seconds(2)) { await now(engine).phase == .ended })
+        #expect(await now(engine).position == 0.25)
+        #expect(session.calls == ["activate", "deactivate"])
+    }
+
+    @Test func aFileWithNothingToPlayEndsAtOnce() async throws {
+        let engine = engine(CountingDecoder(frameCount: 0))
+        try await engine.load(file)
+        await engine.perform(.play)
+        #expect(await now(engine).phase == .ended)
         #expect(!output.isRunning)
     }
 

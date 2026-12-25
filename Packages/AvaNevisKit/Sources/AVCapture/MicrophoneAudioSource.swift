@@ -41,10 +41,13 @@ public final class MicrophoneAudioSource: AudioSource, @unchecked Sendable {
     private var engineObserver: (any NSObjectProtocol)?
     /// We hold the audio session. The system takes it away in an interruption.
     private var sessionIsActive = false
+    /// From the first `open` until `shutDown`, also while paused or interrupted.
+    private var keepsPlaybackOut = false
 
     public init() {}
 
     deinit {
+        if keepsPlaybackOut { AudioSessionGate.shared.recordingEnded() }
         for observer in sessionObservers { NotificationCenter.default.removeObserver(observer) }
         if let engineObserver { NotificationCenter.default.removeObserver(engineObserver) }
     }
@@ -70,6 +73,8 @@ public final class MicrophoneAudioSource: AudioSource, @unchecked Sendable {
             for observer in self.sessionObservers { NotificationCenter.default.removeObserver(observer) }
             self.sessionObservers = []
             self.deliver = nil
+            if self.keepsPlaybackOut { AudioSessionGate.shared.recordingEnded() }
+            self.keepsPlaybackOut = false
         }
     }
 
@@ -82,6 +87,8 @@ public final class MicrophoneAudioSource: AudioSource, @unchecked Sendable {
     private func openNow(
         _ deliver: @escaping @Sendable (AudioSourceEvent) -> Void
     ) -> Result<AudioInputDescriptor?, AudioSourceError> {
+        if !keepsPlaybackOut { AudioSessionGate.shared.recordingBegins() }
+        keepsPlaybackOut = true
         stopEngine()
         self.deliver = deliver
         observeSession()

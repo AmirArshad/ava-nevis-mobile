@@ -16,6 +16,8 @@ actor LibraryDouble: RecordingLibrary {
     var hits: [SearchHit] = []
     var failure: LibraryError?
     private(set) var calls: [String] = []
+    /// How often the whole list was read.
+    private(set) var listReads = 0
     private var listeners: [AsyncStream<LibraryChange>.Continuation] = []
 
     init(_ items: [Recording] = []) { self.items = items }
@@ -29,7 +31,7 @@ actor LibraryDouble: RecordingLibrary {
 
     func recordingID(forCapture sessionID: CaptureSessionID) -> CaptureSaveState { .notSaved }
     func forgetUnfinishedCommit(of sessionID: CaptureSessionID) {}
-    func recordings() throws -> [Recording] { try check(); return items }
+    func recordings() throws -> [Recording] { listReads += 1; try check(); return items }
     func recording(_ id: RecordingID) throws -> Recording? { try check(); return items.first { $0.id == id } }
     func changes() -> AsyncStream<LibraryChange> {
         let (stream, continuation) = AsyncStream.makeStream(of: LibraryChange.self)
@@ -97,6 +99,10 @@ actor TranscriptionDouble: TranscriptionService {
 actor RecorderDouble: Recorder {
     private var current = RecorderStatus.idle
     private var listeners: [AsyncStream<RecorderStatus>.Continuation] = []
+    private var holdsStatus = false
+    private var askers: [CheckedContinuation<Void, Never>] = []
+    /// How many wait for an answer that is being held back.
+    var waiting: Int { askers.count }
 
     init(phase: RecorderPhase = .idle) { current.phase = phase }
 
@@ -104,7 +110,18 @@ actor RecorderDouble: Recorder {
         current.phase = phase
         listeners.forEach { $0.yield(current) }
     }
-    func status() -> RecorderStatus { current }
+    /// Answers to `status()` are held back. They say what was true when it was asked.
+    func holdStatus() { holdsStatus = true }
+    func releaseStatus() {
+        holdsStatus = false
+        askers.forEach { $0.resume() }
+        askers = []
+    }
+    func status() async -> RecorderStatus {
+        let answer = current
+        if holdsStatus { await withCheckedContinuation { askers.append($0) } }
+        return answer
+    }
     func statusStream() -> AsyncStream<RecorderStatus> {
         let (stream, continuation) = AsyncStream.makeStream(of: RecorderStatus.self)
         continuation.yield(current)
@@ -164,6 +181,7 @@ final class OutputDouble: PlaybackOutput, @unchecked Sendable {
     private var clock: Int64 = 0
     private var _isRunning = false
     private var _rate = 1.0
+    private var hardwareChange: (@Sendable () -> Void)?
 
     var isRunning: Bool { lock.withLock { _isRunning } }
     var rate: Double { lock.withLock { _rate } }
@@ -196,14 +214,23 @@ final class OutputDouble: PlaybackOutput, @unchecked Sendable {
     func stop() { reset(); lock.withLock { _isRunning = false } }
     var playedFrames: Int64? { lock.withLock { clock } }
     func setRate(_ rate: Double) { lock.withLock { _rate = rate } }
-    func onHardwareChange(_ handler: @escaping @Sendable () -> Void) {}
+    func onHardwareChange(_ handler: @escaping @Sendable () -> Void) { lock.withLock { hardwareChange = handler } }
+    /// Another output device: the system has stopped this one.
+    func changeHardware() { lock.withLock { _isRunning = false; return hardwareChange }?() }
 }
 
 final class SessionDouble: PlaybackSession, @unchecked Sendable {
     private let lock = NSLock()
     private var _calls: [String] = []
+    private var refusal: (any Error)?
     var calls: [String] { lock.withLock { _calls } }
-    func activate() { lock.withLock { _calls.append("activate") } }
+    func refuse(_ error: any Error) { lock.withLock { refusal = error } }
+    func activate() throws {
+        try lock.withLock {
+            _calls.append("activate")
+            if let refusal { throw refusal }
+        }
+    }
     func deactivate() { lock.withLock { _calls.append("deactivate") } }
     func events() -> AsyncStream<PlaybackSessionEvent> { AsyncStream { _ in } }
 }
