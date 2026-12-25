@@ -15,10 +15,19 @@ extension FileRecordingLibrary {
         guard let markdown = try readableTranscript(row) else { return nil }
         let names = SpeakerNames(record: row)
         let hash = TextRules.transcriptHash(markdown)
-        let made = row["captionsSourceTranscriptHash"]?.stringValue
+        // Every hash that was stored with the text when it was made: the record's own, the
+        // desktop's for a transcript without timings, and the timing file's. The desktop
+        // hashes the text as it is, this app with `\n` line ends.
+        let made = [
+            row["captionsSourceTranscriptHash"]?.stringValue,
+            row["transcriptionResult"]?.objectValue?["transcriptHash"]?.stringValue,
+            captionsName(row).flatMap { try? folder.contents($0) }
+                .flatMap { (try? JSONValue.parse($0))?.value.objectValue?["sourceTranscriptHash"]?.stringValue },
+        ].compactMap(\.self)
+        let asItIs = "sha256:" + TextRules.sha256Hex(Data(markdown.utf8))
         return TranscriptHandwork(
             speakerNames: names.inOrder(ofSpeakers: labelledSegments(row, markdown: markdown).map(\.speaker)),
-            textEdited: made.map { $0 != hash } ?? false,
+            textEdited: made.contains { $0 != hash && $0 != asItIs },
             stamp: "sha256:" + TextRules.sha256Hex(Data([
                 RecordMapping.fileName(row, "transcriptPath") ?? "", hash, names.fingerprint,
             ].joined(separator: "\n").utf8))

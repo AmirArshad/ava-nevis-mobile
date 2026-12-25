@@ -221,7 +221,13 @@ public actor TranscriptionQueue: TranscriptionService {
         do { handwork = try await library.transcriptHandwork(for: id) } catch { throw .audioUnreadable("The saved transcript could not be read.") }
         if let handwork, !Self.isAnswered(request, for: handwork) { throw .replacementNeedsAnswer(handwork) }
 
-        let existing = jobs.first { $0.recordingID == id }
+        var existing = jobs.first { $0.recordingID == id }
+        // Its transcript is in the library already and only the job file was left: that job
+        // is over, and this is a new request.
+        if let done = existing, let result = store.result(for: done.id), Self.isSaved(result, in: recording) {
+            forget(done)
+            existing = nil
+        }
         if let existing, existing.request == request {
             parked.remove(existing.id)
             wake()
@@ -865,8 +871,12 @@ public actor TranscriptionQueue: TranscriptionService {
         } catch LibraryError.replacementNotAnswered {
             return await end(job, code: TranscriptionFailureCode.replacementNotConfirmed, message: Self.notConfirmed(job.request))
         } catch {
-            await end(job, code: TranscriptionFailureCode.saveFailed, message: "The transcript could not be saved. Check your free storage.")
-            return
+            // A save that failed in doubt may be in place all the same. Then it is not reported as lost.
+            let saved = (try? await library.recording(job.recordingID)).flatMap(\.self).map { Self.isSaved(transcript, in: $0) } ?? false
+            guard saved else {
+                await end(job, code: TranscriptionFailureCode.saveFailed, message: "The transcript could not be saved. Check your free storage.")
+                return
+            }
         }
         forget(job)
         setState(.completed, for: job)
