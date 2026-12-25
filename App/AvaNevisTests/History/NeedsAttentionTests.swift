@@ -93,7 +93,9 @@ private struct AttentionBench {
     @Test func aDamagedListWithoutACopyIsTheOnlyError() {
         let blocked = entry(.listDamaged(problem: "p", backupName: nil, recordingsKept: 2))
         #expect(blocked.tone == .error)
-        #expect(blocked.title == "New recordings cannot be saved")
+        #expect(blocked.title == "The list of recordings is damaged")
+        // Perhaps nobody has tried to make the copy yet.
+        #expect(!blocked.reason.contains("could not"))
         #expect(blocked.facts == "2 recordings were kept")
         let copied = entry(.listDamaged(problem: "p", backupName: "copy.json", recordingsKept: 1))
         #expect(copied.tone == .warning)
@@ -442,10 +444,10 @@ private struct AttentionBench {
     @Test func theCopyIsSharedAndTheCaptureStays() async {
         defer { try? FileManager.default.removeItem(at: root) }
         let bench = await AttentionBench([kept()])
-        let export = RawAudioExport(file: root, duration: 700, byteCount: 5)
+        let export = RawAudioExport(file: root, duration: 720, byteCount: 5)
         await bench.recorder.answer(export: .success(export))
         await bench.recorder.holdWork()
-        let raw = RawAudioModel(attention: bench.model, id: kept().id, temporaryRoot: root)
+        let raw = RawAudioModel(attention: bench.model, capture: kept(), temporaryRoot: root)
         let work = Task { await raw.prepare() }
         #expect(await eventually { await bench.recorder.isHolding })
         #expect(raw.phase == .preparing)
@@ -465,11 +467,25 @@ private struct AttentionBench {
     @Test func missingPartsAreReadBeforeSharing() async {
         defer { try? FileManager.default.removeItem(at: root) }
         let bench = await AttentionBench([kept()])
-        await bench.recorder.answer(export: .success(RawAudioExport(file: root, duration: 700, byteCount: 5, unreadablePieces: 2)))
-        let raw = RawAudioModel(attention: bench.model, id: kept().id, temporaryRoot: root)
+        await bench.recorder.answer(export: .success(RawAudioExport(file: root, duration: 720, byteCount: 5, unreadablePieces: 2)))
+        let raw = RawAudioModel(attention: bench.model, capture: kept(), temporaryRoot: root)
         await raw.prepare()
         #expect(!raw.isSharing)
         if case .ready(let made) = raw.phase { #expect(made.unreadablePieces == 2) } else { Issue.record("no file") }
+        raw.close()
+    }
+
+    @Test func aFileShorterThanTheRowSaysSoBeforeSharing() async {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bench = await AttentionBench([kept()])
+        let short = RawAudioExport(file: root, duration: 700, byteCount: 5)
+        await bench.recorder.answer(export: .success(short))
+        let raw = RawAudioModel(attention: bench.model, capture: kept(), temporaryRoot: root)
+        await raw.prepare()
+        #expect(!raw.isSharing)
+        #expect(AttentionWording.shorter(short, than: kept()) == "This file holds less than the 12 minutes shown for this capture.")
+        #expect(AttentionWording.shorter(RawAudioExport(file: root, duration: 719.6, byteCount: 5), than: kept()) == nil)
+        #expect(AttentionWording.shorter(short, than: kept(duration: nil)) == nil)
         raw.close()
     }
 
@@ -477,7 +493,7 @@ private struct AttentionBench {
         defer { try? FileManager.default.removeItem(at: root) }
         let bench = await AttentionBench([kept()])
         await bench.recorder.answer(export: .failure(.storageFull(needed: 1_200_000_000)))
-        let raw = RawAudioModel(attention: bench.model, id: kept().id, temporaryRoot: root)
+        let raw = RawAudioModel(attention: bench.model, capture: kept(), temporaryRoot: root)
         await raw.prepare()
         #expect(raw.phase == .failed("There is not enough free storage. The file needs 1.2 GB."))
         #expect(files().isEmpty)
@@ -487,9 +503,9 @@ private struct AttentionBench {
     @Test func closingWhileItIsWrittenRemovesTheCopy() async {
         defer { try? FileManager.default.removeItem(at: root) }
         let bench = await AttentionBench([kept()])
-        await bench.recorder.answer(export: .success(RawAudioExport(file: root, duration: 700, byteCount: 5)))
+        await bench.recorder.answer(export: .success(RawAudioExport(file: root, duration: 720, byteCount: 5)))
         await bench.recorder.holdWork()
-        let raw = RawAudioModel(attention: bench.model, id: kept().id, temporaryRoot: root)
+        let raw = RawAudioModel(attention: bench.model, capture: kept(), temporaryRoot: root)
         let work = Task { await raw.prepare() }
         #expect(await eventually { await bench.recorder.isHolding })
         raw.close()

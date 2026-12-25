@@ -56,7 +56,7 @@ import Testing
         defer { directories.remove() }
         let (real, capture) = try await cutOff(in: directories)
         let root = directories.root.appending(path: "Sharing", directoryHint: .isDirectory)
-        let raw = RawAudioModel(attention: real.model, id: capture.id, temporaryRoot: root)
+        let raw = RawAudioModel(attention: real.model, capture: capture, temporaryRoot: root)
         await raw.prepare()
         guard case .ready(let export) = raw.phase else { Issue.record("no file: \(raw.phase)"); return }
         #expect(export.unreadablePieces == 0)
@@ -165,5 +165,24 @@ import Testing
         await real.model.checkAgain()
         #expect(real.notices == ["The audio file is back."])
         #expect(real.model.count == 0)
+    }
+
+    /// Looking makes no copy of a list that was damaged just now, the next use does. It stays
+    /// one item, and nothing is said to have been settled.
+    @Test func newDamageToTheListHasNoCopyUntilTheLibraryIsUsed() async throws {
+        let directories = AppDirectories.temporary()
+        defer { directories.remove() }
+        _ = try await savedRecording(in: directories, request: nil)
+        let real = Real(directories)
+        await real.model.load()
+        #expect(real.model.count == 0)
+        try Data("[{".utf8).write(to: directories.recordings.appending(path: "meetings.json"))
+        await real.model.checkAgain()
+        guard case .listDamaged(_, nil, _) = real.model.findings.first?.item else { Issue.record("\(real.model.findings)"); return }
+        _ = try? await real.library.recordings()
+        await real.model.checkAgain()
+        guard case .listDamaged(_, .some, _) = real.model.findings.first?.item else { Issue.record("\(real.model.findings)"); return }
+        #expect(real.model.count == 1)
+        #expect(real.model.notices.isEmpty)
     }
 }

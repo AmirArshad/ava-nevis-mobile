@@ -443,7 +443,7 @@ actor PreviewRecorder: Recorder {
         if exportHangs { try? await Task.sleep(for: .seconds(3600)) }
         let file = directory.appending(path: "Raw audio.wav")
         do { try Data(count: 4_096).write(to: file) } catch { throw .failed(error.localizedDescription) }
-        return RawAudioExport(file: file, duration: 731, byteCount: 70_176_044, unreadablePieces: 2)
+        return RawAudioExport(file: file, duration: 712, byteCount: 68_352_044, unreadablePieces: 2)
     }
     func status() async -> RecorderStatus { .idle }
     func statusStream() async -> AsyncStream<RecorderStatus> { AsyncStream { $0.yield(.idle) } }

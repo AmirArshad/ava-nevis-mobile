@@ -16,14 +16,14 @@ final class RawAudioModel {
     /// The system's share sheet is up.
     var isSharing = false
     @ObservationIgnored private let attention: NeedsAttentionModel
-    @ObservationIgnored private let id: CaptureSessionID
+    @ObservationIgnored private let capture: KeptCapture
     @ObservationIgnored private let temporaryRoot: URL
     @ObservationIgnored private var folder: URL?
     @ObservationIgnored private var isClosed = false
 
-    init(attention: NeedsAttentionModel, id: CaptureSessionID, temporaryRoot: URL = ShareModel.defaultRoot) {
+    init(attention: NeedsAttentionModel, capture: KeptCapture, temporaryRoot: URL = ShareModel.defaultRoot) {
         self.attention = attention
-        self.id = id
+        self.capture = capture
         self.temporaryRoot = temporaryRoot
     }
 
@@ -40,12 +40,12 @@ final class RawAudioModel {
         }
         self.folder = folder
         do {
-            let export = try await attention.exportRawAudio(of: id, to: folder)
+            let export = try await attention.exportRawAudio(of: capture.id, to: folder)
             // Closed while the file was being written.
             guard !isClosed else { return discard() }
             phase = .ready(export)
             // What is missing has to be read first; then the user opens it.
-            isSharing = export.unreadablePieces == 0
+            isSharing = export.unreadablePieces == 0 && AttentionWording.shorter(export, than: capture) == nil
         } catch {
             discard()
             phase = .failed(AttentionWording.message(for: error))
@@ -73,7 +73,7 @@ struct RawAudioSheet: View {
 
     init(capture: KeptCapture, attention: NeedsAttentionModel) {
         self.capture = capture
-        _model = State(initialValue: RawAudioModel(attention: attention, id: capture.id))
+        _model = State(initialValue: RawAudioModel(attention: attention, capture: capture))
     }
 
     var body: some View {
@@ -119,6 +119,7 @@ struct RawAudioSheet: View {
             if export.unreadablePieces > 0 {
                 StatusLine(text: AttentionWording.unreadableParts(export.unreadablePieces), tone: .warning)
             }
+            if let text = AttentionWording.shorter(export, than: capture) { StatusLine(text: text, tone: .warning) }
             Button { model.isSharing = true } label: {
                 Label("Share the file", systemImage: "square.and.arrow.up").foregroundStyle(AvaTheme.background)
             }

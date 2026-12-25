@@ -127,9 +127,9 @@ enum AttentionWording {
             )
         case .listDamaged(let problem, nil, let kept):
             AttentionEntry(
-                title: String(localized: "New recordings cannot be saved"),
+                title: String(localized: "The list of recordings is damaged"),
                 facts: recordingsKept(kept),
-                reason: String(localized: "The list of recordings is damaged, and a copy of the damaged file could not be written. The file was left alone. New recordings cannot be saved until this is resolved."),
+                reason: String(localized: "No copy of the damaged file has been kept yet. AvaNevis makes one before it changes the list. If that fails, new recordings cannot be saved; they stay here as captures."),
                 tone: .error, place: place(library.recordingsLocation, device: device), technical: [problem], actions: [.checkAgain]
             )
         case .audioMissing(let recording):
@@ -309,6 +309,13 @@ enum AttentionWording {
 
     static func unreadableParts(_ count: Int) -> String {
         String(localized: "\(count) parts could not be read completely. They are missing from the file or cut short.")
+    }
+
+    /// An export holds only what could be read from the raw pieces. `nil` when that is
+    /// all the row speaks of, to the second.
+    static func shorter(_ export: RawAudioExport, than capture: KeptCapture) -> String? {
+        guard let whole = capture.audioDuration, export.duration <= whole - 1 else { return nil }
+        return String(localized: "This file holds less than the \(RecordWording.length(whole)) shown for this capture.")
     }
 
     // MARK: - Parts

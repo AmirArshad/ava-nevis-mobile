@@ -1082,9 +1082,6 @@
         }
       }
     },
-    "New recordings cannot be saved" : {
-
-    },
     "No analytics, no telemetry and no background uploads." : {
 
     },
@@ -1113,6 +1110,9 @@
 
     },
     "No audio was found in it. What is left of it will be deleted from this %@." : {
+
+    },
+    "No copy of the damaged file has been kept yet. AvaNevis makes one before it changes the list. If that fails, new recordings cannot be saved; they stay here as captures." : {
 
     },
     "No engine for now" : {
@@ -1837,7 +1837,7 @@
     "The library file is damaged. A copy was kept. %@" : {
 
     },
-    "The list of recordings is damaged, and a copy of the damaged file could not be written. The file was left alone. New recordings cannot be saved until this is resolved." : {
+    "The list of recordings is damaged" : {
 
     },
     "The list of recordings was damaged" : {
@@ -2035,6 +2035,9 @@
 
     },
     "This engine doesn’t support %@. Choose another engine or language." : {
+
+    },
+    "This file holds less than the %@ shown for this capture." : {
 
     },
     "This is a proof of concept, not a release. Keep a copy of recordings you can’t lose." : {
