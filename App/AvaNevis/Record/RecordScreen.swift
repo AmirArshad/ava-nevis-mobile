@@ -246,7 +246,7 @@ private struct RecordContent: View {
             Button("Discard recording", role: .destructive) { Task { await model.discard() } }
             Button("Keep recording", role: .cancel) {}
         } message: {
-            Text("The recording will be deleted. It cannot be recovered.")
+            Text("The audio will be deleted. It cannot be recovered.")
         }
     }
 

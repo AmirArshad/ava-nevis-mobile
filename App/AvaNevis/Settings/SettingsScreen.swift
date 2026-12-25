@@ -139,7 +139,7 @@ private struct SettingsForm: View {
             statusRow(String(localized: "Apple Speech"), String(localized: "Not available on this \(device)"), symbol: "xmark.circle")
         } else if let language = preferences.transcriptionLanguage {
             if speech.isUnsupported {
-                statusRow(String(localized: "Apple Speech"), String(localized: "Doesn’t have \(LanguageNames.name(language))"), symbol: "xmark.circle")
+                statusRow(String(localized: "Apple Speech"), String(localized: "Doesn’t support \(LanguageNames.name(language))"), symbol: "xmark.circle")
             } else if let state = speech.state {
                 ProgressRow(name: speech.descriptor?.name ?? String(localized: "Apple Speech"), state: state)
             } else {
@@ -210,7 +210,7 @@ private struct SettingsForm: View {
             .padding(.vertical, AvaTheme.small)
             AppLockSetting(lock: dependencies.appLock)
         } header: { Text("Privacy") } footer: {
-            Text("When the lock is on, AvaNevis asks again after \(Int(AppLockController.gracePeriod.components.seconds)) seconds away. A recording goes on while the app is locked.")
+            Text("When the lock is on, AvaNevis asks again after \(Int(AppLockController.gracePeriod.components.seconds)) seconds away. A recording continues while the app is locked.")
         }
     }
 
@@ -243,7 +243,7 @@ enum PrivacyWording {
         [
             String(localized: "Recording and transcription happen on this \(device). Nothing is processed in the cloud."),
             String(localized: "No analytics, no telemetry and no background uploads."),
-            String(localized: "AvaNevis uses the network only for a model download you start. iOS keeps installed Apple Speech packs up to date by itself."),
+            String(localized: "AvaNevis uses the network only for a model download you start. iOS keeps installed Apple Speech language packs up to date by itself."),
         ]
     }
 }

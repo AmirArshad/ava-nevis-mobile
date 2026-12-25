@@ -176,7 +176,7 @@ struct ParakeetSetup: View {
         let size = model.facts?.downloadBytes.map(ModelSetupPresentation.bytes) ?? ""
         return (
             String(localized: "Remove \(name)?"),
-            String(localized: "This deletes the model’s files (\(size)) from this \(model.deviceName). Recordings and transcripts stay. To use it again you download it again.")
+            String(localized: "This deletes the model’s files (\(size)) from this \(model.deviceName). Recordings and transcripts stay. To use it again, download it again.")
         )
     }
 

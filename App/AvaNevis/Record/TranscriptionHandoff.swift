@@ -44,11 +44,11 @@ struct TranscriptionHandoff: Sendable {
         switch error {
         case .audioOnlyRecording: .audioOnly
         case .engineUnavailable(_, .unsupportedLanguage):
-            .notQueued(String(localized: "\(engine) does not have the chosen language."))
+            .notQueued(String(localized: "\(engine) does not support the chosen language."))
         case .engineUnavailable(_, .unsupportedDevice(let reason)): .notQueued(reason)
         case .engineUnavailable: .notQueued(String(localized: "\(engine) is not available."))
         case .audioUnreadable(let reason), .modelLoadFailed(let reason), .engineFailed(let reason): .notQueued(reason)
-        case .cancelled: .notQueued(String(localized: "The transcription was cancelled."))
+        case .cancelled: .notQueued(String(localized: "Transcription was cancelled."))
         }
     }
 }

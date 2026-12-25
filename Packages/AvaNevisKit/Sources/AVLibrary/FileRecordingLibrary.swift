@@ -337,7 +337,7 @@ public actor FileRecordingLibrary: RecordingLibrary {
             throw LibraryError.writeFailed("The recording could not be saved: \(error.localizedDescription)")
         }
         guard !deleted.contains(session) else {
-            throw LibraryError.writeFailed("The recording of this capture was deleted.")
+            throw LibraryError.writeFailed("This recording was deleted.")
         }
 
         guard sourceSize > 0 else {
@@ -425,7 +425,7 @@ public actor FileRecordingLibrary: RecordingLibrary {
         let rows = try load()
         guard !rows.contains(where: { RecordMapping.sessionID($0) == session }) else { return }
         guard let intent = intent(intentName), intent.sessionID == session else {
-            throw LibraryError.writeFailed("The unfinished copy of the capture could not be identified.")
+            throw LibraryError.writeFailed("The unfinished recording could not be found.")
         }
         do {
             let references = FileReferences(rows)
@@ -440,7 +440,7 @@ public actor FileRecordingLibrary: RecordingLibrary {
             try folder.remove(intentName)
             try folder.sync()
         } catch {
-            throw LibraryError.writeFailed("The unfinished copy of the capture could not be removed: \(error.localizedDescription)")
+            throw LibraryError.writeFailed("The unfinished recording could not be removed: \(error.localizedDescription)")
         }
     }
 
@@ -456,7 +456,7 @@ public actor FileRecordingLibrary: RecordingLibrary {
             try folder.remove(name)
             try folder.sync()
         } catch {
-            throw LibraryError.writeFailed("The recording was saved, but its save could not be completed: \(error.localizedDescription)")
+            throw LibraryError.writeFailed("The recording was saved, but finishing up failed: \(error.localizedDescription)")
         }
     }
 

@@ -47,7 +47,7 @@ struct SpeechSetup: View {
                     if let row = presentation.row { stateCard(presentation, row: row, descriptor: descriptor) }
                     if let action = presentation.actions.first(where: \.startsDownload) {
                         ConsentCard(model: descriptor, buttonTitle: action.title, download: { onAgree(); run(action) }) {
-                            Text("The model stays on this \(model.deviceName) and transcribes only here.")
+                            Text("The language pack stays on this \(model.deviceName) and transcribes only here.")
                                 .font(.footnote).foregroundStyle(AvaTheme.secondary)
                         }
                     }
@@ -77,7 +77,7 @@ struct SpeechSetup: View {
             .cardButton()
             if model.isUnsupported, let language {
                 StatusLine(
-                    text: String(localized: "Apple Speech doesn’t have \(LanguageNames.name(language)). Your recordings are kept, and you can transcribe them later on a computer."),
+                    text: String(localized: "Apple Speech doesn’t support \(LanguageNames.name(language)). Your recordings are kept. The AvaNevis desktop app can transcribe more languages, but moving recordings between devices isn’t available yet."),
                     tone: .warning
                 )
             }

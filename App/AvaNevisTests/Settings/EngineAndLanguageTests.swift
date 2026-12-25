@@ -21,7 +21,7 @@ private func makeChoice(_ script: SettingsScript, deviceLanguages: [String] = ["
         #expect(say(.ready, .parakeetV3).tone == .success)
         #expect(say(.needsSetup, .parakeetV3).text == "Needs a download first")
         #expect(say(.needsSetup, .appleSpeech).text == "Needs a language pack first")
-        #expect(say(.unsupportedLanguage, .parakeetV3, "fa").text == "Doesn’t have \(LanguageNames.name("fa"))")
+        #expect(say(.unsupportedLanguage, .parakeetV3, "fa").text == "Doesn’t support \(LanguageNames.name("fa"))")
         #expect(say(.unsupportedDevice(reason: "Too little memory."), .parakeetV3).text == "Too little memory.")
         #expect(say(nil, .parakeetV3).text == "Checking")
     }
@@ -81,7 +81,7 @@ private func makeChoice(_ script: SettingsScript, deviceLanguages: [String] = ["
         let message = choice.unsupportedLanguageMessage
         #expect(message?.contains(LanguageNames.name("fa")) == true)
         #expect(message?.contains("recordings are kept") == true)
-        #expect(message?.contains("later on a computer") == true)
+        #expect(message?.contains("moving recordings between devices isn’t available yet") == true)
         await choice.chooseLanguage("de")
         #expect(choice.unsupportedLanguageMessage == nil)
     }

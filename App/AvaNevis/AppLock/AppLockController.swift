@@ -152,7 +152,7 @@ struct CoverRecordingStatus: Hashable {
         case .starting:
             (text, tone, symbol) = (String(localized: "Starting a recording"), .neutral, "mic")
         case .recording where !status.audioArriving || status.warnings.contains(.noAudioArriving):
-            (text, tone) = (String(localized: "Recording, but no audio is arriving"), .warning)
+            (text, tone) = (String(localized: "No audio arriving"), .warning)
         case .recording:
             (text, tone) = (String(localized: "Recording in progress"), .recording)
         case .paused:

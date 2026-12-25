@@ -128,7 +128,7 @@ struct RecoverySheet: View {
                         .padding(.bottom, AvaTheme.gap)
                 } footer: {
                     if model.damagedCount > 0 {
-                        Text("Damaged captures that cannot be recovered: \(model.damagedCount). They are kept on this \(model.device).")
+                        Text("Damaged recordings that cannot be recovered: \(model.damagedCount). They are kept on this \(model.device).")
                     }
                 }
             }
@@ -183,7 +183,7 @@ struct RecoverySheet: View {
             case .recovering:
                 working("Saving the audio. A long recording can take minutes. You can close this; keep AvaNevis open.")
             case .discarding:
-                working("Deleting")
+                working("Discarding")
             case .saved(let recording):
                 StatusLine(
                     text: recording.endReason == .stopped

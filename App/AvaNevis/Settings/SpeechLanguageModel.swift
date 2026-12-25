@@ -92,7 +92,7 @@ final class SpeechLanguageModel {
         guard !Task.isCancelled else { return }
         if var found {
             // The system's sentence repeats what the card says about the size.
-            found.purpose = String(localized: "Turns recordings in \(LanguageNames.name(language)) into text on this \(deviceName). iOS downloads the speech model from Apple.")
+            found.purpose = String(localized: "Turns recordings in \(LanguageNames.name(language)) into text on this \(deviceName). iOS downloads the language pack from Apple.")
             descriptor = found
         }
         hasLoaded = true

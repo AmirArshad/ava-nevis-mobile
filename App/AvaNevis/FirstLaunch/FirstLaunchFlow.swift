@@ -145,10 +145,10 @@ private struct BackupStep: View {
     var body: some View {
         SetupPage {
             InfoCard(
-                title: String(localized: "Include recordings in this device’s backup?"),
+                title: String(localized: "Include recordings in device backup?"),
                 purpose: String(localized: "Include them, and a backup can bring them back if this \(device) is lost. With iCloud Backup on, they are uploaded to your iCloud.")
             ) {
-                Text("Keep them out, and they exist only on this \(device).").foregroundStyle(AvaTheme.secondary)
+                Text("Keep them out, and they exist only on this \(device). If it is lost, they are lost too.").foregroundStyle(AvaTheme.secondary)
                 Button("Include recordings") { choose(true) }.cardButton()
                 Button("Keep out of backups") { choose(false) }.cardButton()
                 if let problem = backup.problem { StatusLine(text: problem, tone: .error) }

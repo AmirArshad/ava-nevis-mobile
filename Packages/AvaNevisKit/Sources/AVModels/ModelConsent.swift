@@ -37,7 +37,7 @@ extension PinnedModel {
             revision: String(revision.prefix(7)),
             license: license,
             attribution: attribution,
-            privacy: "Stays on this \(deviceName) and is used only on this device."
+            privacy: "Stays on this \(deviceName) and is used only here."
         )
     }
 }

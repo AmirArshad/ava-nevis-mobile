@@ -358,7 +358,7 @@ enum TranscriptState: Hashable {
         case .complete, .noSpeech, .notStarted, .deviceBusy: earlier.flatMap { self == .complete || self == .noSpeech ? nil : $0 }
         case .audioOnly: String(localized: "You chose not to transcribe this recording. You can still do it now, on this \(HistoryText.device).")
         case .queued: earlier ?? String(localized: "Another recording is transcribed first, or this one is about to start.")
-        case .paused: String(localized: "Transcription goes on when AvaNevis is on screen.")
+        case .paused: String(localized: "Transcription continues when AvaNevis is on screen.")
         case .needsSetup: String(localized: "The engine you chose needs its model before it can start.")
         case .preparing: String(localized: "The model is loading. The first time can take more than a minute.")
         case .running: earlier ?? String(localized: "Transcribing on this \(HistoryText.device). Keep AvaNevis on screen.")
