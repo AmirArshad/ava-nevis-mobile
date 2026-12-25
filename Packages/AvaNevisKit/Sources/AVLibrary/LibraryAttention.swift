@@ -18,6 +18,7 @@ struct EntryState {
 /// | files set aside (`.<name>.deleting.<n>`) that stay | `filesKeptInDoubt` |
 /// | a copy of a capture that is gone, never listed | `filesKeptInDoubt`; it goes once the list can be trusted |
 /// | files that no recording lists, that carry no listed name and cannot be imported | `filesKeptInDoubt` |
+/// | audio that is never imported because a listed transcript has its name | `filesKeptInDoubt` |
 /// | `meetings.corrupt.*.json` of an earlier start | `earlierDamagedLists` |
 /// | a copy of a capture that is still there | by the recorder, with its capture |
 /// | files of an entry that cannot be read | with the entry, `unreadableDeletedRecordings` |
@@ -36,10 +37,11 @@ extension FileRecordingLibrary {
         )
         let report: LibraryStartupReport
         let rows: [JSONObject]
+        let damage: LibraryStartupReport.Damage?
         let names: [String]
         do {
             report = try start()
-            rows = try load()
+            (rows, damage) = try peek()
             names = try folder.names()
         } catch {
             result.items = [.libraryUnreadable(reason: Self.text(error))]
@@ -68,7 +70,7 @@ extension FileRecordingLibrary {
             if !problems.contains(problem) { problems.append(problem) }
         }
 
-        let kept = leftoversKept(rows) + strayFiles(names, rows, held: held)
+        let kept = leftoversKept(rows, isDamaged: damage != nil) + strayFiles(names, rows, held: held)
         if !kept.isEmpty {
             result.items.append(.filesKeptInDoubt(count: kept.count, byteCount: byteCount(kept)))
         }
@@ -87,7 +89,8 @@ extension FileRecordingLibrary {
         let references = FileReferences(rows)
         let copies = unfinishedCopies(rows)
         // The next start adds these, with what carries their name.
-        let coming = Set(names.filter { isImportable($0) && !copies.abandoned.contains($0) }.map { DesktopNaming.stem($0).lowercased() })
+        let coming = Set(names.filter { isImportable($0) && !copies.abandoned.contains($0) && !isNoteBlocked($0) }.map { DesktopNaming.stem($0).lowercased() })
+            .subtracting(Self.listedStems(rows))
         return names.filter { name in
             guard !name.hasPrefix("."), !Self.isLibraryFile(name), let size = folder.info(name)?.size, size > 0,
                   !references.contains(name), !isAttachedToListedAudio(name, rows),
@@ -95,6 +98,12 @@ extension FileRecordingLibrary {
             else { return false }
             return copies.abandoned.contains(name) || !coming.contains { name.lowercased().hasPrefix("\($0).") }
         }
+    }
+
+    /// Something that is no file has the name of its note, so the import leaves it out.
+    private func isNoteBlocked(_ audio: String) -> Bool {
+        let note = "\(DesktopNaming.stem(audio)).md"
+        return folder.exists(note) && folder.info(note) == nil
     }
 
     /// For people, and without the path that the description of a system error has.

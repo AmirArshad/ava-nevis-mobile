@@ -138,18 +138,23 @@ public actor FileRecordingLibrary: RecordingLibrary {
         return contents.rows
     }
 
+    /// The rows as they are on disk now, without writing or remembering anything. Damage that
+    /// nobody has met yet has no copy: `load` makes it, at the next real use of the library.
+    func peek() throws -> (rows: [JSONObject], damage: LibraryStartupReport.Damage?) {
+        guard let info = folder.info(LibraryFolder.libraryName), info != cache?.info else { return (try load(), damage) }
+        let data = try Data(contentsOf: folder[LibraryFolder.libraryName])
+        let contents = LibraryContents.parse(data)
+        guard let problem = contents.problem else { return (contents.rows, damage) }
+        return (contents.rows, .init(problem: problem, backupName: try copyOfDamage(data), recordingsKept: contents.rows.count))
+    }
+
     /// Puts an exact copy of the damaged file on disk, once. Only then may the
     /// file be overwritten.
     @discardableResult
     private func secureDamage() throws -> String? {
         guard let bytes = unsecuredDamage else { return nil }
-        let existing = try folder.names().first { name in
-            name.hasPrefix("meetings.corrupt.") && name.hasSuffix(".json")
-                && folder.info(name)?.size == Int64(bytes.count)
-                && (try? Data(contentsOf: folder[name])) == bytes
-        }
         let name: String
-        if let existing {
+        if let existing = try copyOfDamage(bytes) {
             name = existing
             try DurableFile.sync(folder[existing])
         } else {
@@ -166,6 +171,14 @@ public actor FileRecordingLibrary: RecordingLibrary {
         try rememberLeftoversInDoubt()
         unsecuredDamage = nil
         return name
+    }
+
+    private func copyOfDamage(_ bytes: Data) throws -> String? {
+        try folder.names().first { name in
+            name.hasPrefix("meetings.corrupt.") && name.hasSuffix(".json")
+                && folder.info(name)?.size == Int64(bytes.count)
+                && (try? Data(contentsOf: folder[name])) == bytes
+        }
     }
 
     enum SaveFailure: Error {
@@ -682,20 +695,31 @@ public actor FileRecordingLibrary: RecordingLibrary {
     func ownedFiles(of row: JSONObject, others: [JSONObject]) throws -> [String] {
         let used = FileReferences(others)
         let named = FileReferences([row])
-        let stem = RecordMapping.fileName(row, "audioPath").map(DesktopNaming.stem)
-        let otherStems = Set(others.flatMap { row in
-            ["audioPath", "transcriptPath"].compactMap { RecordMapping.fileName(row, $0).map { DesktopNaming.stem($0).lowercased() } }
-        })
+        let audio = RecordMapping.fileName(row, "audioPath")
+        let stem = audio.map(DesktopNaming.stem)
         // The scan does not tell upper from lower case either.
-        let ownStem = stem.map { $0.lowercased() }.flatMap { otherStems.contains($0) ? nil : $0 }
-        let prefix = ownStem == nil ? nil : stem.flatMap { DesktopNaming.id(fromStem: $0) != nil ? "\($0)." : nil }
+        let isOwnStem = stem.map { !Self.listedStems(others).contains($0.lowercased()) } ?? false
         return try folder.names().filter { name in
             guard !name.hasPrefix("."), !Self.isLibraryFile(name), !used.contains(name), folder.info(name) != nil else { return false }
-            if named.contains(name) { return true }
-            let lower = name.lowercased()
-            if let ownStem, DesktopNaming.stem(lower) == ownStem, Self.audioSuffixes.contains(String(lower.dropFirst(ownStem.count + 1))) { return true }
-            return prefix.map { name.hasPrefix($0) && Self.ownSuffix.wholeMatch(in: String(name.dropFirst($0.count))) != nil } ?? false
+            return named.contains(name) || isOwnStem && audio.map { Self.isNamed(name, afterAudio: $0) } ?? false
         }
+    }
+
+    /// Whether this is the same audio in another format, or a file that carries the ID of a
+    /// recording with this audio.
+    static func isNamed(_ name: String, afterAudio audio: String) -> Bool {
+        let stem = DesktopNaming.stem(audio), lowerStem = stem.lowercased(), lower = name.lowercased()
+        if DesktopNaming.stem(lower) == lowerStem, audioSuffixes.contains(String(lower.dropFirst(lowerStem.count + 1))) { return true }
+        return DesktopNaming.id(fromStem: stem) != nil && name.hasPrefix("\(stem).")
+            && ownSuffix.wholeMatch(in: String(name.dropFirst(stem.count + 1))) != nil
+    }
+
+    /// The names that listed audio and transcripts have, without extension and in lower
+    /// case. Other audio with one of them is never added as a recording.
+    static func listedStems(_ rows: [JSONObject]) -> Set<String> {
+        Set(rows.flatMap { row in
+            ["audioPath", "transcriptPath"].compactMap { RecordMapping.fileName(row, $0).map { DesktopNaming.stem($0).lowercased() } }
+        })
     }
 
     // MARK: - Search
