@@ -115,9 +115,16 @@ enum TextRules {
         "sha256:" + sha256Hex(Data(normalizedNewlines(text).utf8))
     }
 
+    /// Counted in `Double`: a text from elsewhere can hold more seconds than an `Int`.
     static func timestampSeconds(_ text: String) -> Double? {
         let parts = text.split(separator: ":").map { Int($0) }
         guard parts.count == 2 || parts.count == 3, !parts.contains(nil) else { return nil }
-        return Double(parts.compactMap { $0 }.reduce(0) { $0 * 60 + $1 })
+        return parts.compactMap { $0 }.reduce(0.0) { $0 * 60 + Double($1) }
+    }
+
+    /// A length or position that is safe to count with, here and on the screens:
+    /// finite, not negative, and at most about 30 years.
+    static func seconds(_ value: TimeInterval) -> TimeInterval {
+        value.isFinite ? min(max(0, value), 1e9) : 0
     }
 }

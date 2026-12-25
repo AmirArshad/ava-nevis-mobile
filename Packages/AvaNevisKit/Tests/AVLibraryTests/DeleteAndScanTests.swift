@@ -55,10 +55,97 @@ import Testing
         let files = try seeded()
         files.failures.cut(at: .metadataSaved)
         await #expect(throws: PowerCut.self) { try await files.open().delete(id) }
-        #expect(try files.hidden().count == 7)
+        #expect(try files.names { $0.contains(".deleting.") }.count == 7)
         files.failures.cut(at: nil)
         #expect(try await files.open().recordings().count == 1)
         #expect(try files.hidden().isEmpty)
+    }
+
+    /// The list is empty afterwards, and an empty list alone would prove nothing.
+    @Test func aCutAfterTheSaveOfTheLastDeleteRemovesTheFiles() async throws {
+        let files = try TestLibrary()
+        try files.seedDesktop()
+        files.failures.cut(at: .metadataSaved)
+        await #expect(throws: PowerCut.self) { try await files.open().delete(id) }
+        files.failures.cut(at: nil)
+        #expect(try files.names { $0.contains(".deleting.") }.count == 7)
+        #expect(try await files.open().start().restoredFiles.isEmpty)
+        #expect(try files.names() == ["meetings.json"])
+    }
+
+    /// The first start cannot remove the audio. The next one must still know that it may.
+    @Test func aFileThatCannotBeRemovedYetIsRemovedLater() async throws {
+        let files = try TestLibrary()
+        try files.seedDesktop()
+        files.failures.cut(at: .metadataSaved)
+        await #expect(throws: PowerCut.self) { try await files.open().delete(id) }
+        files.failures.cut(at: nil)
+        let audio = files[try #require(files.names { $0.hasPrefix(".meeting_\(id).opus.deleting.") }.first)]
+        #expect(chflags(audio.path, UInt32(UF_IMMUTABLE)) == 0)
+        defer { chflags(audio.path, 0) }
+        #expect(try await files.open().start().problems.count == 1)
+        #expect(FileManager.default.fileExists(atPath: audio.path))
+        chflags(audio.path, 0)
+        try await files.open().start()
+        #expect(try files.names() == ["meetings.json"])
+    }
+
+    /// Cut before the save, the recording is still listed. If the list is lost or
+    /// damaged after that, its files are the only thing left and stay for good.
+    @Test(arguments: ["listed", "missing", "damaged", "empty"])
+    func aLastDeleteThatDidNotHappenNeverCostsTheFiles(_ list: String) async throws {
+        let files = try TestLibrary()
+        try files.seedDesktop()
+        let names = try files.names()
+        files.failures.cut(at: .filesSetAside)
+        await #expect(throws: PowerCut.self) { try await files.open().delete(id) }
+        files.failures.cut(at: nil)
+        switch list {
+        case "missing": try FileManager.default.removeItem(at: files["meetings.json"])
+        case "damaged": try files.write("[1", to: "meetings.json")
+        case "empty": try files.write("[ ]", to: "meetings.json")
+        default: break
+        }
+        let library = files.open()
+        try await library.start()
+        if list == "listed" {
+            #expect(try files.names() == names)
+            return
+        }
+        // The library writes an empty list itself now, exactly as the delete would have.
+        let other = try await library.commit(files.capture())
+        try await library.delete(other)
+        #expect(try files.text("meetings.json") == "[]")
+        for _ in 0..<2 { try await files.open().start() }
+        let aside = try files.names { $0.hasPrefix(".meeting_\(id).opus.deleting.") }
+        #expect(aside.count == 1)
+        #expect(try Data(contentsOf: files[#require(aside.first)]) == TestLibrary.audio)
+    }
+
+    /// An older copy of the list comes back, for example from a device backup.
+    @Test func aRecordingThatIsListedAgainGetsItsFilesBack() async throws {
+        let files = try TestLibrary()
+        try files.seedDesktop()
+        let names = try files.names()
+        let list = try Data(contentsOf: files["meetings.json"])
+        files.failures.cut(at: .metadataSaved)
+        await #expect(throws: PowerCut.self) { try await files.open().delete(id) }
+        files.failures.cut(at: nil)
+        try list.write(to: files["meetings.json"])
+        #expect(try await files.open().start().restoredFiles.count == 7)
+        #expect(try files.names() == names)
+    }
+
+    /// Two deletes cut short in a row, with no launch between that emptied the list.
+    @Test func anEarlierInterruptedDeleteIsFinishedByTheNextOne() async throws {
+        let files = try seeded()
+        let library = files.open()
+        files.failures.cut(at: .metadataSaved)
+        await #expect(throws: PowerCut.self) { try await library.delete(id) }
+        await #expect(throws: PowerCut.self) { try await library.delete(RecordingID(other)) }
+        files.failures.cut(at: nil)
+        try await files.open().start()
+        #expect(try files.names() == ["meetings.json"])
     }
 
     @Test func aFailedSavePutsTheFilesBackAtOnce() async throws {
@@ -127,6 +214,42 @@ import Testing
         let files = try TestLibrary()
         try files.seedDesktop([desktopRecord().replacingOccurrences(of: "meeting_20260302_101500.", with: "renamed.")])
         #expect(try await files.open().start().imported.map(\.rawValue) == ["20260302_101500_1"])
+    }
+
+    /// A copy that a commit has begun has its ID already, although no recording lists it.
+    @Test func theIDOfAnUnfinishedCommitIsNotTaken() async throws {
+        let files = try TestLibrary()
+        let start = try #require(DesktopNaming(timeZone: { TestLibrary.zone }).parse("2026-07-13T12:00:00"))
+        let capture = try files.capture(at: start)
+        files.failures.cut(at: .audioInPlace)
+        await #expect(throws: PowerCut.self) { try await files.open().commit(capture) }
+        files.failures.cut(at: nil)
+        try TestLibrary.audio.write(to: files["recording_2026-07-13T12-00-00.opus"])
+        let library = files.open()
+        #expect(try await library.start().imported.map(\.rawValue) == ["20260713_120000_1"])
+        #expect(try await library.commit(capture).rawValue == "20260713_120000")
+        #expect(try await files.open().start().imported.isEmpty)
+        #expect(try await library.recordings().count == 2)
+    }
+
+    @Test func aFileKeepsTheIDInItsOwnName() async throws {
+        let files = try TestLibrary()
+        // Without a time in its name it gets the time of the scan, which the other file carries.
+        for name in ["holiday.opus", "meeting_20261225_153000.opus"] { try TestLibrary.audio.write(to: files[name]) }
+        let library = files.open()
+        #expect(try await library.start().imported.map(\.rawValue).sorted() == ["20261225_153000", "20261225_153000_1"])
+        #expect(try await library.audioURL(for: RecordingID("20261225_153000")).lastPathComponent == "meeting_20261225_153000.opus")
+    }
+
+    /// They would share one Markdown file where names ignore case.
+    @Test func namesThatDifferOnlyInCaseAreOneRecording() async throws {
+        let files = try TestLibrary()
+        for name in ["foo.opus", "FOO.wav"] { try TestLibrary.audio.write(to: files[name]) }
+        let library = files.open()
+        let imported = try await library.start().imported
+        #expect(imported.count == 1)
+        #expect(try await library.audioURL(for: #require(imported.first)).lastPathComponent == "FOO.wav")
+        #expect(try await files.open().start().imported.isEmpty)
     }
 
     @Test func lengthsAreReadFromTheAudio() async throws {

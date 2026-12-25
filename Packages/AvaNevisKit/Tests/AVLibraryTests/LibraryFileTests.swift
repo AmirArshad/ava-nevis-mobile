@@ -41,9 +41,14 @@ import Testing
         try await library.saveTranscript(transcript([(0, 5, "New words.")]), for: id)
         let after = try files.rows()[0]
         for key in ["id", "title", "date", "duration", "durationSeconds", "audioPath", "tag", "transcriptionRequest",
-                    "speakerNames", "tags", "ai", "futureField"] {
+                    "speakerNames", "tags", "futureField"] {
             #expect(after[key] == before[key] && after[key] != nil, "\(key)")
         }
+        // The summary says itself which transcript it was made from. Speaker count, names
+        // and segment file belong to the old transcript, whether the new one has labels or not.
+        let ai = try #require(after["ai"]?.objectValue)
+        #expect(ai["summary"] != nil && ai["summary"] == before["ai"]?.objectValue?["summary"])
+        #expect(ai["diarization"] == nil)
         // The desktop's device of the old run is not true for the new one.
         #expect(after["transcriptionDevice"] == nil && after["transcriptionComputeType"] == nil)
         #expect(after["transcriptionResult"] == RecordMapping.unknownResult)
@@ -53,6 +58,22 @@ import Testing
         // The replaced transcript and both of its timing files are gone, the rest stays.
         #expect(!files.exists("meeting_\(id).md") && !files.exists("meeting_\(id).captions.json"))
         #expect(files.exists("meeting_\(id).summary.md") && files.exists("meeting_\(id).speakers.json"))
+    }
+
+    @Test(arguments: ["\"999999999999999999:00\"", "\"9223372036854775807:59:59\"", "1e300"])
+    func anImpossibleLengthIsReadAndNeverCrashes(_ length: String) async throws {
+        let files = try TestLibrary()
+        let field = length.hasPrefix("\"") ? "\"duration\": \(length)" : "\"durationSeconds\": \(length)"
+        try files.seedDesktop([desktopRecord()
+            .replacingOccurrences(of: "\"duration\": \"0:11\"", with: field)
+            .replacingOccurrences(of: "\"durationSeconds\": 11.0", with: "\"other\": 0")])
+        let library = files.open()
+        let duration = try #require(await library.recording(id)?.duration)
+        #expect(duration > 1e6 && duration < 1e12)
+        #expect(try await library.transcript(for: id)?.duration == duration)
+        // The stored value is not touched.
+        try await library.rename(id, to: "B")
+        #expect(try files.text("meetings.json").contains(length))
     }
 
     /// The desktop transcribes again later and keeps this app's keys.

@@ -52,6 +52,45 @@ import Testing
         #expect(index.range(of: Data("something".utf8)) == nil)
     }
 
+    /// The Markdown has whole seconds only, so short lines often share a time.
+    @Test func linesAtOneTimeAreAllFound() async throws {
+        let (_, library, id) = try await seeded()
+        try await library.saveTranscript(transcript([(0, 0, "budget one"), (0, 0, "budget two"), (0, 0, "budget two"), (3, 4, "budget three")]), for: id)
+        let hits = try await library.search("budget")
+        #expect(hits.map(\.snippet) == ["budget one", "budget two", "budget three"])
+        #expect(Set(hits.map(\.id)).count == 3)
+    }
+
+    @Test func aLineWithANullCharacterIsShownWhole() async throws {
+        let (_, library, id) = try await seeded()
+        try await library.saveTranscript(transcript([(1, 2, "before\u{0}after")]), for: id)
+        #expect(try await library.search("after").map(\.snippet) == ["before\u{0}after"])
+    }
+
+    @Test func recordingsWithHitsAreNewestFirst() async throws {
+        let files = try TestLibrary()
+        let library = files.open()
+        var ids: [RecordingID] = []
+        for offset in [0.0, 200, -100, 200] {
+            let id = try await library.commit(files.capture("s\(ids.count)", at: TestLibrary.clock + offset))
+            try await library.saveTranscript(transcript([(0, 1, ids.count == 0 ? "nothing" : "budget")]), for: id)
+            ids.append(id)
+        }
+        let all = try await library.recordings().map(\.id)
+        #expect(try await library.search("budget").map(\.recordingID) == all.filter { $0 != ids[0] })
+    }
+
+    /// The flag sits on the folder, so a folder made again has to get it again.
+    @Test func aSearchFolderMadeAgainStaysOutOfTheBackup() async throws {
+        let (files, library, _) = try await seeded()
+        #expect(try await library.search("naive").count == 1)
+        try FileManager.default.removeItem(at: files.directories.search)
+        #expect(try await library.search("naive").count == 1)
+        var folder = files.directories.search
+        folder.removeAllCachedResourceValues()
+        #expect(try folder.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
+    }
+
     @Test func aMissingOrBrokenIndexIsMadeAgain() async throws {
         let (files, library, _) = try await seeded()
         let index = files.directories.search.appendingPathComponent("library-index.sqlite")
@@ -138,6 +177,38 @@ import Testing
             == "1\n00:00:00,000 --> 00:00:01,250\nHello -> there.\n\n2\n00:00:01,500 --> 00:01:05,000\nBye.\n")
         #expect(try text(await library.exportTranscript(id, as: .vtt))
             == "WEBVTT\n\n00:00:00.000 --> 00:00:01.250\nHello -> there.\n\n00:00:01.500 --> 00:01:05.000\nBye.\n")
+    }
+
+    /// `-->` is not allowed anywhere in the words of a cue.
+    @Test(arguments: ["a ---> b", "a -----> b", "a --> b ---> c", "a --->\u{338} b"])
+    func noArrowIsLeftInACue(_ words: String) throws {
+        let cues = [CaptionCue(startMs: 0, endMs: 1000, text: words, speaker: "Speaker 1")]
+        let names = SpeakerNames(record: JSONObject([]))
+        for text in [TranscriptExport.srt(cues, names: names), TranscriptExport.vtt(cues, names: names)] {
+            // By code units, as a parser reads it: a mark after the arrow does not hide it.
+            let arrows = text.utf8.split(separator: 0x0A).filter { Data($0).range(of: Data("-->".utf8)) != nil }
+            #expect(arrows.map { String(decoding: $0, as: UTF8.self).prefix(2) } == ["00"])
+            #expect(Data(text.utf8).range(of: Data("Speaker 1: a ->".utf8)) != nil)
+        }
+    }
+
+    /// The timing file names the engine that ran, and reading it back asks for no particular one.
+    @Test func appleSpeechTranscriptsExportInEveryFormat() async throws {
+        let files = try TestLibrary()
+        let library = files.open()
+        let id = try await library.commit(files.capture())
+        var spoken = transcript([(0, 1.25, "Hello there.")])
+        spoken.engineRun.engine = .appleSpeech
+        spoken.engineRun.engineLabel = "Apple Speech"
+        try await library.saveTranscript(spoken, for: id)
+        let name = try #require(RecordMapping.fileName(files.rows()[0], "captionsPath"))
+        #expect(try JSONValue.parse(Data(contentsOf: files[name])).value.objectValue?["engine"] == .string("apple-speech"))
+        let next = files.open()
+        #expect(try text(await next.exportTranscript(id, as: .srt)) == "1\n00:00:00,000 --> 00:00:01,250\nHello there.\n")
+        #expect(try text(await next.exportTranscript(id, as: .vtt)) == "WEBVTT\n\n00:00:00.000 --> 00:00:01.250\nHello there.\n")
+        #expect(try text(await next.exportTranscript(id, as: .markdown)).contains("**Transcribed with:** Apple Speech\n"))
+        #expect(try text(await next.exportTranscript(id, as: .plainText)).contains("[00:00 - 00:01]"))
+        #expect(try await next.transcript(for: id)?.engineRun.engine == .appleSpeech)
     }
 
     @Test func subtitlesNeedRealTimings() async throws {

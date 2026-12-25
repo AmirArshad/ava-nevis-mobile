@@ -82,7 +82,7 @@ struct RecordMapping {
     }
 
     static func duration(_ row: JSONObject) -> TimeInterval {
-        max(0, row["durationSeconds"]?.doubleValue ?? row["duration"]?.stringValue.flatMap(TextRules.timestampSeconds) ?? 0)
+        TextRules.seconds(row["durationSeconds"]?.doubleValue ?? row["duration"]?.stringValue.flatMap(TextRules.timestampSeconds) ?? 0)
     }
 
     static func status(_ row: JSONObject) -> TranscriptionStatus {
@@ -181,11 +181,11 @@ struct RecordMapping {
             gaps: capture?["gaps"]?.arrayValue?.compactMap { item in
                 guard let gap = item.objectValue, let position = gap["position"]?.doubleValue, let length = gap["duration"]?.doubleValue else { return nil }
                 return CaptureGap(
-                    position: position, duration: length,
+                    position: TextRules.seconds(position), duration: TextRules.seconds(length),
                     reason: gap["reason"]?.stringValue.flatMap(CaptureGapReason.init(rawValue:)) ?? .unknown
                 )
             } ?? [],
-            markers: capture?["markers"]?.arrayValue?.compactMap(\.doubleValue) ?? [],
+            markers: capture?["markers"]?.arrayValue?.compactMap(\.doubleValue).map(TextRules.seconds) ?? [],
             inputName: capture?["inputName"]?.stringValue,
             transcription: status,
             engineRun: hasTranscript ? engineRun(row) : nil,
@@ -218,7 +218,7 @@ struct RecordMapping {
     }
 
     func row(for capture: FinishedCapture, id: String, audioPath: String, notePath: String) -> JSONObject {
-        let duration = capture.duration.isFinite ? max(0, capture.duration) : 0
+        let duration = TextRules.seconds(capture.duration)
         let request = capture.audioOnly ? nil : capture.transcription
         var row = newRow(
             id: id, title: naming.defaultTitle(for: capture.startedAt), date: capture.startedAt, duration: duration,
@@ -293,8 +293,9 @@ struct RecordMapping {
                     "transcriptionAttemptGuard", Key.request, Key.failure] {
             row[key] = nil
         }
-        // Names belong to the speaker labels of one transcript. New labels would get the wrong names.
-        if transcript.segments.contains(where: { $0.speaker != nil }), var ai = row["ai"]?.objectValue {
+        // Speaker count, names and segment file describe one transcript only. The desktop
+        // clears them with every new one too, whether that has speaker labels or not.
+        if var ai = row["ai"]?.objectValue {
             ai["diarization"] = nil
             row["ai"] = .object(ai)
         }

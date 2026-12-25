@@ -74,9 +74,7 @@ public actor FileRecordingLibrary: RecordingLibrary {
     public func start() throws -> LibraryStartupReport {
         if let startup { return startup }
         try makeFolder(directories.recordings)
-        try makeFolder(directories.search)
-        // The index holds transcript text and can always be made again.
-        try? Self.setExcludedFromBackup(true, directories.search)
+        try makeSearchFolder()
         // Fails when the file cannot be read, for example before the first unlock.
         // An unreadable library must never be taken for an empty one.
         _ = try load()
@@ -91,6 +89,12 @@ public actor FileRecordingLibrary: RecordingLibrary {
 
     /// What was wrong with the library file, if it was damaged since launch.
     public func damageReport() -> LibraryStartupReport.Damage? { damage }
+
+    private func makeSearchFolder() throws {
+        try makeFolder(directories.search)
+        // The index holds transcript text and can always be made again.
+        try? Self.setExcludedFromBackup(true, directories.search)
+    }
 
     private func makeFolder(_ url: URL) throws {
         do {
@@ -220,10 +224,15 @@ public actor FileRecordingLibrary: RecordingLibrary {
 
     public func recordings() throws -> [Recording] {
         try start()
-        return try load().map(recording)
+        return Self.newestFirst(try load().map(recording), date: \.date)
+    }
+
+    /// Of one date, the one that comes first in the list stays first.
+    private static func newestFirst<Item>(_ items: [Item], date: (Item) -> Date) -> [Item] {
+        items.map { (item: $0, date: date($0)) }
             .enumerated()
             .sorted { ($1.element.date, $0.offset) < ($0.element.date, $1.offset) }
-            .map(\.element)
+            .map(\.element.item)
     }
 
     public func recording(_ id: RecordingID) throws -> Recording? {
@@ -295,7 +304,7 @@ public actor FileRecordingLibrary: RecordingLibrary {
         return Transcript(
             segments: segments(row, markdown: markdown),
             language: language,
-            duration: run?["duration"]?.doubleValue ?? RecordMapping.duration(row),
+            duration: run?["duration"]?.doubleValue.map(TextRules.seconds) ?? RecordMapping.duration(row),
             engineRun: mapping.engineRun(
                 row,
                 headerLabel: TranscriptMarkdown.headerValue("Transcribed with", in: markdown),
@@ -564,7 +573,7 @@ public actor FileRecordingLibrary: RecordingLibrary {
 
         var clean = transcript
         clean.segments = TranscriptMarkdown.writable(transcript.segments)
-        clean.duration = transcript.duration.isFinite ? max(0, transcript.duration) : 0
+        clean.duration = TextRules.seconds(transcript.duration)
         let markdown = TranscriptMarkdown.build(
             audioFileName: audioName,
             datedAt: naming.headerStamp(transcript.engineRun.completedAt),
@@ -648,9 +657,11 @@ public actor FileRecordingLibrary: RecordingLibrary {
         guard let index = rows.firstIndex(where: { RecordMapping.id($0) == id.rawValue }) else { throw LibraryError.notFound(id) }
         let row = rows.remove(at: index)
         let session = RecordMapping.sessionID(row)
+        settleEarlierDelete(try load())
         var aside: [(tombstone: String, original: String)] = []
         func putBack() {
             for file in aside.reversed() { try? folder.rename(file.tombstone, to: file.original) }
+            try? folder.remove(DeletionNote.name)
             try? folder.sync()
             if let session { forgetDeletedCapture(session) }
         }
@@ -667,6 +678,8 @@ public actor FileRecordingLibrary: RecordingLibrary {
                 aside.append((tombstone, name))
             }
             try folder.sync()
+            let note = DeletionNote(libraryHash: DeletionNote.hash(LibraryContents.serialize(rows)), files: aside.map(\.tombstone))
+            try folder.write(JSONEncoder().encode(note), to: DeletionNote.name)
         } catch {
             putBack()
             throw LibraryError.writeFailed("The recording could not be deleted: \(error.localizedDescription)")
@@ -681,6 +694,10 @@ public actor FileRecordingLibrary: RecordingLibrary {
         }
         try folder.hooks.cut(.metadataSaved)
         for file in aside { try? folder.remove(file.tombstone) }
+        // The note goes last. While a file is left, it tells the next start to remove it.
+        if !aside.contains(where: { folder.exists($0.tombstone) }), (try? folder.sync()) != nil {
+            try? folder.remove(DeletionNote.name)
+        }
         if let session { try? folder.remove(CommitIntent.fileName(sessionID: session)) }
         do { try openIndex().remove(id.rawValue) } catch { discardIndex() }
         broadcaster.send(.deleted(id))
@@ -694,7 +711,7 @@ public actor FileRecordingLibrary: RecordingLibrary {
         // An index file that was deleted under an open connection would be written to unseen.
         if let index, FileManager.default.fileExists(atPath: indexURL.path) { return index }
         index = nil
-        try FileManager.default.createDirectory(at: directories.search, withIntermediateDirectories: true)
+        try makeSearchFolder()
         let opened = try SearchIndex(url: indexURL)
         LibraryFolder.protect(indexURL)
         index = opened
@@ -732,7 +749,8 @@ public actor FileRecordingLibrary: RecordingLibrary {
         let words = SearchText.words(query)
         guard !words.isEmpty else { return [] }
         try start()
-        let rows = Dictionary(try load().map { (RecordMapping.id($0), $0) }, uniquingKeysWith: { first, _ in first })
+        let list = try load()
+        let rows = Dictionary(list.map { (RecordMapping.id($0), $0) }, uniquingKeysWith: { first, _ in first })
         let signatures = rows.mapValues(signature)
         var found: [String: [SearchableLine]]?
         for _ in 0..<2 where found == nil {
@@ -746,11 +764,13 @@ public actor FileRecordingLibrary: RecordingLibrary {
         }
         // No usable index even after a rebuild (a full disk, for example): read the files.
         let lines = found ?? rows.mapValues { searchableLines($0).filter { SearchText.matches($0.text, words: words) } }
-        return try recordings().flatMap { recording -> [SearchHit] in
+        // Only the rows with hits, and only their dates: a whole `Recording` reads files.
+        return Self.newestFirst(list.filter { lines[RecordMapping.id($0)] != nil }, date: mapping.date).flatMap { row -> [SearchHit] in
+            let id = RecordMapping.id(row)
             var seen = Set<String>()
-            return (lines[recording.id.rawValue] ?? [])
-                .map { SearchHit(recordingID: recording.id, position: $0.position, snippet: $0.text) }
-                // Hits are identified by their position; two lines at one position are one place to jump to.
+            return (lines[id] ?? [])
+                .map { SearchHit(recordingID: RecordingID(id), position: $0.position, snippet: $0.text) }
+                // The same words at the same position are one place to jump to.
                 .filter { seen.insert($0.id).inserted }
         }
     }

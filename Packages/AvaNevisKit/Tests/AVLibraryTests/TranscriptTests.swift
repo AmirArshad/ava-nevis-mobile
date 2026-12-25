@@ -152,6 +152,28 @@ import Testing
         #expect(result.segments == [TranscriptSegment(start: 0.12, end: 5.5, text: "We agreed.", speaker: "Zoë <host>")])
     }
 
+    @Test func impossibleTimesNeverCrash() async throws {
+        let files = try TestLibrary()
+        let library = files.open()
+        var capture = try files.capture()
+        capture.duration = 1e300
+        _ = try await library.commit(capture)
+        var endless = transcript([(1e300, 1e301, "Late.")])
+        endless.duration = 1e300
+        try await library.saveTranscript(endless, for: id)
+        #expect(try await library.transcript(for: id)?.segments.map(\.text) == ["Late."])
+        _ = try await library.exportTranscript(id, as: .srt)
+
+        // A timing file from elsewhere, at the very end of what a number can hold.
+        let name = try #require(RecordMapping.fileName(files.rows()[0], "captionsPath"))
+        try files.write("""
+            {"schemaVersion": 1, "sourceTranscriptHash": "\(TextRules.transcriptHash(files.text(markdownName(files))))",
+             "engine": "parakeet", "timingPrecision": "segment",
+             "cues": [{"startMs": \(Int.max - 1), "endMs": \(Int.max), "text": "x"}]}
+            """, to: name)
+        await #expect(throws: TranscriptExportError.subtitleTimingsInvalid) { try await library.exportTranscript(id, as: .srt) }
+    }
+
     /// Shapes from the desktop's `parse_markdown_transcript` and its tests
     /// (tests/python/test_summary_pipeline.py, test_whisper_era_records.py).
     @Test func otherMarkdownShapes() {

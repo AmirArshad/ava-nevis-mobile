@@ -49,6 +49,18 @@ import Testing
         #expect(DesktopNaming.headerDuration(90_000) == "1 day, 1:00:00")
         #expect(DesktopNaming.noteDuration(65) == "1:05")
         #expect(DesktopNaming.noteDuration(3725) == "1:02:05")
+        for seconds in [Double.nan, .infinity, -.infinity, -5] {
+            #expect(DesktopNaming.durationLabel(seconds) == "0:00")
+            #expect(DesktopNaming.headerDuration(seconds) == "0:00:00")
+            #expect(DesktopNaming.noteDuration(seconds) == "0:00")
+        }
+        for seconds in [1e18, 1e19, 1e300] {
+            #expect(!DesktopNaming.durationLabel(seconds).hasPrefix("0:"))
+            #expect(!DesktopNaming.headerDuration(seconds).hasPrefix("0:"))
+            #expect(!DesktopNaming.noteDuration(seconds).hasPrefix("0:"))
+        }
+        #expect(TextRules.timestampSeconds("1:02:05") == 3725)
+        #expect(TextRules.timestampSeconds("999999999999999999:00") == 999_999_999_999_999_999.0 * 60)
     }
 
     /// Cases of the desktop's `parse_scan_meeting_id_and_title`.

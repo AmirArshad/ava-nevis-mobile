@@ -89,7 +89,9 @@ public struct SearchHit: Hashable, Identifiable, Sendable {
     /// The matching line or title, plain text.
     public var snippet: String
 
-    public var id: String { "\(recordingID.rawValue)@\(position.map { String($0) } ?? "title")" }
+    /// With the words: several lines can start at one position, because a transcript
+    /// without a timing file has whole seconds only.
+    public var id: String { "\(recordingID.rawValue)@\(position.map { String($0) } ?? "title") \(snippet)" }
 
     public init(recordingID: RecordingID, position: TimeInterval?, snippet: String) {
         self.recordingID = recordingID
