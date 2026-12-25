@@ -834,13 +834,8 @@ private final class LateFailures: FinishedCaptureSink, @unchecked Sendable {
                     if !isDeleted { try await expectAudio(next, id, seconds: 1) }
                 }
                 #expect(!FileManager.default.fileExists(atPath: crashed.directories.recordings.appendingPathComponent(".deleted-captures.json").path), what)
-                if isDeleted, !others {
-                    withKnownIssue("An empty list may be a lost one, so files set aside by the delete of the last recording stay, hidden") {
-                        #expect(crashed.soundFiles().isEmpty)
-                    }
-                } else {
-                    #expect(crashed.soundFiles().count == (others ? 1 : 0) + (isDeleted ? 0 : 1), what)
-                }
+                // Wherever it is and whatever it is called: no sound of a deleted recording is left.
+                #expect(crashed.soundFiles().count == (others ? 1 : 0) + (isDeleted ? 0 : 1), what)
                 _ = session
             }
         }

@@ -136,6 +136,20 @@ struct LibraryFolder: Sendable {
     }
 }
 
+/// Written after a delete has set its files aside and before it saves the list,
+/// removed when the files are gone. It proves that the delete became real, also
+/// when it was the last recording: an empty list alone could be a lost one.
+struct DeletionNote: Codable, Hashable {
+    static let name = ".delete-in-progress.json"
+
+    /// Of the library file as the delete saves it.
+    var libraryHash: String
+    /// The names the files have while they are set aside.
+    var files: [String]
+
+    static func hash(_ library: Data) -> String { TextRules.sha256Hex(library) }
+}
+
 /// Written before a capture's audio is copied in, removed after the metadata is
 /// saved. It ties a copy that no recording lists to its capture.
 struct CommitIntent: Codable, Hashable {

@@ -10,11 +10,10 @@ extension FileRecordingLibrary {
             let isLibraryPresent = folder.exists(LibraryFolder.libraryName)
             let rows = try load()
             for name in try folder.names() where LibraryFolder.isOwnTemporary(name) { try? folder.remove(name) }
-            // An empty list can be a lost one: the file does not tell which.
-            let canJudge = isLibraryPresent && damage == nil && !rows.isEmpty
-                && rows.allSatisfy { RecordMapping.fileName($0, "audioPath") != nil }
-            if rows.isEmpty { try rememberLeftoversInDoubt() }
-            settleInterruptedDeletes(rows, canRemove: canJudge, &report)
+            let deleted = isLibraryPresent && damage == nil ? filesOfACompletedDelete() : []
+            if rows.isEmpty { try rememberLeftoversInDoubt(except: deleted) }
+            let canJudge = isLibraryPresent && canJudgeLeftovers(by: rows)
+            settleInterruptedDeletes(rows, canRemove: canJudge, deleted: deleted, &report)
             let waiting = settleInterruptedCommits(rows, canRemove: canJudge, &report)
             try importUnlisted(rows, waiting: waiting, &report)
             do { try pruneDeletedCaptures(rows) } catch {
@@ -30,6 +29,33 @@ extension FileRecordingLibrary {
 
     // MARK: Interrupted deletes
 
+    /// An empty list can be a lost one: the file does not tell which.
+    private func canJudgeLeftovers(by rows: [JSONObject]) -> Bool {
+        damage == nil && !rows.isEmpty && rows.allSatisfy { RecordMapping.fileName($0, "audioPath") != nil }
+    }
+
+    /// The files of a delete that was cut off after its save. The library file is byte
+    /// for byte the one that delete wrote, so the user's delete is what emptied it.
+    /// Names in doubt stay out: they were noted when the list was found damaged or
+    /// lost, and a list written after that can look the same.
+    private func filesOfACompletedDelete() -> Set<String> {
+        guard let data = try? folder.contents(DeletionNote.name),
+              let note = try? JSONDecoder().decode(DeletionNote.self, from: data),
+              let library = try? folder.contents(LibraryFolder.libraryName),
+              DeletionNote.hash(library) == note.libraryHash,
+              let doubt = leftoversInDoubt()
+        else { return [] }
+        return Set(note.files).subtracting(doubt)
+    }
+
+    /// Before a new delete replaces the note of one that could not remove all its files.
+    /// `rows` still has the recording to delete, so the usual rule can judge.
+    func settleEarlierDelete(_ rows: [JSONObject]) {
+        guard folder.exists(DeletionNote.name) else { return }
+        var report = LibraryStartupReport()
+        settleInterruptedDeletes(rows, canRemove: canJudgeLeftovers(by: rows), deleted: filesOfACompletedDelete(), &report)
+    }
+
     /// Names of leftovers that a damaged, empty or lost library could not
     /// account for. The file and its form are the desktop's. `nil`: unreadable,
     /// so everything is in doubt.
@@ -42,14 +68,17 @@ extension FileRecordingLibrary {
         return Set(names.compactMap(\.stringValue))
     }
 
-    func rememberLeftoversInDoubt() throws {
-        let current = Set(try folder.names().filter { LibraryFolder.originalName(ofTombstone: $0) != nil })
+    func rememberLeftoversInDoubt(except deleted: Set<String> = []) throws {
+        let current = Set(try folder.names().filter { LibraryFolder.originalName(ofTombstone: $0) != nil }).subtracting(deleted)
         guard !current.isEmpty, let known = leftoversInDoubt(), !current.isSubset(of: known) else { return }
         let names = JSONValue.array(known.union(current).sorted().map(JSONValue.string))
         try folder.write(names.serialized(), to: LibraryFolder.doubtName)
     }
 
-    private func settleInterruptedDeletes(_ rows: [JSONObject], canRemove: Bool, _ report: inout LibraryStartupReport) {
+    /// - Parameter deleted: files that go even when the list cannot judge.
+    private func settleInterruptedDeletes(
+        _ rows: [JSONObject], canRemove: Bool, deleted: Set<String>, _ report: inout LibraryStartupReport
+    ) {
         let references = FileReferences(rows)
         let doubt = leftoversInDoubt()
         let names = (try? folder.names()) ?? []
@@ -63,7 +92,7 @@ extension FileRecordingLibrary {
                     try folder.rename(name, to: original)
                     report.restoredFiles.append(original)
                     changed = true
-                } else if canRemove, let doubt, !doubt.contains(name) {
+                } else if deleted.contains(name) || canRemove && doubt?.contains(name) == false {
                     try folder.remove(name)
                     changed = true
                 }
@@ -71,7 +100,13 @@ extension FileRecordingLibrary {
                 report.problems.append("\(original) could not be settled: \(error.localizedDescription)")
             }
         }
-        if changed { try? folder.sync() }
+        do {
+            if changed { try folder.sync() }
+            // Without its note a file could only be kept, so the note goes last.
+            if !deleted.contains(where: folder.exists) { try folder.remove(DeletionNote.name) }
+        } catch {
+            report.problems.append("An interrupted delete could not be finished: \(error.localizedDescription)")
+        }
     }
 
     /// A file that carries the ID of a listed recording was set aside with it,

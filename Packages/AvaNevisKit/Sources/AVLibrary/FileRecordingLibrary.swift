@@ -657,9 +657,11 @@ public actor FileRecordingLibrary: RecordingLibrary {
         guard let index = rows.firstIndex(where: { RecordMapping.id($0) == id.rawValue }) else { throw LibraryError.notFound(id) }
         let row = rows.remove(at: index)
         let session = RecordMapping.sessionID(row)
+        settleEarlierDelete(try load())
         var aside: [(tombstone: String, original: String)] = []
         func putBack() {
             for file in aside.reversed() { try? folder.rename(file.tombstone, to: file.original) }
+            try? folder.remove(DeletionNote.name)
             try? folder.sync()
             if let session { forgetDeletedCapture(session) }
         }
@@ -676,6 +678,8 @@ public actor FileRecordingLibrary: RecordingLibrary {
                 aside.append((tombstone, name))
             }
             try folder.sync()
+            let note = DeletionNote(libraryHash: DeletionNote.hash(LibraryContents.serialize(rows)), files: aside.map(\.tombstone))
+            try folder.write(JSONEncoder().encode(note), to: DeletionNote.name)
         } catch {
             putBack()
             throw LibraryError.writeFailed("The recording could not be deleted: \(error.localizedDescription)")
@@ -690,6 +694,10 @@ public actor FileRecordingLibrary: RecordingLibrary {
         }
         try folder.hooks.cut(.metadataSaved)
         for file in aside { try? folder.remove(file.tombstone) }
+        // The note goes last. While a file is left, it tells the next start to remove it.
+        if !aside.contains(where: { folder.exists($0.tombstone) }), (try? folder.sync()) != nil {
+            try? folder.remove(DeletionNote.name)
+        }
         if let session { try? folder.remove(CommitIntent.fileName(sessionID: session)) }
         do { try openIndex().remove(id.rawValue) } catch { discardIndex() }
         broadcaster.send(.deleted(id))
