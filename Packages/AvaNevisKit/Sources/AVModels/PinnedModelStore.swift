@@ -4,15 +4,17 @@ import Foundation
 /// What a setup screen needs beyond the state.
 public struct ModelSetupDetails: Hashable, Sendable {
     /// Bytes of an unfinished download that are already on the device. Above
-    /// zero with state `notInstalled` means "partly downloaded"; going on is the
-    /// user's tap on the same button, which calls `install`.
+    /// zero with state `notInstalled` or `updateRequired` means "partly
+    /// downloaded"; going on is the user's tap on the same button, which calls
+    /// `install`.
     public var stagedBytes: Int64
     public var totalBytes: Int64
     /// Free space `install` asks for right now.
     public var neededBytes: Int64
-    /// The revision that would be used today. `nil`: none.
+    /// The revision that is on the device, also when it is an older set that is
+    /// not used. `nil`: none.
     public var installedRevision: String?
-    /// An older set is installed and usable, and the catalogue has a newer one.
+    /// Only an older set is installed. It is not used: see `updateRequired`.
     public var updateAvailable: Bool
 }
 
@@ -44,7 +46,7 @@ public actor PinnedModelStore: ModelSetupService {
         var task: Task<Result<Void, ModelSetupError>, Never>
     }
 
-    private enum UseCheck { case good, failed, replacedMeanwhile }
+    private enum UseCheck { case good, failed, goneMeanwhile }
 
     /// The parts tests replace. The app always uses `.live`.
     struct Environment: Sendable {
@@ -105,14 +107,15 @@ public actor PinnedModelStore: ModelSetupService {
     public func details(of model: ModelID) async -> ModelSetupDetails? {
         guard let pinned = catalogue[model] else { return nil }
         await performHousekeeping()
-        let usable = files.usableSet(pinned)
+        let current = files.currentSet(pinned)
+        let older = current == nil ? files.olderSet(pinned) : nil
         let staged = files.stagedBytes(pinned)
         return ModelSetupDetails(
             stagedBytes: staged,
             totalBytes: pinned.totalSizeBytes,
             neededBytes: Self.neededBytes(total: pinned.totalSizeBytes, staged: staged),
-            installedRevision: usable?.receipt.revision,
-            updateAvailable: usable != nil && usable?.receipt.manifestDigest != pinned.manifestDigest
+            installedRevision: (current ?? older)?.receipt.revision,
+            updateAvailable: older != nil
         )
     }
 
@@ -126,8 +129,8 @@ public actor PinnedModelStore: ModelSetupService {
         return board.stream(model, onDisk: stateOnDisk(model))
     }
 
-    /// While an update downloads, and after one that failed, this is still the
-    /// older set.
+    /// Only ever the catalogue's set. `nil` while an older one is installed, also
+    /// while its update downloads.
     public func installedLocation(of model: ModelID) async -> URL? {
         guard let pinned = catalogue[model] else { return nil }
         await performHousekeeping()
@@ -137,12 +140,10 @@ public actor PinnedModelStore: ModelSetupService {
     /// Files can change on disk after an install, so the first use in each run of
     /// the app hashes them again. An install or a check in this run counts. A
     /// damaged set stops being installed and the state says so; files that cannot
-    /// be read are left alone and not used. Until the check ends an update, a
-    /// removal and `verifyInstalled` answer `busy`, but an update that is already
-    /// downloading goes on.
+    /// be read are left alone and not used. Until the check ends, a removal and
+    /// `verifyInstalled` answer `busy`.
     ///
-    /// A change made after the check, while the app runs, is not noticed. An older
-    /// set is checked against its own receipt: the catalogue no longer has its hashes.
+    /// A change made after the check, while the app runs, is not noticed.
     public func verifiedLocation(of model: ModelID) async -> URL? {
         guard let pinned = catalogue[model] else { return nil }
         await performHousekeeping()
@@ -160,7 +161,7 @@ public actor PinnedModelStore: ModelSetupService {
     private func availableSet(_ model: PinnedModel) -> InstalledSet? {
         if let operation = operations[model.id], operation.kind != .install { return nil }
         if doubted.contains(model.id), case .failed = board.live(model.id) { return nil }
-        return files.usableSet(model)
+        return files.currentSet(model)
     }
 
     private func checkBeforeUse(_ installed: InstalledSet, of model: PinnedModel) async -> UseCheck {
@@ -171,28 +172,30 @@ public actor PinnedModelStore: ModelSetupService {
         } catch {
             failure = SetupFailure(error)
         }
-        // An update that was under way may have taken its place.
-        guard files.usableSet(model)?.receipt == installed.receipt else { return .replacedMeanwhile }
+        // A file may have disappeared. The set is then no longer installed.
+        guard files.currentSet(model)?.receipt == installed.receipt else { return .goneMeanwhile }
         guard let failure else {
             verified[model.id] = installed.receipt
             return .good
         }
-        if case .verificationFailed(let file) = failure.error { try? takeOut(installed, of: model, damaged: file) }
-        // A download under way shows its own state.
-        if operations[model.id] == nil { fail(model.id, failure, isDoubted: true) }
+        if case .verificationFailed(let file) = failure.error { try? takeOut(model, damaged: file) }
+        fail(model.id, failure, isDoubted: true)
         return .failed
     }
 
     private func stateOnDisk(_ model: ModelID) -> ModelSetupState {
-        catalogue[model].flatMap(files.usableSet) == nil ? .notInstalled : .ready
+        guard let pinned = catalogue[model] else { return .notInstalled }
+        if files.currentSet(pinned) != nil { return .ready }
+        return files.olderSet(pinned) == nil ? .notInstalled : .updateRequired
     }
 
     // MARK: First load
 
     /// Shows `preparing` while the transcription engine loads the model for the
     /// first time. The store does not load models and cannot know when that
-    /// starts or ends, so whoever loads tells it. Ignored unless the model is
-    /// installed and nothing else is going on. It is never stored: after a
+    /// starts or ends, so whoever loads tells it. Ignored unless the
+    /// catalogue's set is installed and nothing else is going on: an older set is
+    /// never loaded, so it is never prepared. It is never stored: after a
     /// restart the state is `ready` again. Until `markReady`, an update, a check
     /// and a removal of this model answer `busy`.
     public func markPreparing(_ model: ModelID) async {
@@ -257,8 +260,11 @@ public actor PinnedModelStore: ModelSetupService {
             board.clear(model, onDisk: stateOnDisk(model))
             return .success(())
         }
-        if failure.error == .cancelled {
-            board.clear(model, onDisk: stateOnDisk(model))
+        let onDisk = stateOnDisk(model)
+        // A failed update leaves the older set, and that is the state. Why it
+        // failed is in the error `install` throws.
+        if failure.error == .cancelled || (kind == .install && onDisk == .updateRequired) {
+            board.clear(model, onDisk: onDisk)
         } else {
             fail(model, failure, isDoubted: kind != .install)
         }
@@ -473,7 +479,7 @@ public actor PinnedModelStore: ModelSetupService {
             removeLeftovers(of: model)
             return true
         }
-        // Another set of the same revision that is whole stays until replaced.
+        // An older set of the same revision that is whole stays until replaced.
         guard FileState.of(folder).kind != .nothing, files.installedSet(in: folder, of: model) == nil else { return false }
         switch files.receipt(in: folder) {
         case .unreadable:
@@ -483,6 +489,12 @@ public actor PinnedModelStore: ModelSetupService {
             // Killed after the move: finish it if every hash is right.
             // `complete` takes the folder back out if one is wrong.
             return (try? await complete(model)) != nil
+        case .valid(let receipt) where receipt.manifestDigest != model.manifestDigest:
+            // An older set that lost files. They are not carried over: an update
+            // downloads the whole new set.
+            try? files.discard(folder)
+            try? files.restoreReplaced(model)
+            return files.currentSet(model) != nil
         case .missing, .invalid, .valid:
             try? files.demote(model)
             // What came back may be the set the catalogue asks for now.
@@ -492,14 +504,16 @@ public actor PinnedModelStore: ModelSetupService {
 
     // MARK: Check, remove
 
-    /// Hashes every installed file again. Returns `false` if nothing is
-    /// installed. If a file is damaged the model stops being installed; the good
-    /// files are kept, so installing again fetches only the damaged ones.
+    /// Hashes every installed file again. Returns `false` if the catalogue's set
+    /// is not installed. An older set is left as it is and not hashed: it is not
+    /// used, and the update replaces it whatever the answer. If a file is damaged
+    /// the model stops being installed; the good files are kept, so installing
+    /// again fetches only the damaged ones.
     public func verifyInstalled(_ model: ModelID) async throws(ModelSetupError) -> Bool {
         guard let pinned = catalogue[model] else { throw .unknownModel(model) }
         await performHousekeeping()
         guard operations[model] == nil else { throw .busy }
-        guard let installed = files.usableSet(pinned) else { return false }
+        guard let installed = files.currentSet(pinned) else { return false }
         try await run(.check, model) { try await self.performVerify(installed, of: pinned) }
         return true
     }
@@ -509,7 +523,7 @@ public actor PinnedModelStore: ModelSetupService {
         do {
             try await hash(installed)
         } catch let failure as SetupFailure {
-            if case .verificationFailed(let file) = failure.error { try takeOut(installed, of: model, damaged: file) }
+            if case .verificationFailed(let file) = failure.error { try takeOut(model, damaged: file) }
             throw failure
         }
         verified[model.id] = installed.receipt
@@ -525,18 +539,15 @@ public actor PinnedModelStore: ModelSetupService {
         }
     }
 
-    /// Ends the installation of a set with a damaged file. The catalogue's own
-    /// set goes back to staging, so that only the damaged file is fetched again.
-    private func takeOut(_ installed: InstalledSet, of model: PinnedModel, damaged file: String) throws {
-        if installed.receipt.manifestDigest == model.manifestDigest {
-            try? files.discard(installed.folder.appendingPathComponent(file))
-            try files.demote(model)
-        } else {
-            try files.discard(installed.folder)
-        }
+    /// Ends the installation of a set with a damaged file. It goes back to
+    /// staging, so that only the damaged file is fetched again.
+    private func takeOut(_ model: PinnedModel, damaged file: String) throws {
+        try? files.discard(files.installFolder(model).appendingPathComponent(file))
+        try files.demote(model)
     }
 
-    /// Deletes the installed model and anything staged for it. Refused while the
+    /// Deletes the installed model, older sets included, and anything staged for
+    /// it. Refused while the
     /// model is `preparing`; the caller makes sure no transcription is using it.
     public func remove(_ model: ModelID) async throws(ModelSetupError) {
         guard catalogue[model] != nil else { throw .unknownModel(model) }
@@ -599,7 +610,8 @@ public actor PinnedModelStore: ModelSetupService {
     // MARK: Storage
 
     /// What is left to download, the same size again as the installed set (Core
-    /// ML writes its own prepared copy at the first load), and a margin.
+    /// ML writes its own prepared copy at the first load), and a margin. An older
+    /// set is still on the device then, so its room does not count as free.
     static func neededBytes(total: Int64, staged: Int64) -> Int64 {
         [total, storageMargin].reduce(max(0, total - staged)) { sum, bytes in
             let (result, overflow) = sum.addingReportingOverflow(bytes)

@@ -8,7 +8,7 @@ public struct ModelConsentFacts: Hashable, Sendable {
     public var modelName: String
     public var purpose: String
     public var downloadBytes: Int64
-    /// The rounded size and the exact one: `483.1 MB (483,105,645 bytes)`.
+    /// The rounded size and the exact one: `632.2 MB (632,169,729 bytes)`.
     public var downloadSize: String
     public var sourceHost: String
     public var repository: String

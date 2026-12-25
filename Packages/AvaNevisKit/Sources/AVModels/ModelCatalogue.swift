@@ -2,19 +2,34 @@ import AVCore
 import CryptoKit
 import Foundation
 
-/// One file of a pinned model, exactly as it must arrive.
+/// One file of a pinned model, exactly as it must arrive. It has one of the two
+/// hashes; `SafePath.checkSet` refuses both and neither. Install receipts store
+/// this type, so a new field must be optional.
 public struct PinnedFile: Hashable, Codable, Sendable {
     /// Relative to the model's folder, with `/` between components.
     public var path: String
     public var sizeBytes: Int64
     /// Lower-case hexadecimal.
-    public var sha256: String
+    public var sha256: String?
+    /// Only for a file whose SHA-256 the source does not publish: its git blob
+    /// ID, `SHA-1("blob <size>\0" + contents)`, in lower-case hexadecimal.
+    public var gitBlobSHA1: String?
 
     public init(path: String, sizeBytes: Int64, sha256: String) {
         self.path = path
         self.sizeBytes = sizeBytes
         self.sha256 = sha256
     }
+
+    public init(path: String, sizeBytes: Int64, gitBlobSHA1: String) {
+        self.path = path
+        self.sizeBytes = sizeBytes
+        self.gitBlobSHA1 = gitBlobSHA1
+    }
+
+    /// Whichever hash the file has, as text for a digest. A SHA-256 stands alone,
+    /// so sets pinned before there was a second kind keep their digest.
+    var hashText: String { sha256 ?? "git-blob-sha1:\(gitBlobSHA1 ?? "")" }
 }
 
 public enum ModelCatalogueError: Error, Hashable, Sendable {
@@ -23,7 +38,7 @@ public enum ModelCatalogueError: Error, Hashable, Sendable {
     case invalid(String)
 }
 
-/// A model set pinned by source, revision, size and SHA-256. A value of this
+/// A model set pinned by source, revision, size and hash. A value of this
 /// type has passed every check in `init`, so its paths are safe to join to a
 /// folder and its addresses always name the pinned commit.
 public struct PinnedModel: Hashable, Sendable {
@@ -36,7 +51,7 @@ public struct PinnedModel: Hashable, Sendable {
     public let revision: String
     public let license: String
     public let attribution: String
-    /// Which variant of the model this is, for example `int8`.
+    /// Which variant of the model this is, for example `int8-v2`.
     public let variant: String
     public let files: [PinnedFile]
 
@@ -89,6 +104,7 @@ public struct PinnedModel: Hashable, Sendable {
             downloadSize: totalSizeBytes,
             source: "\(host)/\(repository)",
             revision: revision,
+            variant: variant,
             license: license,
             attribution: attribution
         )
@@ -98,7 +114,7 @@ public struct PinnedModel: Hashable, Sendable {
     /// where, not the wording, so a corrected description needs no new download.
     public var manifestDigest: String {
         var lines = [id.rawValue, host, repository, revision, variant]
-        lines += files.sorted { $0.path < $1.path }.map { "\($0.path)\t\($0.sizeBytes)\t\($0.sha256)" }
+        lines += files.sorted { $0.path < $1.path }.map { "\($0.path)\t\($0.sizeBytes)\t\($0.hashText)" }
         return SHA256.hash(data: Data(lines.joined(separator: "\n").utf8)).hexString
     }
 
@@ -141,7 +157,7 @@ public struct ModelCatalogue: Sendable {
 }
 
 /// The checked-in JSON. Field names follow the desktop's lock files; `variants`
-/// leaves room for a second encoder without a new format.
+/// also keeps the sets that earlier versions of the app installed.
 struct ModelManifest: Codable, Hashable, Sendable {
     struct Model: Codable, Hashable, Sendable {
         var id: String
@@ -246,7 +262,11 @@ enum SafePath {
             let (sum, overflow) = total.addingReportingOverflow(file.sizeBytes)
             guard !overflow else { throw .invalid("total size") }
             total = sum
-            guard isHex(file.sha256, count: 64) else { throw .invalid("sha256 of \(file.path)") }
+            switch (file.sha256, file.gitBlobSHA1) {
+            case (let hash?, nil) where isHex(hash, count: 64): break
+            case (nil, let hash?) where isHex(hash, count: 40): break
+            default: throw .invalid("hash of \(file.path)")
+            }
             guard paths.insert(file.path.lowercased()).inserted else { throw .invalid("\(file.path) is listed twice") }
         }
         for path in paths {

@@ -1,0 +1,217 @@
+import AVCore
+@testable import AVModels
+import Foundation
+import Testing
+
+/// Files pinned by git blob ID, because the source publishes no SHA-256.
+@Suite(.timeLimit(.minutes(1))) struct GitBlobTests {
+    private func check(_ data: Data, size: Int? = nil, blobID: String) async throws -> FileCheck {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("AVModelsTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try data.write(to: url)
+        let file = PinnedFile(path: "model.mil", sizeBytes: Int64(size ?? data.count), gitBlobSHA1: blobID)
+        return try await ModelFiles(directories: AppDirectories(root: url, exports: url)).check(file, at: url)
+    }
+
+    @Test func theBlobIDDecides() async throws {
+        // What `git hash-object` prints for this text.
+        let hello = "ce013625030ba8dba906f756967f9e9ca394464a"
+        #expect(try await check(Data("hello\n".utf8), blobID: hello) == .good)
+        #expect(try await check(Data("hellp\n".utf8), blobID: hello) == .wrong)
+        #expect(try await check(Data("hello\n".utf8), size: 7, blobID: hello) == .wrong)
+
+        // Longer than one reading step.
+        var data = Rig.bytes(2_500_000, seed: 3)
+        let right = Rig.gitBlobSHA1(data)
+        #expect(try await check(data, blobID: right) == .good)
+        #expect(try await check(data, blobID: Rig.gitBlobSHA1(Rig.bytes(2_500_000, seed: 4))) == .wrong)
+        data[2_400_000] ^= 1
+        #expect(try await check(data, blobID: right) == .wrong)
+    }
+
+    @Test func aSetWithBothKindsOfHashInstalls() async throws {
+        let rig = try await Rig()
+        let model = try rig.publishCorrected()
+        let store = try rig.store(model)
+        // The right size, other contents.
+        rig.server.plan([.body(Rig.bytes(6_000, seed: 9))], for: Rig.address(Rig.correctedMil))
+        await #expect(throws: ModelSetupError.verificationFailed(file: Rig.correctedMil)) { try await store.install(Rig.id) }
+        await rig.expectNotInstalled(store)
+        #expect(!rig.exists(rig.partialFile(model, Rig.correctedMil)))
+        #expect(await store.details(of: Rig.id)?.stagedBytes == 0)
+
+        try await store.install(Rig.id)
+        try await rig.expectInstalled(store, model, contents: Rig.correctedContents())
+        #expect(rig.server.requests(for: Rig.address(Rig.correctedMil)).count == 2)
+
+        // The receipt keeps the blob ID, and the check in a later run uses it.
+        let later = try rig.store(model)
+        #expect(await later.verifiedLocation(of: Rig.id) == rig.installFolder())
+        try Rig.bytes(6_000, seed: 9).write(to: rig.installFolder().appendingPathComponent(Rig.correctedMil))
+        #expect(try await rig.store(model).verifiedLocation(of: Rig.id) == nil)
+    }
+
+    /// The form every receipt had before there was a second kind of hash.
+    @Test func earlierReceiptsStillDecode() async throws {
+        let rig = try await Rig()
+        let old = try rig.publish()
+        let hash = try #require(old.files.last?.sha256)
+        let text = """
+        {
+          "files" : [ { "path" : "vocab.json", "sha256" : "\(hash)", "sizeBytes" : 1234 } ],
+          "installedAt" : "2026-12-01T10:00:00Z",
+          "manifestDigest" : "\(old.manifestDigest)",
+          "modelID" : "test-model",
+          "revision" : "\(Rig.revisionA)",
+          "schemaVersion" : 1,
+          "variant" : "int8"
+        }
+        """
+        try FileManager.default.createDirectory(at: rig.installFolder(), withIntermediateDirectories: true)
+        try Rig.contents()[3].data.write(to: rig.installFolder().appendingPathComponent("vocab.json"))
+        try Data(text.utf8).write(to: rig.installFolder().appendingPathComponent("installed.json"))
+        guard case .valid(let receipt) = ModelFiles(directories: rig.directories).receipt(in: rig.installFolder()) else {
+            Issue.record("no valid receipt")
+            return
+        }
+        #expect(receipt.files == [old.files[3]] && receipt.variant == "int8")
+        #expect(try await rig.store(rig.publishCorrected()).state(of: Rig.id) == .updateRequired)
+
+        // Files with a SHA-256 are still written in that form.
+        let written = try JSONSerialization.jsonObject(with: JSONEncoder().encode(old.files[3])) as? [String: Any]
+        #expect(written?.keys.sorted() == ["path", "sha256", "sizeBytes"])
+    }
+}
+
+/// `int8` is installed and the catalogue asks for `int8-v2` of the same revision.
+@Suite(.timeLimit(.minutes(1))) struct CorrectedSetTests {
+    private func rigWithOldSet() async throws -> (Rig, PinnedModel) {
+        let rig = try await Rig()
+        try await rig.store(rig.publish()).install(Rig.id)
+        let new = try rig.publishCorrected()
+        rig.server.clearLog()
+        return (rig, new)
+    }
+
+    @Test func theWholeNewSetReplacesTheOldOne() async throws {
+        let (rig, new) = try await rigWithOldSet()
+        let store = try rig.store(new)
+        try await rig.expectUpdateRequired(store)
+        #expect(await store.consentFacts(for: Rig.id, deviceName: "iPhone")?.downloadBytes == new.totalSizeBytes)
+        let details = try #require(await store.details(of: Rig.id))
+        #expect(details.totalBytes == new.totalSizeBytes && details.stagedBytes == 0)
+        #expect(rig.server.requests.isEmpty)
+
+        let log = await StateLog(store)
+        try await store.install(Rig.id)
+        try await rig.expectInstalled(store, new, contents: Rig.correctedContents())
+        #expect(!rig.exists(rig.installFolder().appendingPathComponent("Encoder.mlmodelc")))
+        // Also the files that are the same in both sets are fetched.
+        #expect(rig.server.requests.map(\.path) == new.files.map { Rig.address($0.path) })
+        #expect(await store.details(of: Rig.id)?.updateAvailable == false)
+        #expect(await store.verifiedLocation(of: Rig.id) == rig.installFolder())
+        #expect(await log.wait { $0 == .ready })
+        #expect(await log.states.first == .updateRequired)
+        #expect(await log.states.compactMap(\.received).first == 0)
+    }
+
+    @Test func cancelAndFailuresKeepTheOldSet() async throws {
+        let (rig, new) = try await rigWithOldSet()
+        let store = try rig.store(new)
+        let vocab = Rig.address("vocab.json")
+        rig.server.plan([.stall(after: 100), .status(404), .body(Rig.bytes(1_234, seed: 9))], for: vocab)
+        let install = Task { try await store.install(Rig.id) }
+        while FileState.of(rig.partialFile(new, "vocab.json")).size != 100 { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(await store.verifiedLocation(of: Rig.id) == nil)
+        #expect(await store.details(of: Rig.id)?.updateAvailable == true)
+        await store.cancel(Rig.id)
+        await #expect(throws: ModelSetupError.cancelled) { try await install.value }
+        try await rig.expectUpdateRequired(store)
+
+        await #expect(throws: ModelSetupError.downloadFailed("the server answered 404")) { try await store.install(Rig.id) }
+        try await rig.expectUpdateRequired(store)
+        await #expect(throws: ModelSetupError.verificationFailed(file: "vocab.json")) { try await store.install(Rig.id) }
+        try await rig.expectUpdateRequired(store)
+        try await rig.expectUpdateRequired(try rig.store(new))
+
+        try await store.install(Rig.id)
+        try await rig.expectInstalled(store, new, contents: Rig.correctedContents())
+    }
+
+    static let steps = Rig.correctedContents().map { PinnedModelStore.Step.staged($0.path) }
+        + [.allVerified, .moved, .receiptWritten]
+
+    @Test(arguments: steps)
+    func killedAtEachStep(step: PinnedModelStore.Step) async throws {
+        let (rig, new) = try await rigWithOldSet()
+        let killed = try rig.store(new, crashAt: step)
+        await #expect(throws: ModelSetupError.self) { try await killed.install(Rig.id) }
+        let store = try rig.store(new)
+        if step == .moved || step == .receiptWritten {
+            // Finished from what is here, without the network.
+            rig.server.clearLog()
+            try await rig.expectInstalled(store, new, contents: Rig.correctedContents())
+            #expect(rig.server.requests.isEmpty)
+        } else {
+            try await rig.expectUpdateRequired(killed)
+            try await rig.expectUpdateRequired(store)
+            try await store.install(Rig.id)
+            try await rig.expectInstalled(store, new, contents: Rig.correctedContents())
+        }
+    }
+
+    /// The old set still takes up its room, so it must not count as free.
+    @Test func freeSpaceIsAskedForTheWholeNewSet() async throws {
+        let (rig, new) = try await rigWithOldSet()
+        let needed = new.totalSizeBytes * 2 + PinnedModelStore.storageMargin
+        let store = try rig.store(new, freeBytes: needed - 1)
+        #expect(await store.details(of: Rig.id)?.neededBytes == needed)
+        await #expect(throws: ModelSetupError.notEnoughStorage(neededBytes: needed, freeBytes: needed - 1)) {
+            try await store.install(Rig.id)
+        }
+        try await rig.expectUpdateRequired(store)
+        #expect(rig.server.requests.isEmpty)
+        try await rig.store(new, freeBytes: needed).install(Rig.id)
+    }
+
+    @Test func theOldSetCanBeRemoved() async throws {
+        let (rig, new) = try await rigWithOldSet()
+        await #expect(throws: ModelSetupError.self) { try await rig.store(new, crashAt: .removedStaging).remove(Rig.id) }
+        let store = try rig.store(new)
+        try await rig.expectUpdateRequired(store)
+        let log = await StateLog(store)
+        try await store.remove(Rig.id)
+        #expect(await log.wait { $0 == .notInstalled })
+        #expect(await log.states == [.updateRequired, .removing, .notInstalled])
+        #expect(!rig.exists(rig.installFolder()))
+    }
+
+    /// What is left of an old set is not a part of the new one's download.
+    @Test func anOldSetThatLostAFileIsNotCarriedOver() async throws {
+        let (rig, new) = try await rigWithOldSet()
+        try FileManager.default.removeItem(at: rig.installFolder().appendingPathComponent(Rig.big))
+        let store = try rig.store(new)
+        #expect(await store.state(of: Rig.id) == .notInstalled)
+        #expect(await store.details(of: Rig.id)?.stagedBytes == 0)
+        try await store.install(Rig.id)
+        try await rig.expectInstalled(store, new, contents: Rig.correctedContents())
+        #expect(rig.server.requests.count == new.files.count)
+    }
+
+    /// An earlier attempt left its own folder in place and could not be taken
+    /// back. The next move must not delete the old set that was moved aside.
+    @Test func aSecondMoveKeepsTheSetThatWasMovedAside() async throws {
+        let (rig, new) = try await rigWithOldSet()
+        await #expect(throws: ModelSetupError.self) { try await rig.store(new, crashAt: .moved).install(Rig.id) }
+        let files = ModelFiles(directories: rig.directories)
+        for (path, data) in Rig.correctedContents() {
+            let url = files.stagedFiles(new).appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: url)
+        }
+        try files.promote(new)
+        try files.demote(new)
+        try rig.expectFirstSetOnDisk()
+        #expect(files.olderSet(new)?.receipt.variant == "int8")
+    }
+}

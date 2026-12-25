@@ -31,7 +31,7 @@ struct InstallReceipt: Codable, Hashable, Sendable {
     var variant: String
     var manifestDigest: String
     var installedAt: Date
-    /// The set as it was installed. An older revision is checked against this
+    /// The set as it was installed. It tells whether an older set is whole
     /// after the catalogue has moved on.
     var files: [PinnedFile]
 }
@@ -63,7 +63,8 @@ struct InstalledSet: Sendable {
 ///     model-staging/<model>/<revision>/files/<files>      verified, complete
 ///     model-staging/<model>/<revision>/partial/<key>      still arriving
 ///     model-staging/<model>/<revision>/replaced/          the variant that was
-///         installed, kept until the one that takes its place has a receipt
+///         installed, kept until the one that takes its place has a receipt.
+///         Never used meanwhile, only put back if the new one fails
 ///     model-staging/.trash/<uuid>                         being deleted
 ///
 /// Deleting starts with a rename into `.trash`, so a model is either whole or
@@ -93,7 +94,7 @@ struct ModelFiles: Sendable {
     /// From the path, because two files may have the same contents, and from the
     /// hash, because another variant may have other contents at the same path.
     private func partialName(_ file: PinnedFile) -> String {
-        SHA256.hash(data: Data("\(file.path)\n\(file.sha256)".utf8)).hexString
+        SHA256.hash(data: Data("\(file.path)\n\(file.hashText)".utf8)).hexString
     }
     private func replacedFolder(_ model: PinnedModel) -> URL { folder(stagingFolder(model), "replaced") }
 
@@ -141,18 +142,19 @@ struct ModelFiles: Sendable {
         return InstalledSet(folder: folder, receipt: receipt)
     }
 
-    /// The set the catalogue asks for.
+    /// The set the catalogue asks for, and the only one that may be used.
     func currentSet(_ model: PinnedModel) -> InstalledSet? {
         installedSet(in: installFolder(model), of: model).flatMap { $0.receipt.manifestDigest == model.manifestDigest ? $0 : nil }
     }
 
-    /// The current set, or else the newest other one, which stays usable until
-    /// the current one is installed.
-    func usableSet(_ model: PinnedModel) -> InstalledSet? {
-        currentSet(model)
-            ?? contents(modelFolder(model.id)).compactMap { installedSet(in: $0, of: model) }.max {
-                $0.receipt.installedAt < $1.receipt.installedAt
-            }
+    /// The newest whole set that is not the one the catalogue asks for: another
+    /// variant or an older revision. It is never used. It stays until the
+    /// current set is installed.
+    func olderSet(_ model: PinnedModel) -> InstalledSet? {
+        contents(modelFolder(model.id))
+            .compactMap { installedSet(in: $0, of: model) }
+            .filter { $0.receipt.manifestDigest != model.manifestDigest }
+            .max { $0.receipt.installedAt < $1.receipt.installedAt }
     }
 
     /// Bytes of the pinned set that are already here from an unfinished download.
@@ -165,7 +167,8 @@ struct ModelFiles: Sendable {
         }
     }
 
-    /// Hashes in one-megabyte steps, off the caller's actor.
+    /// Hashes in one-megabyte steps, off the caller's actor, with the hash the
+    /// file is pinned by.
     @concurrent
     func check(_ file: PinnedFile, at url: URL) async throws(CancellationError) -> FileCheck {
         let state = FileState.of(url)
@@ -173,7 +176,19 @@ struct ModelFiles: Sendable {
         guard state.size == file.sizeBytes else { return .wrong }
         guard let handle = try? FileHandle(forReadingFrom: url) else { return .unreadable }
         defer { try? handle.close() }
-        var hasher = SHA256()
+        guard let expected = file.sha256 else {
+            guard let blobID = file.gitBlobSHA1 else { return .wrong }
+            var hasher = Insecure.SHA1()
+            hasher.update(data: Data("blob \(file.sizeBytes)\0".utf8))
+            return try finish(hasher, reading: handle, expected: blobID)
+        }
+        return try finish(SHA256(), reading: handle, expected: expected)
+    }
+
+    private func finish(
+        _ hasher: some HashFunction, reading handle: FileHandle, expected: String
+    ) throws(CancellationError) -> FileCheck {
+        var hasher = hasher
         while true {
             if Task.isCancelled { throw CancellationError() }
             let step: Bool? = autoreleasepool {
@@ -188,7 +203,7 @@ struct ModelFiles: Sendable {
             guard let step else { return .unreadable }
             if !step { break }
         }
-        return hasher.finalize().hexString == file.sha256 ? .good : .wrong
+        return hasher.finalize().hexString == expected ? .good : .wrong
     }
 
     // MARK: Changing
@@ -276,7 +291,11 @@ struct ModelFiles: Sendable {
         }
         try createFolder(target.deletingLastPathComponent())
         try DurableFile.syncDirectory(models)
-        if FileState.of(target).kind != .nothing {
+        if hasReplaced(model), installedSet(in: target, of: model) == nil {
+            // An earlier attempt was not taken back. What it had moved aside is
+            // still the set to return to, and this folder is not.
+            try discard(target)
+        } else if FileState.of(target).kind != .nothing {
             try discard(replacedFolder(model))
             try move(target, to: replacedFolder(model))
         }
