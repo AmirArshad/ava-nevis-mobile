@@ -57,6 +57,8 @@ struct RecordControls: View {
                 }
             }
             .font(.title2)
+            // The circles have a fixed size; a larger symbol would cover them.
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
             .labelStyle(.iconOnly)
             .foregroundStyle(AvaTheme.ink)
             .buttonStyle(.plain)

@@ -1,0 +1,54 @@
+import AVCore
+
+/// Hands a saved recording to the transcription queue, with the engine the user
+/// chose when it was recorded. Nothing is ever queued with another engine.
+struct TranscriptionHandoff: Sendable {
+    let library: any RecordingLibrary
+    let transcription: any TranscriptionService
+
+    /// - Parameter options: what the recording was started with, when known. The
+    ///   saved recording says the same and is asked first, because the recording
+    ///   may have been started by another window or an earlier launch.
+    ///
+    /// Asking twice for the same recording and engine is harmless: the queue keeps
+    /// one job.
+    func run(_ id: RecordingID, options: RecordingOptions? = nil) async -> TranscriptionOutcome {
+        let audioOnly: Bool
+        let request: TranscriptionRequest?
+        if let recording = try? await library.recording(id) {
+            audioOnly = recording.audioOnly
+            request = recording.transcriptionRequest
+        } else if let options {
+            audioOnly = options.audioOnly
+            request = options.transcription
+        } else {
+            return .notQueued(String(localized: "The saved recording could not be read just now. Try again from History."))
+        }
+        if audioOnly { return .audioOnly }
+        guard let request else { return .noEngine }
+
+        let name = await engineName(request.engine)
+        do {
+            try await transcription.enqueue(id, request: request)
+        } catch {
+            return Self.outcome(of: error, engine: name)
+        }
+        return .queued(engine: name, state: await transcription.jobState(for: id) ?? .waiting(.queued))
+    }
+
+    func engineName(_ id: EngineID) async -> String {
+        await transcription.engines().first { $0.id == id }?.name ?? id.rawValue
+    }
+
+    private static func outcome(of error: TranscriptionError, engine: String) -> TranscriptionOutcome {
+        switch error {
+        case .audioOnlyRecording: .audioOnly
+        case .engineUnavailable(_, .unsupportedLanguage):
+            .notQueued(String(localized: "\(engine) does not have the chosen language."))
+        case .engineUnavailable(_, .unsupportedDevice(let reason)): .notQueued(reason)
+        case .engineUnavailable: .notQueued(String(localized: "\(engine) is not available."))
+        case .audioUnreadable(let reason), .modelLoadFailed(let reason), .engineFailed(let reason): .notQueued(reason)
+        case .cancelled: .notQueued(String(localized: "The transcription was cancelled."))
+        }
+    }
+}

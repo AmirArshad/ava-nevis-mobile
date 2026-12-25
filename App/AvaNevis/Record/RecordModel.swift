@@ -1,0 +1,507 @@
+import AVCore
+import SwiftUI
+
+/// A result the user has to see after a recording, until they dismiss it.
+enum RecordNotice: Equatable {
+    struct Saved: Equatable {
+        var id: RecordingID
+        var duration: TimeInterval
+        var endReason: CaptureEndReason
+        /// `nil` while it is being found out.
+        var transcription: TranscriptionOutcome?
+    }
+
+    struct Problem: Equatable {
+        enum Remedy { case none, recovery, settings }
+        var title: String
+        var detail: String
+        var remedy: Remedy = .none
+    }
+
+    case saved(Saved)
+    case problem(Problem)
+}
+
+/// The Record screen's state.
+///
+/// The recorder owns the truth: this only mirrors its streams and remembers which
+/// request of the user is still on its way. It lives as long as the screen, not as
+/// long as the screen is visible, so another tab does not lose anything. A new one
+/// picks up a running session from `status()`.
+@MainActor
+@Observable
+final class RecordModel {
+    /// The steps before the microphone opens, one sheet.
+    enum StartStep: Equatable { case reminder, microphone, denied }
+
+    private enum Request { case starting, stopping, discarding }
+
+    struct Haptic: Equatable {
+        var kind: RecordingHaptic
+        var count = 0
+    }
+
+    // MARK: Shown
+
+    private(set) var status = RecorderStatus.idle
+    private(set) var waveform = WaveformBuffer()
+    private(set) var startStep: StartStep?
+    private(set) var isAskingForMicrophone = false
+    private(set) var notice: RecordNotice?
+    /// Position of the moment just marked, for a few seconds.
+    private(set) var markedPosition: TimeInterval?
+    /// Pause or Resume is on its way.
+    private(set) var isChangingPause = false
+    private(set) var haptic = Haptic(kind: .start)
+    private(set) var expectedInput: AudioInputDescriptor?
+    private(set) var idleStorage: StorageEstimate?
+    private(set) var plan: AfterStopPlan
+    private(set) var microphoneIsDenied = false
+    private(set) var recoverableCount = 0
+    private(set) var canAskForNotifications = false
+
+    private var request: Request?
+
+    // MARK: Used
+
+    let device: String
+    @ObservationIgnored private let services: AppServices
+    @ObservationIgnored private let preferences: AppPreferences
+    @ObservationIgnored private let system: RecordEnvironment
+    @ObservationIgnored private let announce: @MainActor (String) -> Void
+    @ObservationIgnored private let markDuration: Duration
+    @ObservationIgnored private var subscriptions: [Task<Void, Never>] = []
+    @ObservationIgnored private var jobWatch: Task<Void, Never>?
+    @ObservationIgnored private var markTimer: Task<Void, Never>?
+    @ObservationIgnored private var cancelRequested = false
+    @ObservationIgnored private var options: RecordingOptions?
+    /// The last status of an open session: the timer stands still on it while the
+    /// recording is saved, although the recorder is idle already.
+    @ObservationIgnored private var lastSession = RecorderStatus.idle
+
+    private var recorder: any Recorder { services.recorder }
+
+    init(
+        services: AppServices,
+        preferences: AppPreferences,
+        system: RecordEnvironment = .live,
+        device: String? = nil,
+        markDuration: Duration = .seconds(3),
+        announce: @escaping @MainActor (String) -> Void = { AccessibilityNotification.Announcement($0).post() }
+    ) {
+        self.services = services
+        self.preferences = preferences
+        self.system = system
+        self.device = device ?? RecordWording.device
+        self.markDuration = markDuration
+        self.announce = announce
+        plan = preferences.recordAudioOnly ? .audioOnly : .noEngine
+    }
+
+    isolated deinit {
+        for task in subscriptions { task.cancel() }
+        jobWatch?.cancel()
+        markTimer?.cancel()
+    }
+
+    // MARK: - What is shown
+
+    /// The recorder's status, with a request that is still being carried out.
+    var shownStatus: RecorderStatus {
+        var shown = status
+        switch request {
+        case nil:
+            break
+        case .starting:
+            if shown.phase == .idle { shown.phase = .starting }
+        case .stopping:
+            shown = lastSession
+            shown.phase = .stopping
+        case .discarding:
+            shown = lastSession
+            shown.phase = .cancelling
+        }
+        return shown
+    }
+
+    var display: RecordDisplay {
+        var display = RecordDisplay(status: shownStatus, device: device)
+        if display.controls == .start, microphoneIsDenied {
+            display.line = .init(
+                text: String(localized: "Microphone access is off"),
+                detail: String(localized: "AvaNevis cannot record until you allow it in Settings."),
+                tone: .warning, symbol: "mic.slash"
+            )
+        }
+        return display
+    }
+
+    var inputName: String? {
+        shownStatus.phase == .idle || shownStatus.phase == .starting
+            ? (shownStatus.input ?? expectedInput)?.name
+            : shownStatus.input?.name
+    }
+
+    var storage: StorageEstimate? { shownStatus.phase == .idle ? idleStorage : shownStatus.storage ?? idleStorage }
+
+    /// The latest gap the user did not make, for "the gap is marked".
+    var lastGap: CaptureGap? {
+        guard display.controls == .session, status.phase != .interrupted else { return nil }
+        return status.gaps.last { $0.reason != .userPause }
+    }
+
+    // MARK: - Life
+
+    /// Call each time the screen appears and each time the app becomes active.
+    func activate() async {
+        subscribe()
+        receive(await recorder.status())
+        await refreshIdle()
+    }
+
+    private func subscribe() {
+        guard subscriptions.isEmpty else { return }
+        let recorder = recorder
+        subscriptions = [
+            Task { [weak self] in
+                for await status in await recorder.statusStream() {
+                    guard let self else { return }
+                    self.receive(status)
+                }
+            },
+            Task { [weak self] in
+                for await level in await recorder.levelStream() {
+                    guard let self else { return }
+                    self.waveform.append(level)
+                }
+            },
+            Task { [weak self] in
+                for await event in await recorder.eventStream() {
+                    guard let self else { return }
+                    await self.receive(event)
+                }
+            },
+        ]
+    }
+
+    private func refreshIdle() async {
+        microphoneIsDenied = system.microphonePermission() == .denied
+        expectedInput = system.expectedInput()
+        idleStorage = await system.storage(services.directories)
+        recoverableCount = await recorder.recoverableCaptures().count
+        await refreshPlan()
+    }
+
+    /// Call when the choices in `AppPreferences` change.
+    func refreshPlan() async {
+        guard !preferences.recordAudioOnly else { return plan = .audioOnly }
+        guard let request = preferences.transcriptionRequest else { return plan = .noEngine }
+        let name = await handoff.engineName(request.engine)
+        let availability = await services.transcription.availability(of: request.engine, language: request.language)
+        // The user may have changed the choice meanwhile.
+        guard preferences.transcriptionRequest == request else { return }
+        plan = switch availability {
+        case .ready: .transcribe(engine: name)
+        case .needsSetup: .needsSetup(engine: name)
+        case .unsupportedLanguage: .unsupportedLanguage(engine: name)
+        case .unsupportedDevice(let reason): .unsupportedDevice(engine: name, reason: reason)
+        }
+    }
+
+    private func receive(_ new: RecorderStatus) {
+        let old = status
+        let wasLive = LiveWaveform.State(status: old) == .live
+        status = new
+        if new.phase != .idle { lastSession = new }
+        if new.sessionID != old.sessionID { markedPosition = nil }
+        // Old bars must not come back as if they were new sound.
+        if new.sessionID != old.sessionID || (wasLive && LiveWaveform.State(status: new) != .live) {
+            waveform = WaveformBuffer()
+        }
+
+        if new.warnings.contains(.noAudioArriving), !old.warnings.contains(.noAudioArriving) {
+            warn(String(localized: "No audio arriving. The recording is still open, but nothing is being recorded."))
+        }
+        let serious: Set<RecorderWarning> = [.writeFailed, .storageCritical]
+        if !new.warnings.intersection(serious).isSubset(of: old.warnings), new.phase == .recording || new.phase == .paused {
+            let line = RecordDisplay(status: new, device: device).line
+            warn([line.text, line.detail].compactMap { $0 }.joined(separator: ". "))
+        }
+        if old.phase != .idle, new.phase == .idle { Task { await refreshIdle() } }
+    }
+
+    private func receive(_ event: RecorderEvent) async {
+        switch event {
+        case .interrupted:
+            warn(String(localized: "Recording interrupted. Nothing is being recorded."))
+        case .resumedAfterInterruption(let gap):
+            announce(String(localized: "Recording continues. A gap of \(RecordWording.length(gap)) is marked."))
+            pulse(.start)
+        case .endedEarly(let recording):
+            // A Stop that is waiting gets the same answer itself.
+            guard request != .stopping, !isShowing(recording.recordingID) else { return }
+            pulse(.warning)
+            await showSaved(recording)
+        case .endedEarlyUnsaved(let id, let reason):
+            guard request != .stopping else { return }
+            let why = RecordWording.endedEarly(reason, device: device) ?? ""
+            let captures = await recorder.recoverableCaptures()
+            recoverableCount = captures.count
+            let isKept = captures.contains { $0.id == id }
+            pulse(.warning)
+            show(.init(
+                title: String(localized: "Recording ended early and was not saved"),
+                detail: isKept
+                    ? String(localized: "\(why) The audio so far is on this \(device) and can be recovered.")
+                    : String(localized: "\(why) No audio that can be recovered was found."),
+                remedy: isKept ? .recovery : .none
+            ))
+        }
+    }
+
+    // MARK: - Start
+
+    /// Reminder (once), then the microphone permission, then the recorder.
+    func startTapped() async {
+        guard request == nil, startStep == nil, status.phase == .idle else { return }
+        notice = nil
+        if preferences.recordingReminderSeen {
+            await checkMicrophone()
+        } else {
+            startStep = .reminder
+        }
+    }
+
+    func acceptReminder() async {
+        guard startStep == .reminder else { return }
+        preferences.recordingReminderSeen = true
+        await checkMicrophone()
+    }
+
+    private func checkMicrophone() async {
+        switch system.microphonePermission() {
+        case .undetermined:
+            startStep = .microphone
+        case .denied:
+            microphoneIsDenied = true
+            startStep = .denied
+        case .granted:
+            startStep = nil
+            await start()
+        }
+    }
+
+    /// The user read why and pressed Continue. Only now the system asks.
+    func askForMicrophone() async {
+        guard startStep == .microphone, !isAskingForMicrophone else { return }
+        isAskingForMicrophone = true
+        let isGranted = await system.requestMicrophone()
+        isAskingForMicrophone = false
+        microphoneIsDenied = !isGranted
+        // The user closed the sheet meanwhile: they do not want to record now.
+        guard startStep == .microphone else { return }
+        if isGranted {
+            startStep = nil
+            await start()
+        } else {
+            startStep = .denied
+        }
+    }
+
+    func dismissStartSheet() { startStep = nil }
+
+    private func start() async {
+        guard request == nil else { return }
+        subscribe()
+        request = .starting
+        cancelRequested = false
+        waveform = WaveformBuffer()
+        let options = RecordingOptions(audioOnly: preferences.recordAudioOnly, transcription: preferences.transcriptionRequest)
+        do {
+            _ = try await recorder.start(options)
+            self.options = options
+            receive(await recorder.status())
+            request = nil
+            if cancelRequested {
+                await discard()
+            } else {
+                pulse(.start)
+            }
+        } catch {
+            receive(await recorder.status())
+            request = nil
+            if cancelRequested { return }
+            if error == .microphoneDenied {
+                microphoneIsDenied = true
+                startStep = .denied
+            } else {
+                report(error, during: .start)
+            }
+        }
+    }
+
+    /// Gives up a start whose microphone has not opened yet.
+    func cancelStart() async {
+        guard shownStatus.phase == .starting else { return }
+        cancelRequested = true
+        // The recorder may not have begun yet, or may have just opened. `start()`
+        // looks at `cancelRequested` for both.
+        try? await recorder.discard()
+    }
+
+    // MARK: - Session
+
+    func togglePause() async {
+        guard request == nil, !isChangingPause else { return }
+        let resuming = status.phase == .paused
+        guard resuming || status.phase == .recording else { return }
+        await changePause(resuming: resuming)
+    }
+
+    /// The system does not always say that an interruption is over.
+    func continueAfterInterruption() async {
+        guard request == nil, !isChangingPause, status.phase == .interrupted else { return }
+        await changePause(resuming: true)
+    }
+
+    private func changePause(resuming: Bool) async {
+        isChangingPause = true
+        defer { isChangingPause = false }
+        notice = nil
+        do {
+            if resuming { try await recorder.resume() } else { try await recorder.pause() }
+        } catch {
+            report(error, during: resuming ? .resume : .pause)
+        }
+        receive(await recorder.status())
+    }
+
+    func mark() async {
+        guard request == nil, display.waveform == .live else { return }
+        let before = await recorder.status().markers.count
+        await recorder.addMarker()
+        let after = await recorder.status()
+        receive(after)
+        // Confirm only what the recorder has really kept.
+        guard after.markers.count > before, let position = after.markers.last else { return }
+        markedPosition = position
+        pulse(.mark)
+        announce(String(localized: "Moment marked at \(DurationText.spoken(position))"))
+        markTimer?.cancel()
+        markTimer = Task { [weak self, markDuration] in
+            guard (try? await Task.sleep(for: markDuration)) != nil else { return }
+            self?.markedPosition = nil
+        }
+    }
+
+    // MARK: - Stop and Discard
+
+    func stop() async {
+        guard request == nil, display.controls == .session else { return }
+        request = .stopping
+        notice = nil
+        do {
+            let recording = try await recorder.stop()
+            receive(await recorder.status())
+            request = nil
+            pulse(recording.endReason == .stopped ? .stop : .warning)
+            await showSaved(recording)
+        } catch {
+            receive(await recorder.status())
+            request = nil
+            recoverableCount = await recorder.recoverableCaptures().count
+            report(error, during: .stop)
+        }
+    }
+
+    /// The user has confirmed. Never saves, never queues, never opens History.
+    func discard() async {
+        guard request == nil, display.controls == .session else { return }
+        request = .discarding
+        notice = nil
+        do {
+            try await recorder.discard()
+            options = nil
+            announce(String(localized: "Recording deleted"))
+        } catch {
+            report(error, during: .discard)
+        }
+        receive(await recorder.status())
+        request = nil
+    }
+
+    // MARK: - Notices
+
+    func dismissNotice() {
+        notice = nil
+        jobWatch?.cancel()
+    }
+
+    /// The user asked to be told when a recording is interrupted.
+    func allowNotifications() async {
+        _ = await system.requestNotifications()
+        canAskForNotifications = await system.canAskForNotifications()
+    }
+
+    func recoveryClosed() async { await refreshIdle() }
+
+    private var handoff: TranscriptionHandoff {
+        TranscriptionHandoff(library: services.library, transcription: services.transcription)
+    }
+
+    private func isShowing(_ id: RecordingID) -> Bool {
+        if case .saved(let saved) = notice { saved.id == id } else { false }
+    }
+
+    private func showSaved(_ recording: StoppedRecording) async {
+        jobWatch?.cancel()
+        notice = .saved(.init(id: recording.recordingID, duration: recording.duration, endReason: recording.endReason))
+        announce(recording.endReason == .stopped
+            ? String(localized: "Recording saved, \(DurationText.spoken(recording.duration))")
+            : String(localized: "Recording ended early and was saved, \(DurationText.spoken(recording.duration))"))
+        let options = options
+        self.options = nil
+        canAskForNotifications = await system.canAskForNotifications()
+
+        let updates = await services.transcription.jobUpdates()
+        let outcome = await handoff.run(recording.recordingID, options: options)
+        setOutcome(outcome, for: recording.recordingID)
+        guard case .queued(let engine, _) = outcome, isShowing(recording.recordingID) else { return }
+        jobWatch = Task { [weak self, id = recording.recordingID] in
+            for await update in updates where update.recordingID == id {
+                guard let self, !Task.isCancelled else { return }
+                self.setOutcome(.queued(engine: engine, state: update.state), for: id)
+            }
+        }
+    }
+
+    private func setOutcome(_ outcome: TranscriptionOutcome, for id: RecordingID) {
+        guard case .saved(var saved) = notice, saved.id == id else { return }
+        saved.transcription = outcome
+        notice = .saved(saved)
+    }
+
+    private func report(_ error: RecorderError, during action: RecordWording.Action) {
+        guard let message = RecordWording.message(for: error, during: action, device: device) else { return }
+        let remedy: RecordNotice.Problem.Remedy = switch error {
+        case .microphoneDenied: .settings
+        case .saveFailed where action == .stop: .recovery
+        default: .none
+        }
+        pulse(.warning)
+        show(.init(title: message.title, detail: message.detail, remedy: remedy))
+    }
+
+    private func show(_ problem: RecordNotice.Problem) {
+        jobWatch?.cancel()
+        notice = .problem(problem)
+        announce("\(problem.title). \(problem.detail)")
+    }
+
+    private func warn(_ text: String) {
+        pulse(.warning)
+        announce(text)
+    }
+
+    private func pulse(_ kind: RecordingHaptic) { haptic = Haptic(kind: kind, count: haptic.count + 1) }
+}

@@ -1,0 +1,268 @@
+import AVCapture
+import AVCore
+import AVEncoding
+import AVLibrary
+import Foundation
+@testable import AvaNevis
+
+/// A recorder that does what the test says and remembers what it was asked.
+actor ScriptedRecorder: Recorder {
+    nonisolated let statuses = Broadcaster<RecorderStatus>()
+    nonisolated let levels = Broadcaster<AudioLevel>()
+    nonisolated let events = Broadcaster<RecorderEvent>()
+    private var current = RecorderStatus.idle
+    private(set) var calls: [String] = []
+    private(set) var startOptions: [RecordingOptions] = []
+    private var captures: [RecoverableCapture] = []
+    private(set) var statusStreams = 0
+    private(set) var levelStreams = 0
+    private(set) var eventStreams = 0
+    /// Somebody listens to all three streams: nothing that is sent now gets lost.
+    var isFollowed: Bool { statusStreams > 0 && levelStreams > 0 && eventStreams > 0 }
+
+    private var startError: RecorderError?
+    private var stopResult: Result<StoppedRecording, RecorderError> =
+        .success(StoppedRecording(recordingID: RecordingID("20261225_120000"), duration: 65, endReason: .stopped))
+    private var commandError: RecorderError?
+    private var recoverResult: Result<StoppedRecording, RecorderError> = .failure(.noAudio)
+    private var markersAreKept = true
+    private var holdsStart = false
+    private var holdsStop = false
+    private var held: CheckedContinuation<Void, Never>?
+
+    func fail(start error: RecorderError) { startError = error }
+    func fail(commands error: RecorderError?) { commandError = error }
+    func answer(stop result: Result<StoppedRecording, RecorderError>) { stopResult = result }
+    func answer(recover result: Result<StoppedRecording, RecorderError>) { recoverResult = result }
+    func leave(_ captures: [RecoverableCapture]) { self.captures = captures }
+    func holdStart() { holdsStart = true }
+    func holdStop() { holdsStop = true }
+    func losesMarkers() { markersAreKept = false }
+    func release() { held?.resume(); held = nil }
+
+    func set(_ status: RecorderStatus) {
+        current = status
+        statuses.send(status)
+    }
+
+    func status() -> RecorderStatus { current }
+    func statusStream() -> AsyncStream<RecorderStatus> {
+        statusStreams += 1
+        return statuses.stream(initial: current)
+    }
+    func levelStream() -> AsyncStream<AudioLevel> {
+        levelStreams += 1
+        return levels.stream()
+    }
+    func eventStream() -> AsyncStream<RecorderEvent> {
+        eventStreams += 1
+        return events.stream()
+    }
+
+    func start(_ options: RecordingOptions) async throws(RecorderError) -> CaptureSessionID {
+        calls.append("start")
+        startOptions.append(options)
+        if holdsStart {
+            set(RecorderStatus(phase: .starting))
+            await withCheckedContinuation { held = $0 }
+        }
+        if let startError {
+            set(.idle)
+            throw startError
+        }
+        let id = CaptureSessionID()
+        set(RecorderStatus(phase: .recording, sessionID: id, audioArriving: true, audioOnly: options.audioOnly))
+        return id
+    }
+
+    func pause() async throws(RecorderError) {
+        calls.append("pause")
+        if let commandError { throw commandError }
+        current.phase = .paused
+        current.audioArriving = false
+        set(current)
+    }
+
+    func resume() async throws(RecorderError) {
+        calls.append("resume")
+        if let commandError { throw commandError }
+        current.phase = .recording
+        current.audioArriving = true
+        set(current)
+    }
+
+    func addMarker() {
+        calls.append("mark")
+        if markersAreKept { current.markers.append(12) }
+        set(current)
+    }
+
+    func stop() async throws(RecorderError) -> StoppedRecording {
+        calls.append("stop")
+        if holdsStop { await withCheckedContinuation { held = $0 } }
+        set(.idle)
+        return try stopResult.get()
+    }
+
+    func discard() async throws(RecorderError) {
+        calls.append("discard")
+        if let commandError { throw commandError }
+        guard current.phase != .idle else { throw .invalidState(.idle) }
+        set(.idle)
+    }
+
+    func recoverableCaptures() -> [RecoverableCapture] { captures }
+
+    func recover(_ id: CaptureSessionID) async throws(RecorderError) -> StoppedRecording {
+        calls.append("recover")
+        let result = try recoverResult.get()
+        captures.removeAll { $0.id == id }
+        return result
+    }
+
+    func discardRecoverable(_ id: CaptureSessionID) async throws(RecorderError) {
+        calls.append("discardRecoverable")
+        if let commandError { throw commandError }
+        captures.removeAll { $0.id == id }
+    }
+}
+
+actor RecordingQueue: TranscriptionService {
+    private(set) var enqueued: [RecordingID] = []
+    private(set) var requests: [TranscriptionRequest] = []
+    private var error: TranscriptionError?
+    private var available = EngineAvailability.ready
+    nonisolated let updates = Broadcaster<TranscriptionJobUpdate>()
+
+    func fail(_ error: TranscriptionError) { self.error = error }
+    func set(_ availability: EngineAvailability) { available = availability }
+
+    func engines() -> [EngineDescriptor] {
+        [EngineDescriptor(id: .parakeetV3, name: "Parakeet v3", summary: "", languages: [], requiredModel: nil)]
+    }
+    func availability(of engine: EngineID, language: String?) -> EngineAvailability { available }
+    func enqueue(_ id: RecordingID, request: TranscriptionRequest) async throws(TranscriptionError) {
+        if let error { throw error }
+        enqueued.append(id)
+        requests.append(request)
+    }
+    func cancel(_ id: RecordingID) {}
+    func resumePending() {}
+    func setAppActive(_ active: Bool) {}
+    func jobState(for id: RecordingID) -> TranscriptionJobState? { .waiting(.queued) }
+    func jobUpdates() -> AsyncStream<TranscriptionJobUpdate> { updates.stream() }
+}
+
+struct UnusedModels: ModelSetupService {
+    func models() async -> [ModelDescriptor] { [] }
+    func state(of model: ModelID) async -> ModelSetupState { .notInstalled }
+    func stateStream(of model: ModelID) async -> AsyncStream<ModelSetupState> { AsyncStream { $0.finish() } }
+    func install(_ model: ModelID) async throws(ModelSetupError) {}
+    func cancel(_ model: ModelID) async {}
+    func remove(_ model: ModelID) async throws(ModelSetupError) {}
+    func installedLocation(of model: ModelID) async -> URL? { nil }
+}
+
+/// Stands for the system's microphone permission.
+@MainActor
+final class PermissionDouble {
+    var permission: RecordEnvironment.Permission
+    var answer = true
+    var asked = 0
+    init(_ permission: RecordEnvironment.Permission) { self.permission = permission }
+}
+
+/// A model on a scripted recorder and a real library in a temporary directory.
+@MainActor
+struct RecordBench {
+    let recorder = ScriptedRecorder()
+    let queue = RecordingQueue()
+    let permission: PermissionDouble
+    let preferences: AppPreferences
+    let services: AppServices
+    let model: RecordModel
+    let spoken: Spoken
+
+    final class Spoken { var texts: [String] = [] }
+
+    init(
+        permission: RecordEnvironment.Permission = .granted,
+        reminderSeen: Bool = true,
+        engine: EngineID? = nil,
+        audioOnly: Bool = false,
+        recorder other: (any Recorder)? = nil,
+        directories: AppDirectories = .temporary(),
+        library: (any RecordingLibrary)? = nil
+    ) {
+        let permission = PermissionDouble(permission)
+        self.permission = permission
+        preferences = AppPreferences(defaults: UserDefaults(suiteName: "RecordTests-\(UUID().uuidString)")!)
+        preferences.recordingReminderSeen = reminderSeen
+        preferences.transcriptionEngine = engine
+        preferences.recordAudioOnly = audioOnly
+        services = AppServices(
+            recorder: other ?? recorder, library: library ?? FileRecordingLibrary(directories: directories),
+            transcription: queue, models: UnusedModels(), audioDecoder: AudioFileDecoder(), directories: directories
+        )
+        let spoken = Spoken()
+        self.spoken = spoken
+        model = RecordModel(
+            services: services, preferences: preferences,
+            system: RecordEnvironment(
+                microphonePermission: { permission.permission },
+                requestMicrophone: {
+                    permission.asked += 1
+                    permission.permission = permission.answer ? .granted : .denied
+                    return permission.answer
+                },
+                expectedInput: { nil },
+                storage: { _ in nil },
+                canAskForNotifications: { false },
+                requestNotifications: { false }
+            ),
+            device: "iPhone",
+            markDuration: .milliseconds(50),
+            announce: { spoken.texts.append($0) }
+        )
+    }
+
+    /// Subscribes the model and waits until it listens.
+    func follow() async {
+        await model.activate()
+        _ = await eventually { await recorder.isFollowed }
+    }
+
+    /// A model that is subscribed, with a running recording.
+    static func recording(engine: EngineID? = nil, audioOnly: Bool = false) async -> RecordBench {
+        let bench = RecordBench(engine: engine, audioOnly: audioOnly)
+        await bench.follow()
+        await bench.model.startTapped()
+        return bench
+    }
+
+    var saved: RecordNotice.Saved? {
+        if case .saved(let saved) = model.notice { saved } else { nil }
+    }
+
+    var problem: RecordNotice.Problem? {
+        if case .problem(let problem) = model.notice { problem } else { nil }
+    }
+}
+
+extension AppDirectories {
+    static func temporary() -> AppDirectories {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("RecordTests-\(UUID().uuidString)")
+        return AppDirectories(root: root, exports: root.appendingPathComponent("Exports"))
+    }
+}
+
+/// Waits for something that arrives over a stream.
+@MainActor
+func eventually(within limit: Duration = .seconds(5), _ condition: () async -> Bool) async -> Bool {
+    let end = ContinuousClock.now + limit
+    while ContinuousClock.now < end {
+        if await condition() { return true }
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+    return await condition()
+}
