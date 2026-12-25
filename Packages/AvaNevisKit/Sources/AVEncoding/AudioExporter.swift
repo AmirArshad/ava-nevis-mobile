@@ -13,6 +13,10 @@ public struct AudioExporter: Sendable {
         public var fileExtension: String { rawValue }
     }
 
+    /// One second at 48 kHz. Not taken from the file, whose sample rate may be
+    /// anything.
+    private static let framesPerPiece = 48_000
+
     private let decoder: any AudioFileDecoding
 
     public init(decoder: any AudioFileDecoding = AudioFileDecoder()) {
@@ -24,7 +28,7 @@ public struct AudioExporter: Sendable {
     /// The file is built under a hidden temporary name in the same folder and
     /// renamed when it is complete and on disk. After an error or when the task
     /// is cancelled (`CancellationError`), neither name is left. An app that is
-    /// killed halfway leaves the hidden file, `.<name>.partial-<id>.<extension>`.
+    /// killed halfway leaves the hidden file, `.export-<id>.<extension>`.
     ///
     /// - Parameters:
     ///   - replacingExisting: whether a file at `destination` may be replaced.
@@ -45,11 +49,12 @@ public struct AudioExporter: Sendable {
         defer { reader.close() }
 
         let directory = destination.deletingLastPathComponent()
-        let temporary = directory.appendingPathComponent(".\(name).partial-\(UUID().uuidString).\(format.fileExtension)")
+        // Without the name in it, which may already be as long as names can be.
+        let temporary = directory.appendingPathComponent(".export-\(UUID().uuidString).\(format.fileExtension)")
         do {
             let writer: any ExportWriter = switch format {
-            case .m4a: try M4AWriter(url: temporary, format: reader.format)
-            case .wav: try WAVWriter(url: temporary, format: reader.format, frameCount: reader.frameCount)
+            case .m4a: try M4AWriter(url: temporary, name: name, format: reader.format)
+            case .wav: try WAVWriter(url: temporary, name: name, format: reader.format, frameCount: reader.frameCount)
             }
             defer { writer.close() }
 
@@ -57,7 +62,7 @@ public struct AudioExporter: Sendable {
             var done: Int64 = 0
             while true {
                 try Task.checkCancellation()
-                let samples = try reader.read(maxFrames: reader.format.sampleRate)
+                let samples = try reader.read(maxFrames: Self.framesPerPiece)
                 if samples.isEmpty { break }
                 try writer.write(samples)
                 done += Int64(samples.count / reader.format.channels)
@@ -106,8 +111,9 @@ private final class WAVWriter: ExportWriter {
     private let name: String
     private var fd: Int32
 
-    init(url: URL, format: PCMFormat, frameCount: Int64) throws {
-        name = url.lastPathComponent
+    /// `name` is the one the user knows, for errors.
+    init(url: URL, name: String, format: PCMFormat, frameCount: Int64) throws {
+        self.name = name
         let header = try WAVHeader.make(format: format, frames: frameCount)
         fd = try url.withPath { open($0, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o644) }
         guard fd >= 0 else { throw AudioFileError.cannotOpen(name: name, errno: errno) }
@@ -142,12 +148,14 @@ private final class M4AWriter: ExportWriter {
     private static let bitratePerChannel: UInt32 = 96_000
 
     private let url: URL
+    private let name: String
     private let format: PCMFormat
     private var file: ExtAudioFileRef?
     private var frameCount: Int64 = 0
 
-    init(url: URL, format: PCMFormat) throws {
+    init(url: URL, name: String, format: PCMFormat) throws {
         self.url = url
+        self.name = name
         self.format = format
         var aac = AudioStreamBasicDescription()
         aac.mFormatID = kAudioFormatMPEG4AAC
@@ -204,7 +212,7 @@ private final class M4AWriter: ExportWriter {
         try check(ExtAudioFileDispose(file))
         let written = try AudioFileInfo(probing: url)
         guard abs(written.frameCount - frameCount) < 1_024 else {
-            throw AudioFileError.damaged(name: url.lastPathComponent, detail: "the M4A file is incomplete")
+            throw AudioFileError.damaged(name: name, detail: "the M4A file is incomplete")
         }
     }
 
@@ -235,12 +243,17 @@ private final class M4AWriter: ExportWriter {
     }
 
     private func check(_ status: OSStatus) throws {
-        guard status != noErr else { return }
-        // File errors arrive as the positive or negated `errno` or as codes of
-        // the file system layer; only a full disk has to be told apart.
-        if status == ENOSPC || status == -34 /* dskFulErr */ {
-            throw AudioFileError.writeFailed(name: url.lastPathComponent, errno: ENOSPC)
+        if status != noErr { throw AudioFileError(writingM4A: name, status: status) }
+    }
+}
+
+extension AudioFileError {
+    /// File errors arrive as the positive or negated `errno` or as codes of the
+    /// file system layer; only a full disk has to be told apart.
+    init(writingM4A name: String, status: OSStatus) {
+        self = switch status {
+        case ENOSPC, -ENOSPC, -34 /* dskFulErr */: .writeFailed(name: name, errno: ENOSPC)
+        default: .codecFailed("M4A writing failed (\(status))")
         }
-        throw AudioFileError.codecFailed("M4A writing failed (\(status))")
     }
 }
