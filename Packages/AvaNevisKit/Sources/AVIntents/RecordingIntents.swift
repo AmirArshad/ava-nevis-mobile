@@ -16,8 +16,9 @@ import Foundation
 // None is an `AudioRecordingIntent`. That protocol makes the system stop the audio
 // when no Live Activity is running, so a user who has turned Live Activities off
 // would lose the rest of the recording.
-
-public struct AVIntentsPackage: AppIntentsPackage {}
+//
+// There is no `AppIntentsPackage`: this module is linked statically, so its metadata
+// is already in both targets, and the build warns about naming it a second time.
 
 public struct StartRecordingIntent: AppIntent {
     public static let title: LocalizedStringResource = "Start Recording"

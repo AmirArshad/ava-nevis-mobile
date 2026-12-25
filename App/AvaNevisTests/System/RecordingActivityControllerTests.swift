@@ -1,0 +1,209 @@
+import AVCore
+import Foundation
+import Testing
+@testable import AvaNevis
+
+@MainActor
+@Suite struct RecordingActivityControllerTests {
+    private final class Clock { var now = Date(timeIntervalSince1970: 1_800_000_000) }
+
+    private let recorder = ScriptedRecorder()
+    private let sink = SinkDouble()
+    private let clock = Clock()
+    private let session = CaptureSessionID()
+
+    private func makeController(
+        saved: RecordingActivityController.SavedRecording? = nil
+    ) async -> RecordingActivityController {
+        var timing = RecordingActivityController.Timing()
+        timing.eventWait = .milliseconds(200)
+        let controller = RecordingActivityController(sink: sink, timing: timing) { [clock] in clock.now }
+        controller.start(recorder: recorder) { _ in saved }
+        #expect(await eventually { await recorder.isWatched })
+        return controller
+    }
+
+    private func status(
+        _ phase: RecorderPhase, arriving: Bool = false, duration: TimeInterval = 10, warnings: Set<RecorderWarning> = []
+    ) -> RecorderStatus {
+        RecorderStatus(
+            phase: phase, sessionID: session, startedAt: clock.now, capturedDuration: duration,
+            audioArriving: arriving, warnings: warnings
+        )
+    }
+
+    private func beginRecording() async {
+        await recorder.send(status(.recording, arriving: true))
+        #expect(await eventually { sink.requested.count == 1 })
+    }
+
+    @Test func anActivityAppearsWhenRecordingBeginsAndNotBefore() async {
+        let controller = await makeController()
+        await recorder.send(status(.starting))
+        await recorder.send(status(.recording))
+        #expect(await eventually { sink.requested.count == 1 })
+        #expect(sink.requested.first?.phase == .recording)
+        #expect(sink.requested.first?.isLive == false)
+        #expect(sink.attempts == 1)
+        withExtendedLifetime(controller) {}
+    }
+
+    @Test func changesGoAtOnceAndTicksOnlyNowAndThen() async {
+        let controller = await makeController()
+        await beginRecording()
+        for second in 1...4 {
+            clock.now += 1
+            await recorder.send(status(.recording, arriving: true, duration: 10 + Double(second)))
+        }
+        // A change that must not wait. It also proves that the ticks have been seen.
+        await recorder.send(status(.recording, arriving: false, warnings: [.noAudioArriving]))
+        #expect(await eventually { !sink.updates.isEmpty })
+        #expect(sink.updates.map(\.isLive) == [false])
+
+        await recorder.send(status(.paused))
+        await recorder.send(status(.recording, arriving: true))
+        #expect(await eventually { sink.updates.count == 3 })
+        clock.now += 5
+        await recorder.send(status(.recording, arriving: true, duration: 20))
+        #expect(await eventually { sink.updates.count == 4 })
+        #expect(sink.updates.last?.capturedDuration == 20)
+        withExtendedLifetime(controller) {}
+    }
+
+    @Test func levelsComeFromTheRecorderAndAreGoneAfterAPause() async {
+        let controller = await makeController()
+        await beginRecording()
+        #expect(sink.requested[0].levels.isEmpty)
+        for _ in 0..<12 { await recorder.send(AudioLevel(peak: 0.5, rms: 0.1)) }
+        #expect(await eventually {
+            clock.now += 5
+            await recorder.send(status(.recording, arriving: true))
+            return sink.updates.last?.levels == [0.5, 0.5]
+        })
+        await recorder.send(status(.paused))
+        await recorder.send(status(.recording, arriving: true))
+        #expect(await eventually { sink.updates.last?.isLive == true && sink.updates.last?.levels == [] })
+        withExtendedLifetime(controller) {}
+    }
+
+    @Test func aStoppedRecordingEndsAsSavedWithTheSavedDuration() async {
+        let controller = await makeController(saved: .init(duration: 12, endReason: .stopped))
+        await beginRecording()
+        await recorder.send(status(.stopping))
+        await recorder.send(.idle)
+        #expect(await eventually { !sink.ends.isEmpty })
+        #expect(sink.ends == [.init(id: "activity-1", outcome: .saved, duration: 12, dismissal: .after(900))])
+        #expect(sink.updates.last?.phase == .stopping)
+        withExtendedLifetime(controller) {}
+    }
+
+    @Test func aRecordingSavedWithoutTheUserEndsAsEndedEarly() async {
+        let controller = await makeController(saved: .init(duration: 12, endReason: .inputLost))
+        await beginRecording()
+        await recorder.send(.idle)
+        #expect(await eventually { !sink.ends.isEmpty })
+        #expect(sink.ends.first?.outcome == .endedEarlySaved)
+        withExtendedLifetime(controller) {}
+    }
+
+    @Test func anUnsavedEarlyEndIsKeptForRecoveryAlsoWhenTheEventComesLate() async {
+        let controller = await makeController()
+        await beginRecording()
+        await recorder.keep(session)
+        await recorder.send(.idle)
+        try? await Task.sleep(for: .milliseconds(30))
+        await recorder.send(.endedEarlyUnsaved(session, .storageFull))
+        #expect(await eventually { !sink.ends.isEmpty })
+        #expect(sink.ends == [.init(id: "activity-1", outcome: .endedEarlyKept, duration: 10, dismissal: .system)])
+        withExtendedLifetime(controller) {}
+    }
+
+    @Test func aStopThatCouldNotSaveNeverSaysSaved() async {
+        let controller = await makeController()
+        await beginRecording()
+        await recorder.keep(session)
+        await recorder.send(status(.stopping))
+        await recorder.send(.idle)
+        #expect(await eventually { !sink.ends.isEmpty })
+        #expect(sink.ends.first?.outcome == .notSavedKept)
+        withExtendedLifetime(controller) {}
+    }
+
+    @Test func anEndNobodyCanExplainClaimsNothing() async {
+        let controller = await makeController()
+        await beginRecording()
+        await recorder.send(.idle)
+        #expect(await eventually { !sink.ends.isEmpty })
+        #expect(sink.ends.first?.outcome == .ended)
+        withExtendedLifetime(controller) {}
+    }
+
+    @Test func discardRemovesTheActivityAtOnce() async {
+        let controller = await makeController(saved: .init(duration: 12, endReason: .stopped))
+        await beginRecording()
+        await recorder.send(status(.cancelling))
+        await recorder.send(.idle)
+        #expect(await eventually { !sink.ends.isEmpty })
+        #expect(sink.ends == [.init(id: "activity-1", outcome: nil, duration: nil, dismissal: .immediate)])
+        withExtendedLifetime(controller) {}
+    }
+
+    @Test func withLiveActivitiesOffNothingIsAskedFor() async {
+        sink.isEnabled = false
+        let controller = await makeController(saved: .init(duration: 12, endReason: .stopped))
+        await recorder.send(status(.recording, arriving: true))
+        await recorder.send(status(.paused))
+        await recorder.send(.idle)
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(sink.attempts == 0 && sink.updates.isEmpty && sink.ends.isEmpty)
+        #expect(await recorder.calls.isEmpty)
+        withExtendedLifetime(controller) {}
+    }
+
+    @Test func aRefusedActivityIsTriedAgainNowAndThen() async {
+        sink.refuses = true
+        let controller = await makeController()
+        await recorder.send(status(.recording, arriving: true))
+        #expect(await eventually { sink.attempts == 1 })
+        clock.now += 10
+        await recorder.send(status(.recording, arriving: true))
+        try? await Task.sleep(for: .milliseconds(30))
+        #expect(sink.attempts == 1)
+        sink.refuses = false
+        clock.now += 25
+        await recorder.send(status(.recording, arriving: true))
+        #expect(await eventually { sink.requested.count == 1 })
+        withExtendedLifetime(controller) {}
+    }
+
+    @Test func leftoversOfACrashedProcessAreEndedAndDoNotLookLive() async {
+        sink.open = ["old-1", "old-2"]
+        let controller = await makeController()
+        #expect(await eventually { sink.ends.count == 2 })
+        #expect(sink.ends.map(\.id) == ["old-1", "old-2"])
+        #expect(sink.ends.allSatisfy { $0.outcome == .cutOff && $0.dismissal == .system })
+        withExtendedLifetime(controller) {}
+    }
+
+    @Test func beforeTheSystemsLimitTheActivityIsReplaced() async {
+        let controller = await makeController()
+        await beginRecording()
+        clock.now += 7.8 * 3600
+        await recorder.send(status(.recording, arriving: true))
+        #expect(await eventually { sink.requested.count == 2 })
+        #expect(sink.ends == [.init(id: "activity-1", outcome: .continuesInApp, duration: 0, dismissal: .system)])
+        withExtendedLifetime(controller) {}
+    }
+
+    @Test func aSecondRecordingGetsItsOwnActivity() async {
+        let controller = await makeController(saved: .init(duration: 12, endReason: .stopped))
+        await beginRecording()
+        await recorder.send(.idle)
+        var second = status(.recording, arriving: true)
+        second.sessionID = CaptureSessionID()
+        await recorder.send(second)
+        #expect(await eventually { sink.requested.count == 2 })
+        #expect(sink.ends.map(\.id) == ["activity-1"])
+        withExtendedLifetime(controller) {}
+    }
+}

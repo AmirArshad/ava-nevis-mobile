@@ -1,0 +1,228 @@
+import AVCore
+import AVIntents
+import Foundation
+import os
+
+/// Keeps the Live Activity in step with the recorder, from launch to the end of the
+/// process. It only watches: whatever goes wrong here, the recording goes on.
+///
+/// How often it updates. Apple documents a budget for updates by push and none for
+/// updates from the running app, but says the system may hold updates back. So the
+/// timer is drawn by the system, a change of state is sent at once, and the level goes
+/// along in one update every few seconds.
+@MainActor
+final class RecordingActivityController {
+    struct Timing {
+        /// Between two updates that only carry a new level. Well inside
+        /// `RecordingActivityState.trustedFor`, because it also renews the stale date.
+        var levelInterval: TimeInterval = 5
+        /// Between two attempts to show a recording that has no activity.
+        var requestInterval: TimeInterval = 30
+        /// The system ends an activity after eight hours and leaves its last state on
+        /// the Lock Screen. This ends it a little earlier, with words that stay true.
+        var lifetime: TimeInterval = 7.75 * 3600
+        /// How long "Saved" stays on the Lock Screen.
+        var savedShownFor: TimeInterval = 15 * 60
+        /// The recorder reports an early end just after it has become idle.
+        var eventWait = Duration.seconds(1)
+    }
+
+    /// What the library says about a session that is over.
+    struct SavedRecording: Equatable {
+        var duration: TimeInterval
+        var endReason: CaptureEndReason?
+    }
+
+    private struct Shown {
+        var id: String
+        var session: CaptureSessionID
+        var requestedAt: Date
+        var state: RecordingActivityState
+    }
+
+    private let sink: any RecordingActivitySink
+    private let timing: Timing
+    private let now: () -> Date
+    private let log = Logger(subsystem: "AvaNevis", category: "live-activity")
+
+    private var tasks: [Task<Void, Never>] = []
+    private var recorder: (any Recorder)?
+    private var savedRecording: (@Sendable (Date) async -> SavedRecording?)?
+
+    private var shown: Shown?
+    private var levels = LevelHistory()
+    /// The last snapshot of a session that is still open.
+    private var session: RecorderStatus?
+    private var lastRequest: (session: CaptureSessionID, at: Date)?
+    /// Sessions the recorder has reported as ended early and not saved.
+    private var endedUnsaved: Set<CaptureSessionID> = []
+    private var backgroundTime: BackgroundTime?
+
+    init(
+        sink: any RecordingActivitySink = LiveActivitySink(), timing: Timing = Timing(), now: @escaping () -> Date = Date.init
+    ) {
+        self.sink = sink
+        self.timing = timing
+        self.now = now
+    }
+
+    /// Starts watching, once per process. Call it at launch, before anything can
+    /// start a recording.
+    func start(recorder: any Recorder, library: any RecordingLibrary) {
+        start(recorder: recorder) { startedAt in
+            // The recorder and the library keep the same start time, the library's file
+            // to the second.
+            guard let found = try? await library.recordings().first(where: { abs($0.date.timeIntervalSince(startedAt)) < 1.5 })
+            else { return nil }
+            return SavedRecording(duration: found.duration, endReason: found.endReason)
+        }
+    }
+
+    /// - Parameter savedRecording: finds the saved recording of a session by its start.
+    ///   "Saved" is shown only when it answers.
+    func start(recorder: any Recorder, savedRecording: @escaping @Sendable (Date) async -> SavedRecording?) {
+        guard tasks.isEmpty else { return }
+        self.recorder = recorder
+        self.savedRecording = savedRecording
+        // The recorder of this process has not started yet, so whatever is still shown
+        // belongs to an earlier one. Read now, before a new recording can add its own.
+        let leftovers = sink.openActivities()
+
+        tasks = [
+            Task { [weak self] in
+                for await event in await recorder.eventStream() { self?.receive(event) }
+            },
+            Task { [weak self] in
+                for await level in await recorder.levelStream() { self?.levels.append(level) }
+            },
+            // One status after the other, so that updates cannot overtake each other.
+            Task { [weak self] in
+                await self?.endLeftovers(leftovers)
+                for await status in await recorder.statusStream() { await self?.receive(status) }
+            },
+        ]
+    }
+
+    isolated deinit {
+        for task in tasks { task.cancel() }
+        backgroundTime?.end()
+    }
+
+    private func endLeftovers(_ ids: [String]) async {
+        for id in ids {
+            await sink.end(id, with: RecordingActivityState(outcome: .cutOff, duration: 0, at: now()), dismissal: .system)
+        }
+    }
+
+    // MARK: - Following the recorder
+
+    private func receive(_ status: RecorderStatus) async {
+        guard let id = status.sessionID, status.phase != .idle else {
+            if let session { await finish(session) }
+            return
+        }
+        // A new session without an idle in between: the old one is over.
+        if let session, session.sessionID != id { await finish(session) }
+        if session == nil { levels = LevelHistory() }
+        session = status
+
+        if status.phase == .stopping, backgroundTime == nil {
+            // Also for a recording that ends by itself while the app is off screen.
+            backgroundTime = BackgroundTime("Finish recording")
+        }
+        // Old bars must not come back as if they were new sound.
+        if !RecordingActivityState(status: status, at: now()).isLive { levels = LevelHistory() }
+        let state = RecordingActivityState(status: status, levels: levels.levels, at: now())
+
+        if let current = shown, now().timeIntervalSince(current.requestedAt) >= timing.lifetime {
+            await renew(current)
+        }
+        if shown == nil {
+            requestIfPossible(status, state)
+        } else if let current = shown, isDue(state, after: current.state) {
+            shown?.state = state
+            await sink.update(current.id, to: state)
+        }
+    }
+
+    private func isDue(_ state: RecordingActivityState, after last: RecordingActivityState) -> Bool {
+        guard state.showsSame(as: last) else { return true }
+        // Without a stale date there is nothing to renew, and the time stands still.
+        return state.staleDate != nil && state.sentAt.timeIntervalSince(last.sentAt) >= timing.levelInterval
+    }
+
+    /// Fails harmlessly when Live Activities are off, when there are too many, or when
+    /// the app is not on screen. Then it is tried again now and then while recording.
+    private func requestIfPossible(_ status: RecorderStatus, _ state: RecordingActivityState) {
+        guard status.phase == .recording, let id = status.sessionID, sink.isEnabled else { return }
+        if let lastRequest, lastRequest.session == id,
+           now().timeIntervalSince(lastRequest.at) < timing.requestInterval { return }
+        lastRequest = (id, now())
+        do {
+            let activity = try sink.request(sessionID: id, startedAt: status.startedAt ?? now(), state: state)
+            shown = Shown(id: activity, session: id, requestedAt: now(), state: state)
+        } catch {
+            log.notice("No Live Activity for this recording: \(error)")
+        }
+    }
+
+    private func renew(_ current: Shown) async {
+        shown = nil
+        lastRequest = nil
+        await sink.end(
+            current.id, with: RecordingActivityState(outcome: .continuesInApp, duration: 0, at: now()), dismissal: .system
+        )
+    }
+
+    private func receive(_ event: RecorderEvent) {
+        guard case .endedEarlyUnsaved(let id, _) = event else { return }
+        endedUnsaved.insert(id)
+    }
+
+    // MARK: - The end
+
+    private func finish(_ last: RecorderStatus) async {
+        session = nil
+        lastRequest = nil
+        defer {
+            backgroundTime?.end()
+            backgroundTime = nil
+        }
+        guard let current = shown, current.session == last.sessionID else { return }
+        shown = nil
+        // Discarded: nothing is left, so nothing is shown.
+        guard last.phase != .cancelling else {
+            await sink.end(current.id, with: nil, dismissal: .immediate)
+            return
+        }
+        let (outcome, duration) = await outcome(of: last)
+        await sink.end(
+            current.id,
+            with: RecordingActivityState(outcome: outcome, duration: duration, at: now()),
+            dismissal: outcome == .saved || outcome == .endedEarlySaved ? .after(timing.savedShownFor) : .system
+        )
+    }
+
+    /// The recorder tells only the caller of `stop()` how it went, and that may be
+    /// another screen. So the library and the recovery list are asked.
+    private func outcome(of last: RecorderStatus) async -> (RecordingActivityState.Outcome, TimeInterval) {
+        if let startedAt = last.startedAt, let saved = await savedRecording?(startedAt) {
+            let isOrdinary = saved.endReason == nil || saved.endReason == .stopped
+            return (isOrdinary ? .saved : .endedEarlySaved, saved.duration)
+        }
+        guard let id = last.sessionID, let recorder,
+              await recorder.recoverableCaptures().contains(where: { $0.id == id })
+        else { return (.ended, last.capturedDuration) }
+        return (await endedWithoutUser(id) ? .endedEarlyKept : .notSavedKept, last.capturedDuration)
+    }
+
+    /// The event comes just after the recorder has become idle.
+    private func endedWithoutUser(_ id: CaptureSessionID) async -> Bool {
+        let clock = ContinuousClock()
+        let deadline = clock.now + timing.eventWait
+        while !endedUnsaved.contains(id), clock.now < deadline {
+            guard (try? await Task.sleep(for: .milliseconds(50))) != nil else { break }
+        }
+        return endedUnsaved.remove(id) != nil
+    }
+}
