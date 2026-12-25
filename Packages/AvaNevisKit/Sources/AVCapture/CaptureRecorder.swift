@@ -11,6 +11,9 @@ import os
 ///     manifest.json       CaptureManifest, replaced atomically
 ///     piece-000001.pcm    raw audio, Int16 little-endian, 48 kHz mono, no header
 ///     piece-000002.pcm    a new piece about every minute
+///     piece-000001.counts-<frames>
+///                         only after a failed write: the piece's later frames are
+///                         also in the next piece, see `CaptureFolder.noteRepeatedEnd`
 ///     recording.<ext>     the encoded file, worthless until the state is `encoded`
 ///     capture.lock        locked while a recorder has the capture open
 ///

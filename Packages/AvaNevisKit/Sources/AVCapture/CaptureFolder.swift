@@ -121,6 +121,22 @@ struct CaptureFolder: Sendable {
         Self.allowWritingWhileLocked(manifestURL)
     }
 
+    /// Notes beside a piece that its frames after the counted ones are repeated in the
+    /// next piece. The manifest says so too; this is for a recovery without it.
+    ///
+    /// The caller has forced the next piece to disk before. Otherwise these frames could
+    /// be the only copy, and leaving them out would lose audio. The name says it all, so
+    /// the note cannot be half written. Without it audio is found twice, never lost, so a
+    /// failure is no error.
+    func noteRepeatedEnd(of piece: CaptureManifest.Piece) {
+        let note = url.appendingPathComponent(piece.countNoteName)
+        let fd = open(note.path, O_WRONLY | O_CREAT | O_CLOEXEC, 0o644)
+        guard fd >= 0 else { return }
+        close(fd)
+        Self.allowWritingWhileLocked(note)
+        try? DurableFile.syncDirectory(url)
+    }
+
     /// Deletes the folder so that a crash halfway never leaves audio without its
     /// manifest: such a folder would look like a recoverable capture. Audio goes
     /// first and is forced out, the manifest goes last, together with the lock file.
@@ -163,6 +179,8 @@ final class CaptureWriter {
     /// A piece on disk may hold audio that was not counted and will be written again.
     /// Only a manifest that calls the piece closed keeps recovery from counting both.
     private var needsManifestBeforeAudio = false
+    /// That piece, with the frames that count, until its audio is in the next piece.
+    private var uncutPiece: CaptureManifest.Piece?
 
     private let framesPerPiece: Int64
     private var fd: Int32 = -1
@@ -207,6 +225,10 @@ final class CaptureWriter {
         }
         manifest.pieces[manifest.pieces.count - 1].frames += Int64(samples.count / manifest.format.channels)
         manifestIsStale = true
+        if let piece = uncutPiece {
+            uncutPiece = nil
+            folder.noteRepeatedEnd(of: piece)
+        }
     }
 
     func writeManifest() throws {
@@ -242,7 +264,8 @@ final class CaptureWriter {
 
     /// Cuts a failed piece back to what was committed, so that audio written again
     /// into the next piece is not found twice. The cut counts only once it is on disk.
-    /// When that fails, the next audio waits for the manifest that closes this piece.
+    /// When that fails, the next audio waits for the manifest that closes this piece,
+    /// and once the audio is in the next piece, a note beside this one says so too.
     private func abandonPiece() {
         guard fd >= 0 else { return }
         let index = nextIndex - 1
@@ -272,6 +295,9 @@ final class CaptureWriter {
             manifest.pieces.append(.init(index: index, frames: 0, state: .closed))
             manifestIsStale = true
         }
-        if !isCut { needsManifestBeforeAudio = true }
+        if !isCut {
+            needsManifestBeforeAudio = true
+            uncutPiece = .init(index: index, frames: frames, state: .closed)
+        }
     }
 }
