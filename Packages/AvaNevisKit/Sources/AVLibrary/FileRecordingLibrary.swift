@@ -46,6 +46,8 @@ public actor FileRecordingLibrary: RecordingLibrary {
     /// The bytes of a damaged library file until a copy of them is on disk.
     private var unsecuredDamage: Data?
     private(set) var damage: LibraryStartupReport.Damage?
+    /// The list is empty, and what tells whether files set aside may go could not be read.
+    var leftoversAreUnjudged = false
     private var index: SearchIndex?
     private var includedInBackup: Bool?
 
@@ -182,6 +184,8 @@ public actor FileRecordingLibrary: RecordingLibrary {
         } else if !folder.exists(LibraryFolder.libraryName) {
             // The list was lost, or this is a new library. Old leftovers cannot be judged by it.
             do { try rememberLeftoversInDoubt() } catch { throw .notSaved(.writeFailed(error.localizedDescription)) }
+        } else {
+            do { try judgeLeftoversByEmptyList() } catch { throw .notSaved(.writeFailed(error.localizedDescription)) }
         }
         let data = LibraryContents.serialize(rows)
         cache = nil
@@ -657,11 +661,16 @@ public actor FileRecordingLibrary: RecordingLibrary {
         guard let index = rows.firstIndex(where: { RecordMapping.id($0) == id.rawValue }) else { throw LibraryError.notFound(id) }
         let row = rows.remove(at: index)
         let session = RecordMapping.sessionID(row)
-        settleEarlierDelete(try load())
+        let stuck = settleEarlierDeletes(try load())
+        let earlierNote = try? folder.contents(DeletionNote.name)
+        var isNoteReplaced = false
         var aside: [(tombstone: String, original: String)] = []
         func putBack() {
             for file in aside.reversed() { try? folder.rename(file.tombstone, to: file.original) }
-            try? folder.remove(DeletionNote.name)
+            if isNoteReplaced {
+                // The list is the one that the earlier note is about.
+                if let earlierNote { try? folder.write(earlierNote, to: DeletionNote.name) } else { try? folder.remove(DeletionNote.name) }
+            }
             try? folder.sync()
             if let session { forgetDeletedCapture(session) }
         }
@@ -678,7 +687,10 @@ public actor FileRecordingLibrary: RecordingLibrary {
                 aside.append((tombstone, name))
             }
             try folder.sync()
-            let note = DeletionNote(libraryHash: DeletionNote.hash(LibraryContents.serialize(rows)), files: aside.map(\.tombstone))
+            let note = DeletionNote(
+                libraryHash: DeletionNote.hash(LibraryContents.serialize(rows)), files: aside.map(\.tombstone) + stuck.sorted()
+            )
+            isNoteReplaced = true
             try folder.write(JSONEncoder().encode(note), to: DeletionNote.name)
         } catch {
             putBack()
@@ -695,7 +707,7 @@ public actor FileRecordingLibrary: RecordingLibrary {
         try folder.hooks.cut(.metadataSaved)
         for file in aside { try? folder.remove(file.tombstone) }
         // The note goes last. While a file is left, it tells the next start to remove it.
-        if !aside.contains(where: { folder.exists($0.tombstone) }), (try? folder.sync()) != nil {
+        if !(aside.map(\.tombstone) + stuck).contains(where: folder.exists), (try? folder.sync()) != nil {
             try? folder.remove(DeletionNote.name)
         }
         if let session { try? folder.remove(CommitIntent.fileName(sessionID: session)) }

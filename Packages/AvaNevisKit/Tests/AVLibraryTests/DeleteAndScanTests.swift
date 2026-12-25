@@ -149,8 +149,10 @@ import Testing
     }
 
     /// The audio of one delete cannot be removed yet. The next delete empties the list and
-    /// writes its own note, and from then on nothing says that the first audio may go.
-    @Test func aFileThatCouldNotBeRemovedIsRemovedAfterAnotherDelete() async throws {
+    /// writes its own note, which then has to name the first audio too. Also when the first
+    /// note is gone, because the list changed in between.
+    @Test(arguments: [false, true])
+    func aFileThatCouldNotBeRemovedIsRemovedAfterAnotherDelete(listChangedBetween: Bool) async throws {
         let files = try seeded()
         let library = files.open()
         files.failures.cut(at: .metadataSaved)
@@ -159,12 +161,77 @@ import Testing
         let audio = files[try #require(files.names { $0.hasPrefix(".meeting_\(id).opus.deleting.") }.first)]
         #expect(chflags(audio.path, UInt32(UF_IMMUTABLE)) == 0)
         defer { chflags(audio.path, 0) }
+        if listChangedBetween {
+            try await library.rename(RecordingID(other), to: "B")
+            try await files.open().start()
+            #expect(!files.exists(Self.note))
+        }
         try await library.delete(RecordingID(other))
         chflags(audio.path, 0)
         for _ in 0..<2 { try await files.open().start() }
-        withKnownIssue("The second delete replaces the note that names the first one's file, and an empty list cannot judge it") {
-            #expect(!FileManager.default.fileExists(atPath: audio.path))
-        }
+        #expect(!FileManager.default.fileExists(atPath: audio.path))
+        #expect(try files.names() == ["meetings.json"])
+    }
+
+    @Test func aDeleteThatFailsLeavesTheNoteOfTheEarlierOne() async throws {
+        let files = try seeded()
+        let library = files.open()
+        files.failures.cut(at: .metadataSaved)
+        await #expect(throws: PowerCut.self) { try await library.delete(id) }
+        files.failures.cut(at: nil)
+        let audio = files[try #require(files.names { $0.hasPrefix(".meeting_\(id).opus.deleting.") }.first)]
+        #expect(chflags(audio.path, UInt32(UF_IMMUTABLE)) == 0)
+        defer { chflags(audio.path, 0) }
+        let note = try files.text(Self.note)
+        files.failures.refuse { $0 == "meetings.json" }
+        await #expect(throws: LibraryError.self) { try await library.delete(RecordingID(other)) }
+        #expect(try files.text(Self.note) == note)
+        #expect(files.exists("meeting_\(other).opus"))
+        files.failures.refuse { _ in false }
+        chflags(audio.path, 0)
+        try await files.open().start()
+        #expect(try files.names().allSatisfy { $0 == "meetings.json" || $0.hasPrefix("meeting_\(other).") })
+        #expect(files.exists("meeting_\(other).opus"))
+    }
+
+    private static let note = ".delete-in-progress.json"
+
+    /// The last delete was cut off after its save, and what proves it cannot be read at
+    /// first. A recording made meanwhile changes the list, which ends the proof.
+    @Test(arguments: [note, ".library-leftovers-to-keep"], [false, true])
+    func aProofThatCannotBeReadYetIsKept(_ name: String, saveBetween: Bool) async throws {
+        let files = try TestLibrary()
+        try files.seedDesktop()
+        files.failures.cut(at: .metadataSaved)
+        await #expect(throws: PowerCut.self) { try await files.open().delete(id) }
+        files.failures.cut(at: nil)
+        if name != Self.note { try files.write("[]", to: name) }
+        chmod(files[name].path, 0)
+        let library = files.open()
+        try await library.start()
+        #expect(files.exists(Self.note))
+        #expect(try files.names { $0.contains(".deleting.") }.count == 7)
+        chmod(files[name].path, 0o644)
+        if saveBetween { _ = try await library.commit(files.capture()) }
+        try await files.open().start()
+        #expect(try files.names { $0.contains(".deleting.") }.isEmpty)
+        #expect(!files.exists(Self.note))
+    }
+
+    /// The list was emptied by something else, and the note that would show it cannot be
+    /// read. A later list with recordings must not condemn the files.
+    @Test func withoutAReadableNoteALostListCostsNoFiles() async throws {
+        let files = try TestLibrary()
+        try files.seedDesktop()
+        files.failures.cut(at: .filesSetAside)
+        await #expect(throws: PowerCut.self) { try await files.open().delete(id) }
+        files.failures.cut(at: nil)
+        try files.write("[ ]", to: "meetings.json")
+        chmod(files[Self.note].path, 0)
+        _ = try await files.open().commit(files.capture())
+        chmod(files[Self.note].path, 0o644)
+        for _ in 0..<2 { try await files.open().start() }
+        #expect(try files.names { $0.contains(".deleting.") }.count == 7)
     }
 
     @Test func aFailedSavePutsTheFilesBackAtOnce() async throws {
@@ -290,5 +357,20 @@ import Testing
         try wav.write(to: files["c.wav"])
         #expect(AudioProbe.duration(of: files["c.wav"]) == 1)
         #expect(AudioProbe.duration(of: files["none.opus"]) == nil)
+    }
+
+    /// Without a limit a file of empty chunks costs a read for every eight bytes.
+    @Test func onlyTheFirstThousandChunksOfAWaveFileAreRead() throws {
+        let files = try TestLibrary()
+        func wav(emptyChunks: Int) -> Data {
+            var data = Data("RIFF".utf8) + Data([0, 0, 0, 0]) + Data("WAVEfmt ".utf8)
+            data += Data([16, 0, 0, 0, 1, 0, 1, 0, 0x80, 0xBB, 0, 0, 0, 0x77, 1, 0, 2, 0, 16, 0])
+            for _ in 0..<emptyChunks { data += Data("junk".utf8) + Data(count: 4) }
+            return data + Data("data".utf8) + Data([0, 0x77, 1, 0]) + Data(count: 96_000)
+        }
+        try wav(emptyChunks: 998).write(to: files["a.wav"])
+        #expect(AudioProbe.duration(of: files["a.wav"]) == 1)
+        try wav(emptyChunks: 999).write(to: files["b.wav"])
+        #expect(AudioProbe.duration(of: files["b.wav"]) == nil)
     }
 }

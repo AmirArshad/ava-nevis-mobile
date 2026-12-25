@@ -46,6 +46,10 @@ enum AudioProbe {
         return nil
     }
 
+    /// The limit of the encoding module's reader. Without one a file of empty chunks
+    /// costs a read for every eight bytes, and the library reads this at its start.
+    private static let maximumChunks = 1_000
+
     private static func wav(_ handle: FileHandle) throws -> TimeInterval? {
         let size = try handle.seekToEnd()
         try handle.seek(toOffset: 0)
@@ -53,7 +57,7 @@ enum AudioProbe {
         guard riff.count == 12, riff.starts(with: "RIFF".utf8), riff[8...].starts(with: "WAVE".utf8) else { return nil }
         var offset: UInt64 = 12
         var bytesPerSecond: UInt64 = 0
-        while offset + 8 <= size {
+        for _ in 0..<maximumChunks where offset + 8 <= size {
             try handle.seek(toOffset: offset)
             let header = [UInt8](try handle.read(upToCount: 8) ?? Data())
             guard header.count == 8 else { return nil }
