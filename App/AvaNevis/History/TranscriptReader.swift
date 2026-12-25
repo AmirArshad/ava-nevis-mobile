@@ -7,7 +7,7 @@ import SwiftUI
 struct TranscriptReader<Header: View>: View {
     let timeline: ReadingTimeline
     let player: PlayerModel
-    /// From a search hit.
+    /// From a search hit. Another hit in the same recording changes it.
     let openAt: TimeInterval?
     @ViewBuilder let header: Header
 
@@ -53,6 +53,10 @@ struct TranscriptReader<Header: View>: View {
                 if player.position > 0 { show(player.cursor?.index, on: page) }
             }
             .onChange(of: timeline, initial: true) { open(on: page) }
+            .onChange(of: openAt) {
+                hasOpened = false
+                open(on: page)
+            }
             .overlay(alignment: .bottom) {
                 if player.isPlaying, !isFollowing, player.cursor != nil {
                     Button("Follow playback", systemImage: "arrow.down.to.line") {
@@ -79,7 +83,7 @@ struct TranscriptReader<Header: View>: View {
         }
     }
 
-    /// Once: goes to the line a search found and puts the player there.
+    /// Once for each hit: goes to the line a search found and puts the player there.
     private func open(on page: ScrollViewProxy) {
         guard !hasOpened, let openAt, let index = timeline.lineIndex(startingNear: openAt) else { return }
         hasOpened = true

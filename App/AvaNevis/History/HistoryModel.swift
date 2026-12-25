@@ -83,28 +83,22 @@ final class HistoryModel {
         let updates = await transcription.jobUpdates()
         // The list stops listening while another screen covers it. What it knew of
         // the queue may be long over, so it is asked again.
-        jobs = await currentJobs() ?? jobs
-        await reload()
+        await reload(askingAgain: true)
         await withTaskGroup(of: Void.self) { group in
             group.addTask { for await change in changes { await self.apply(change) } }
             group.addTask { for await update in updates { await self.apply(update) } }
         }
     }
 
-    private func currentJobs() async -> [RecordingID: TranscriptionJobState]? {
-        guard let recordings = try? await library.recordings() else { return nil }
-        var states: [RecordingID: TranscriptionJobState] = [:]
-        for recording in recordings { states[recording.id] = await transcription.jobState(for: recording.id) }
-        return states
-    }
-
-    func reload() async {
+    /// - Parameter askingAgain: also asks the queue about recordings whose job is
+    ///   known. Only before updates are followed: they are newer than an answer.
+    func reload(askingAgain: Bool = false) async {
         do {
             let loaded = try await library.recordings()
-            for recording in loaded where jobs[recording.id] == nil {
+            for recording in loaded where askingAgain || jobs[recording.id] == nil {
                 let state = await transcription.jobState(for: recording.id)
                 // An update that arrived while asking is newer than the answer.
-                if jobs[recording.id] == nil { jobs[recording.id] = state }
+                if askingAgain || jobs[recording.id] == nil { jobs[recording.id] = state }
             }
             recordings = loaded
             jobs = jobs.filter { id, _ in loaded.contains { $0.id == id } }

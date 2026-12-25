@@ -85,6 +85,14 @@ import Testing
         #expect(await eventually { model.rows.first?.recording.transcription == .completed && model.rows.first?.job == nil })
     }
 
+    @Test func theListIsReadOnceWhenItAppears() async {
+        let library = LibraryDouble([sample("a")])
+        await running(library, TranscriptionDouble()) { model in
+            #expect(model.phase == .ready)
+            #expect(await library.listReads == 1)
+        }
+    }
+
     @Test func aLibraryThatCannotBeReadSaysWhyAndRecovers() async {
         let library = LibraryDouble([sample("a")])
         await library.set(failure: .writeFailed("No access"))
