@@ -93,7 +93,7 @@ struct ModelFiles: Sendable {
     /// From the path, because two files may have the same contents, and from the
     /// hash, because another variant may have other contents at the same path.
     private func partialName(_ file: PinnedFile) -> String {
-        SHA256.hash(data: Data("\(file.path)\n\(file.sha256)".utf8)).hexString
+        SHA256.hash(data: Data("\(file.path)\n\(file.hashText)".utf8)).hexString
     }
     private func replacedFolder(_ model: PinnedModel) -> URL { folder(stagingFolder(model), "replaced") }
 
@@ -165,7 +165,8 @@ struct ModelFiles: Sendable {
         }
     }
 
-    /// Hashes in one-megabyte steps, off the caller's actor.
+    /// Hashes in one-megabyte steps, off the caller's actor, with the hash the
+    /// file is pinned by.
     @concurrent
     func check(_ file: PinnedFile, at url: URL) async throws(CancellationError) -> FileCheck {
         let state = FileState.of(url)
@@ -173,7 +174,19 @@ struct ModelFiles: Sendable {
         guard state.size == file.sizeBytes else { return .wrong }
         guard let handle = try? FileHandle(forReadingFrom: url) else { return .unreadable }
         defer { try? handle.close() }
-        var hasher = SHA256()
+        guard let expected = file.sha256 else {
+            guard let blobID = file.gitBlobSHA1 else { return .wrong }
+            var hasher = Insecure.SHA1()
+            hasher.update(data: Data("blob \(file.sizeBytes)\0".utf8))
+            return try finish(hasher, reading: handle, expected: blobID)
+        }
+        return try finish(SHA256(), reading: handle, expected: expected)
+    }
+
+    private func finish(
+        _ hasher: some HashFunction, reading handle: FileHandle, expected: String
+    ) throws(CancellationError) -> FileCheck {
+        var hasher = hasher
         while true {
             if Task.isCancelled { throw CancellationError() }
             let step: Bool? = autoreleasepool {
@@ -188,7 +201,7 @@ struct ModelFiles: Sendable {
             guard let step else { return .unreadable }
             if !step { break }
         }
-        return hasher.finalize().hexString == file.sha256 ? .good : .wrong
+        return hasher.finalize().hexString == expected ? .good : .wrong
     }
 
     // MARK: Changing

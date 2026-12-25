@@ -16,7 +16,11 @@ import Testing
             #expect(files.reduce(0) { $0 + $1.sizeBytes } == variant.totalSizeBytes)
             #expect(Set(files.map { $0.path.lowercased() }).count == files.count)
             #expect(files.allSatisfy { !$0.path.contains("..") && !$0.path.hasPrefix("/") && !$0.path.contains("\\") })
-            #expect(files.allSatisfy { $0.sha256.wholeMatch(of: /[0-9a-f]{64}/) != nil })
+            // Only the one file without a published SHA-256 may go without.
+            #expect(files.allSatisfy {
+                $0.sha256?.wholeMatch(of: /[0-9a-f]{64}/) != nil || $0.path == "Encoder_v2.mlmodelc/model.mil"
+            })
+            _ = try manifest.pinnedModel(variant: variant.id)
         }
         #expect(manifest.model.revision.wholeMatch(of: /[0-9a-f]{40}/) != nil)
         #expect(manifest.model.host == "huggingface.co")
@@ -29,9 +33,12 @@ import Testing
         #expect(model.repository == "FluidInference/parakeet-tdt-0.6b-v3-coreml")
         #expect(model.revision == "7dd20fe6b1797d35f5e3307e8b1732d9a178edfe")
         #expect(Set(model.files.map { $0.path.components(separatedBy: "/")[0] }) == [
-            "Preprocessor.mlmodelc", "Encoder.mlmodelc", "Decoder.mlmodelc", "JointDecisionv3.mlmodelc",
+            "Preprocessor.mlmodelc", "Encoder_v2.mlmodelc", "Decoder.mlmodelc", "JointDecisionv3.mlmodelc",
             "parakeet_vocab.json",
         ])
+        #expect(model.variant == "int8-v2" && model.descriptor.variant == "int8-v2")
+        #expect(model.files.count == 20 && model.totalSizeBytes == 632_169_729)
+        #expect(model.files.filter { $0.path.hasPrefix("Encoder_v2.mlmodelc/") }.count == 4)
         #expect(model.descriptor.downloadSize == model.files.reduce(0) { $0 + $1.sizeBytes })
         #expect(model.descriptor.license == "CC-BY-4.0")
         #expect(model.attribution.contains("NVIDIA") && model.attribution.contains("FluidInference"))
@@ -40,6 +47,23 @@ import Testing
             #expect(DownloadPolicy.production.allows(url))
             #expect(url.path.contains("/resolve/\(model.revision)/"))
         }
+    }
+
+    /// What earlier versions of the app installed is still recognised as that.
+    @Test func theEarlierVariantIsUnchanged() throws {
+        let manifest = try manifest()
+        let old = try manifest.pinnedModel(variant: "int8")
+        #expect(old.files.count == 21 && old.totalSizeBytes == 483_105_645)
+        #expect(old.manifestDigest == "b6224eb4bfbc3a121f92d08304798505f0c6ddf7c220ada9cb405684416b3585")
+        // Everything but the encoder is the same in both.
+        let new = try manifest.pinnedModel()
+        #expect(old.files.filter { !$0.path.hasPrefix("Encoder.") } == new.files.filter { !$0.path.hasPrefix("Encoder_v2.") })
+    }
+
+    @Test func theDigestCoversEitherHash() throws {
+        let blobs = ["0", "1"].map { PinnedFile(path: "a", sizeBytes: 1, gitBlobSHA1: String(repeating: $0, count: 40)) }
+        let digests = try (blobs + [file("a")]).map { try model(files: [$0]).manifestDigest }
+        #expect(Set(digests).count == 3)
     }
 
     @Test func aSecondVariantFitsTheManifest() throws {
@@ -51,7 +75,7 @@ import Testing
         manifest.model.variants.append(second)
         let first = try manifest.pinnedModel()
         let other = try manifest.pinnedModel(variant: "int4")
-        #expect(first.variant == "int8" && other.variant == "int4")
+        #expect(first.variant == "int8-v2" && other.variant == "int4")
         #expect(first.manifestDigest != other.manifestDigest)
         #expect(throws: ModelCatalogueError.self) { try manifest.pinnedModel(variant: "none") }
         manifest.model.variants[0].totalSizeBytes += 1
@@ -75,6 +99,18 @@ import Testing
         #expect(throws: ModelCatalogueError.self) { try model(files: [file("a", size: .max), file("b")]) }
         #expect(throws: ModelCatalogueError.self) { try model(files: [file("a", hash: String(repeating: "A", count: 64))]) }
         #expect(throws: ModelCatalogueError.self) { try model(files: [file("a", hash: "ab")]) }
+        var blob = PinnedFile(path: "a", sizeBytes: 1, gitBlobSHA1: String(repeating: "0", count: 40))
+        _ = try model(files: [blob])
+        for bad in [String(repeating: "A", count: 40), String(repeating: "0", count: 39), String(repeating: "0", count: 64), ""] {
+            blob.gitBlobSHA1 = bad
+            #expect(throws: ModelCatalogueError.self) { try model(files: [blob]) }
+        }
+        var both = file("a")
+        both.gitBlobSHA1 = String(repeating: "0", count: 40)
+        #expect(throws: ModelCatalogueError.self) { try model(files: [both]) }
+        var neither = file("a")
+        neither.sha256 = nil
+        #expect(throws: ModelCatalogueError.self) { try model(files: [neither]) }
         #expect(throws: ModelCatalogueError.self) { try model(id: "..", files: [file("a")]) }
         #expect(throws: ModelCatalogueError.self) { try model(revision: "main", files: [file("a")]) }
         #expect(throws: ModelCatalogueError.self) { try model(host: "example.com", files: [file("a")]) }
@@ -85,8 +121,8 @@ import Testing
         let model = try #require(try ModelCatalogue.bundled()[ModelCatalogue.parakeetV3])
         let facts = model.consentFacts(deviceName: "iPad", locale: Locale(identifier: "en_US"))
         #expect(facts.modelName == "Parakeet v3")
-        #expect(facts.downloadBytes == 483_105_645)
-        #expect(facts.downloadSize == "483.1 MB (483,105,645 bytes)")
+        #expect(facts.downloadBytes == 632_169_729)
+        #expect(facts.downloadSize == "632.2 MB (632,169,729 bytes)")
         #expect(facts.sourceHost == "huggingface.co")
         #expect(facts.repository == "FluidInference/parakeet-tdt-0.6b-v3-coreml")
         #expect(facts.revision == "7dd20fe")

@@ -142,7 +142,7 @@ import Testing
         try await rig.store(model).install(Rig.id)
         try damage(rig)
         let url = rig.installFolder().appendingPathComponent("installed.json")
-        let good = try #require(model.files.first { $0.path == "vocab.json" }).sha256
+        let good = try #require(model.files.first { $0.path == "vocab.json" }?.sha256)
         let damaged = SHA256.hash(data: Rig.bytes(1_234, seed: 77)).hexString
         let text = try String(contentsOf: url, encoding: .utf8)
         try Data(text.replacingOccurrences(of: good, with: damaged).utf8).write(to: url)

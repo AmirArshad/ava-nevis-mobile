@@ -56,16 +56,35 @@ final class Rig: Sendable {
         ]
     }
 
-    /// Puts the files on the server and pins them.
+    /// What replaces `contents()` in the same revision: another encoder in another
+    /// folder, and the other files unchanged.
+    static func correctedContents() -> [(path: String, data: Data)] {
+        [(correctedMil, bytes(6_000, seed: 50)), ("Encoder_v2.mlmodelc/weights/weight.bin", bytes(2_500_000, seed: 51))]
+            + contents().dropFirst(2)
+    }
+    static let correctedMil = "Encoder_v2.mlmodelc/model.mil"
+
+    func publishCorrected() throws -> PinnedModel {
+        try publish(variant: "int8-v2", contents: Self.correctedContents(), gitBlobs: [Self.correctedMil])
+    }
+
+    static func gitBlobSHA1(_ data: Data) -> String {
+        Insecure.SHA1.hash(data: Data("blob \(data.count)\0".utf8) + data).hexString
+    }
+
+    /// Puts the files on the server and pins them, those in `gitBlobs` by blob ID.
     func publish(
-        revision: String = revisionA, variant: String = "int8", seed: UInt64 = 1
+        revision: String = revisionA, variant: String = "int8", seed: UInt64 = 1,
+        contents: [(path: String, data: Data)]? = nil, gitBlobs: Set<String> = []
     ) throws -> PinnedModel {
-        let contents = Self.contents(seed: seed)
+        let contents = contents ?? Self.contents(seed: seed)
         let model = try PinnedModel(
             id: Self.id, name: "Test", purpose: "Testing.", host: "huggingface.co", repository: "Test/model",
             revision: revision, license: "MIT", attribution: "Nobody", variant: variant,
-            files: contents.map {
-                PinnedFile(path: $0.path, sizeBytes: Int64($0.data.count), sha256: SHA256.hash(data: $0.data).hexString)
+            files: contents.map { path, data in
+                gitBlobs.contains(path)
+                    ? PinnedFile(path: path, sizeBytes: Int64(data.count), gitBlobSHA1: Self.gitBlobSHA1(data))
+                    : PinnedFile(path: path, sizeBytes: Int64(data.count), sha256: SHA256.hash(data: data).hexString)
             }
         )
         for (path, data) in contents { server.serve(data, at: Self.address(path, revision)) }
@@ -115,15 +134,35 @@ final class Rig: Sendable {
     func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
 
     /// Installed, whole, and nothing left behind.
-    func expectInstalled(_ store: PinnedModelStore, _ model: PinnedModel, seed: UInt64 = 1) async throws {
+    func expectInstalled(
+        _ store: PinnedModelStore, _ model: PinnedModel, seed: UInt64 = 1, contents: [(path: String, data: Data)]? = nil
+    ) async throws {
         #expect(await store.state(of: Self.id) == .ready)
         let folder = try #require(await store.installedLocation(of: Self.id))
         #expect(folder.lastPathComponent == model.revision)
-        for (path, data) in Self.contents(seed: seed) {
+        for (path, data) in contents ?? Self.contents(seed: seed) {
             #expect(try Data(contentsOf: folder.appendingPathComponent(path)) == data)
         }
         #expect(!exists(stagingFolder(model.revision)))
         #expect(try trash().isEmpty)
+    }
+
+    /// The first set is whole on disk and nothing hands it out.
+    func expectUpdateRequired(_ store: PinnedModelStore) async throws {
+        #expect(await store.state(of: Self.id) == .updateRequired)
+        #expect(await store.stateStream(of: Self.id).first { _ in true } == .updateRequired)
+        #expect(await store.installedLocation(of: Self.id) == nil)
+        #expect(await store.verifiedLocation(of: Self.id) == nil)
+        let details = try #require(await store.details(of: Self.id))
+        #expect(details.updateAvailable && details.installedRevision == Self.revisionA)
+        try expectFirstSetOnDisk()
+    }
+
+    func expectFirstSetOnDisk() throws {
+        for (path, data) in Self.contents() {
+            #expect(try Data(contentsOf: installFolder().appendingPathComponent(path)) == data)
+        }
+        #expect(exists(installFolder().appendingPathComponent("installed.json")))
     }
 
     func expectNotInstalled(_ store: PinnedModelStore) async {
