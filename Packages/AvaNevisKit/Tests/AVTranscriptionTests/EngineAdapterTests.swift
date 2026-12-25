@@ -12,7 +12,10 @@ import Testing
     private actor FakeSetup: ModelSetupService {
         var current = ModelSetupState.notInstalled
         var folder: URL?
+        var isDamaged = false
         let states = Broadcaster<ModelSetupState>()
+
+        func damage() { isDamaged = true }
 
         func finish(_ folder: URL) {
             self.folder = folder
@@ -27,6 +30,7 @@ import Testing
         func cancel(_ model: ModelID) {}
         func remove(_ model: ModelID) async throws(ModelSetupError) { Issue.record("The engine must never remove") }
         func installedLocation(of model: ModelID) -> URL? { folder }
+        func verifiedLocation(of model: ModelID) -> URL? { isDamaged ? nil : folder }
     }
 
     @Test func theNetworkIsOffOnceAnEngineExists() {
@@ -53,6 +57,14 @@ import Testing
         await setup.finish(URL(fileURLWithPath: "/nowhere"))
         #expect(await signals.next() != nil)
         for language in [nil, "auto", "de", "de-CH"] { #expect(await engine.availability(language: language) == .ready) }
+    }
+
+    @Test func aModelThatFailsItsCheckIsNotLoaded() async {
+        let setup = FakeSetup()
+        await setup.finish(URL(fileURLWithPath: "/nowhere"))
+        await setup.damage()
+        let engine = ParakeetEngine(setup: setup, encoder: .standard)
+        await #expect(throws: EngineFailure.modelNotInstalled) { _ = try await engine.prepare(language: nil) }
     }
 
     @Test func aBrokenModelFolderIsReportedAndLeftAsItIs() async throws {

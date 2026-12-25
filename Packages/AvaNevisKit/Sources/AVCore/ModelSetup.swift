@@ -102,6 +102,18 @@ public protocol ModelSetupService: Sendable {
     /// Deletes only app-managed files of this model.
     func remove(_ model: ModelID) async throws(ModelSetupError)
 
-    /// The folder of a verified, installed model. `nil` unless `ready`.
+    /// The folder of an installed model that may be used. `nil` while it is being
+    /// checked or removed, and after a check or removal that failed. Reads no
+    /// file contents: to load the model, ask `verifiedLocation`.
     func installedLocation(of model: ModelID) async -> URL?
+
+    /// The folder to load the model from: `installedLocation`, once every file has
+    /// been hashed in this run of the app. The first call can take seconds.
+    /// `nil` if there is no such model or a file is not what was installed.
+    func verifiedLocation(of model: ModelID) async -> URL?
+}
+
+extension ModelSetupService {
+    /// For services that hold no files of their own, such as test doubles.
+    public func verifiedLocation(of model: ModelID) async -> URL? { await installedLocation(of: model) }
 }

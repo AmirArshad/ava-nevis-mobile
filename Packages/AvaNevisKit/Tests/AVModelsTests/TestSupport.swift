@@ -82,7 +82,8 @@ final class Rig: Sendable {
         delay: Duration = .zero,
         policy: DownloadPolicy? = nil,
         freeBytes: Int64? = nil,
-        crashAt: PinnedModelStore.Step? = nil
+        crashAt: PinnedModelStore.Step? = nil,
+        checkpoint: (@Sendable (PinnedModelStore.Step) throws -> Void)? = nil
     ) throws -> PinnedModelStore {
         var environment = PinnedModelStore.Environment.live
         environment.origin = server.origin
@@ -90,6 +91,7 @@ final class Rig: Sendable {
         environment.retryDelays = Array(repeating: delay, count: retries)
         environment.waitLimit = .milliseconds(50)
         environment.freeBytes = { _ in freeBytes }
+        if let checkpoint { environment.checkpoint = checkpoint }
         if let crashAt {
             environment.checkpoint = { if $0 == crashAt { throw SimulatedCrash() } }
         }
@@ -107,7 +109,7 @@ final class Rig: Sendable {
         directories.modelStaging.appendingPathComponent("test-model/\(revision)")
     }
     func partialFile(_ model: PinnedModel, _ path: String) -> URL {
-        stagingFolder(model.revision).appendingPathComponent("partial/\(model.files.first { $0.path == path }!.sha256)")
+        ModelFiles(directories: directories).partial(model.files.first { $0.path == path }!, of: model)
     }
 
     func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }

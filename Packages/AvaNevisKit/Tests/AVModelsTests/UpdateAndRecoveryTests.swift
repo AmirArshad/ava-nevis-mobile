@@ -243,6 +243,37 @@ import Testing
         #expect(!rig.exists(rig.directories.models.appendingPathComponent("test-model")))
     }
 
+    /// Neither of the two roots nor a folder on the way may be a link.
+    @Test(arguments: ["models", "model-staging", "model-staging/test-model"])
+    func nothingIsWrittenThroughALink(path: String) async throws {
+        let rig = try await Rig()
+        let model = try rig.publish()
+        let outside = rig.root.appendingPathComponent("outside")
+        let link = rig.directories.root.appendingPathComponent(path)
+        for folder in [outside, link.deletingLastPathComponent()] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: outside)
+        let files = ModelFiles(directories: rig.directories)
+        #expect(throws: ModelFiles.OutsideModelFolders.self) { try files.requireInside(link.appendingPathComponent("a/b")) }
+        #expect(throws: ModelFiles.OutsideModelFolders.self) { try files.createFolder(link.appendingPathComponent("a/b")) }
+        // The link itself goes at launch if it is where a model's folder belongs.
+        try? await rig.store(model).install(Rig.id)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: outside.path).isEmpty)
+    }
+
+    @Test func aModelBehindALinkIsNotInstalled() async throws {
+        let rig = try await Rig()
+        let model = try rig.publish()
+        try await rig.store(model).install(Rig.id)
+        let folder = rig.directories.models.appendingPathComponent("test-model")
+        let outside = rig.root.appendingPathComponent("test-model")
+        try FileManager.default.moveItem(at: folder, to: outside)
+        try FileManager.default.createSymbolicLink(at: folder, withDestinationURL: outside)
+        await rig.expectNotInstalled(try rig.store(model))
+        #expect(rig.exists(outside.appendingPathComponent(Rig.revisionA)))
+    }
+
     @Test func deletingOutsideTheModelFoldersIsRefused() async throws {
         let rig = try await Rig()
         let files = ModelFiles(directories: rig.directories)

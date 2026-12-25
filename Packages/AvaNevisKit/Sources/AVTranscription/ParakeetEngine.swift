@@ -186,7 +186,7 @@ actor ParakeetEngine: TranscriptionEngine {
     func loadKey(language: String?) -> String { encoder.fileName }
 
     func prepare(language: String?) async throws -> EngineCompute {
-        guard let folder = await setup.installedLocation(of: Self.model) else { throw EngineFailure.modelNotInstalled }
+        guard let folder = await setup.verifiedLocation(of: Self.model) else { throw EngineFailure.modelNotInstalled }
         if let missing = Self.missingFile(in: folder, encoder: encoder) {
             throw EngineFailure.loadFailed("Missing model file: \(missing)")
         }

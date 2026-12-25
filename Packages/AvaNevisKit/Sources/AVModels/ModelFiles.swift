@@ -61,7 +61,9 @@ struct InstalledSet: Sendable {
 ///
 ///     models/<model>/<revision>/<files>, installed.json
 ///     model-staging/<model>/<revision>/files/<files>      verified, complete
-///     model-staging/<model>/<revision>/partial/<sha256>   still arriving
+///     model-staging/<model>/<revision>/partial/<key>      still arriving
+///     model-staging/<model>/<revision>/replaced/          the variant that was
+///         installed, kept until the one that takes its place has a receipt
 ///     model-staging/.trash/<uuid>                         being deleted
 ///
 /// Deleting starts with a rename into `.trash`, so a model is either whole or
@@ -86,8 +88,14 @@ struct ModelFiles: Sendable {
     func stagedFiles(_ model: PinnedModel) -> URL { folder(stagingFolder(model), "files") }
     func partialFolder(_ model: PinnedModel) -> URL { folder(stagingFolder(model), "partial") }
     func partial(_ file: PinnedFile, of model: PinnedModel) -> URL {
-        partialFolder(model).appendingPathComponent(file.sha256, isDirectory: false)
+        partialFolder(model).appendingPathComponent(partialName(file), isDirectory: false)
     }
+    /// From the path, because two files may have the same contents, and from the
+    /// hash, because another variant may have other contents at the same path.
+    private func partialName(_ file: PinnedFile) -> String {
+        SHA256.hash(data: Data("\(file.path)\n\(file.sha256)".utf8)).hexString
+    }
+    private func replacedFolder(_ model: PinnedModel) -> URL { folder(stagingFolder(model), "replaced") }
 
     private func folder(_ parent: URL, _ name: String) -> URL {
         parent.appendingPathComponent(name, isDirectory: true)
@@ -122,8 +130,12 @@ struct ModelFiles: Sendable {
     }
 
     /// The set in `folder` if it has a valid receipt and every file is there.
-    func installedSet(in folder: URL) -> InstalledSet? {
-        guard FileState.of(folder).kind == .folder, case .valid(let receipt) = receipt(in: folder),
+    /// Files are checked against the receipt, so one that claims to be the
+    /// catalogue's set must also list the catalogue's files.
+    func installedSet(in folder: URL, of model: PinnedModel) -> InstalledSet? {
+        guard (try? requireInside(folder)) != nil, FileState.of(folder).kind == .folder,
+              case .valid(let receipt) = receipt(in: folder),
+              receipt.manifestDigest != model.manifestDigest || Set(receipt.files) == Set(model.files),
               hasAllSizes(receipt.files, in: folder)
         else { return nil }
         return InstalledSet(folder: folder, receipt: receipt)
@@ -131,14 +143,14 @@ struct ModelFiles: Sendable {
 
     /// The set the catalogue asks for.
     func currentSet(_ model: PinnedModel) -> InstalledSet? {
-        installedSet(in: installFolder(model)).flatMap { $0.receipt.manifestDigest == model.manifestDigest ? $0 : nil }
+        installedSet(in: installFolder(model), of: model).flatMap { $0.receipt.manifestDigest == model.manifestDigest ? $0 : nil }
     }
 
     /// The current set, or else the newest other one, which stays usable until
     /// the current one is installed.
     func usableSet(_ model: PinnedModel) -> InstalledSet? {
         currentSet(model)
-            ?? contents(modelFolder(model.id)).compactMap(installedSet(in:)).max {
+            ?? contents(modelFolder(model.id)).compactMap { installedSet(in: $0, of: model) }.max {
                 $0.receipt.installedAt < $1.receipt.installedAt
             }
     }
@@ -186,6 +198,7 @@ struct ModelFiles: Sendable {
     /// Folders and files made inside inherit the protection class.
     func prepareRoots() throws {
         for root in [models, staging] {
+            guard FileState.of(root).kind != .other else { throw OutsideModelFolders() }
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             try applyAttributes(to: root)
         }
@@ -208,6 +221,8 @@ struct ModelFiles: Sendable {
     }
 
     func createFolder(_ url: URL) throws {
+        try requireInside(url)
+        guard FileState.of(url).kind != .other else { throw OutsideModelFolders() }
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     }
 
@@ -236,18 +251,20 @@ struct ModelFiles: Sendable {
             }
         }
         if FileState.of(root).kind == .folder { visit(root, "") } else { try? discard(root) }
-        let hashes = Set(model.files.map(\.sha256))
+        let names = Set(model.files.map(partialName))
         for item in contents(partialFolder(model))
-        where !hashes.contains(item.lastPathComponent) || FileState.of(item).kind != .file {
+        where !names.contains(item.lastPathComponent) || FileState.of(item).kind != .file {
             try? discard(item)
         }
     }
 
-    /// Puts the whole staged set in place with one rename. If a different set of
-    /// the same revision is there, the two trade places and the old one goes.
+    /// Puts the whole staged set in place with one rename. A different set of the
+    /// same revision is moved aside first and not deleted: it goes only when the
+    /// new one has its receipt, and `demote` brings it back if that never comes.
     func promote(_ model: PinnedModel) throws {
         let source = stagedFiles(model)
         let target = installFolder(model)
+        try requireInside(source)
         try requireInside(target)
         // Every folder's entries must be on disk before the rename is.
         for folder in Set(model.files.map { source.appendingPathComponent($0.path).deletingLastPathComponent().path }) {
@@ -258,15 +275,20 @@ struct ModelFiles: Sendable {
             }
         }
         try createFolder(target.deletingLastPathComponent())
-        if FileState.of(target).kind == .nothing {
-            try move(source, to: target)
-        } else {
-            guard renamex_np(source.path, target.path, UInt32(RENAME_SWAP)) == 0 else { throw Self.posixError(errno) }
-            try discard(source)
+        try DurableFile.syncDirectory(models)
+        if FileState.of(target).kind != .nothing {
+            try discard(replacedFolder(model))
+            try move(target, to: replacedFolder(model))
         }
-        try applyAttributes(to: target)
-        try DurableFile.syncDirectory(target.deletingLastPathComponent())
-        try DurableFile.syncDirectory(source.deletingLastPathComponent())
+        do {
+            try move(source, to: target)
+            try applyAttributes(to: target)
+            try DurableFile.syncDirectory(target.deletingLastPathComponent())
+            try DurableFile.syncDirectory(source.deletingLastPathComponent())
+        } catch {
+            try? demote(model)
+            throw error
+        }
     }
 
     func writeReceipt(for model: PinnedModel, date: Date) throws {
@@ -287,12 +309,27 @@ struct ModelFiles: Sendable {
         try DurableFile.syncDirectory(models)
     }
 
+    func hasReplaced(_ model: PinnedModel) -> Bool { FileState.of(replacedFolder(model)).kind == .folder }
+
+    /// Puts the variant that was installed before back in its place, if that is
+    /// free. Its receipt is still in it.
+    func restoreReplaced(_ model: PinnedModel) throws {
+        let target = installFolder(model)
+        guard hasReplaced(model), FileState.of(target).kind == .nothing else { return }
+        try requireInside(replacedFolder(model))
+        try createFolder(target.deletingLastPathComponent())
+        try move(replacedFolder(model), to: target)
+        try applyAttributes(to: target)
+        try DurableFile.syncDirectory(target.deletingLastPathComponent())
+        try DurableFile.syncDirectory(stagingFolder(model))
+    }
+
     /// Takes a folder that is not a whole model out of `models`. Its files go
     /// back to staging, where the next install checks each one and fetches only
-    /// what is missing or wrong.
+    /// what is missing or wrong. The variant it was to replace returns.
     func demote(_ model: PinnedModel) throws {
         let source = installFolder(model)
-        guard FileState.of(source).kind != .nothing else { return }
+        guard FileState.of(source).kind != .nothing else { return try restoreReplaced(model) }
         try requireInside(source)
         let target = stagedFiles(model)
         if FileState.of(source).kind == .folder, FileState.of(target).kind == .nothing {
@@ -302,6 +339,7 @@ struct ModelFiles: Sendable {
         } else {
             try discard(source)
         }
+        try restoreReplaced(model)
     }
 
     /// Deletes a file or folder of ours: first out of sight in one step, then for
@@ -339,6 +377,7 @@ struct ModelFiles: Sendable {
             let rootPath = root.pathComponents
             let path = url.pathComponents
             guard path.count > rootPath.count, Array(path.prefix(rootPath.count)) == rootPath else { continue }
+            guard FileState.of(root).kind != .other else { throw OutsideModelFolders() }
             var parent = root
             for name in path[rootPath.count..<(path.count - 1)] {
                 parent.appendPathComponent(name)

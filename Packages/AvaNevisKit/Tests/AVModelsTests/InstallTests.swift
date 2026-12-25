@@ -129,6 +129,22 @@ import Testing
         try await rig.expectInstalled(store, model)
     }
 
+    /// A sign-in page, for example, answers 200 with a body of its own.
+    @Test(arguments: [LoopbackServer.Behaviour.body(Data("<html>sign in</html>".utf8)), .wrongTotal])
+    func anAnswerOfAnotherSizeKeepsWhatHadArrived(behaviour: LoopbackServer.Behaviour) async throws {
+        let rig = try await Rig()
+        let model = try rig.publish()
+        rig.server.plan([.hangUp(after: 500_000), behaviour], for: Rig.address(Rig.big))
+        let store = try rig.store(model, retries: 1)
+        await #expect(throws: ModelSetupError.self) { try await store.install(Rig.id) }
+        #expect(await store.state(of: Rig.id).failureCode == "MODEL_DOWNLOAD_FAILED")
+        #expect(await store.details(of: Rig.id)?.stagedBytes == 505_000)
+
+        try await store.install(Rig.id)
+        try await rig.expectInstalled(store, model)
+        #expect(rig.server.requests(for: Rig.address(Rig.big)).last?.range == "bytes=500000-")
+    }
+
     @Test func aMissingFileIsNotTriedAgain() async throws {
         let rig = try await Rig()
         let model = try rig.publish()
@@ -208,6 +224,8 @@ import Testing
         let store = try rig.store(model)
         await #expect(throws: ModelSetupError.self) { try await store.install(Rig.id) }
         #expect(rig.server.requests(for: path).count == DownloadRules.maximumRedirects + 1)
+        // Every address was an approved one, so the message must not say otherwise.
+        #expect(await store.state(of: Rig.id).failureCode == "MODEL_DOWNLOAD_FAILED")
     }
 
     @Test func cancelKeepsWhatArrivedAndInstallGoesOn() async throws {

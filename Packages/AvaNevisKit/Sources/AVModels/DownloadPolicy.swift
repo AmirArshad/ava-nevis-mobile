@@ -21,11 +21,16 @@ struct DownloadPolicy: Sendable {
     )
 
     func allows(_ url: URL) -> Bool {
+        // The host as written: an escaped name is never one of ours, whatever it
+        // decodes to.
         guard url.scheme?.lowercased() == scheme,
-              let host = url.host(percentEncoded: false)?.lowercased(), hosts.contains(host),
+              let host = url.host(percentEncoded: true)?.lowercased(), hosts.contains(host),
               url.user == nil, url.password == nil
         else { return false }
-        guard let port = url.port else { return true }
+        guard let port = url.port else {
+            // `host:` has no port either, but is not an address the source sends.
+            return url.absoluteString.wholeMatch(of: /[^:]+:\/\/[^\/?#]*:(?:[\/?#].*)?/) == nil
+        }
         return ports.map { $0.contains(port) } ?? (port == 443)
     }
 }
@@ -146,6 +151,8 @@ enum DownloadRules {
         guard let match = value.wholeMatch(of: /(?i:bytes)\s+(\d+)-(\d+)\/(\d+|\*)/),
               let start = Int64(match.1), let end = Int64(match.2), start <= end
         else { return nil }
-        return (start, end, Int64(match.3))
+        if match.3 == "*" { return (start, end, nil) }
+        guard let total = Int64(match.3) else { return nil }
+        return (start, end, total)
     }
 }
