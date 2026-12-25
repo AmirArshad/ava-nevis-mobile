@@ -6,7 +6,7 @@ import UIKit
 
 /// Shows a view in a window of its own for as long as this lives.
 @MainActor
-private final class Hosted {
+final class Hosted {
     let window: UIWindow
     /// Another test's cover can still be in the scene.
     private let earlier: [UIWindow]
@@ -25,6 +25,13 @@ private final class Hosted {
         window.windowLevel = .alert
         window.rootViewController = UIHostingController(rootView: view)
         window.makeKeyAndVisible()
+    }
+
+    /// What stands on top of everything else in this window.
+    var alert: UIAlertController? {
+        var top = window.rootViewController
+        while let next = top?.presentedViewController { top = next }
+        return top as? UIAlertController
     }
 
     isolated deinit { window.isHidden = true }
