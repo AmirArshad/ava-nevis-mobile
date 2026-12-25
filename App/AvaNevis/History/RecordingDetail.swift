@@ -202,6 +202,7 @@ private struct RecordingHeader: View {
                 .foregroundStyle(AvaTheme.ink)
                 .focused(editing)
                 .submitLabel(.done)
+                .accessibilityLabel("Recording name")
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityHint("Edits the name of this recording")
                 // Return ends the edit; a name has one line, however it wraps.
