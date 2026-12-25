@@ -219,12 +219,15 @@ final class ModelSetupModel {
         hasLoaded = true
     }
 
-    func perform(_ action: ModelSetupPresentation.Action) async {
+    /// - Parameter willDownload: called when the checks have let a download through,
+    ///   before it starts. Not called when nothing is downloaded.
+    func perform(_ action: ModelSetupPresentation.Action, willDownload: () -> Void = {}) async {
         notice = nil
         switch action {
         case .download, .continueDownload, .tryAgain, .update:
             await refresh()
             guard gate == .allowed else { return }
+            willDownload()
             await install()
         case .cancel:
             await setup.cancel(model)

@@ -46,6 +46,15 @@ private func makeChoice(_ script: SettingsScript, deviceLanguages: [String] = ["
         #expect(choice.summary.contains("wait until you choose one"))
     }
 
+    @Test func nothingIsPromisedBeforeTheEngineHasAnswered() async {
+        let script = SettingsScript(models: ScriptedModelStore(.ready)) { $0.transcriptionEngine = .parakeetV3 }
+        let choice = makeChoice(script)
+        #expect(!choice.summary.contains("are transcribed"))
+        #expect(choice.summary.contains("Checking"))
+        await choice.load()
+        #expect(choice.summary == "New recordings are transcribed on this iPhone with Parakeet v3.")
+    }
+
     @Test func choosingAnEngineLeadsToSetupAndDownloadsNothing() async {
         let script = SettingsScript()
         #expect(await makeChoice(script).choose(.parakeetV3) == .needsSetup)
