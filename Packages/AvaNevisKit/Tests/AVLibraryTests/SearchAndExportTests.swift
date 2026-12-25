@@ -1,6 +1,7 @@
 import AVCore
 @testable import AVLibrary
 import Foundation
+import SQLite3
 import Testing
 
 @Suite struct SearchTests {
@@ -106,6 +107,96 @@ import Testing
         try handle.write(contentsOf: Data(repeating: 0xEE, count: size - 4096))
         try handle.close()
         #expect(try await files.open().search("naive").count == 1)
+    }
+
+    /// Every hit and its place, by the rule and without the index: recordings newest first,
+    /// in each the title and then the lines by time.
+    private func expected(_ query: String, _ library: FileRecordingLibrary) async throws -> [SearchHit] {
+        let words = SearchText.words(query)
+        var hits: [SearchHit] = []
+        for recording in try await library.recordings() {
+            if SearchText.matches(recording.title, words: words) { hits.append(SearchHit(recordingID: recording.id, position: nil, snippet: recording.title)) }
+            for segment in try await library.transcript(for: recording.id)?.segments ?? [] where SearchText.matches(segment.text, words: words) {
+                hits.append(SearchHit(recordingID: recording.id, position: segment.start, snippet: segment.text))
+            }
+        }
+        return hits
+    }
+
+    private static let queries = ["budget", "bud", "bu", "budget 1", "budget line 1", "Übergang", "کتاب", "会議", "title 1", "roadmap", "nowhere"]
+
+    /// Several recordings with transcripts, one without, and one of the desktop.
+    private func corpus(_ count: Int) async throws -> (TestLibrary, FileRecordingLibrary, [RecordingID]) {
+        let files = try TestLibrary()
+        try files.seedDesktop()
+        let library = files.open()
+        var ids: [RecordingID] = []
+        for index in 0..<count {
+            let id = try await library.commit(files.capture("s\(index)", at: TestLibrary.clock + Double(index % 3) * 100 + Double(index)))
+            if index % 4 == 1 { try await library.rename(id, to: "Budget title \(index)") }
+            if index != 2 {
+                try await library.saveTranscript(transcript((0..<4).map {
+                    (Double($0), Double($0) + 1, ["budget line", "Der Übergang", "می‌خواهم كتاب", "今日は会議 budget"][$0] + " \(index)")
+                }), for: id)
+            }
+            ids.append(id)
+        }
+        return (files, library, ids)
+    }
+
+    private func expectAll(_ files: TestLibrary, _ library: FileRecordingLibrary, _ label: String) async throws {
+        for query in Self.queries {
+            let hits = try await expected(query, library)
+            #expect(hits.isEmpty == (query == "nowhere"), "\(label): \(query)")
+            #expect(try await library.search(query) == hits, "\(label): \(query)")
+        }
+    }
+
+    @Test func theHitsAndTheirOrderAreThoseOfTheFiles() async throws {
+        let (files, library, _) = try await corpus(12)
+        try await expectAll(files, library, "cold")
+        try await expectAll(files, library, "warm")
+        try await expectAll(files, files.open(), "next launch")
+    }
+
+    /// Changed, removed and added in one update, by this library and behind its back.
+    @Test func anUpdateBringsTheIndexInLine() async throws {
+        let (files, library, ids) = try await corpus(12)
+        try await expectAll(files, library, "before")
+        try await library.saveTranscript(transcript([(0, 1, "budget line 2, changed"), (1, 2, "今日は会議")]), for: ids[3])
+        try await library.rename(ids[4], to: "Budget title 3")
+        try await library.delete(ids[5])
+        try await library.commit(files.capture("new", at: TestLibrary.clock + 5_000))
+        try files.write(desktopTranscript.replacingOccurrences(of: "roadmap", with: "budget"), to: "meeting_20260302_101500.md")
+        try await expectAll(files, library, "changed")
+        var rows = try files.rows()
+        rows.removeAll { [ids[6], ids[7]].map(\.rawValue).contains(RecordMapping.id($0)) }
+        try LibraryContents.serialize(rows).write(to: files["meetings.json"])
+        try await expectAll(files, library, "an older list")
+    }
+
+    /// An update that fails half way changes nothing, and the next one starts from there.
+    @Test func aFailureInTheMiddleOfAnUpdateLeavesTheIndexAsItWas() throws {
+        let files = try TestLibrary()
+        let url = files.base.appendingPathComponent("index.sqlite")
+        let index = try SearchIndex(url: url)
+        func lines(_ id: String) -> [SearchableLine] { [SearchableLine(position: nil, text: "title \(id)"), SearchableLine(position: 1, text: "budget \(id)")] }
+        try index.update(signatures: ["a": "1", "b": "1"], lines: lines)
+        let before = try index.search(["budget"])
+        #expect(Set(before.keys) == ["a", "b"])
+
+        // Another connection makes the last insert of every recording fail.
+        var other: OpaquePointer?
+        #expect(sqlite3_open(url.path, &other) == SQLITE_OK)
+        defer { sqlite3_close(other) }
+        #expect(sqlite3_exec(other, "CREATE TRIGGER refuse BEFORE INSERT ON recordings WHEN new.id = 'c' BEGIN SELECT RAISE(ABORT, 'no'); END", nil, nil, nil) == SQLITE_OK)
+        #expect(throws: SearchIndex.Failure.self) { try index.update(signatures: ["b": "2", "c": "1"], lines: lines) }
+        #expect(try index.search(["budget"]) == before)
+        #expect(sqlite3_exec(other, "DROP TRIGGER refuse", nil, nil, nil) == SQLITE_OK)
+        try index.update(signatures: ["b": "2", "c": "1"], lines: lines)
+        #expect(try Set(index.search(["budget"]).keys) == ["b", "c"])
+        try index.remove("b")
+        #expect(try Set(index.search(["budget"]).keys) == ["c"])
     }
 
     @Test func withoutAnIndexTheFilesAreRead() async throws {
