@@ -22,15 +22,32 @@ public enum PCMDownmix {
         precondition(channels > 0 && samples.count.isMultiple(of: channels))
         let frames = samples.count / channels
         guard frames > 0 else { return [] }
-        return samples.withUnsafeBufferPointer { input in
-            var sum = [Float](repeating: 0, count: frames)
-            var one = [Float](repeating: 0, count: frames)
-            for channel in 0..<channels {
-                vDSP_vflt16(input.baseAddress! + channel, channels, &one, 1, vDSP_Length(frames))
-                vDSP.add(sum, one, result: &sum)
-            }
-            return vDSP.multiply(scale / Float(channels), sum)
+        return [Float](unsafeUninitializedCapacity: frames) { buffer, count in
+            var scratch: [Float] = []
+            write(samples, channels: channels, scale: scale, to: buffer.baseAddress!, scratch: &scratch)
+            count = frames
         }
+    }
+
+    /// The same as `monoFloat`, into memory with room for every frame. `scratch` grows
+    /// to what is needed and can be used again; one channel needs none.
+    fileprivate static func write(
+        _ samples: [Int16], channels: Int, scale: Float = 1 / 32_768, to output: UnsafeMutablePointer<Float>, scratch: inout [Float]
+    ) {
+        precondition(channels > 0 && samples.count.isMultiple(of: channels))
+        let frames = samples.count / channels
+        guard frames > 0 else { return }
+        if channels > 1, scratch.count < frames { scratch = [Float](repeating: 0, count: frames) }
+        let length = vDSP_Length(frames)
+        samples.withUnsafeBufferPointer { input in
+            vDSP_vflt16(input.baseAddress!, channels, output, 1, length)
+            for channel in 1..<channels {
+                vDSP_vflt16(input.baseAddress! + channel, channels, &scratch, 1, length)
+                vDSP_vadd(output, 1, scratch, 1, output, 1, length)
+            }
+        }
+        var factor = scale / Float(channels)
+        vDSP_vsmul(output, 1, &factor, output, 1, length)
     }
 }
 
@@ -180,6 +197,7 @@ public final class SpeechAudioReader {
     private final class Feed: @unchecked Sendable {
         let source: any AudioFileReader
         let buffer: AVAudioPCMBuffer
+        private var scratch: [Float] = []
         var error: (any Error)?
 
         init(source: any AudioFileReader, buffer: AVAudioPCMBuffer) {
@@ -194,9 +212,9 @@ public final class SpeechAudioReader {
                     status.pointee = .endOfStream
                     return nil
                 }
-                let mono = PCMDownmix.monoFloat(samples, channels: source.format.channels)
-                buffer.floatChannelData![0].update(from: mono, count: mono.count)
-                buffer.frameLength = AVAudioFrameCount(mono.count)
+                let channels = source.format.channels
+                PCMDownmix.write(samples, channels: channels, to: buffer.floatChannelData![0], scratch: &scratch)
+                buffer.frameLength = AVAudioFrameCount(samples.count / channels)
                 status.pointee = .haveData
                 return buffer
             } catch {

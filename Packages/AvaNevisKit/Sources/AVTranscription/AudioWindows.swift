@@ -113,6 +113,8 @@ actor AudioWindowSource {
         var mono = [Float](repeating: 0, count: Int(input.count))
         let from = max(0, input.lowerBound)
         let to = min(reader.frameCount, input.upperBound)
+        // One channel of one read, used again for the next.
+        var values: [Float] = []
         do {
             if from < to { try reader.seek(toFrame: from) }
             var position = from
@@ -123,7 +125,7 @@ actor AudioWindowSource {
                 let base = Int(position - input.lowerBound)
                 let used = min(frames, Int(to - position))
                 var scale = 1 / (32_768 * Float(channels))
-                var values = [Float](repeating: 0, count: used)
+                if values.count < used { values = [Float](repeating: 0, count: used) }
                 mono.withUnsafeMutableBufferPointer { target in
                     for channel in 0..<channels {
                         chunk.withUnsafeBufferPointer {

@@ -454,4 +454,43 @@ import Testing
         #expect(buffer.frameLength == 16_000)
         #expect(abs(Int(try #require(buffer.int16ChannelData)[0][8_000]) - 16_384) <= 1)
     }
+
+    /// Window after window gets exactly what a converter of its own would give it, also
+    /// after a longer one, a shorter one and a loud one.
+    @Test(arguments: [
+        (AVAudioCommonFormat.pcmFormatInt16, 16_000.0), (.pcmFormatFloat32, 16_000), (.pcmFormatInt16, 24_000),
+        (.pcmFormatFloat32, 48_000), (.pcmFormatFloat32, 44_100), (.pcmFormatInt16, 8_000),
+    ])
+    func everyWindowIsConvertedAsIfItWereTheFirst(common: AVAudioCommonFormat, rate: Double) throws {
+        let format = try #require(AVAudioFormat(commonFormat: common, sampleRate: rate, channels: 1, interleaved: true))
+        let source = try #require(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false))
+        func fresh(_ samples: [Float]) throws -> [UInt8] {
+            let input = try #require(AVAudioPCMBuffer(pcmFormat: source, frameCapacity: AVAudioFrameCount(max(1, samples.count))))
+            for (index, sample) in samples.enumerated() { input.floatChannelData![0][index] = sample }
+            input.frameLength = AVAudioFrameCount(samples.count)
+            if format == source { return bytes(input) }
+            let converter = try #require(AVAudioConverter(from: source, to: format))
+            let capacity = AVAudioFrameCount(Double(samples.count) * rate / 16_000 + 4_096)
+            let output = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity))
+            nonisolated(unsafe) var pending: AVAudioPCMBuffer? = input
+            let status = converter.convert(to: output, error: nil) { _, state in
+                defer { pending = nil }
+                state.pointee = pending == nil ? .endOfStream : .haveData
+                return pending
+            }
+            #expect(status != .error)
+            return bytes(output)
+        }
+        func bytes(_ buffer: AVAudioPCMBuffer) -> [UInt8] {
+            let list = buffer.audioBufferList.pointee.mBuffers
+            return Array(UnsafeRawBufferPointer(start: list.mData, count: Int(list.mDataByteSize)))
+        }
+
+        for (index, count) in [51_200, 16_001, 1, 512_000, 480, 0, 300_007, 300_007].enumerated() {
+            let samples = (0..<count).map { Float(sin(Double($0 * (index + 1)) * 0.05)) * (index % 3 == 0 ? 1.2 : 0.3) }
+            let expected = try fresh(samples)
+            #expect(count == 0 || !expected.isEmpty)
+            #expect(try bytes(AppleSpeechEngine.buffer(samples, format: format)) == expected, "window \(index)")
+        }
+    }
 }

@@ -51,6 +51,8 @@ enum PieceAssembly {
 
     // MARK: Across a window edge
 
+    /// How many pieces on each side of the edge are compared.
+    static let seamPieces = 8
     /// How far from the edge the two windows are compared, and how far apart the
     /// same word may be timed in both.
     static let seamReach: TimeInterval = 0.75
@@ -68,11 +70,12 @@ enum PieceAssembly {
     /// claim (dropped here) and a word neither claims (put back here).
     ///
     /// - Parameters:
-    ///   - previous: what the transcript holds so far.
+    ///   - previous: what the transcript holds so far. Its last `seamPieces` pieces
+    ///     are enough.
     ///   - lookahead: what the earlier window heard after the edge and did not keep.
     ///   - following: everything the new window heard, in recording time.
     static func join(previous: [TimedPiece], lookahead: [TimedPiece], following: [TimedPiece], seam: TimeInterval) -> [TimedPiece] {
-        let tail = previous.suffix(8).filter { abs($0.start - seam) <= seamReach }
+        let tail = previous.suffix(seamPieces).filter { abs($0.start - seam) <= seamReach }
 
         // Claimed by neither: the earlier window put it after the edge, the new
         // one puts it before.
@@ -85,7 +88,7 @@ enum PieceAssembly {
 
         // Claimed by both: the longest run that ends the transcript and starts
         // the new window.
-        let head = owned.prefix(8).filter { $0.start - seam <= seamReach }
+        let head = owned.prefix(seamPieces).filter { $0.start - seam <= seamReach }
         var duplicates = 0
         if lost.isEmpty {
             for length in stride(from: min(tail.count, head.count), through: 1, by: -1) {

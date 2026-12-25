@@ -47,9 +47,17 @@ struct WindowRecord: Hashable, Codable, Sendable {
 }
 
 struct Checkpoint: Sendable {
-    var windows: [WindowRecord] = []
+    private(set) var windows: [WindowRecord] = []
+    /// The last pieces so far, as many as joining the next window looks at.
+    private(set) var tail: [TimedPiece] = []
     var position: Int64 { windows.last?.end ?? 0 }
+    /// Everything so far. Put together anew each time, so not for every window.
     var pieces: [TimedPiece] { windows.flatMap(\.pieces) }
+
+    mutating func append(_ window: WindowRecord) {
+        windows.append(window)
+        tail = Array((tail + window.pieces.suffix(PieceAssembly.seamPieces)).suffix(PieceAssembly.seamPieces))
+    }
 }
 
 /// The queue's folder: one folder per job.
@@ -114,7 +122,7 @@ struct JobStore: Sendable {
                 clearCheckpoint(id)
                 return Checkpoint()
             }
-            checkpoint.windows.append(record)
+            checkpoint.append(record)
         }
         return checkpoint
     }

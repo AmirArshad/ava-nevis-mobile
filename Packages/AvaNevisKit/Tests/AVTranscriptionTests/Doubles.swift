@@ -215,7 +215,11 @@ actor ScriptedEngine: TranscriptionEngine {
     var behaviours: [Int: WindowBehaviour] = [:]
     var failsAlways = false
     var beforeWindow: (@Sendable (Int) async -> Void)?
+    /// How far from its true time a word is heard, in a window with this offset.
+    var timing: (@Sendable (SpokenWord, _ offset: Double) -> Double)?
     private(set) var offsets: [Double] = []
+    /// What was returned, by the offset of the window.
+    private(set) var heard: [Double: [TimedPiece]] = [:]
     private var calls = 0
     private let ready = Broadcaster<Void>()
     private var hung: [UnsafeContinuation<Void, Never>] = []
@@ -291,9 +295,17 @@ actor ScriptedEngine: TranscriptionEngine {
             throw EngineFailure.modelNotInstalled
         case nil: break
         }
+        var words = words
+        if let timing {
+            words = words.map {
+                let shift = timing($0, window.offset)
+                return SpokenWord(start: $0.start + shift, end: $0.end + shift, text: $0.text)
+            }
+        }
         let pieces = words.filter { $0.start >= window.offset && $0.start < window.offset + window.duration }.map {
             TimedPiece(start: $0.start - window.offset, end: min($0.end - window.offset, window.duration), text: $0.text)
         }
+        heard[window.offset] = pieces
         return EngineOutput(pieces: pieces)
     }
 
@@ -332,9 +344,15 @@ final class FakeTime: @unchecked Sendable {
         get { lock.withLock { running } }
         set { lock.withLock { running = newValue } }
     }
+    private var through: Duration?
+    /// Sleeps of this length end also while time stands still.
+    var letsThrough: Duration? {
+        get { lock.withLock { through } }
+        set { lock.withLock { through = newValue } }
+    }
 
     func sleep(_ duration: Duration) async throws {
-        while !isRunning { try await Task.sleep(for: .milliseconds(1)) }
+        while !isRunning, letsThrough != duration { try await Task.sleep(for: .milliseconds(1)) }
         try Task.checkCancellation()
         await Task.yield()
     }

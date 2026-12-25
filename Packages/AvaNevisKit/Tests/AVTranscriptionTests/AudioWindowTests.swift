@@ -100,4 +100,49 @@ import Testing
         try data.write(to: file)
         #expect(try FileIdentity.of(file) != first)
     }
+
+    /// Noise, other in each channel, in reads of changing length.
+    private struct Noise: AudioFileDecoding {
+        let channels: Int
+        let samples: [Int16]
+
+        init(channels: Int, frames: Int) {
+            self.channels = channels
+            samples = (0..<frames * channels).map { Int16(truncatingIfNeeded: ($0 &* 1_103_515_245 &+ 12_345) >> 9) }
+        }
+
+        func openReader(for url: URL) -> any AudioFileReader { Reader(self) }
+
+        final class Reader: AudioFileReader {
+            private let noise: Noise
+            private var position = 0
+            private var reads = 0
+            init(_ noise: Noise) { self.noise = noise }
+            var format: PCMFormat { PCMFormat(sampleRate: 16_000, channels: noise.channels) }
+            var frameCount: Int64 { Int64(noise.samples.count / noise.channels) }
+            func seek(toFrame frame: Int64) { position = Int(frame) }
+            func close() {}
+            func read(maxFrames: Int) -> [Int16] {
+                reads += 1
+                let end = min(position + min(maxFrames, [48_000, 961, 5_760, 7][reads % 4]), Int(frameCount))
+                defer { position = end }
+                return Array(noise.samples[position * noise.channels..<end * noise.channels])
+            }
+        }
+    }
+
+    @Test(arguments: [1, 2]) func aWindowIsExactlyTheAverageOfTheChannels(channels: Int) async throws {
+        let noise = Noise(channels: channels, frames: 40 * 16_000 + 3)
+        let source = try AudioWindowSource(url: url, decoding: noise)
+        var position: Int64 = 0
+        while let window = try await source.window(from: position) {
+            let first = Int(window.audio.offset * 16_000)
+            let expected = (first..<first + window.audio.samples.count).map { frame in
+                (0..<channels).reduce(Float(0)) { $0 + Float(noise.samples[frame * channels + $1]) / Float(32_768 * channels) }
+            }
+            #expect(window.audio.samples == expected)
+            position = window.end
+        }
+        #expect(position == Int64(noise.samples.count / channels))
+    }
 }
