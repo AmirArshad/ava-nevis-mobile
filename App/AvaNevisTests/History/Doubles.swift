@@ -1,0 +1,215 @@
+import AVCore
+import AVFAudio
+import Foundation
+@testable import AvaNevis
+
+func sample(_ id: String, title: String = "Title", status: TranscriptionStatus = .pending, audioOnly: Bool = false,
+            request: TranscriptionRequest? = nil) -> Recording {
+    Recording(id: RecordingID(id), title: title, date: Date(timeIntervalSince1970: 1_700_000_000), duration: 60,
+              audioOnly: audioOnly, transcription: status, transcriptionRequest: request)
+}
+
+/// Waits for something another task does. Fails by returning false, not by hanging.
+@MainActor func eventually(_ condition: () async -> Bool) async -> Bool {
+    for _ in 0..<400 {
+        if await condition() { return true }
+        try? await Task.sleep(for: .milliseconds(5))
+    }
+    return false
+}
+
+actor LibraryDouble: RecordingLibrary {
+    var items: [Recording]
+    var transcripts: [RecordingID: Transcript] = [:]
+    var hits: [SearchHit] = []
+    var failure: LibraryError?
+    private(set) var calls: [String] = []
+    private var listeners: [AsyncStream<LibraryChange>.Continuation] = []
+
+    init(_ items: [Recording] = []) { self.items = items }
+
+    func set(items: [Recording]) { self.items = items }
+    func set(hits: [SearchHit]) { self.hits = hits }
+    func set(failure: LibraryError?) { self.failure = failure }
+    func set(_ transcript: Transcript, for id: RecordingID) { transcripts[id] = transcript }
+    func send(_ change: LibraryChange) { listeners.forEach { $0.yield(change) } }
+    private func check() throws { if let failure { throw failure } }
+
+    func recordings() throws -> [Recording] { try check(); return items }
+    func recording(_ id: RecordingID) throws -> Recording? { try check(); return items.first { $0.id == id } }
+    func changes() -> AsyncStream<LibraryChange> {
+        let (stream, continuation) = AsyncStream.makeStream(of: LibraryChange.self)
+        listeners.append(continuation)
+        return stream
+    }
+    func rename(_ id: RecordingID, to title: String) throws {
+        calls.append("rename \(id) \(title)")
+        try check()
+        if let index = items.firstIndex(where: { $0.id == id }) { items[index].title = title }
+        send(.updated(id))
+    }
+    func delete(_ id: RecordingID) throws {
+        calls.append("delete \(id)")
+        try check()
+        items.removeAll { $0.id == id }
+        send(.deleted(id))
+    }
+    func setTag(_ tag: String?, for id: RecordingID) {}
+    func audioURL(for id: RecordingID) throws -> URL { throw LibraryError.audioMissing(id) }
+    func transcript(for id: RecordingID) -> Transcript? { transcripts[id] }
+    func saveTranscript(_ transcript: Transcript, for id: RecordingID) {}
+    func markTranscriptionPending(_ id: RecordingID, request: TranscriptionRequest) throws { calls.append("pending \(id) \(request.engine)"); try check() }
+    func markTranscriptionFailed(_ id: RecordingID, code: String, message: String?) { calls.append("failed \(id) \(code)") }
+    func search(_ query: String) throws -> [SearchHit] { calls.append("search \(query)"); try check(); return hits }
+    func exportTranscript(_ id: RecordingID, as format: TranscriptExportFormat) throws -> URL { throw LibraryError.notFound(id) }
+    func commit(_ capture: FinishedCapture) throws -> RecordingID { throw LibraryError.writeFailed("double") }
+}
+
+actor TranscriptionDouble: TranscriptionService {
+    var states: [RecordingID: TranscriptionJobState] = [:]
+    var descriptors: [EngineDescriptor] = []
+    var availabilities: [EngineID: EngineAvailability] = [:]
+    var failure: TranscriptionError?
+    private(set) var calls: [String] = []
+    private var listeners: [AsyncStream<TranscriptionJobUpdate>.Continuation] = []
+
+    func set(_ state: TranscriptionJobState, for id: RecordingID) {
+        states[id] = state
+        listeners.forEach { $0.yield(TranscriptionJobUpdate(recordingID: id, engine: .parakeetV3, state: state)) }
+    }
+    func set(failure: TranscriptionError?) { self.failure = failure }
+    func set(engines: [(EngineDescriptor, EngineAvailability)]) {
+        descriptors = engines.map(\.0)
+        availabilities = Dictionary(uniqueKeysWithValues: engines.map { ($0.0.id, $0.1) })
+    }
+
+    func engines() -> [EngineDescriptor] { descriptors }
+    func availability(of engine: EngineID, language: String?) -> EngineAvailability { availabilities[engine] ?? .ready }
+    func enqueue(_ id: RecordingID, request: TranscriptionRequest) throws(TranscriptionError) {
+        calls.append("enqueue \(id) \(request.engine)")
+        if let failure { throw failure }
+    }
+    func cancel(_ id: RecordingID) { calls.append("cancel \(id)") }
+    func resumePending() {}
+    func setAppActive(_ active: Bool) {}
+    func jobState(for id: RecordingID) -> TranscriptionJobState? { states[id] }
+    func jobUpdates() -> AsyncStream<TranscriptionJobUpdate> {
+        let (stream, continuation) = AsyncStream.makeStream(of: TranscriptionJobUpdate.self)
+        listeners.append(continuation)
+        return stream
+    }
+}
+
+actor RecorderDouble: Recorder {
+    private var current = RecorderStatus.idle
+    private var listeners: [AsyncStream<RecorderStatus>.Continuation] = []
+
+    init(phase: RecorderPhase = .idle) { current.phase = phase }
+
+    func set(_ phase: RecorderPhase) {
+        current.phase = phase
+        listeners.forEach { $0.yield(current) }
+    }
+    func status() -> RecorderStatus { current }
+    func statusStream() -> AsyncStream<RecorderStatus> {
+        let (stream, continuation) = AsyncStream.makeStream(of: RecorderStatus.self)
+        continuation.yield(current)
+        listeners.append(continuation)
+        return stream
+    }
+    func levelStream() -> AsyncStream<AudioLevel> { AsyncStream { $0.finish() } }
+    func eventStream() -> AsyncStream<RecorderEvent> { AsyncStream { $0.finish() } }
+    func start(_ options: RecordingOptions) throws(RecorderError) -> CaptureSessionID { throw .startFailed("double") }
+    func pause() throws(RecorderError) {}
+    func resume() throws(RecorderError) {}
+    func addMarker() {}
+    func stop() throws(RecorderError) -> StoppedRecording { throw .invalidState(.idle) }
+    func discard() throws(RecorderError) {}
+    func recoverableCaptures() -> [RecoverableCapture] { [] }
+    func recover(_ id: CaptureSessionID) throws(RecorderError) -> StoppedRecording { throw .invalidState(.idle) }
+    func discardRecoverable(_ id: CaptureSessionID) throws(RecorderError) {}
+}
+
+// MARK: - Player
+
+/// Audio whose samples are their own frame numbers (up to `Int16.max`), handed
+/// out in pieces no larger than `piece`.
+struct CountingDecoder: AudioFileDecoding {
+    var frameCount: Int64
+    var piece = 64
+    var failsAt: Int64?
+
+    func openReader(for url: URL) -> any AudioFileReader { Reader(self) }
+
+    final class Reader: AudioFileReader {
+        let format = PCMFormat(sampleRate: 1000, channels: 1)
+        let frameCount: Int64
+        private let source: CountingDecoder
+        private var position: Int64 = 0
+
+        init(_ source: CountingDecoder) {
+            self.source = source
+            frameCount = source.frameCount
+        }
+        func seek(toFrame frame: Int64) { position = frame }
+        func read(maxFrames: Int) throws -> [Int16] {
+            if let failsAt = source.failsAt, position >= failsAt { throw PlaybackFailure.unreadable("broken") }
+            let count = min(Int64(min(maxFrames, source.piece)), frameCount - position)
+            guard count > 0 else { return [] }
+            defer { position += count }
+            return (position..<position + count).map { Int16($0) }
+        }
+        func close() {}
+    }
+}
+
+/// Stands in for the sound card: the test decides how far it has played.
+final class OutputDouble: PlaybackOutput, @unchecked Sendable {
+    private let lock = NSLock()
+    private var queue: [(samples: [Int16], played: @Sendable () -> Void)] = []
+    private var clock: Int64 = 0
+    private var _isRunning = false
+    private var _rate = 1.0
+
+    var isRunning: Bool { lock.withLock { _isRunning } }
+    var rate: Double { lock.withLock { _rate } }
+    var queuedSamples: [Int16] { lock.withLock { queue.flatMap(\.samples) } }
+
+    /// Plays the next buffers.
+    func play(buffers: Int = 1) {
+        let done = lock.withLock {
+            let done = queue.prefix(buffers)
+            queue.removeFirst(done.count)
+            clock += Int64(done.reduce(0) { $0 + $1.samples.count })
+            return done
+        }
+        done.forEach { $0.played() }
+    }
+    /// The clock runs with nothing to play.
+    func idle(frames: Int64) { lock.withLock { clock += frames } }
+
+    func prepare(_ format: PCMFormat) {}
+    func schedule(_ samples: [Int16], played: @escaping @Sendable () -> Void) { lock.withLock { queue.append((samples, played)) } }
+    func start() { lock.withLock { _isRunning = true } }
+    func reset() {
+        let dropped = lock.withLock {
+            defer { queue = []; clock = 0 }
+            return queue
+        }
+        // Like the real node: dropped buffers report back too.
+        dropped.forEach { $0.played() }
+    }
+    func stop() { reset(); lock.withLock { _isRunning = false } }
+    var playedFrames: Int64? { lock.withLock { clock } }
+    func setRate(_ rate: Double) { lock.withLock { _rate = rate } }
+    func onHardwareChange(_ handler: @escaping @Sendable () -> Void) {}
+}
+
+final class SessionDouble: PlaybackSession, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _calls: [String] = []
+    var calls: [String] { lock.withLock { _calls } }
+    func activate() { lock.withLock { _calls.append("activate") } }
+    func deactivate() { lock.withLock { _calls.append("deactivate") } }
+    func events() -> AsyncStream<PlaybackSessionEvent> { AsyncStream { _ in } }
+}

@@ -1,0 +1,189 @@
+import AVCore
+import Foundation
+import Testing
+@testable import AvaNevis
+
+@MainActor @Suite struct HistoryModelTests {
+    private func running(_ library: LibraryDouble, _ jobs: TranscriptionDouble, _ body: (HistoryModel) async throws -> Void) async rethrows {
+        let model = HistoryModel(library: library, transcription: jobs)
+        let task = Task { await model.run() }
+        defer { task.cancel() }
+        #expect(await eventually { model.phase != .loading })
+        try await body(model)
+    }
+
+    @Test(arguments: [
+        TranscriptionJobState.waiting(.queued), .waiting(.appNotActive), .waiting(.needsModelSetup), .waiting(.deviceBusy),
+        .preparing, .running(fraction: 0.4),
+    ])
+    func aLiveJobIsShownOnItsRecording(state: TranscriptionJobState) async {
+        let library = LibraryDouble([sample("a"), sample("b")])
+        let jobs = TranscriptionDouble()
+        await jobs.set(state, for: RecordingID("a"))
+        await running(library, jobs) { model in
+            #expect(model.rows.map(\.job) == [state, nil])
+            #expect(model.rows[0].transcriptionAction == nil)
+        }
+    }
+
+    @Test func aFinishedJobLeavesTheWordToTheLibrary() {
+        let done = sample("a", status: .completed)
+        let failed = sample("a", status: .failed(code: "X", message: "Stored"))
+        #expect(HistoryRow(recording: done, job: .completed).job == nil)
+        #expect(HistoryRow(recording: failed, job: .failed(code: "X", message: "Live")).job == nil)
+        // The library has not caught up yet.
+        #expect(HistoryRow(recording: sample("a"), job: .failed(code: "X", message: "Live")).job == .failed(code: "X", message: "Live"))
+    }
+
+    @Test func whatCanBeStartedByHand() {
+        func action(_ recording: Recording, _ job: TranscriptionJobState? = nil) -> HistoryRow.TranscriptionAction? {
+            HistoryRow(recording: recording, job: job).transcriptionAction
+        }
+        #expect(action(sample("a")) == .transcribe)
+        #expect(action(sample("a", status: .completed)) == nil)
+        #expect(action(sample("a", status: .failed(code: "X", message: nil))) == .retry)
+        #expect(action(sample("a", status: .failed(code: TranscriptionStatus.audioOnlyCode, message: nil), audioOnly: true)) == .transcribe)
+        #expect(action(sample("a", status: .failed(code: "X", message: nil)), .running(fraction: 0)) == nil)
+    }
+
+    @Test func updatesOfBothStreamsArrive() async {
+        let library = LibraryDouble([sample("a", title: "Old")])
+        let jobs = TranscriptionDouble()
+        await running(library, jobs) { model in
+            await jobs.set(.running(fraction: 0.5), for: RecordingID("a"))
+            #expect(await eventually { model.rows.first?.job == .running(fraction: 0.5) })
+
+            await library.set(items: [sample("a", title: "New", status: .completed)])
+            await library.send(.updated(RecordingID("a")))
+            await jobs.set(.completed, for: RecordingID("a"))
+            #expect(await eventually { model.rows.first?.recording.title == "New" && model.rows.first?.job == nil })
+
+            await library.set(items: [sample("b"), sample("a")])
+            await library.send(.added(RecordingID("b")))
+            #expect(await eventually { model.rows.map(\.id.rawValue) == ["b", "a"] })
+
+            await library.set(items: [sample("b")])
+            await library.send(.deleted(RecordingID("a")))
+            #expect(await eventually { model.rows.map(\.id.rawValue) == ["b"] })
+        }
+    }
+
+    @Test func aLibraryThatCannotBeReadSaysWhyAndRecovers() async {
+        let library = LibraryDouble([sample("a")])
+        await library.set(failure: .writeFailed("No access"))
+        await running(library, TranscriptionDouble()) { model in
+            #expect(model.phase == .failed("No access"))
+            await library.set(failure: nil)
+            await model.reload()
+            #expect(model.phase == .ready)
+            #expect(model.rows.count == 1)
+        }
+    }
+
+    @Test func hitsAreGroupedByRecording() async {
+        let library = LibraryDouble([sample("a"), sample("b")])
+        await library.set(hits: [
+            SearchHit(recordingID: RecordingID("b"), position: nil, snippet: "Title"),
+            SearchHit(recordingID: RecordingID("b"), position: 4, snippet: "one"),
+            SearchHit(recordingID: RecordingID("gone"), position: 1, snippet: "x"),
+            SearchHit(recordingID: RecordingID("a"), position: 9, snippet: "two"),
+        ])
+        await running(library, TranscriptionDouble()) { model in
+            await model.search("t")
+            guard case .found(let groups) = model.search else { Issue.record("no result"); return }
+            #expect(groups.map(\.id.rawValue) == ["b", "a"])
+            #expect(groups.map(\.titleMatches) == [true, false])
+            #expect(groups.map { $0.lines.map(\.position) } == [[4], [9]])
+
+            await library.set(failure: .writeFailed("Broken"))
+            await model.search("t")
+            #expect(model.search == .failed("Broken"))
+            await model.search("  ")
+            #expect(model.search == .idle)
+        }
+    }
+}
+
+@MainActor @Suite struct RecordingActionsTests {
+    private let library = LibraryDouble([sample("a", title: "Old")])
+    private let jobs = TranscriptionDouble()
+    private func actions() -> RecordingActions { RecordingActions(library: library, transcription: jobs) }
+    private func engine(_ id: EngineID, _ languages: [String] = []) -> EngineDescriptor {
+        EngineDescriptor(id: id, name: id.rawValue, summary: "", languages: languages, requiredModel: nil)
+    }
+
+    @Test func renameTrimsAndSkipsWhatDidNotChange() async {
+        let actions = actions()
+        #expect(await actions.rename(sample("a", title: "Old"), to: " Old "))
+        #expect(await library.calls.isEmpty)
+        #expect(await actions.rename(sample("a", title: "Old"), to: " New "))
+        #expect(await library.calls == ["rename a New"])
+        #expect(actions.question == nil)
+    }
+
+    @Test func aRefusedRenameIsReported() async {
+        let actions = actions()
+        await library.set(failure: .invalidTitle)
+        #expect(await !actions.rename(sample("a", title: "Old"), to: ""))
+        guard case .problem(_, let message) = actions.question else { Issue.record("no message"); return }
+        #expect(message.contains("200"))
+    }
+
+    @Test func deleteStopsTheJobFirstAndReportsFailure() async {
+        let actions = actions()
+        await actions.delete(sample("a"))
+        #expect(await jobs.calls == ["cancel a"])
+        #expect(await library.calls == ["delete a"])
+        #expect(actions.question == nil)
+
+        await library.set(failure: .writeFailed("Full"))
+        await actions.delete(sample("a"))
+        guard case .problem(_, "Full") = actions.question else { Issue.record("no message"); return }
+    }
+
+    @Test func retryUsesTheEngineAskedFor() async {
+        let actions = actions()
+        await actions.startTranscription(sample("a", status: .failed(code: "X", message: nil), request: TranscriptionRequest(engine: .appleSpeech)))
+        #expect(await jobs.calls == ["enqueue a apple-speech"])
+        #expect(await library.calls.isEmpty)
+        #expect(actions.question == nil)
+    }
+
+    @Test func audioOnlyAsksFirstWithTheChosenEngineInFront() async {
+        let actions = actions()
+        await jobs.set(engines: [(engine(.appleSpeech, ["en-US"]), .unsupportedDevice(reason: "Too old")), (engine(.parakeetV3), .needsSetup)])
+        let recording = sample("a", status: .failed(code: TranscriptionStatus.audioOnlyCode, message: nil), audioOnly: true)
+        await actions.startTranscription(recording)
+        guard case .transcribe(_, let choices) = actions.question else { Issue.record("no question"); return }
+        #expect(choices.map(\.id) == [.parakeetV3])
+        #expect(choices[0].needsSetup)
+        #expect(await jobs.calls.isEmpty)
+
+        await jobs.set(engines: [(engine(.appleSpeech), .ready), (engine(.parakeetV3), .ready)])
+        await actions.startTranscription(recording, preferred: TranscriptionRequest(engine: .parakeetV3, language: "de"))
+        guard case .transcribe(_, let both) = actions.question else { Issue.record("no question"); return }
+        #expect(both.map(\.id) == [.parakeetV3, .appleSpeech])
+        #expect(both[0].request.language == "de")
+
+        await jobs.set(engines: [(engine(.appleSpeech), .unsupportedDevice(reason: "Too old"))])
+        await actions.startTranscription(recording)
+        guard case .problem(_, let message) = actions.question else { Issue.record("no message"); return }
+        #expect(message.contains("Too old"))
+    }
+
+    @Test func aRefusedTranscriptionLeavesAudioOnlyAsItWas() async {
+        let actions = actions()
+        let recording = sample("a", status: .failed(code: TranscriptionStatus.audioOnlyCode, message: nil), audioOnly: true)
+        await jobs.set(failure: .engineFailed("No space"))
+        await actions.transcribe(recording, TranscriptionRequest(engine: .parakeetV3))
+        #expect(await library.calls == ["pending a parakeet-v3", "failed a \(TranscriptionStatus.audioOnlyCode)"])
+        guard case .problem(_, "No space") = actions.question else { Issue.record("no message"); return }
+    }
+
+    @Test func languageIsTheUsersOrNone() {
+        let apple = engine(.appleSpeech, ["de-DE", "en-US"])
+        #expect(RecordingActions.language(for: apple, preferred: ["fa-IR", "en-GB"]) == "en-US")
+        #expect(RecordingActions.language(for: apple, preferred: ["fa-IR"]) == nil)
+        #expect(RecordingActions.language(for: engine(.parakeetV3), preferred: ["en-US"]) == nil)
+    }
+}
