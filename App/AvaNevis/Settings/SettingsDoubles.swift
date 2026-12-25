@@ -16,14 +16,17 @@ actor ScriptedModelStore: ModelSetupService, ModelSetupDetailsProviding {
     private(set) var facts: ModelFacts?
     private(set) var details: ModelProgressDetails?
     private(set) var current: ModelSetupState
+    /// What a cancelled download goes back to.
+    private let idle: ModelSetupState
     private(set) var installCalls = 0
     private(set) var cancelCalls = 0
     private(set) var removeCalls = 0
     private(set) var mobileDataAllowed: Bool?
     private let broadcaster = Broadcaster<ModelSetupState>()
 
-    init(_ state: ModelSetupState = .notInstalled, staged: Int64 = 0, updateAvailable: Bool = false) {
+    init(_ state: ModelSetupState = .notInstalled, staged: Int64 = 0) {
         current = state
+        idle = state == .updateRequired ? .updateRequired : .notInstalled
         // The real catalogue's facts: reading it needs no connection.
         let pinned = (try? ModelCatalogue.bundled())?[ModelCatalogue.parakeetV3]
         if let pinned {
@@ -35,7 +38,7 @@ actor ScriptedModelStore: ModelSetupService, ModelSetupDetailsProviding {
             )
             details = ModelProgressDetails(
                 stagedBytes: staged, totalBytes: total, neededBytes: total * 2 - staged + 200_000_000,
-                installedRevision: state == .ready ? pinned.revision : nil, updateAvailable: updateAvailable
+                installedRevision: state == .ready ? pinned.revision : nil
             )
         }
     }
@@ -54,7 +57,7 @@ actor ScriptedModelStore: ModelSetupService, ModelSetupDetailsProviding {
         for state in installScript { set(state) }
         if let installError { throw installError }
     }
-    func cancel(_ model: ModelID) { cancelCalls += 1; set(.notInstalled) }
+    func cancel(_ model: ModelID) { cancelCalls += 1; set(idle) }
     func remove(_ model: ModelID) async throws(ModelSetupError) {
         removeCalls += 1
         if let removeError { throw removeError }

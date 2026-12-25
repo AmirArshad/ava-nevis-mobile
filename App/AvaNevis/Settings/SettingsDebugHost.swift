@@ -7,7 +7,7 @@ import SwiftUI
 struct SettingsDebugHost: View {
     enum Page: String, CaseIterable {
         case settings, engines, languages, persian, licences
-        case consent, storage, waiting, downloading, verifying, preparing, failed, partial, ready, update
+        case consent, storage, waiting, downloading, verifying, preparing, failed, partial, ready, update, updatepartial
         case speech, speechlanguage, speechprogress, speechready
         case firstlaunch, firstbackup, firstchoice
         case lock, lockrecording
@@ -64,7 +64,7 @@ struct SettingsDebugHost: View {
     }
 
     private static func script(_ page: Page) -> SettingsScript {
-        let total: Int64 = 483_105_645
+        let total: Int64 = 632_169_729
         let received: Int64 = 187_400_000
         switch page {
         case .settings, .engines, .languages, .licences, .firstlaunch, .firstbackup:
@@ -93,7 +93,8 @@ struct SettingsDebugHost: View {
             ))
         case .partial: return SettingsScript(models: ScriptedModelStore(staged: received))
         case .ready: return SettingsScript(models: ScriptedModelStore(.ready))
-        case .update: return SettingsScript(models: ScriptedModelStore(.ready, updateAvailable: true))
+        case .update: return SettingsScript(models: ScriptedModelStore(.updateRequired))
+        case .updatepartial: return SettingsScript(models: ScriptedModelStore(.updateRequired, staged: received))
         case .speech: return SettingsScript { $0.transcriptionLanguage = "en-GB" }
         case .speechlanguage: return SettingsScript()
         case .speechprogress:
@@ -119,6 +120,7 @@ struct SettingsDebugHost: View {
 #Preview("Downloading") { SettingsDebugHost(page: .downloading) }
 #Preview("Failed") { SettingsDebugHost(page: .failed) }
 #Preview("Partly downloaded") { SettingsDebugHost(page: .partial) }
+#Preview("Update required") { SettingsDebugHost(page: .update) }
 #Preview("Language pack") { SettingsDebugHost(page: .speech) }
 #Preview("First launch") { SettingsDebugHost(page: .firstlaunch) }
 #endif

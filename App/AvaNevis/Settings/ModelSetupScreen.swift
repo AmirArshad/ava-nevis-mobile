@@ -104,6 +104,7 @@ struct ParakeetSetup: View {
             purpose: (presentation.title == nil ? model.facts?.purpose : presentation.notes.first) ?? ""
         ) {
             if let row = presentation.row { ProgressRow(name: String(localized: "Status"), state: row) }
+            if let problem = presentation.problem { StatusLine(text: problem, tone: .error) }
             ForEach(presentation.title == nil ? presentation.notes : Array(presentation.notes.dropFirst()), id: \.self) {
                 Text($0).font(.footnote.monospacedDigit()).foregroundStyle(AvaTheme.secondary)
             }
@@ -174,11 +175,7 @@ struct ParakeetSetup: View {
                 String(localized: "This deletes what has arrived so far. Recordings and transcripts stay.")
             )
         }
-        let size = model.facts?.downloadBytes.map(ModelSetupPresentation.bytes) ?? ""
-        return (
-            String(localized: "Remove \(name)?"),
-            String(localized: "This deletes the model’s files (\(size)) from this \(model.deviceName). Recordings and transcripts stay. To use it again, download it again.")
-        )
+        return (String(localized: "Remove \(name)?"), model.removalMessage)
     }
 
     private func tapped(_ action: ModelSetupPresentation.Action) {
@@ -206,7 +203,7 @@ private struct DownloadFacts: View {
     var body: some View {
         VStack(alignment: .leading, spacing: AvaTheme.gap) {
             if let bytes = facts.downloadBytes {
-                fact("Exact size", String(localized: "\(bytes.formatted()) bytes"))
+                fact("Exact size", ModelSetupPresentation.exactBytes(bytes))
             }
             fact("Revision", facts.revision)
             fact("Licence", facts.license)

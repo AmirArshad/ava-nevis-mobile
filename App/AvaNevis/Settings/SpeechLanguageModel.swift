@@ -28,7 +28,8 @@ struct SpeechLanguagePresentation: Hashable {
 
     init(state: ModelSetupState, deviceName: String) {
         switch state {
-        case .notInstalled:
+        // iOS updates its own packs, so this one never needs an update from the user.
+        case .notInstalled, .updateRequired:
             actions = [.download]
         case .waiting, .downloading:
             row = state

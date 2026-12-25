@@ -60,6 +60,8 @@ struct ModelSetupPresentation: Hashable {
     /// Heads the state when the facts are shown as well. The first note belongs to it.
     var title: String?
     var notes: [String] = []
+    /// Why the last attempt failed, when `row` does not say it.
+    var problem: String?
     var actions: [Action] = []
     var showsMobileData = false
 
@@ -68,7 +70,9 @@ struct ModelSetupPresentation: Hashable {
 
     static let removeFailedCode = "MODEL_REMOVE_FAILED"
 
-    init(state: ModelSetupState, details: ModelProgressDetails?, deviceName: String) {
+    /// - Parameter updateProblem: Why the last update failed. The state does not
+    ///   say it: after a failed update it is `updateRequired` again.
+    init(state: ModelSetupState, details: ModelProgressDetails?, deviceName: String, updateProblem: String? = nil) {
         let staged = details?.stagedBytes ?? 0
         let keptNote = String(localized: "If you cancel, what has arrived is kept.")
         let openNote = String(localized: "The download runs only while AvaNevis is open. If you leave, you can continue it here later.")
@@ -110,16 +114,24 @@ struct ModelSetupPresentation: Hashable {
             notes = [String(localized: "This \(deviceName) is loading the model for the first time. It can take over a minute.")]
         case .ready:
             row = state
-            if details?.updateAvailable == true {
-                title = String(localized: "Update available")
-                notes = [String(localized: "A newer version is available. The installed one keeps working until the new one is checked.")]
-                if staged > 0 { notes.append(Self.staged(details, deviceName: deviceName)) }
-                actions = [staged > 0 ? .continueDownload : .update, .checkFiles, .remove]
-                showsMobileData = true
-            } else {
-                notes = [String(localized: "Installed and checked. It needs no connection.")]
-                actions = [.checkFiles, .remove]
+            notes = [String(localized: "Installed and checked. It needs no connection.")]
+            actions = [.checkFiles, .remove]
+        case .updateRequired:
+            title = String(localized: "Update required")
+            problem = updateProblem
+            notes = [
+                String(localized: "This model can’t transcribe until you download the update. The installed files have a fault that could garble words, so AvaNevis no longer uses them."),
+                String(localized: "The installed files stay on this \(deviceName) until the new download has been checked."),
+            ]
+            if staged > 0, let details {
+                notes += [
+                    String(localized: "\(Self.bytes(staged)) of the \(Self.bytes(details.totalBytes)) update are already on this \(deviceName)."),
+                    String(localized: "It continues only when you tap Continue download."),
+                ]
             }
+            // Deleting only the part is not offered: the store removes a model whole.
+            actions = [staged > 0 ? .continueDownload : .update, .remove]
+            showsMobileData = true
         case .removing:
             row = state
         case .failed(code: Self.removeFailedCode, _):
@@ -136,11 +148,34 @@ struct ModelSetupPresentation: Hashable {
     }
 
     static func bytes(_ count: Int64) -> String { count.formatted(.byteCount(style: .file)) }
+    static func exactBytes(_ count: Int64) -> String { String(localized: "\(count.formatted()) bytes") }
+
+    /// The store's sentences for the same failures of a first download, which
+    /// arrive there as a state. `nil` when nothing failed.
+    static func problem(for error: ModelSetupError?) -> String? {
+        switch error {
+        case .notEnoughStorage(let needed, let free):
+            String(localized: "There is not enough free storage. \(bytes(needed)) is needed and \(bytes(free)) is free.")
+        case .verificationFailed:
+            String(localized: "A downloaded file was damaged and has been deleted. Nothing was installed from it. Try again to download that file.")
+        case .downloadFailed(let reason):
+            String(localized: "The download stopped: \(reason). What has arrived is kept. Try again to continue.")
+        case .cancelled, .busy, .unknownModel, nil: nil
+        }
+    }
 
     private static func staged(_ details: ModelProgressDetails?, deviceName: String) -> String {
         guard let details else { return "" }
         return String(localized: "\(bytes(details.stagedBytes)) of \(bytes(details.totalBytes)) are already on this \(deviceName).")
     }
+}
+
+/// Why the last download of each model failed. One for the whole app: a download
+/// goes on when its screen is closed, and the next screen must still say why.
+@MainActor
+@Observable
+final class ModelDownloadProblems {
+    fileprivate(set) var errors: [ModelID: ModelSetupError] = [:]
 }
 
 /// Setup of the downloadable model. A download starts in `perform` and nowhere
@@ -154,6 +189,7 @@ final class ModelSetupModel {
     private let detailsProvider: any ModelSetupDetailsProviding
     private let storage: any StorageReporting
     private let preferences: AppPreferences
+    private let problems: ModelDownloadProblems
     /// Whether a job is using this model right now.
     private let isInUse: @MainActor () async -> Bool
 
@@ -174,6 +210,7 @@ final class ModelSetupModel {
         storage: any StorageReporting,
         preferences: AppPreferences,
         deviceName: String,
+        problems: ModelDownloadProblems = ModelDownloadProblems(),
         isInUse: @escaping @MainActor () async -> Bool = { false }
     ) {
         self.model = model
@@ -182,6 +219,7 @@ final class ModelSetupModel {
         self.storage = storage
         self.preferences = preferences
         self.deviceName = deviceName
+        self.problems = problems
         self.isInUse = isInUse
     }
 
@@ -189,6 +227,7 @@ final class ModelSetupModel {
         self.init(
             setup: services.models, details: dependencies.modelDetails, storage: dependencies.storage,
             preferences: preferences, deviceName: SettingsDependencies.deviceName,
+            problems: dependencies.downloadProblems,
             isInUse: { await Self.isTranscribing(.parakeetV3, services: services) }
         )
     }
@@ -196,7 +235,22 @@ final class ModelSetupModel {
     var gate: DownloadGate { DownloadGate(facts: facts, details: details, freeBytes: freeBytes) }
 
     var presentation: ModelSetupPresentation? {
-        state.map { ModelSetupPresentation(state: $0, details: details, deviceName: deviceName) }
+        state.map {
+            ModelSetupPresentation(
+                state: $0, details: details, deviceName: deviceName,
+                updateProblem: ModelSetupPresentation.problem(for: problems.errors[model])
+            )
+        }
+    }
+
+    /// What removing deletes. The size of an older set is not known here, so no
+    /// size is claimed for it.
+    var removalMessage: String {
+        if state == .updateRequired {
+            return String(localized: "This deletes the installed files and any part of the update from this \(deviceName). Recordings and transcripts stay. To use the model again, download it again.")
+        }
+        let size = facts?.downloadBytes.map(ModelSetupPresentation.bytes) ?? ""
+        return String(localized: "This deletes the model’s files (\(size)) from this \(deviceName). Recordings and transcripts stay. To use it again, download it again.")
     }
 
     /// Follows the model until the task is cancelled. Never starts anything.
@@ -262,16 +316,24 @@ final class ModelSetupModel {
         let current = await setup.state(of: model)
         restarting = false
         // It may have finished, or failed, in the meantime.
-        guard current == .notInstalled || (current == .ready && details?.updateAvailable == true) else { return }
+        guard current == .notInstalled || current == .updateRequired else { return }
         await install()
     }
 
     private func install() async {
         await detailsProvider.setMobileDataAllowed(preferences.allowCellularModelDownloads)
-        do { try await setup.install(model) } catch { report(error) }
+        problems.errors[model] = nil
+        do {
+            try await setup.install(model)
+        } catch {
+            // Cancelling is no failure, and it may already have been followed by
+            // a new start.
+            if ModelSetupPresentation.problem(for: error) != nil { problems.errors[model] = error }
+            report(error)
+        }
     }
 
-    /// Failures of a download arrive as a state. Only the rest is said here.
+    /// Failures of a download are shown with the state. Only the rest is said here.
     private func report(_ error: ModelSetupError) {
         switch error {
         case .busy: notice = String(localized: "The model is busy. Try again in a moment.")
@@ -305,7 +367,7 @@ extension ModelSetupState {
     var isBusy: Bool {
         switch self {
         case .waiting, .downloading, .verifying, .preparing, .removing: true
-        case .notInstalled, .ready, .failed: false
+        case .notInstalled, .ready, .updateRequired, .failed: false
         }
     }
 }

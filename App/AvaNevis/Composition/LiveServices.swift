@@ -51,7 +51,9 @@ final class LiveServices {
         let directories = try AppDirectories.standard()
         let library = FileRecordingLibrary(directories: directories)
         let decoder = AudioFileDecoder()
-        let models = PinnedModelStore(directories: directories, catalogue: try ModelCatalogue.bundled())
+        let catalogue = try ModelCatalogue.bundled()
+        let parakeetEncoder = try Self.parakeetEncoder(forVariant: catalogue[ModelCatalogue.parakeetV3]?.variant)
+        let models = PinnedModelStore(directories: directories, catalogue: catalogue)
         let speechAssets = AppleSpeechAssets()
         let recorder = CaptureRecorder(
             directories: directories,
@@ -65,7 +67,8 @@ final class LiveServices {
             modelSetup: models,
             speechAssets: speechAssets,
             gate: gate,
-            directories: directories
+            directories: directories,
+            parakeetEncoder: parakeetEncoder
         )
         self.recorder = recorder
         self.library = library
@@ -104,6 +107,16 @@ final class LiveServices {
             storage: DeviceStorage(directories: directories),
             appLock: appLock
         )
+    }
+
+    /// The encoder for the variant the catalogue pins, which is the only place
+    /// that names it. A variant this version cannot run stops the launch like any
+    /// other broken catalogue: another encoder must never be used in its place.
+    nonisolated static func parakeetEncoder(forVariant variant: String?) throws(ModelCatalogueError) -> ParakeetEncoder {
+        guard let encoder = variant.flatMap(ParakeetEncoder.init(rawValue:)) else {
+            throw .invalid("no engine for the Parakeet variant \(variant ?? "(none)")")
+        }
+        return encoder
     }
 
     /// The audio a capture records.
