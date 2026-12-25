@@ -34,7 +34,7 @@ public final class MicrophoneAudioSource: AudioSource, @unchecked Sendable {
     /// Everything below is touched on this queue only. Starting the engine blocks.
     private let queue = DispatchQueue(label: "AvaNevis.microphone", qos: .userInitiated)
     private var engine: AVAudioEngine?
-    private var tap: Tap?
+    private var tap: MicrophoneTap?
     private var input: AudioInputDescriptor?
     private var deliver: (@Sendable (AudioSourceEvent) -> Void)?
     private var sessionObservers: [any NSObjectProtocol] = []
@@ -120,7 +120,7 @@ public final class MicrophoneAudioSource: AudioSource, @unchecked Sendable {
                 stopEngine()
                 return .failure(.unavailable("No microphone is available."))
             }
-            let tap = Tap(deliver)
+            let tap = MicrophoneTap(deliver)
             try tap.install(on: node, format: format)
             self.tap = tap
             engineObserver = NotificationCenter.default.addObserver(
@@ -257,15 +257,7 @@ public final class MicrophoneAudioSource: AudioSource, @unchecked Sendable {
     }
 }
 
-/// The block on the audio thread: converts and hands over. After `finish` nothing
-/// is delivered.
-private final class Tap: @unchecked Sendable {
-    private let lock = NSLock()
-    private let converter = PCMConverter()
-    private var deliver: (@Sendable (AudioSourceEvent) -> Void)?
-
-    init(_ deliver: @escaping @Sendable (AudioSourceEvent) -> Void) { self.deliver = deliver }
-
+private extension MicrophoneTap {
     func install(on node: AVAudioInputNode, format: AVAudioFormat) throws {
         // The supported range is 100 to 400 ms; short blocks keep the level lively.
         let frames = AVAudioFrameCount(format.sampleRate / 10)
@@ -278,25 +270,6 @@ private final class Tap: @unchecked Sendable {
         } else {
             node.installTap(onBus: 0, bufferSize: frames, format: nil) { [self] buffer, _ in take(buffer) }
         }
-    }
-
-    private func take(_ buffer: AVAudioPCMBuffer) {
-        lock.lock()
-        defer { lock.unlock() }
-        guard let deliver else { return }
-        do {
-            deliver(.audio(try converter.convert(buffer)))
-        } catch {
-            self.deliver = nil
-            deliver(.failed("The microphone's audio could not be converted: \(error.localizedDescription)"))
-        }
-    }
-
-    func finish() {
-        lock.lock()
-        defer { lock.unlock() }
-        if let deliver, let rest = try? converter.flush(), !rest.isEmpty { deliver(.audio(rest)) }
-        deliver = nil
     }
 }
 #endif
