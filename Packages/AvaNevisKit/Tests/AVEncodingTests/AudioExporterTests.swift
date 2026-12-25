@@ -54,16 +54,19 @@ import Testing
     func cancellationLeavesNothing(format: AudioExporter.Format) async throws {
         let opus = folder.file("a.opus")
         try encode(Signal.silence(frames: 480_000), to: opus)
-        let folder = folder
-        let reached = Mutex(false)
-        await #expect(throws: CancellationError.self) {
-            try await AudioExporter().export(opus, to: folder.file("out"), as: format) { value in
+        let destination = folder.file("out")
+        let reachedHalf = AsyncStream<Void>.makeStream()
+        // A task of its own: cancelling the test's would end the test.
+        let export = Task {
+            try await AudioExporter().export(opus, to: destination, as: format) { value in
                 guard value > 0.4 else { return }
-                reached.withLock { $0 = true }
                 withUnsafeCurrentTask { $0?.cancel() }
+                reachedHalf.continuation.yield()
             }
         }
-        #expect(reached.withLock { $0 })
+        await #expect(throws: CancellationError.self) { try await export.value }
+        reachedHalf.continuation.finish()
+        #expect(await reachedHalf.stream.contains { _ in true }, "cancelled halfway, not before the start")
         #expect(try folder.names == ["a.opus"])
     }
 
