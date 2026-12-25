@@ -262,4 +262,8 @@ public protocol RecordingLibrary: FinishedCaptureSink {
     /// Writes the transcript in `format` into the Exports folder (visible in
     /// the Files app) and returns the file, for the share sheet.
     func exportTranscript(_ id: RecordingID, as format: TranscriptExportFormat) async throws -> URL
+
+    /// What the library holds that is not an ordinary listed recording, for "Needs
+    /// attention". Never throws: a library that cannot be read is itself a finding.
+    func attention() async -> LibraryAttention
 }

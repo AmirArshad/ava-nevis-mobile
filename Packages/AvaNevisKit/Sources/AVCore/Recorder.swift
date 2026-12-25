@@ -277,7 +277,22 @@ public protocol Recorder: Sendable {
 
     /// Discards a capture found at launch. It can never come back. Throws
     /// `superseded` when it has been saved meanwhile: the library has the recording.
+    ///
+    /// This is also Delete for every `KeptCapture` whose `deletion` is `allowed`.
+    /// It throws, and removes nothing, while the library cannot be asked about a
+    /// capture that may already be a recording.
     func discardRecoverable(_ id: CaptureSessionID) async throws(RecorderError)
+
+    /// Everything "Needs attention" shows about captures, from one look at the disk:
+    /// the captures `recoverableCaptures()` offers (conditions `cutOff` and
+    /// `saveFailed`, with the same start time and duration) and the damaged ones.
+    func keptCaptures() async -> KeptCaptures
+
+    /// Writes the raw audio of a kept capture as one playable WAV file into
+    /// `directory` and returns it. The capture is not changed in any way: nothing in
+    /// its folder is written, renamed or removed, and it stays offered as before.
+    /// A raw piece that cannot be read is left out and counted.
+    func exportRawAudio(of id: CaptureSessionID, to directory: URL) async throws(RawAudioExportError) -> RawAudioExport
 }
 
 // MARK: - Library seam (implemented by AVLibrary, used by AVCapture)
