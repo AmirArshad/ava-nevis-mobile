@@ -224,6 +224,7 @@ actor TranscriptionDouble: TranscriptionService {
     func resumePending() async { resumes += 1; await log?.add("queue resume") }
     func setAppActive(_ active: Bool) {}
     func jobState(for id: RecordingID) -> TranscriptionJobState? { states[id] }
+    func jobStates() -> [RecordingID: TranscriptionJobState] { states }
     func jobUpdates() -> AsyncStream<TranscriptionJobUpdate> {
         let (stream, continuation) = AsyncStream.makeStream(of: TranscriptionJobUpdate.self)
         listeners.append(continuation)

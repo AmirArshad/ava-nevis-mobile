@@ -112,6 +112,10 @@ public protocol TranscriptionService: Sendable {
 
     func jobState(for id: RecordingID) async -> TranscriptionJobState?
 
+    /// The state of every job the service knows, read in one step. A recording
+    /// without a job is not in it. For a list: one call, not one per row.
+    func jobStates() async -> [RecordingID: TranscriptionJobState]
+
     /// A new stream for each caller.
     func jobUpdates() async -> AsyncStream<TranscriptionJobUpdate>
 }

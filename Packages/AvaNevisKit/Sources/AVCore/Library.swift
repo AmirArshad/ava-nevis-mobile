@@ -186,10 +186,35 @@ public enum TranscriptExportFormat: String, CaseIterable, Codable, Sendable {
     }
 }
 
+/// Recently Deleted as one look at its folder found it.
+public struct RecentlyDeletedSummary: Hashable, Sendable {
+    /// As `recentlyDeleted()` gives them: most recently deleted first.
+    public var entries: [DeletedRecording]
+    /// As `unreadableRecentlyDeleted()` gives them. Their number is what
+    /// `recentlyDeletedUnreadableCount()` answers.
+    public var unreadable: [UnreadableDeletedEntry]
+    /// As `recentlyDeletedByteCount()` answers. `nil` when it could not be measured.
+    public var byteCount: Int64?
+
+    /// What the way into Recently Deleted shows: every entry, readable or not.
+    public var count: Int { entries.count + unreadable.count }
+
+    public init(entries: [DeletedRecording], unreadable: [UnreadableDeletedEntry], byteCount: Int64?) {
+        self.entries = entries
+        self.unreadable = unreadable
+        self.byteCount = byteCount
+    }
+}
+
 public protocol RecordingLibrary: FinishedCaptureSink {
     /// Newest first.
     func recordings() async throws -> [Recording]
     func recording(_ id: RecordingID) async throws -> Recording?
+
+    /// The listed recording that was saved from this capture session, or `nil`.
+    /// Only reads: unlike `recordingID(forCapture:)` it settles and completes
+    /// nothing, and it does not build the whole list to find one row.
+    func recording(savedFrom sessionID: CaptureSessionID) async throws -> Recording?
 
     /// A new stream for each caller.
     func changes() async -> AsyncStream<LibraryChange>
@@ -255,6 +280,11 @@ public protocol RecordingLibrary: FinishedCaptureSink {
 
     /// The storage Recently Deleted holds, in bytes.
     func recentlyDeletedByteCount() async throws -> Int64
+
+    /// Everything a screen shows about Recently Deleted, from one look at its
+    /// folder: the same answers as `recentlyDeleted`, `unreadableRecentlyDeleted`
+    /// and `recentlyDeletedByteCount` give one by one.
+    func recentlyDeletedSummary() async throws -> RecentlyDeletedSummary
 
     func setTag(_ tag: String?, for id: RecordingID) async throws
 
@@ -324,6 +354,16 @@ public protocol RecordingLibrary: FinishedCaptureSink {
 /// Stand-ins while the library and its doubles learn about older transcripts.
 /// `FileRecordingLibrary` implements every one of these itself.
 public extension RecordingLibrary {
+    func recording(savedFrom sessionID: CaptureSessionID) async throws -> Recording? { nil }
+
+    func recentlyDeletedSummary() async throws -> RecentlyDeletedSummary {
+        RecentlyDeletedSummary(
+            entries: try await recentlyDeleted(),
+            unreadable: try await unreadableRecentlyDeleted(),
+            byteCount: try? await recentlyDeletedByteCount()
+        )
+    }
+
     func transcriptHandwork(for id: RecordingID) async throws -> TranscriptHandwork? { nil }
 
     func saveTranscript(_ transcript: Transcript, for id: RecordingID, replacing answer: ReplacementAnswer?) async throws {

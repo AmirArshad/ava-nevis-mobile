@@ -534,6 +534,7 @@ private actor PreviewTranscription: TranscriptionService {
     func resumePending() {}
     func setAppActive(_ active: Bool) {}
     func jobState(for id: RecordingID) -> TranscriptionJobState? { states[id] }
+    func jobStates() -> [RecordingID: TranscriptionJobState] { states }
     func jobUpdates() -> AsyncStream<TranscriptionJobUpdate> {
         let (stream, continuation) = AsyncStream.makeStream(of: TranscriptionJobUpdate.self)
         listeners.append(continuation)

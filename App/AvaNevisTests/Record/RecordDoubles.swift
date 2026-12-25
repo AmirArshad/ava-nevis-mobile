@@ -195,6 +195,7 @@ actor RecordingQueue: TranscriptionService {
     func resumePending() {}
     func setAppActive(_ active: Bool) {}
     func jobState(for id: RecordingID) -> TranscriptionJobState? { .waiting(.queued) }
+    func jobStates() -> [RecordingID: TranscriptionJobState] { [:] }
     func jobUpdates() -> AsyncStream<TranscriptionJobUpdate> { updates.stream() }
 }
 

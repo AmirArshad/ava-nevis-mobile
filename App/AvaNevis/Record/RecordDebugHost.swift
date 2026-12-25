@@ -159,6 +159,7 @@ private struct NoTranscription: TranscriptionService {
     func resumePending() async {}
     func setAppActive(_ active: Bool) async {}
     func jobState(for id: RecordingID) async -> TranscriptionJobState? { nil }
+    func jobStates() async -> [RecordingID: TranscriptionJobState] { [:] }
     func jobUpdates() async -> AsyncStream<TranscriptionJobUpdate> { AsyncStream { $0.finish() } }
 }
 

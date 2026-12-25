@@ -348,6 +348,8 @@ public actor TranscriptionQueue: TranscriptionService {
 
     public func jobState(for id: RecordingID) async -> TranscriptionJobState? { states[id]?.state }
 
+    public func jobStates() async -> [RecordingID: TranscriptionJobState] { states.mapValues(\.state) }
+
     public func jobUpdates() async -> AsyncStream<TranscriptionJobUpdate> { updates.stream(bufferingNewest: 1024) }
 
     // MARK: - For the app

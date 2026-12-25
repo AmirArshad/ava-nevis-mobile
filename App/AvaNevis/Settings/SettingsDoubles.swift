@@ -164,6 +164,7 @@ actor ScriptedTranscription: TranscriptionService {
     func resumePending() {}
     func setAppActive(_ active: Bool) {}
     func jobState(for id: RecordingID) -> TranscriptionJobState? { nil }
+    func jobStates() -> [RecordingID: TranscriptionJobState] { [:] }
     func jobUpdates() -> AsyncStream<TranscriptionJobUpdate> { AsyncStream { $0.finish() } }
 }
 
