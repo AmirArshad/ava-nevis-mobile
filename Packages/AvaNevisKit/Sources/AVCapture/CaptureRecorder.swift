@@ -809,8 +809,15 @@ public actor CaptureRecorder: Recorder {
         }
         guard let folder = try open(id) else { throw .noAudio }
         defer { letGo(id) }
-        guard case .recoverable(var manifest, var file, let mayBeSaved) = folder.inspect() else { throw .noAudio }
-        guard !mayBeSaved || unsavedCaptures.contains(id) else { throw Self.libraryDidNotAnswer }
+        var manifest: CaptureManifest
+        var file: EncodedAudioFile?
+        switch folder.inspect() {
+        case .recoverable(_, _, mayBeSaved: true) where !unsavedCaptures.contains(id),
+             .damaged(_, mayBeSaved: true) where !unsavedCaptures.contains(id):
+            throw Self.libraryDidNotAnswer
+        case .recoverable(let found, let encoded, _): (manifest, file) = (found, encoded)
+        default: throw .noAudio
+        }
         do {
             // A capture that got as far as `encoded` was ended properly and only its
             // save is missing, so it keeps the reason it ended with, also when its

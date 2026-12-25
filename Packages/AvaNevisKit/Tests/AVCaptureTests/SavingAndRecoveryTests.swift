@@ -404,9 +404,13 @@ import Testing
         #expect(await recorder.damagedCaptures() == [DamagedCapture(id: id, reason: .libraryUnavailable)])
         guard case .saveFailed = await failure({ () async throws(RecorderError) in try await recorder.discardRecoverable(id) })
         else { Issue.record("discarded?"); return }
+        // "No audio" would be untrue here too: the library may have the recording.
+        guard case .saveFailed = await failure({ () async throws(RecorderError) in try await recorder.recover(id) })
+        else { Issue.record("said that there is no audio"); return }
         #expect(bench.files(id).contains("recording.opus"))
 
         bench.library.refuseToAnswer(false)
+        #expect(await failure { () async throws(RecorderError) in try await recorder.recover(id) } == .noAudio)
         #expect(await recorder.damagedCaptures() == [DamagedCapture(id: id, reason: .noAudioFound)])
         try await recorder.discardRecoverable(id)
         #expect(!bench.exists(id))
