@@ -132,6 +132,25 @@ private func text(_ resource: LocalizedStringResource?) -> String { resource.map
         #expect(try JSONDecoder().decode(RecordingActivityState.self, from: data) == state)
     }
 
+    /// Whoever looks at the kept levels now and then sees what a follower would.
+    @Test(arguments: [0, 1, 5, 6, 7, 130, 1_001])
+    func barsFromTheKeptLevelsAreThoseOfAFollower(_ begin: Int) {
+        var recent = RecentAudioLevels()
+        var followed = LevelHistory()
+        for index in 0..<begin + 400 {
+            #expect(index < begin || LevelHistory(recent, after: begin).levels == followed.levels)
+            let level = AudioLevel(peak: Float((index * 37) % 101) / 100, rms: 0)
+            recent.levels.append(level)
+            if recent.levels.count > RecentAudioLevels.kept { recent.levels.removeFirst() }
+            recent.total += 1
+            if index >= begin { followed.append(level) }
+        }
+        #expect(LevelHistory(recent, after: begin).levels.count == LevelHistory.barCount)
+        #expect(LevelHistory(recent, after: recent.total).levels.isEmpty)
+        // Never more than there is, also when the recorder keeps nothing.
+        #expect(LevelHistory(RecentAudioLevels(), after: begin).levels.isEmpty)
+    }
+
     @Test func barsShowTheLoudestReadingAndNothingInvented() {
         var history = LevelHistory()
         #expect(history.levels.isEmpty)
