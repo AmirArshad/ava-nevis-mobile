@@ -59,6 +59,10 @@ struct PlannedWindow: Sendable {
 
 /// Reads a recording window by window as 16 kHz mono. Holds one window in memory.
 actor AudioWindowSource {
+    /// Above anything that records sound. The rate comes from the file's header, and
+    /// the memory for resampling grows with it.
+    static let highestSampleRate = 768_000
+
     private let reader: any AudioFileReader
     private let resampler: Resampler
     /// Length in 16 kHz samples.
@@ -70,7 +74,7 @@ actor AudioWindowSource {
         do { reader = try decoding.openReader(for: url) } catch {
             throw AudioSourceError.unreadable(String(describing: error))
         }
-        guard reader.format.sampleRate > 0, reader.format.channels > 0, reader.frameCount >= 0 else {
+        guard (1...Self.highestSampleRate).contains(reader.format.sampleRate), reader.format.channels > 0, reader.frameCount >= 0 else {
             reader.close()
             throw AudioSourceError.unreadable("The audio format is not valid.")
         }
@@ -147,6 +151,11 @@ actor AudioWindowSource {
 /// Windowed-sinc resampling where each output sample depends only on its absolute
 /// position, so a window read after a resume is identical to one read before.
 struct Resampler: Sendable {
+    /// Every usual rate needs at most 640 positions between two input samples. Odd
+    /// ones would need up to 16,000; they use the nearest earlier of these, which is
+    /// off by less than half a thousandth of an input sample.
+    private static let mostPhases = 2_048
+
     private let up: Int64
     private let down: Int64
     private let half: Int
@@ -166,7 +175,7 @@ struct Resampler: Sendable {
         let cutoff = 0.94 * min(1, Double(output) / Double(input))
         half = Int((16 / cutoff).rounded(.up))
         let width = Double(half)
-        let phases = Int(up)
+        let phases = min(Int(up), Self.mostPhases)
         let half = half
         kernels = (0..<phases).map { phase in
             var kernel = (-half + 1...half).map { tap -> Double in
@@ -181,6 +190,8 @@ struct Resampler: Sendable {
         }
     }
 
+    var kernelCount: Int { kernels.count }
+
     func outputCount(forInput frames: Int64) -> Int64 { (frames * up + down - 1) / down }
 
     func inputRange(for output: Range<Int64>) -> Range<Int64> {
@@ -191,12 +202,13 @@ struct Resampler: Sendable {
     func resample(_ input: [Float], inputStart: Int64, output: Range<Int64>) -> [Float] {
         guard half > 0 else { return input }
         let taps = vDSP_Length(2 * half)
+        let phases = Int64(kernels.count)
         return input.withUnsafeBufferPointer { source in
             output.map { index in
                 let position = index * down
                 let first = Int(position / up - inputStart) - half + 1
                 var value: Float = 0
-                vDSP_dotpr(source.baseAddress! + first, 1, kernels[Int(position % up)], 1, &value, taps)
+                vDSP_dotpr(source.baseAddress! + first, 1, kernels[Int(position % up * phases / up)], 1, &value, taps)
                 return value
             }
         }
@@ -204,6 +216,11 @@ struct Resampler: Sendable {
 }
 
 /// A cheap identity for a file: its size and a hash of its start, middle and end.
+///
+/// It is asked for each time a job goes on, also after every short look at another
+/// app, so it does not read the whole recording, which can be gigabytes as WAV. The
+/// library never changes a recording's audio in place, so what this has to notice is
+/// another file, not a few changed bytes in the same one.
 enum FileIdentity {
     static func of(_ url: URL) throws -> String {
         let block: UInt64 = 65_536
