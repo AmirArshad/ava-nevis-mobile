@@ -392,6 +392,7 @@ static OggOpusEnc *ope_encoder_create_callbacks_impl(const OpusEncCallbacks *cal
   /* Setting the most common failure up-front. */
   if (error) *error = OPE_ALLOC_FAIL;
   if ( (enc = malloc(sizeof(*enc))) == NULL) goto fail;
+  memset(&enc->st, 0, sizeof(enc->st));
   enc->buffer = NULL;
   enc->lpc_buffer = NULL;
   if ( (enc->streams = stream_create(comments)) == NULL) goto fail;

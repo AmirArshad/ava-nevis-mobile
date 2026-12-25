@@ -247,7 +247,7 @@ unsigned char *oggp_get_packet_buffer(oggpacker *oggp, oggp_int32 bytes) {
       newbuf = realloc(oggp->alloc_buf, newsize);
       if (newbuf != NULL) {
         oggp->alloc_buf = newbuf;
-        oggp->buf_size = newsize;
+        oggp->buf_size = newsize - MAX_HEADER_SIZE;
         oggp->buf = oggp->alloc_buf + MAX_HEADER_SIZE;
       } else {
         return NULL;

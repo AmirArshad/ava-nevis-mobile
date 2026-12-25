@@ -13,12 +13,25 @@ All are BSD-licensed. `VENDORED.json` lists the same pins with every copied file
 
 ## What is ours
 
-Every file listed in `VENDORED.json` is an unmodified upstream file at its upstream path. Ours are:
+Every file listed in `VENDORED.json` is an upstream file at its upstream path, unmodified except for the two patches below. Ours are:
 
 - `Package.swift`, with all build configuration.
 - `Vendor/*/include/module.modulemap`, one per library.
 - `Sources/COpusKit`: the header Swift imports and one shim, because Swift cannot call C functions with a variable argument list.
-- `Sources/OpusKitNotices`: the licence texts as resources. Each is the library's `COPYING`. For libopusenc the notices of other authors found in its source files follow it.
+- `Sources/OpusKitNotices`: the licence texts as resources. Each is the library's `COPYING`. For libopus and libopusenc the notices of other authors found in their source files follow it.
+
+## Local patches
+
+Two files of libopusenc carry a one-line fix for a memory error in the pinned commit:
+
+| File | Line | Change | Why |
+|---|---|---|---|
+| `src/ogg_packer.c` | 250 | `buf_size` is `newsize - MAX_HEADER_SIZE`, not `newsize` | After the buffer had grown, a packet that nearly filled it was written up to 282 bytes past the end |
+| `src/opusenc.c` | 395 | `memset` of `enc->st` after its allocation | When a later allocation failed, the cleanup freed pointers that had never been set |
+
+In `VENDORED.json` the hash under `files` is always upstream's. `patches` holds the hash of the file as it is here and every changed line. The test takes the changes back out and expects upstream's hash, so a patch cannot differ from its description.
+
+`oggp_flush_page` in `ogg_packer.c` also adds up `lacing[lacing_begin+1]` where `+i` is meant. It is left as it is: that sum is only used for a page that a single packet fills, where every one of these values is 255. A test writes such a packet.
 
 ## Build configuration
 
@@ -42,5 +55,6 @@ Only the `.c` files upstream's build lists name for this configuration were copi
 
 1. Check out the new commit outside this repository and confirm that `HEAD` is the pinned commit.
 2. Copy the same set of files, plus any new ones upstream's source lists name (`celt_sources.mk`, `silk_sources.mk` and `opus_sources.mk` for libopus).
-3. Update this table, `VENDORED.json`, the version defines in `Package.swift`, the list in `VendoredLibraryNotice.swift` and the notice texts.
-4. Run `scripts/test.sh host AVEncodingTests` and `scripts/test.sh sim`.
+3. Check whether upstream has fixed what the local patches fix. Drop each patch that is no longer needed, apply the others again and update `patches`.
+4. Update this table, `VENDORED.json`, the version defines in `Package.swift`, the list in `VendoredLibraryNotice.swift` and the notice texts.
+5. Run `scripts/test.sh host AVEncodingTests` and `scripts/test.sh sim`.

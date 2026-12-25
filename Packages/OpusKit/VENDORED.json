@@ -264,7 +264,35 @@
         "src/speex_resampler.h": "4f9c8eceaf7f5b7d2781f2f8d06b991a643bfdf6fe75d1a2bfecaf66eff146f9",
         "src/unicode_support.c": "3bc5f32434e68dba719de67eff2740efc6511681f2e9602acbba37367510044c",
         "src/unicode_support.h": "d66295ab64ce754446b7aadd407e928f91ccc09e6a494f66e8b9dcb6342b7a11"
-      }
+      },
+      "patches": [
+        {
+          "file": "src/ogg_packer.c",
+          "sha256": "45bc3a1c0671be63404fe220aab174be71eb05c46a08eb73ed762bcc7e487454",
+          "what": "oggp_get_packet_buffer no longer counts the 282 bytes in front of the buffer, kept free for a page header, as room for packets.",
+          "why": "After the buffer had grown, a packet that nearly filled it was written up to 282 bytes past the end of the allocation.",
+          "edits": [
+            {
+              "line": 250,
+              "upstream": ["        oggp->buf_size = newsize;"],
+              "patched": ["        oggp->buf_size = newsize - MAX_HEADER_SIZE;"]
+            }
+          ]
+        },
+        {
+          "file": "src/opusenc.c",
+          "sha256": "66fef7ece7161949d46991dd19be250dcd7c1c85ea1607a0be69dffc1690aa19",
+          "what": "ope_encoder_create_callbacks_impl clears the encoder pointers right after allocating their struct.",
+          "why": "When a later allocation failed, the cleanup freed pointers that had never been set.",
+          "edits": [
+            {
+              "line": 395,
+              "upstream": [],
+              "patched": ["  memset(&enc->st, 0, sizeof(enc->st));"]
+            }
+          ]
+        }
+      ]
     },
     {
       "name": "opusfile",
