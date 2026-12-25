@@ -43,12 +43,12 @@ enum AvaTheme {
         static let frameRadius: CGFloat = 4
     }
 
-    static let timer = Font.largeTitle.scaled(by: timerScale).weight(.medium).monospaced()
-    static let expandedTimer = Font.largeTitle.scaled(by: expandedTimerScale).weight(.medium).monospaced()
+    static let timer = MonoFont.font(.largeTitle, scale: timerScale, weight: .medium)
+    static let expandedTimer = MonoFont.font(.largeTitle, scale: expandedTimerScale, weight: .medium)
     static let timerScale: CGFloat = 1.5
     static let expandedTimerScale: CGFloat = 2
-    static let timestamp = Font.subheadline.monospaced().weight(.semibold)
-    static let playerTime = Font.subheadline.monospaced()
+    static let timestamp = MonoFont.font(.subheadline, weight: .semibold)
+    static let playerTime = MonoFont.font(.subheadline)
     /// Headings the app draws in its content. Navigation, lists and sheets keep the system's.
     static let coverHeading = Font.title2.weight(.semibold)
     static let heading = Font.title3.weight(.semibold)

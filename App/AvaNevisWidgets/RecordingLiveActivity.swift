@@ -75,7 +75,7 @@ struct RecordingBanner: View {
                 StatusWords(display: display)
                 Spacer(minLength: 8)
                 ActivityTimer(display: display)
-                    .font(.title2.weight(.medium).monospaced())
+                    .font(MonoFont.font(.title2, weight: .medium))
                     .foregroundStyle(Color(.textPrimary))
                     .frame(maxWidth: 110, alignment: .trailing)
             }

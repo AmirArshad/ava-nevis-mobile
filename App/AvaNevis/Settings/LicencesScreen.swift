@@ -30,6 +30,11 @@ struct LicenceEntry: Hashable, Identifiable {
         entries += try VendoredLibraryNotice.all().map {
             LicenceEntry(name: "\($0.name) \($0.version)", license: "BSD", credit: $0.sourceURL, text: $0.text)
         }
+        entries.append(LicenceEntry(
+            name: "Cascadia Mono", license: "SIL Open Font License 1.1",
+            credit: "Copyright (c) 2019 - Present, Microsoft Corporation, with Reserved Font Name Cascadia Code.",
+            text: try bundled("licence-cascadiamono")
+        ))
         return entries
     }
 
