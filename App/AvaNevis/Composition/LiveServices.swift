@@ -1,0 +1,108 @@
+import AVCapture
+import AVCore
+import AVEncoding
+import AVLibrary
+import AVModels
+import AVTranscription
+import Foundation
+
+/// The one place that builds the real services, once per process.
+///
+/// There is exactly one recorder however many windows the app has open: a
+/// second one on the same folders would mistake a running capture for a
+/// crashed one.
+@MainActor
+final class LiveServices {
+    static let shared: Result<LiveServices, Error> = Result { try LiveServices() }
+
+    let services: AppServices
+    let recorder: CaptureRecorder
+    let library: FileRecordingLibrary
+    let transcription: TranscriptionQueue
+    let models: PinnedModelStore
+    let speechAssets: AppleSpeechAssets
+    let gate = HeavyWorkGate()
+
+    /// What the library found when it started (damage, imported recordings).
+    private(set) var libraryReport: LibraryStartupReport?
+    private var launched = false
+
+    private init() throws {
+        let directories = try AppDirectories.standard()
+        let library = FileRecordingLibrary(directories: directories)
+        let decoder = AudioFileDecoder()
+        let models = PinnedModelStore(directories: directories, catalogue: try ModelCatalogue.bundled())
+        let speechAssets = AppleSpeechAssets()
+        let recorder = CaptureRecorder(
+            directories: directories,
+            encoders: OpusFileEncoderFactory(),
+            library: library,
+            makeSource: Self.makeAudioSource
+        )
+        let transcription = TranscriptionQueue(
+            library: library,
+            decoder: decoder,
+            modelSetup: models,
+            speechAssets: speechAssets,
+            gate: gate,
+            directories: directories
+        )
+        self.recorder = recorder
+        self.library = library
+        self.transcription = transcription
+        self.models = models
+        self.speechAssets = speechAssets
+        services = AppServices(
+            recorder: recorder,
+            library: library,
+            transcription: transcription,
+            models: models,
+            audioDecoder: decoder,
+            directories: directories
+        )
+    }
+
+    /// The audio a capture records.
+    ///
+    /// A simulator has no microphone of its own: it would record the Mac's,
+    /// after a permission prompt on the Mac. So simulator builds record a
+    /// generated test signal and nothing else. A device always records its
+    /// microphone.
+    private static let makeAudioSource: @Sendable () -> any AudioSource = {
+        #if targetEnvironment(simulator)
+        SyntheticAudioSource.continuous()
+        #else
+        MicrophoneAudioSource()
+        #endif
+    }
+
+    /// True when captures record a generated test signal, not a microphone.
+    static var recordsTestSignal: Bool {
+        #if targetEnvironment(simulator)
+        true
+        #else
+        false
+        #endif
+    }
+
+    /// Start-up work, in the order that keeps recordings safe: the library
+    /// first, so the recorder can ask it which captures it already holds.
+    /// Nothing here opens a network connection.
+    func launch(preferences: AppPreferences) async {
+        guard !launched else { return }
+        launched = true
+        libraryReport = try? await library.start()
+        if let include = preferences.includeRecordingsInDeviceBackup {
+            try? await library.setIncludedInDeviceBackup(include)
+        }
+        await recorder.housekeeping()
+        await models.performHousekeeping()
+        await transcription.resumePending()
+    }
+
+    /// Called whenever a window becomes active or leaves the screen.
+    func sceneBecameActive(_ active: Bool) async {
+        if active { await recorder.applicationDidBecomeActive() }
+        await transcription.setAppActive(active)
+    }
+}
