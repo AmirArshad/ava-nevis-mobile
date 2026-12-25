@@ -25,6 +25,26 @@ import Testing
         #expect(isPattern(bench.library.saved.first?.samples, seconds: 3))
     }
 
+    /// The status right after the failed write, before the recording ends by itself.
+    @Test(arguments: [ENOSPC, EIO]) func aRecordingThatCannotBeWrittenNeverLooksAlive(_ error: Int32) async throws {
+        let bench = Bench()
+        let recorder = bench.recorder(configure: { $0.commitInterval = 0 })
+        _ = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        let stream = await recorder.statusStream()
+        bench.disk.failAllWrites(error)
+        await bench.record(recorder, seconds: 0.1)
+        while await recorder.status().phase != .idle { await Task.yield() }
+        var seen: [RecorderStatus] = []
+        for await status in stream {
+            seen.append(status)
+            if status.phase == .idle { break }
+        }
+        let afterTheFailure = seen.filter { $0.warnings.contains(.writeFailed) }
+        #expect(!afterTheFailure.isEmpty)
+        #expect(!afterTheFailure.contains { $0.phase == .recording && $0.audioArriving })
+    }
+
     /// The recording ends by itself, and the user presses Stop or Discard while it is
     /// being saved. The save goes on: Stop gets its result, Discard is told it lost.
     @Test func stopAndDiscardWhileARecordingEndsByItself() async throws {
