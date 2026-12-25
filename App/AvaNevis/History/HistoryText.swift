@@ -21,6 +21,7 @@ enum HistoryText {
     private static func library(_ error: LibraryError) -> String {
         switch error {
         case .notFound: String(localized: "This recording is no longer in the library.")
+        case .notInRecentlyDeleted: String(localized: "This recording is no longer in Recently Deleted.")
         case .damaged(let detail): String(localized: "The library file is damaged. A copy was kept. \(detail)")
         case .writeFailed(let detail): detail
         case .audioMissing: String(localized: "The audio file of this recording is missing.")

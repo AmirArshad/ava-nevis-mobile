@@ -50,6 +50,12 @@ actor LibraryDouble: RecordingLibrary {
         items.removeAll { $0.id == id }
         send(.deleted(id))
     }
+    func recentlyDeleted() throws -> [DeletedRecording] { [] }
+    func restore(_ id: DeletedRecordingID) throws -> RecordingID { throw LibraryError.notInRecentlyDeleted(id) }
+    func deletePermanently(_ id: DeletedRecordingID) throws { throw LibraryError.notInRecentlyDeleted(id) }
+    func deleteAllRecentlyDeleted() throws {}
+    func purgeExpiredRecentlyDeleted() throws -> Int { 0 }
+    func recentlyDeletedByteCount() throws -> Int64 { 0 }
     func setTag(_ tag: String?, for id: RecordingID) {}
     func audioURL(for id: RecordingID) throws -> URL { throw LibraryError.audioMissing(id) }
     func transcript(for id: RecordingID) -> Transcript? { transcripts[id] }

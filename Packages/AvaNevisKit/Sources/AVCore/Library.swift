@@ -77,7 +77,10 @@ public struct Recording: Hashable, Identifiable, Codable, Sendable {
 public enum LibraryChange: Hashable, Sendable {
     case added(RecordingID)
     case updated(RecordingID)
+    /// The recording left the list: it was moved to Recently Deleted.
     case deleted(RecordingID)
+    /// What Recently Deleted holds has changed: read it again.
+    case recentlyDeletedChanged
     /// The whole list should be read again (first load, repair of a damaged file).
     case reloaded
 }
@@ -100,8 +103,61 @@ public struct SearchHit: Hashable, Identifiable, Sendable {
     }
 }
 
+/// One entry of Recently Deleted. It is not a recording ID: after a restore under
+/// another name, two entries could once have carried the same recording ID.
+public struct DeletedRecordingID: RawRepresentable, Hashable, Codable, Sendable, CustomStringConvertible {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public init(_ rawValue: String) { self.rawValue = rawValue }
+    public var description: String { rawValue }
+}
+
+/// A saved recording the user deleted. It is kept, with all its files, until
+/// `removalDate`, and still uses storage until then.
+public struct DeletedRecording: Hashable, Identifiable, Sendable {
+    public var id: DeletedRecordingID
+    /// The recording as it was when it was deleted.
+    public var recording: Recording
+    public var deletedAt: Date
+    /// `deletedAt` plus `RecentlyDeleted.keepingTime`.
+    public var removalDate: Date
+    /// Past its date. It is removed by the next check that comes at least
+    /// `RecentlyDeleted.graceTime` after the first one that found it so.
+    public var isDue: Bool
+    /// All files of the recording together.
+    public var byteCount: Int64
+
+    public init(id: DeletedRecordingID, recording: Recording, deletedAt: Date, removalDate: Date, isDue: Bool, byteCount: Int64) {
+        self.id = id
+        self.recording = recording
+        self.deletedAt = deletedAt
+        self.removalDate = removalDate
+        self.isDue = isDue
+        self.byteCount = byteCount
+    }
+}
+
+/// The rules of Recently Deleted that screens and the library share.
+public enum RecentlyDeleted {
+    public static let keepingDays = 30
+    public static let keepingTime: TimeInterval = 30 * 86_400
+    /// A recording past its date is removed only by a second check, this long
+    /// after the first. A clock that was wrong for a moment destroys nothing.
+    public static let graceTime: TimeInterval = 86_400
+
+    /// Whole days until removal, rounded up, never below 0 and never above
+    /// `keepingDays`. 0 means due.
+    public static func daysLeft(until removalDate: Date, now: Date) -> Int {
+        let seconds = removalDate.timeIntervalSince(now)
+        guard seconds > 0 else { return 0 }
+        return min(keepingDays, Int((seconds / 86_400).rounded(.up)))
+    }
+}
+
 public enum LibraryError: Error, Hashable, Sendable {
     case notFound(RecordingID)
+    /// The entry is no longer in Recently Deleted.
+    case notInRecentlyDeleted(DeletedRecordingID)
     /// The library file is damaged. A byte-exact copy was kept before any rewrite.
     case damaged(String)
     case writeFailed(String)
@@ -136,8 +192,43 @@ public protocol RecordingLibrary: FinishedCaptureSink {
     /// Changes the title in metadata. Never renames files.
     func rename(_ id: RecordingID, to title: String) async throws
 
-    /// Removes the recording, its audio, transcript and sidecars.
+    /// Moves the recording, its audio, transcript and every sidecar out of the
+    /// library into Recently Deleted. All of it or nothing, also across a crash.
+    /// From then on the recording is not listed, found by search, exported or
+    /// transcribed. Nothing is removed for good here. Sends `.deleted` and
+    /// `.recentlyDeletedChanged`.
+    ///
+    /// This is not Discard: a capture that was discarded while recording was
+    /// never saved and never comes here.
     func delete(_ id: RecordingID) async throws
+
+    // MARK: Recently Deleted
+
+    /// Most recently deleted first.
+    func recentlyDeleted() async throws -> [DeletedRecording]
+
+    /// Puts the recording and all its files back as they were, and returns its
+    /// ID. The ID is another one only when a newer recording has taken the old
+    /// one. All of it or nothing. Sends `.added` and `.recentlyDeletedChanged`.
+    @discardableResult
+    func restore(_ id: DeletedRecordingID) async throws -> RecordingID
+
+    /// Removes one entry for good. It cannot be undone. All of it or nothing:
+    /// once this returns, or after a crash past its one decisive step, nothing
+    /// of the recording is left or comes back.
+    func deletePermanently(_ id: DeletedRecordingID) async throws
+
+    /// Removes every entry for good, each one all or nothing. Tries them all
+    /// and throws afterwards when some could not be removed.
+    func deleteAllRecentlyDeleted() async throws
+
+    /// Removes for good what is past its time, by the rules at `RecentlyDeleted`.
+    /// Called at launch and when History opens. Returns how many were removed.
+    @discardableResult
+    func purgeExpiredRecentlyDeleted() async throws -> Int
+
+    /// The storage Recently Deleted holds, in bytes.
+    func recentlyDeletedByteCount() async throws -> Int64
 
     func setTag(_ tag: String?, for id: RecordingID) async throws
 

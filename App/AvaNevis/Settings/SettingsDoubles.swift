@@ -240,6 +240,12 @@ struct EmptyLibrary: RecordingLibrary {
     func changes() async -> AsyncStream<LibraryChange> { AsyncStream { $0.finish() } }
     func rename(_ id: RecordingID, to title: String) async throws { throw LibraryError.notFound(id) }
     func delete(_ id: RecordingID) async throws { throw LibraryError.notFound(id) }
+    func recentlyDeleted() async throws -> [DeletedRecording] { [] }
+    func restore(_ id: DeletedRecordingID) async throws -> RecordingID { throw LibraryError.notInRecentlyDeleted(id) }
+    func deletePermanently(_ id: DeletedRecordingID) async throws { throw LibraryError.notInRecentlyDeleted(id) }
+    func deleteAllRecentlyDeleted() async throws {}
+    func purgeExpiredRecentlyDeleted() async throws -> Int { 0 }
+    func recentlyDeletedByteCount() async throws -> Int64 { 0 }
     func setTag(_ tag: String?, for id: RecordingID) async throws { throw LibraryError.notFound(id) }
     func audioURL(for id: RecordingID) async throws -> URL { throw LibraryError.notFound(id) }
     func transcript(for id: RecordingID) async throws -> Transcript? { nil }

@@ -124,6 +124,7 @@ final class HistoryModel {
                 await reload()
             }
         case .deleted(let id): remove(id)
+        case .recentlyDeletedChanged: break
         }
     }
 

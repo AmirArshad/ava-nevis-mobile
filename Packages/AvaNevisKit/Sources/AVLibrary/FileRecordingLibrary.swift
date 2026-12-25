@@ -716,6 +716,15 @@ public actor FileRecordingLibrary: RecordingLibrary {
         broadcaster.send(.deleted(id))
     }
 
+    // MARK: - Recently Deleted (not built yet: the interface only)
+
+    public func recentlyDeleted() throws -> [DeletedRecording] { [] }
+    public func restore(_ id: DeletedRecordingID) throws -> RecordingID { throw LibraryError.notInRecentlyDeleted(id) }
+    public func deletePermanently(_ id: DeletedRecordingID) throws { throw LibraryError.notInRecentlyDeleted(id) }
+    public func deleteAllRecentlyDeleted() throws {}
+    public func purgeExpiredRecentlyDeleted() throws -> Int { 0 }
+    public func recentlyDeletedByteCount() throws -> Int64 { 0 }
+
     // MARK: - Search
 
     private var indexURL: URL { directories.search.appendingPathComponent("library-index.sqlite", isDirectory: false) }
