@@ -87,8 +87,7 @@ public enum ModelSetupState: Hashable, Sendable {
 public enum ModelSetupError: Error, Hashable, Sendable {
     case unknownModel(ModelID)
     case notEnoughStorage(neededBytes: Int64, freeBytes: Int64)
-    /// A file did not match its pinned size or hash: its SHA-256, or its git blob
-    /// SHA-1 where the source publishes no SHA-256. Nothing was installed.
+    /// A file did not match its pinned size or SHA-256. Nothing was installed.
     case verificationFailed(file: String)
     case downloadFailed(String)
     case cancelled

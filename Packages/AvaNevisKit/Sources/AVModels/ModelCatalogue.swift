@@ -2,34 +2,20 @@ import AVCore
 import CryptoKit
 import Foundation
 
-/// One file of a pinned model, exactly as it must arrive. It has one of the two
-/// hashes; `SafePath.checkSet` refuses both and neither. Install receipts store
+/// One file of a pinned model, exactly as it must arrive. Install receipts store
 /// this type, so a new field must be optional.
 public struct PinnedFile: Hashable, Codable, Sendable {
     /// Relative to the model's folder, with `/` between components.
     public var path: String
     public var sizeBytes: Int64
     /// Lower-case hexadecimal.
-    public var sha256: String?
-    /// Only for a file whose SHA-256 the source does not publish: its git blob
-    /// ID, `SHA-1("blob <size>\0" + contents)`, in lower-case hexadecimal.
-    public var gitBlobSHA1: String?
+    public var sha256: String
 
     public init(path: String, sizeBytes: Int64, sha256: String) {
         self.path = path
         self.sizeBytes = sizeBytes
         self.sha256 = sha256
     }
-
-    public init(path: String, sizeBytes: Int64, gitBlobSHA1: String) {
-        self.path = path
-        self.sizeBytes = sizeBytes
-        self.gitBlobSHA1 = gitBlobSHA1
-    }
-
-    /// Whichever hash the file has, as text for a digest. A SHA-256 stands alone,
-    /// so sets pinned before there was a second kind keep their digest.
-    var hashText: String { sha256 ?? "git-blob-sha1:\(gitBlobSHA1 ?? "")" }
 }
 
 public enum ModelCatalogueError: Error, Hashable, Sendable {
@@ -116,7 +102,7 @@ public struct PinnedModel: Hashable, Sendable {
     /// where, not the wording, so a corrected description needs no new download.
     public var manifestDigest: String {
         var lines = [id.rawValue, host, repository, revision, variant]
-        lines += files.sorted { $0.path < $1.path }.map { "\($0.path)\t\($0.sizeBytes)\t\($0.hashText)" }
+        lines += files.sorted { $0.path < $1.path }.map { "\($0.path)\t\($0.sizeBytes)\t\($0.sha256)" }
         return SHA256.hash(data: Data(lines.joined(separator: "\n").utf8)).hexString
     }
 
@@ -264,11 +250,7 @@ enum SafePath {
             let (sum, overflow) = total.addingReportingOverflow(file.sizeBytes)
             guard !overflow else { throw .invalid("total size") }
             total = sum
-            switch (file.sha256, file.gitBlobSHA1) {
-            case (let hash?, nil) where isHex(hash, count: 64): break
-            case (nil, let hash?) where isHex(hash, count: 40): break
-            default: throw .invalid("hash of \(file.path)")
-            }
+            guard isHex(file.sha256, count: 64) else { throw .invalid("hash of \(file.path)") }
             guard paths.insert(file.path.lowercased()).inserted else { throw .invalid("\(file.path) is listed twice") }
         }
         for path in paths {

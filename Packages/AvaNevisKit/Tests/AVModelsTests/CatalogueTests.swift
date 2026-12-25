@@ -16,10 +16,7 @@ import Testing
             #expect(files.reduce(0) { $0 + $1.sizeBytes } == variant.totalSizeBytes)
             #expect(Set(files.map { $0.path.lowercased() }).count == files.count)
             #expect(files.allSatisfy { !$0.path.contains("..") && !$0.path.hasPrefix("/") && !$0.path.contains("\\") })
-            // Only the one file without a published SHA-256 may go without.
-            #expect(files.allSatisfy {
-                $0.sha256?.wholeMatch(of: /[0-9a-f]{64}/) != nil || $0.path == "Encoder_v2.mlmodelc/model.mil"
-            })
+            #expect(files.allSatisfy { SafePath.isHex($0.sha256, count: 64) })
             _ = try manifest.pinnedModel(variant: variant.id)
         }
         #expect(manifest.model.revision.wholeMatch(of: /[0-9a-f]{40}/) != nil)
@@ -49,6 +46,27 @@ import Testing
         }
     }
 
+    /// Its source publishes no SHA-256 for this one, so it was computed.
+    @Test func theEncoderProgramIsPinnedBySHA256() throws {
+        let model = try #require(try ModelCatalogue.bundled()[ModelCatalogue.parakeetV3])
+        let file = try #require(model.files.first { $0.path == "Encoder_v2.mlmodelc/model.mil" })
+        #expect(file.sizeBytes == 1_002_653)
+        #expect(file.sha256 == "abc621390840dd064e6833dc098101706621e47e17119ead904f8c383211dd1d")
+    }
+
+    /// A blob ID does not stand in for it.
+    @Test func aFileWithoutASHA256MakesTheCatalogueInvalid() throws {
+        let url = try ModelCatalogue.manifestURL(try #require(ModelCatalogue.manifestNames.first))
+        let text = try String(contentsOf: url, encoding: .utf8)
+        let hash = #""sha256": "abc621390840dd064e6833dc098101706621e47e17119ead904f8c383211dd1d","#
+        #expect(text.contains(hash) && text.contains(#""gitBlobSHA1": "af2fb4d2179bdff0eb165993269a8a40eeae6580""#))
+        for replacement in ["", #""sha256": null,"#, #""sha256": "","#] {
+            #expect(throws: (any Error).self) {
+                try ModelManifest.decode(Data(text.replacingOccurrences(of: hash, with: replacement).utf8)).pinnedModel()
+            }
+        }
+    }
+
     /// What earlier versions of the app installed is still recognised as that.
     @Test func theEarlierVariantIsUnchanged() throws {
         let manifest = try manifest()
@@ -60,10 +78,9 @@ import Testing
         #expect(old.files.filter { !$0.path.hasPrefix("Encoder.") } == new.files.filter { !$0.path.hasPrefix("Encoder_v2.") })
     }
 
-    @Test func theDigestCoversEitherHash() throws {
-        let blobs = ["0", "1"].map { PinnedFile(path: "a", sizeBytes: 1, gitBlobSHA1: String(repeating: $0, count: 40)) }
-        let digests = try (blobs + [file("a")]).map { try model(files: [$0]).manifestDigest }
-        #expect(Set(digests).count == 3)
+    @Test func theDigestCoversTheHash() throws {
+        let digests = try ["0", "1"].map { try model(files: [file("a", hash: String(repeating: $0, count: 64))]).manifestDigest }
+        #expect(digests[0] != digests[1])
     }
 
     /// The variant stands on a line of its own in the text of the digest, before
@@ -106,18 +123,7 @@ import Testing
         #expect(throws: ModelCatalogueError.self) { try model(files: [file("a", size: .max), file("b")]) }
         #expect(throws: ModelCatalogueError.self) { try model(files: [file("a", hash: String(repeating: "A", count: 64))]) }
         #expect(throws: ModelCatalogueError.self) { try model(files: [file("a", hash: "ab")]) }
-        var blob = PinnedFile(path: "a", sizeBytes: 1, gitBlobSHA1: String(repeating: "0", count: 40))
-        _ = try model(files: [blob])
-        for bad in [String(repeating: "A", count: 40), String(repeating: "0", count: 39), String(repeating: "0", count: 64), ""] {
-            blob.gitBlobSHA1 = bad
-            #expect(throws: ModelCatalogueError.self) { try model(files: [blob]) }
-        }
-        var both = file("a")
-        both.gitBlobSHA1 = String(repeating: "0", count: 40)
-        #expect(throws: ModelCatalogueError.self) { try model(files: [both]) }
-        var neither = file("a")
-        neither.sha256 = nil
-        #expect(throws: ModelCatalogueError.self) { try model(files: [neither]) }
+        #expect(throws: ModelCatalogueError.self) { try model(files: [file("a", hash: "")]) }
         #expect(throws: ModelCatalogueError.self) { try model(id: "..", files: [file("a")]) }
         #expect(throws: ModelCatalogueError.self) { try model(revision: "main", files: [file("a")]) }
         #expect(throws: ModelCatalogueError.self) { try model(host: "example.com", files: [file("a")]) }
