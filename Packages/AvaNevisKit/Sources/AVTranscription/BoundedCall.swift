@@ -6,7 +6,7 @@ struct TimeLimitExceeded: Error {}
 ///
 /// A hung task cannot be killed inside one process. When the time is up the call
 /// is cancelled and abandoned: the caller goes on, and whatever the task still
-/// returns is ignored.
+/// returns is ignored. `waitForExit` tells when it really ended.
 ///
 /// Time is counted in ticks of one second, not by the clock on the wall. When iOS
 /// suspends the app in the middle of a window, the hours until the user returns
@@ -19,6 +19,7 @@ final class BoundedCall: @unchecked Sendable {
     private var ticks = 0
     private var cancelled = false
     private var cancelWork: (@Sendable () -> Void)?
+    private var exit: (@Sendable () async -> Void)?
 
     init(limit: Int) { self.limit = limit }
 
@@ -34,10 +35,16 @@ final class BoundedCall: @unchecked Sendable {
         work?()
     }
 
+    /// Returns when the work has ended, which may be long after `run` gave up on it,
+    /// or never. At once when the work was not started.
+    func waitForExit() async { await lock.withLock { exit }?() }
+
+    /// Throws `TimeLimitExceeded` without starting the work when no time is left.
     func run<T: Sendable>(
         sleep: @escaping @Sendable (Duration) async throws -> Void,
         _ work: @escaping @Sendable () async throws -> T
     ) async throws -> T {
+        guard lock.withLock({ ticks < limit }) else { throw TimeLimitExceeded() }
         let (stream, continuation) = AsyncStream<Result<T, any Error>>.makeStream(bufferingPolicy: .bufferingOldest(1))
         let task = Task.detached(priority: .utility) {
             let result: Result<T, any Error>
@@ -47,6 +54,7 @@ final class BoundedCall: @unchecked Sendable {
         }
         let alreadyCancelled = lock.withLock {
             cancelWork = { task.cancel() }
+            exit = { await task.value }
             return cancelled
         }
         if alreadyCancelled { task.cancel() }

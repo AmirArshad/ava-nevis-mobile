@@ -183,6 +183,69 @@ import Testing
         #expect(await engine(assets).availability(language: "en") == .ready)
     }
 
+    // MARK: The app's claim on a language
+
+    private actor FakeInventory: SpeechAssetInventory {
+        enum Install: Sendable { case works, fails, hangs }
+
+        private(set) var reserved: [Locale]
+        private(set) var calls: [String] = []
+        private let install: Install
+
+        init(reserved: [Locale] = [], install: Install) { (self.reserved, self.install) = (reserved, install) }
+
+        func reservedLocales() -> [Locale] { reserved }
+        func reserve(_ locale: Locale) {
+            calls.append("reserve")
+            if !reserved.contains(locale) { reserved.append(locale) }
+        }
+        func downloadAndInstall(_ locale: Locale, progress: @escaping @Sendable (Double) -> Void) async throws {
+            calls.append("install")
+            switch install {
+            case .works: break
+            case .fails: throw URLError(.notConnectedToInternet)
+            case .hangs: try await Task.sleep(for: .seconds(3600))
+            }
+        }
+        func release(_ locale: Locale) async {
+            // A call that gives up when its task was cancelled must not lose the release.
+            if Task.isCancelled { return }
+            calls.append("release")
+            reserved.removeAll { $0 == locale }
+        }
+    }
+
+    private static let german = Locale(identifier: "de_DE")
+
+    @Test func aFailedInstallGivesTheClaimBack() async {
+        let inventory = FakeInventory(install: .fails)
+        await #expect(throws: URLError.self) { try await SystemSpeechAssets(inventory: inventory).install(Self.german) { _ in } }
+        #expect(await inventory.calls == ["reserve", "install", "release"])
+        #expect(await inventory.reserved.isEmpty)
+    }
+
+    @Test func aCancelledInstallGivesTheClaimBack() async throws {
+        let inventory = FakeInventory(install: .hangs)
+        let install = Task { try await SystemSpeechAssets(inventory: inventory).install(Self.german) { _ in } }
+        try await eventually("the install runs") { await inventory.calls.last == "install" }
+        install.cancel()
+        await #expect(throws: CancellationError.self) { try await install.value }
+        #expect(await inventory.reserved.isEmpty)
+    }
+
+    @Test func aFinishedInstallKeepsTheClaim() async throws {
+        let inventory = FakeInventory(install: .works)
+        try await SystemSpeechAssets(inventory: inventory).install(Self.german) { _ in }
+        #expect(await inventory.calls == ["reserve", "install"])
+        #expect(await inventory.reserved == [Self.german])
+    }
+
+    @Test func anEarlierClaimSurvivesAFailedInstall() async {
+        let inventory = FakeInventory(reserved: [Self.german], install: .fails)
+        await #expect(throws: URLError.self) { try await SystemSpeechAssets(inventory: inventory).install(Self.german) { _ in } }
+        #expect(await inventory.reserved == [Self.german])
+    }
+
     @Test func descriptorInventsNoSize() async throws {
         let descriptor = try #require(await AppleSpeechAssets(system: FakeSystem()).descriptor(for: "de"))
         #expect(descriptor.kind == .systemAsset && descriptor.downloadSize == nil && descriptor.revision == nil)

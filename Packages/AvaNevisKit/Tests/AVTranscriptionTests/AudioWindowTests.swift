@@ -23,6 +23,28 @@ import Testing
         #expect(resampler.outputCount(forInput: Int64(rate)) == 16_000)
     }
 
+    /// Without a common divisor every output sample has its own position between two
+    /// input samples. The table of kernels stays bounded all the same.
+    @Test func anOddSampleRateKeepsTimeAndLevelWithABoundedTable() {
+        let rate = 47_999
+        let resampler = Resampler(from: rate, to: 16_000)
+        #expect(resampler.kernelCount <= 2_048)
+        let input = sine(440, rate: rate, count: rate)
+        let range = Int64(4_000)..<Int64(8_000)
+        let needed = resampler.inputRange(for: range)
+        let output = resampler.resample(Array(input[Int(needed.lowerBound)..<Int(needed.upperBound)]), inputStart: needed.lowerBound, output: range)
+        let expected = sine(440, rate: 16_000, count: 16_000)[4_000..<8_000]
+        #expect(zip(output, expected).map { abs($0 - $1) }.max()! < 0.01)
+    }
+
+    /// A file header can claim any rate. One in the billions would need more
+    /// memory for resampling than any device has.
+    @Test(arguments: [768_001, 4_294_967_295]) func anImpossibleSampleRateIsRefused(rate: Int) {
+        #expect(throws: AudioSourceError.self) {
+            try AudioWindowSource(url: url, decoding: FakeDecoder(format: PCMFormat(sampleRate: rate, channels: 1), seconds: 0))
+        }
+    }
+
     @Test func resamplingRemovesWhatWouldFoldBack() {
         let resampler = Resampler(from: 48_000, to: 16_000)
         let input = sine(12_000, rate: 48_000, count: 48_000)

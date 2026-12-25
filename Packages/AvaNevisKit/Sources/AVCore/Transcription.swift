@@ -121,6 +121,9 @@ public actor HeavyWorkGate {
     /// The owner of the current lease, for "the device is busy with …".
     public var holder: String? { current?.owner }
 
+    /// How many tasks are waiting for their turn.
+    var waiterCount: Int { waiters.count }
+
     /// Waits for the gate. Throws `CancellationError` when the task is
     /// cancelled while waiting; the place in the queue is given up.
     public func acquire(owner: String) async throws -> Lease {
@@ -143,6 +146,12 @@ public actor HeavyWorkGate {
             Task { await self.cancelWaiter(waiterID) }
         }
         guard let lease else { throw CancellationError() }
+        // The gate can be handed over between the cancellation and the moment the
+        // waiter is taken out of the queue. A cancelled caller must not hold it.
+        if Task.isCancelled {
+            release(lease)
+            throw CancellationError()
+        }
         return lease
     }
 

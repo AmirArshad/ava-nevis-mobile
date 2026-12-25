@@ -169,4 +169,121 @@ import Testing
         #expect(await world.engine.offsets.isEmpty)
         try await eventually("the gate is free") { await world.gate.holder == nil }
     }
+
+    @Test func aMissingModelIsNotCountedAsACrash() async throws {
+        for whileLoading in [true, false] {
+            let world = try World(seconds: 10)
+            try await world.add { $0.transcription = .pending; $0.transcriptionRequest = World.request }
+            for _ in 0...TranscriptionQueue.maximumStarts {
+                let queue = await world.launch {
+                    if whileLoading { $0.prepareError = .modelNotInstalled } else { $0.behaviours = [0: .modelGone] }
+                }
+                await queue.resumePending()
+                try await queue.wait(for: .waiting(.needsModelSetup))
+            }
+            let last = await world.launch()
+            await last.resumePending()
+            try await last.wait(for: .completed)
+        }
+    }
+
+    /// Leaving the app before anything was tried says nothing about the crashes
+    /// of earlier launches.
+    @Test func aPauseBeforeTheStartKeepsTheCount() async throws {
+        let world = try World(seconds: 10)
+        try await world.add { $0.transcription = .pending; $0.transcriptionRequest = World.request }
+        for _ in 0..<TranscriptionQueue.maximumStarts {
+            let queue = await world.launch { $0.behaviours = [0: .hangIgnoringCancel] }
+            await queue.resumePending()
+            let engine = world.engine
+            try await eventually("the window runs") { await engine.offsets.count == 1 }
+        }
+        let paused = await world.launch()
+        await world.engine.configure { $0.beforeIdentity = { await paused.setAppActive(false) } }
+        await paused.resumePending()
+        try await paused.wait(for: .waiting(.appNotActive))
+        let last = await world.launch()
+        await last.resumePending()
+        try await last.waitForFailure(TranscriptionFailureCode.repeatedlyInterrupted)
+    }
+
+    @Test(arguments: [false, true]) func aCancelledJobTheLibraryDidNotHearOfStaysCancelled(toldLater: Bool) async throws {
+        let world = try World(seconds: 10)
+        try await world.add()
+        let first = await world.launch(active: false)
+        try await first.enqueue(World.id, request: World.request)
+        await world.library.setRefusesFailures(true)
+        await first.cancel(World.id)
+        #expect(await world.library.status(World.id) == .pending)
+        if toldLater { await world.library.setRefusesFailures(false) }
+        await first.resumePending()
+        #expect(world.jobFolders.count == (toldLater ? 0 : 1))
+        guard case .failed(TranscriptionFailureCode.cancelled, _)? = await first.jobState(for: World.id) else {
+            Issue.record("the job came back")
+            return
+        }
+
+        await world.library.setRefusesFailures(false)
+        let second = await world.launch()
+        await second.resumePending()
+        guard case .failed(TranscriptionFailureCode.cancelled, _)? = await world.library.status(World.id) else {
+            Issue.record("not cancelled in the library")
+            return
+        }
+        #expect(world.jobFolders.isEmpty)
+        #expect(world.log.events.isEmpty)
+    }
+
+    @Test func theEndOfADeletedRecordingLeavesNoJobFile() async throws {
+        let world = try World(seconds: 10)
+        try await world.add()
+        let first = await world.launch(active: false)
+        try await first.enqueue(World.id, request: World.request)
+        await world.library.setRefusesFailures(true)
+        await first.cancel(World.id)
+        await world.library.remove(World.id)
+        #expect(world.jobFolders.count == 1)
+        let second = await world.launch()
+        await second.resumePending()
+        #expect(world.jobFolders.isEmpty)
+    }
+
+    @Test func askingAgainReplacesACancelledJobTheLibraryDidNotHearOf() async throws {
+        let world = try World(seconds: 10)
+        try await world.add()
+        let queue = await world.launch(active: false)
+        try await queue.enqueue(World.id, request: World.request)
+        await world.library.setRefusesFailures(true)
+        await queue.cancel(World.id)
+        await world.library.setRefusesFailures(false)
+        try await queue.enqueue(World.id, request: World.request)
+        #expect(world.jobFolders.count == 1)
+        await queue.resumePending()
+        await queue.setAppActive(true)
+        try await queue.wait(for: .completed)
+        try await expectWholeTranscript(world)
+    }
+
+    @Test func aCancellationThatCannotBeStoredAnywhereSaysSo() async throws {
+        let world = try World(seconds: 10)
+        try await world.add()
+        let queue = await world.launch(active: false)
+        try await queue.enqueue(World.id, request: World.request)
+        await world.library.setRefusesFailures(true)
+        // The job file cannot be written once its folder is a file.
+        let folder = try #require(world.jobFolders.first)
+        try FileManager.default.removeItem(at: folder)
+        try Data().write(to: folder)
+        await queue.cancel(World.id)
+        guard case .failed(TranscriptionFailureCode.cancelled, let message?)? = await queue.jobState(for: World.id) else {
+            Issue.record("not cancelled")
+            return
+        }
+        #expect(message.contains("could not be saved"))
+        await queue.resumePending()
+        guard case .failed? = await queue.jobState(for: World.id) else {
+            Issue.record("the job came back")
+            return
+        }
+    }
 }

@@ -32,6 +32,11 @@ public enum TranscriptionActivityPolicy: Sendable {
 /// model loads until it is unloaded. A job runs only with the engine it was asked
 /// for: when that engine cannot run, the job waits or fails, and never moves to
 /// another one.
+///
+/// A call into an engine that does not come back cannot be stopped, and its model
+/// may stay in memory with it. Its job fails, and until the call ends the queue
+/// keeps the lease and loads nothing: the other jobs wait as `deviceBusy`, stay on
+/// disk, and run at the next launch at the latest.
 public actor TranscriptionQueue: TranscriptionService {
     struct Registration: Sendable {
         var id: EngineID
@@ -76,7 +81,11 @@ public actor TranscriptionQueue: TranscriptionService {
 
     private var engineInstances: [EngineID: any TranscriptionEngine] = [:]
     private var jobs: [JobRecord] = []
-    private var states: [RecordingID: TranscriptionJobState] = [:]
+    /// The last update sent for each recording.
+    private var states: [RecordingID: TranscriptionJobUpdate] = [:]
+    /// Jobs that ended as failed while the library could not be told. The library
+    /// still calls them pending, and they must not run again because of that.
+    private var untold: [RecordingID: JobRecord] = [:]
     /// Jobs whose engine needs setup. They are looked at again on a signal.
     private var parked: Set<UUID> = []
     private var secondsSpent: [UUID: Int] = [:]
@@ -93,6 +102,8 @@ public actor TranscriptionQueue: TranscriptionService {
     private var currentCall: BoundedCall?
     private var loaded: LoadedEngine?
     private var lease: HeavyWorkGate.Lease?
+    /// Calls that were given up and have not ended yet.
+    private var hungCalls = 0
     private var unloadRequested = false
     private var pausedUnload: Task<Void, Never>?
     private var setupObservers: [String: Task<Void, Never>] = [:]
@@ -216,6 +227,7 @@ public actor TranscriptionQueue: TranscriptionService {
             throw .engineFailed("The library could not be updated.")
         }
         if let existing { forget(existing) }
+        if let old = untold.removeValue(forKey: id) { store.remove(old.id) }
         jobs.append(record)
         setState(.waiting(.queued), for: record)
         publishWaiting()
@@ -236,10 +248,12 @@ public actor TranscriptionQueue: TranscriptionService {
     public func resumePending() async {
         await lockLedger()
         await restoreJobs()
+        for record in untold.values { await tellLibrary(record) }
         let recordings = (try? await library.recordings()) ?? []
         for recording in recordings.sorted(by: { $0.date < $1.date }) {
             guard recording.transcription == .pending, !recording.audioOnly,
                   let request = recording.transcriptionRequest,
+                  untold[recording.id] == nil,
                   !jobs.contains(where: { $0.recordingID == recording.id })
             else { continue }
             let record = JobRecord(id: UUID(), recordingID: recording.id, request: request, sequence: nextSequence())
@@ -262,7 +276,7 @@ public actor TranscriptionQueue: TranscriptionService {
         activityChanged()
     }
 
-    public func jobState(for id: RecordingID) async -> TranscriptionJobState? { states[id] }
+    public func jobState(for id: RecordingID) async -> TranscriptionJobState? { states[id]?.state }
 
     public func jobUpdates() async -> AsyncStream<TranscriptionJobUpdate> { updates.stream(bufferingNewest: 1024) }
 
@@ -273,9 +287,11 @@ public actor TranscriptionQueue: TranscriptionService {
         activityChanged()
     }
 
-    /// Call on a memory warning. The model is unloaded at once when nothing is
-    /// running, otherwise after the current window. The checkpoint stays, and an
-    /// active job loads the model again after a short rest.
+    /// Call on a memory warning, at any time. The model is unloaded at once when
+    /// nothing is running, otherwise after the current window. A model that is just
+    /// loading does one window first, so that repeated warnings cannot keep a job
+    /// from ever getting on. The checkpoint stays, and an active job loads the model
+    /// again after a short rest.
     public func handleMemoryPressure() {
         guard loaded != nil || pump != nil else { return }
         unloadRequested = true
@@ -335,6 +351,8 @@ public actor TranscriptionQueue: TranscriptionService {
             let generation = setupGeneration
             switch await engine.availability(language: job.request.language) {
             case .ready:
+                // Every other answer above and below needs no model.
+                if hungCalls > 0 { continue }
                 if isLive(job), !isPaused {
                     publishWaiting()
                     return job
@@ -366,8 +384,15 @@ public actor TranscriptionQueue: TranscriptionService {
                 guard let self else { return }
                 await self.setupChanged()
             }
+            await self?.setupSignalsEnded(key)
         }
     }
+
+    /// The next job that needs this setup listens anew.
+    private func setupSignalsEnded(_ key: String) { setupObservers[key] = nil }
+
+    /// How many languages the queue waits for setup of.
+    var setupObserverCount: Int { setupObservers.count }
 
     private func setupChanged() {
         setupGeneration += 1
@@ -404,6 +429,8 @@ public actor TranscriptionQueue: TranscriptionService {
             await finish(job, transcript)
             return
         }
+        // Asked for during the last window of the job before.
+        if unloadRequested, loaded != nil { return await restAfterMemoryPressure(job) }
 
         let audioURL: URL
         do {
@@ -432,6 +459,8 @@ public actor TranscriptionQueue: TranscriptionService {
 
         var finishedWindows = 0
         if checkpoint.position < total {
+            // The app may have left the screen since the job was chosen.
+            if isPaused { return pause(job) }
             guard await holdGate(for: job) else { return }
             guard await countStart(job, atWindow: checkpoint.windows.count) else { return }
             guard await load(engine, for: job) else { return }
@@ -525,19 +554,16 @@ public actor TranscriptionQueue: TranscriptionService {
             let used = secondsSpent[job.id, default: 0]
             do {
                 let audio = window.audio
-                let output = try await bounded(seconds: limit - used, job: job) { try await engine.transcribe(audio) }
+                let output = try await bounded(seconds: limit - used, engine: engine, job: job) { try await engine.transcribe(audio) }
                 return try Self.recordingTime(output.pieces, of: window.audio)
             } catch {
-                guard isLive(job) else {
-                    if error is TimeLimitExceeded { abandon(engine) }
-                    return nil
-                }
+                guard isLive(job) else { return nil }
                 if error is TimeLimitExceeded {
-                    abandon(engine)
-                    await fail(job, TranscriptionFailureCode.timeLimit, "Transcription took too long and was stopped.")
+                    await fail(job, TranscriptionFailureCode.timeLimit, "Transcription took too long and was stopped. \(Self.hungAdvice)")
                     return nil
                 }
                 if error as? EngineFailure == .modelNotInstalled {
+                    notePause(job)
                     await unloadModel()
                     await park(job, engine: engine, seen: setupGeneration)
                     return nil
@@ -601,7 +627,8 @@ public actor TranscriptionQueue: TranscriptionService {
     }
 
     private func releaseGate() async {
-        guard let lease else { return }
+        // A hung call may still have its model in memory.
+        guard hungCalls == 0, let lease else { return }
         self.lease = nil
         await gate.release(lease)
     }
@@ -613,24 +640,37 @@ public actor TranscriptionQueue: TranscriptionService {
         // The old model leaves memory before the new one enters.
         await unloadModel()
         guard isLive(job) else { return false }
+        // It did not leave. The job is chosen again when it has.
+        if hungCalls > 0 {
+            notePause(job)
+            return false
+        }
+        // Nothing may come between this check and the call: a model must not start
+        // to load off screen.
+        if isPaused {
+            pause(job)
+            return false
+        }
+        // Nothing is loaded, so an earlier memory warning is dealt with.
+        unloadRequested = false
         setState(.preparing, for: job)
         do {
-            let compute = try await bounded(seconds: tuning.loadLimitSeconds, job: job, counted: false) {
+            let compute = try await bounded(seconds: tuning.loadLimitSeconds, engine: engine, job: job, counted: false) {
                 try await engine.prepare(language: language)
             }
             loaded = LoadedEngine(engine: engine, key: key, compute: compute)
             return isLive(job)
         } catch {
-            if error is TimeLimitExceeded {
-                abandon(engine)
-            } else {
-                await free(engine)
-            }
+            let hung = error is TimeLimitExceeded
+            if !hung { await free(engine) }
             guard isLive(job) else { return false }
             if error as? EngineFailure == .modelNotInstalled {
+                notePause(job)
                 await park(job, engine: engine, seen: setupGeneration)
             } else if isPaused {
                 pause(job)
+            } else if hung {
+                await fail(job, TranscriptionFailureCode.modelLoadFailed, "\(engine.label) took too long to load. \(Self.hungAdvice)")
             } else {
                 await fail(job, TranscriptionFailureCode.modelLoadFailed, "\(engine.label) could not be loaded. Remove the model in Settings and set it up again if this keeps happening.")
             }
@@ -648,16 +688,30 @@ public actor TranscriptionQueue: TranscriptionService {
 
     private func free(_ engine: any TranscriptionEngine) async {
         let call = BoundedCall(limit: tuning.unloadLimitSeconds)
-        do { try await call.run(sleep: sleep) { await engine.unload() } } catch { abandon(engine) }
+        do { try await call.run(sleep: sleep) { await engine.unload() } } catch { abandon(engine, call) }
     }
 
-    /// Gives up an engine that does not answer. Its memory comes back only if its
-    /// last call ever ends; the next job gets a new instance.
-    private func abandon(_ engine: any TranscriptionEngine) {
+    /// Gives up an engine that does not answer. Its memory comes back only when its
+    /// last call ends, so until then nothing else is loaded. After that, the next
+    /// job gets a new instance.
+    private func abandon(_ engine: any TranscriptionEngine, _ call: BoundedCall) {
         engineInstances[engine.id] = nil
         if loaded?.engine.id == engine.id { loaded = nil }
-        Task.detached { await engine.unload() }
+        hungCalls += 1
+        Task.detached(priority: .utility) { [weak self] in
+            await call.waitForExit()
+            // A load that ends late leaves a model behind.
+            await engine.unload()
+            await self?.hungCallEnded()
+        }
     }
+
+    private func hungCallEnded() {
+        hungCalls -= 1
+        wake()
+    }
+
+    private static let hungAdvice = "If other recordings keep waiting for the device, close AvaNevis and open it again."
 
     private func restAfterMemoryPressure(_ job: JobRecord) async {
         unloadRequested = false
@@ -669,7 +723,7 @@ public actor TranscriptionQueue: TranscriptionService {
     }
 
     private func bounded<T: Sendable>(
-        seconds: Int, job: JobRecord, counted: Bool = true, _ work: @escaping @Sendable () async throws -> T
+        seconds: Int, engine: any TranscriptionEngine, job: JobRecord, counted: Bool = true, _ work: @escaping @Sendable () async throws -> T
     ) async throws -> T {
         let call = BoundedCall(limit: seconds)
         currentCall = call
@@ -677,7 +731,10 @@ public actor TranscriptionQueue: TranscriptionService {
             currentCall = nil
             if counted, isLive(job) { secondsSpent[job.id, default: 0] += call.secondsUsed }
         }
-        return try await call.run(sleep: sleep, work)
+        do { return try await call.run(sleep: sleep, work) } catch {
+            if error is TimeLimitExceeded { abandon(engine, call) }
+            throw error
+        }
     }
 
     // MARK: - Starts
@@ -697,10 +754,10 @@ public actor TranscriptionQueue: TranscriptionService {
         return true
     }
 
-    /// The job stopped in good order: a later end of the app is not its fault.
+    /// The job stopped in good order: a later end of the app is not its fault. A job
+    /// that was not started in this launch keeps its count.
     private func notePause(_ job: JobRecord) {
-        startCounted.remove(job.id)
-        guard let index = jobs.firstIndex(where: { $0.id == job.id }), jobs[index].starts > 0 else { return }
+        guard startCounted.remove(job.id) != nil, let index = jobs.firstIndex(where: { $0.id == job.id }), jobs[index].starts > 0 else { return }
         jobs[index].starts = 0
         try? store.save(jobs[index])
     }
@@ -757,15 +814,32 @@ public actor TranscriptionQueue: TranscriptionService {
     private func end(_ job: JobRecord, code: String, message: String) async {
         var record = job
         record.outcome = .failed(code: code, message: message)
-        try? store.save(record)
+        let kept = (try? store.save(record)) != nil
         // The job leaves the queue first, so the pump cannot go on with it.
         withdraw(job)
-        // When the library cannot be written the job file stays, and the next
-        // launch tells it again.
-        if (try? await library.markTranscriptionFailed(job.recordingID, code: code, message: message)) != nil {
-            store.remove(job.id)
+        let told = await tellLibrary(record)
+        // Neither place took it. This launch knows, the next one cannot.
+        let warning = kept || told ? "" : " This could not be saved. Check your free storage, or it may start again when the app is next opened."
+        setState(.failed(code: code, message: message + warning), for: job)
+    }
+
+    /// Tells the library how a job ended. When the library cannot be written the job
+    /// file stays, and the next `resumePending`, in this launch or a later one, tells
+    /// it again. Needs the ledger lock.
+    @discardableResult
+    private func tellLibrary(_ record: JobRecord) async -> Bool {
+        guard case .failed(let code, let message)? = record.outcome else { return false }
+        do {
+            try await library.markTranscriptionFailed(record.recordingID, code: code, message: message)
+        } catch LibraryError.notFound {
+            // Deleted: there is nobody left to tell.
+        } catch {
+            untold[record.recordingID] = record
+            return false
         }
-        setState(.failed(code: code, message: message), for: job)
+        untold[record.recordingID] = nil
+        store.remove(record.id)
+        return true
     }
 
     private func forget(_ job: JobRecord) {
@@ -796,10 +870,8 @@ public actor TranscriptionQueue: TranscriptionService {
                 store.remove(record.id)
                 continue
             }
-            if case .failed(let code, let message)? = record.outcome {
-                if (try? await library.markTranscriptionFailed(record.recordingID, code: code, message: message)) != nil {
-                    store.remove(record.id)
-                }
+            if record.outcome != nil {
+                await tellLibrary(record)
                 continue
             }
             // On a read error the job is kept: the library may be readable later.
@@ -827,16 +899,20 @@ public actor TranscriptionQueue: TranscriptionService {
     private func isLive(_ job: JobRecord) -> Bool { jobs.contains { $0.id == job.id } }
 
     private func setState(_ state: TranscriptionJobState, for job: JobRecord) {
-        guard states[job.recordingID] != state else { return }
-        states[job.recordingID] = state
-        updates.send(TranscriptionJobUpdate(recordingID: job.recordingID, engine: job.request.engine, state: state))
+        let update = TranscriptionJobUpdate(recordingID: job.recordingID, engine: job.request.engine, state: state)
+        guard states[job.recordingID] != update else { return }
+        states[job.recordingID] = update
+        updates.send(update)
     }
 
     private func publishWaiting() {
         for job in jobs {
             // The running job reports for itself.
             if job.id == runningJob { continue }
-            let reason: TranscriptionWaitReason = parked.contains(job.id) ? .needsModelSetup : isPaused ? .appNotActive : .queued
+            let reason: TranscriptionWaitReason = if parked.contains(job.id) { .needsModelSetup }
+                else if isPaused { .appNotActive }
+                else if hungCalls > 0 { .deviceBusy }
+                else { .queued }
             setState(.waiting(reason), for: job)
         }
     }
