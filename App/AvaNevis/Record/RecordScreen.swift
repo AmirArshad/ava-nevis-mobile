@@ -252,8 +252,11 @@ private struct RecordContent: View {
                 RecordControls(state: .interrupted, togglePause: {}, stop: {}, mark: {}, requestDiscard: {})
                     .disabled(true)
                     .opacity(0.4)
-                    .overlay { ProgressView().controlSize(.large).tint(AvaTheme.ink) }
                     .accessibilityHidden(true)
+                    .overlay {
+                        ProgressView().controlSize(.large).tint(AvaTheme.ink)
+                            .accessibilityLabel(display.line.text)
+                    }
             }
         }
         .padding(.vertical, typeSize.isAccessibilitySize ? 8 : AvaTheme.section)

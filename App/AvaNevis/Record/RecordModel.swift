@@ -61,6 +61,7 @@ final class RecordModel {
     private(set) var canAskForNotifications = false
 
     private var request: Request?
+    @ObservationIgnored private var isMarking = false
 
     // MARK: Used
 
@@ -156,6 +157,8 @@ final class RecordModel {
     func activate() async {
         subscribe()
         receive(await recorder.status())
+        // The user is back from Settings, where the microphone was allowed.
+        if startStep == .denied, system.microphonePermission() != .denied { dismissStartSheet() }
         await refreshIdle()
     }
 
@@ -222,7 +225,7 @@ final class RecordModel {
         if new.warnings.contains(.noAudioArriving), !old.warnings.contains(.noAudioArriving) {
             warn(String(localized: "No audio arriving. The recording is still open, but nothing is being recorded."))
         }
-        let serious: Set<RecorderWarning> = [.writeFailed, .storageCritical]
+        let serious: Set<RecorderWarning> = [.writeFailed, .storageCritical, .storageSlow]
         if !new.warnings.intersection(serious).isSubset(of: old.warnings), new.phase == .recording || new.phase == .paused {
             let line = RecordDisplay(status: new, device: device).line
             warn([line.text, line.detail].compactMap { $0 }.joined(separator: ". "))
@@ -388,7 +391,10 @@ final class RecordModel {
     }
 
     func mark() async {
-        guard request == nil, display.waveform == .live else { return }
+        guard request == nil, !isMarking, display.waveform == .live else { return }
+        // Two at once would both count the same new marker as theirs.
+        isMarking = true
+        defer { isMarking = false }
         let before = await recorder.status().markers.count
         await recorder.addMarker()
         let after = await recorder.status()

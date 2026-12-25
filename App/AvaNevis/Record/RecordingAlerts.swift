@@ -90,9 +90,9 @@ final class RecordingAlerts {
             for await event in await recorder.eventStream() {
                 guard let self else { return }
                 // Without audio the system suspends the app soon.
-                let time = UIApplication.shared.beginBackgroundTask(withName: "Recording event")
+                let time = BackgroundTime("Recording event")
                 await self.handle(event)
-                UIApplication.shared.endBackgroundTask(time)
+                time.end()
             }
         }
     }
