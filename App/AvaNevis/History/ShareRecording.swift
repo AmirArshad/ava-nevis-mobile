@@ -31,13 +31,17 @@ final class ShareModel {
     }
 
     private(set) var phase = Phase.choosing
+    /// An older transcript to share instead of the current one.
+    @ObservationIgnored private let version: TranscriptVersionID?
     @ObservationIgnored private let library: any RecordingLibrary
     @ObservationIgnored private let decoder: any AudioFileDecoding
     @ObservationIgnored private let temporaryRoot: URL
     @ObservationIgnored private var temporary: URL?
     @ObservationIgnored private var work: Task<Void, Never>?
 
-    init(library: any RecordingLibrary, decoder: any AudioFileDecoding, temporaryRoot: URL = ShareModel.defaultRoot) {
+    init(library: any RecordingLibrary, decoder: any AudioFileDecoding, version: TranscriptVersionID? = nil,
+         temporaryRoot: URL = ShareModel.defaultRoot) {
+        self.version = version
         self.library = library
         self.decoder = decoder
         self.temporaryRoot = temporaryRoot
@@ -73,6 +77,7 @@ final class ShareModel {
     private func file(_ recording: Recording, _ format: ShareFormat) async throws -> URL {
         switch format {
         case .transcript(let format):
+            if let version { return try await library.exportTranscript(recording.id, version: version, as: format) }
             return try await library.exportTranscript(recording.id, as: format)
         case .originalAudio:
             let source = try await library.audioURL(for: recording.id)
@@ -151,22 +156,26 @@ final class ShareModel {
 struct ShareRecordingSheet: View {
     let recording: Recording
     let audioOnly: Bool
+    /// Shares only this older transcript.
+    var version: TranscriptVersionID? = nil
     @Environment(AppServices.self) private var services
 
     var body: some View {
-        ShareRecordingContent(recording: recording, audioOnly: audioOnly,
-                              model: ShareModel(library: services.library, decoder: services.audioDecoder))
+        ShareRecordingContent(recording: recording, audioOnly: audioOnly, isOlder: version != nil,
+                              model: ShareModel(library: services.library, decoder: services.audioDecoder, version: version))
     }
 }
 
 private struct ShareRecordingContent: View {
     let recording: Recording
     let audioOnly: Bool
+    let isOlder: Bool
     @State private var model: ShareModel
     @Environment(\.dismiss) private var dismiss
 
-    init(recording: Recording, audioOnly: Bool, model: ShareModel) {
+    init(recording: Recording, audioOnly: Bool, isOlder: Bool, model: ShareModel) {
         self.recording = recording
+        self.isOlder = isOlder
         self.audioOnly = audioOnly
         _model = State(initialValue: model)
     }
@@ -182,15 +191,17 @@ private struct ShareRecordingContent: View {
                 if case .failed(let message) = model.phase {
                     Section { StatusLine(text: message, tone: .error) }
                 }
-                if !audioOnly, recording.engineRun != nil {
+                if !audioOnly, isOlder || recording.engineRun != nil {
                     Section {
                         ForEach(ShareFormat.transcripts) { row($0) }
-                    } header: { Text("Transcript") } footer: { Text("The copy is also kept in the Exports folder in the Files app. The app lock doesn’t cover it, and it follows this \(HistoryText.device)’s own backup.") }
+                    } header: { Text(isOlder ? "Older transcript" : "Transcript") } footer: { Text("The copy is also kept in the Exports folder in the Files app. The app lock doesn’t cover it, and it follows this \(HistoryText.device)’s own backup.") }
                 }
-                Section {
-                    ForEach(ShareFormat.audio) { row($0) }
-                } header: { Text("Audio") } footer: {
-                    Text("These are copies. They leave AvaNevis only when you share them.")
+                if !isOlder {
+                    Section {
+                        ForEach(ShareFormat.audio) { row($0) }
+                    } header: { Text("Audio") } footer: {
+                        Text("These are copies. They leave AvaNevis only when you share them.")
+                    }
                 }
             }
             .navigationTitle(audioOnly ? "Share audio" : "Share")

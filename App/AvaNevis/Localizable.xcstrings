@@ -4,6 +4,16 @@
     "“%@” has no complete audio file" : {
 
     },
+    "%@, %@. It is deleted for good and not moved to Recently Deleted. The recording and its current transcript stay." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@, %2$@. It is deleted for good and not moved to Recently Deleted. The recording and its current transcript stay."
+          }
+        }
+      }
+    },
     "%lld audio files that no recording listed were added to History." : {
       "localizations" : {
         "en" : {
@@ -623,6 +633,9 @@
     "Delete all" : {
 
     },
+    "Delete this older transcript?" : {
+
+    },
     "Deleted for good." : {
 
     },
@@ -894,6 +907,9 @@
     "It records what the microphone hears" : {
 
     },
+    "It will not have the changes made to the text either." : {
+
+    },
     "Its audio (%@) will be deleted from this %@." : {
       "localizations" : {
         "en" : {
@@ -961,10 +977,16 @@
     "Loading languages" : {
 
     },
+    "Loading older transcripts" : {
+
+    },
     "Loading recording" : {
 
     },
     "Loading recordings" : {
+
+    },
+    "Loading transcript" : {
 
     },
     "Lock with %@" : {
@@ -974,6 +996,9 @@
 
     },
     "M4A" : {
+
+    },
+    "Made %@" : {
 
     },
     "Main processor" : {
@@ -1127,6 +1152,9 @@
     "No more audio could be written to this %@’s storage, so the recording ended early." : {
 
     },
+    "No older transcripts" : {
+
+    },
     "No recording is listed" : {
 
     },
@@ -1227,6 +1255,15 @@
 
     },
     "OK" : {
+
+    },
+    "Older transcript" : {
+
+    },
+    "Older transcripts" : {
+
+    },
+    "Older transcripts could not be read" : {
 
     },
     "Open" : {
@@ -1582,6 +1619,9 @@
     "Search languages" : {
 
     },
+    "Set aside %@" : {
+
+    },
     "Set up %@" : {
 
     },
@@ -1612,6 +1652,9 @@
     "Share transcript" : {
 
     },
+    "Shows the transcripts that were kept when this recording was transcribed again" : {
+
+    },
     "Shows what made this transcript" : {
 
     },
@@ -1634,6 +1677,9 @@
 
     },
     "Speaker, %@" : {
+
+    },
+    "Speaker names: %@" : {
 
     },
     "Start a recording in Record. Your audio and transcripts will appear here." : {
@@ -1695,6 +1741,9 @@
 
     },
     "System" : {
+
+    },
+    "Text changed by hand" : {
 
     },
     "That didn’t work. Try again." : {
@@ -1871,6 +1920,21 @@
     "The model stays on this %@ and is used only here." : {
 
     },
+    "The new transcript will not have the changes made to the text of this one." : {
+
+    },
+    "The new transcript will not have the %lld speaker names you gave." : {
+
+    },
+    "The new transcript will not have the speaker name you gave: %@." : {
+
+    },
+    "The new transcript will not have the speaker names you gave: %@." : {
+
+    },
+    "The older transcript was not deleted" : {
+
+    },
     "The recording is busy. Try again in a moment." : {
 
     },
@@ -1896,6 +1960,9 @@
 
     },
     "The recording was not restored" : {
+
+    },
+    "The transcript below has speaker names or text that were changed by hand. No new transcript was saved, and this one was kept as it is. Retry to choose what happens to it." : {
 
     },
     "There is not enough free storage. The file needs %@." : {
@@ -1935,6 +2002,9 @@
     "These are copies. They leave AvaNevis only when you share them." : {
 
     },
+    "These were kept when “%@” was transcribed again. The current transcript is not in this list." : {
+
+    },
     "This %@ can’t run Apple’s on-device speech model. Your recordings are not affected." : {
 
     },
@@ -1942,6 +2012,15 @@
 
     },
     "This %@ is not writing audio fast enough. Audio is being held in memory and some may be lost. Any lost part is marked as a gap." : {
+
+    },
+    "This is an older transcript, not the current one" : {
+
+    },
+    "This older transcript is no longer in the library." : {
+
+    },
+    "This recording already has a transcript with changes made by hand. It was kept. To transcribe again, open the recording in History." : {
 
     },
     "This %@’s storage refused a write. The audio counted in the timer is stored. Stop soon to save it." : {
@@ -2067,6 +2146,12 @@
     "This recording was saved as audio only." : {
 
     },
+    "This transcript cannot be read. It can only be deleted." : {
+
+    },
+    "This transcript has speaker names or text that were changed by hand. AvaNevis replaces it only after you choose what happens to it. Nothing was changed." : {
+
+    },
     "This version cannot read it. Update AvaNevis to recover it." : {
 
     },
@@ -2079,7 +2164,16 @@
     "Transcribe" : {
 
     },
+    "Transcribe “%@” again?" : {
+
+    },
     "Transcribe “%@”?" : {
+
+    },
+    "Transcribe and keep old" : {
+
+    },
+    "Transcribe and replace old" : {
 
     },
     "Transcribed by %@" : {
@@ -2096,6 +2190,9 @@
       }
     },
     "Transcribing" : {
+
+    },
+    "Transcribing again needs your answer" : {
 
     },
     "Transcribing on this %@ with %@." : {
@@ -2239,6 +2336,9 @@
     "When the lock is on, AvaNevis asks again after %lld seconds away. A recording continues while the app is locked." : {
 
     },
+    "When you transcribe this recording again and keep the old transcript, it appears here." : {
+
+    },
     "With title and timestamps" : {
 
     },
@@ -2249,6 +2349,9 @@
 
     },
     "You can change this in Settings. If you skip it, iOS includes recordings in the backup." : {
+
+    },
+    "You can keep the old transcript as an older version. If you replace it, it is deleted for good with these changes when the new one is saved. It is not moved to Recently Deleted." : {
 
     },
     "You can’t recover the audio after discarding it." : {

@@ -51,7 +51,7 @@ struct TranscriptionHandoff: Sendable {
         case .cancelled: .notQueued(String(localized: "Transcription was cancelled."))
         // A recording that was just saved has no transcript. Should one be there after all, nothing is replaced from here.
         case .replacementNeedsAnswer:
-            .notQueued(String(localized: "This recording already has a transcript with changes you made. Transcribe it again from History."))
+            .notQueued(String(localized: "This recording already has a transcript with changes made by hand. It was kept. To transcribe again, open the recording in History."))
         }
     }
 }

@@ -45,8 +45,9 @@ struct RecordingRow: View {
             case .running(let fraction): FractionProgress(title: String(localized: "Transcribing"), fraction: fraction)
             case .completed:
                 if recording.engineRun == nil { StatusLine(text: String(localized: "Transcript engine unknown"), tone: .warning) }
-            case .failed(_, let message):
-                StatusLine(text: message ?? String(localized: "Transcription failed"), tone: .error)
+            case .failed(let code, let message):
+                StatusLine(text: HistoryText.failure(code: code, message: message),
+                           tone: code == HistoryText.replacementNotConfirmedCode ? .warning : .error)
             }
         }
     }

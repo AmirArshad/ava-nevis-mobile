@@ -18,12 +18,15 @@ final class RecordingActions {
         case rename(Recording)
         case delete(Recording)
         case transcribe(Recording, [EngineChoice])
+        /// The transcript there has hand-made things that a new one will not have.
+        case replace(Recording, TranscriptionRequest, TranscriptHandwork)
         case problem(title: String, message: String)
     }
 
     enum Sheet: Hashable, Identifiable {
         case share(Recording, audioOnly: Bool)
         case engine(EngineRun)
+        case olderTranscripts(Recording)
         var id: Self { self }
     }
 
@@ -124,7 +127,32 @@ final class RecordingActions {
         return nil
     }
 
+    /// Asks first when the transcript there has hand-made things that a new one
+    /// will not have. Nothing is queued or marked before the answer.
     func transcribe(_ recording: Recording, _ request: TranscriptionRequest) async {
+        var request = request
+        // An answer counts for one question. One stored with an earlier request is over.
+        request.replacement = nil
+        do {
+            if let handwork = try await library.transcriptHandwork(for: recording.id), !handwork.isEmpty {
+                question = .replace(recording, request, handwork)
+                return
+            }
+        } catch {
+            return report(String(localized: "Transcription did not start"), error)
+        }
+        await enqueue(recording, request)
+    }
+
+    /// The user has answered `.replace`.
+    func transcribe(_ recording: Recording, _ request: TranscriptionRequest, replacing handwork: TranscriptHandwork,
+                    _ choice: ReplacedTranscriptChoice) async {
+        var request = request
+        request.replacement = ReplacementAnswer(choice: choice, stamp: handwork.stamp)
+        await enqueue(recording, request)
+    }
+
+    private func enqueue(_ recording: Recording, _ request: TranscriptionRequest) async {
         // The queue refuses audio-only recordings. The user has just lifted that choice.
         let wasAudioOnly = recording.audioOnly
         do {
@@ -133,6 +161,13 @@ final class RecordingActions {
         } catch {
             if wasAudioOnly {
                 try? await library.markTranscriptionFailed(recording.id, code: TranscriptionStatus.audioOnlyCode, message: nil)
+            }
+            // Changed since it was looked at, or since the answer: that answer was about something else.
+            if case TranscriptionError.replacementNeedsAnswer(let handwork) = error, !handwork.isEmpty {
+                var request = request
+                request.replacement = nil
+                question = .replace(recording, request, handwork)
+                return
             }
             report(String(localized: "Transcription did not start"), error)
         }
@@ -163,6 +198,7 @@ private struct RecordingActionsPresenter: ViewModifier {
                 switch sheet {
                 case .share(let recording, let audioOnly): ShareRecordingSheet(recording: recording, audioOnly: audioOnly)
                 case .engine(let run): EngineInfoSheet(run: run)
+                case .olderTranscripts(let recording): OlderTranscriptsSheet(recording: recording)
                 }
             }
             .sensoryFeedback(.warning, trigger: deletions)
@@ -177,6 +213,7 @@ private struct RecordingActionsPresenter: ViewModifier {
         case .rename: Text("Rename recording")
         case .delete(let recording): Text("Delete “\(recording.title)”?")
         case .transcribe(let recording, _): Text("Transcribe “\(recording.title)”?")
+        case .replace(let recording, _, _): Text("Transcribe “\(recording.title)” again?")
         case .problem(let title, _): Text(verbatim: title)
         case nil: Text(verbatim: "")
         }
@@ -206,6 +243,15 @@ private struct RecordingActionsPresenter: ViewModifier {
                 }
             }
             Button("Cancel", role: .cancel) {}
+        case .replace(let recording, let request, let handwork):
+            Button("Transcribe and keep old") {
+                Task { await actions.transcribe(recording, request, replacing: handwork, .keepAlongside) }
+            }
+            Button("Transcribe and replace old", role: .destructive) {
+                deletions += 1
+                Task { await actions.transcribe(recording, request, replacing: handwork, .replace) }
+            }
+            Button("Cancel", role: .cancel) {}
         case .problem:
             Button("OK") {}
         }
@@ -221,6 +267,7 @@ private struct RecordingActionsPresenter: ViewModifier {
             } else {
                 Text("Its audio is transcribed on this \(HistoryText.device) and stays here.")
             }
+        case .replace(_, _, let handwork): Text(verbatim: HistoryText.replacementMessage(handwork))
         case .problem(_, let message): Text(verbatim: message)
         }
     }
