@@ -55,7 +55,7 @@ final class RecordingActivityController {
     private var session: RecorderStatus?
     private var lastRequest: (session: CaptureSessionID, at: Date)?
     /// Sessions the recorder has reported as ended early and not saved.
-    private var endedUnsaved: Set<CaptureSessionID> = []
+    private(set) var endedUnsaved: Set<CaptureSessionID> = []
     private var backgroundTime: BackgroundTime?
 
     init(
@@ -123,7 +123,12 @@ final class RecordingActivityController {
         }
         // A new session without an idle in between: the old one is over.
         if let session, session.sessionID != id { await finish(session) }
-        if session == nil { levels = LevelHistory() }
+        if session == nil {
+            levels = LevelHistory()
+            // The event of an early end can come after the end was dealt with, or
+            // without an activity to show it. Nobody asks about older sessions again.
+            endedUnsaved.formIntersection([id])
+        }
         session = status
 
         if status.phase == .stopping, backgroundTime == nil {

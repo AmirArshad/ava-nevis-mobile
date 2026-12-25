@@ -10,6 +10,8 @@ actor SystemRecorderDouble: Recorder {
     private var levels: [AsyncStream<AudioLevel>.Continuation] = []
     private var recoverable: [RecoverableCapture] = []
     private(set) var calls: [String] = []
+    /// How often somebody asked what can be recovered.
+    private(set) var recoveryReads = 0
     var stopResult = Result<StoppedRecording, RecorderError>.success(
         StoppedRecording(recordingID: RecordingID("20260102_030405"), duration: 65, endReason: .stopped)
     )
@@ -60,7 +62,10 @@ actor SystemRecorderDouble: Recorder {
         return try stopResult.get()
     }
     func discard() throws(RecorderError) { calls.append("discard") }
-    func recoverableCaptures() -> [RecoverableCapture] { recoverable }
+    func recoverableCaptures() -> [RecoverableCapture] {
+        recoveryReads += 1
+        return recoverable
+    }
     func recover(_ id: CaptureSessionID) throws(RecorderError) -> StoppedRecording { throw .noAudio }
     func discardRecoverable(_ id: CaptureSessionID) throws(RecorderError) { calls.append("discardRecoverable") }
 }
@@ -75,7 +80,14 @@ final class SinkDouble: RecordingActivitySink {
         var dismissal: RecordingActivityDismissal
     }
 
-    var isEnabled = true
+    var enabled = true
+    /// Asked once for each status of a recording without an activity, so a test can
+    /// wait until one has been dealt with.
+    private(set) var enabledReads = 0
+    var isEnabled: Bool {
+        enabledReads += 1
+        return enabled
+    }
     var refuses = false
     var open: [String] = []
     private(set) var attempts = 0
