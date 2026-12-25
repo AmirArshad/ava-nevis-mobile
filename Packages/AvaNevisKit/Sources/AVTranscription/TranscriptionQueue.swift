@@ -209,7 +209,7 @@ public actor TranscriptionQueue: TranscriptionService {
         let record = JobRecord(id: UUID(), recordingID: id, request: request, sequence: nextSequence())
         do { try store.create(record) } catch {
             store.remove(record.id)
-            throw .engineFailed("The transcription could not be queued. Check the free storage.")
+            throw .engineFailed("Transcription could not be started. Check your free storage.")
         }
         do { try await library.markTranscriptionPending(id, request: request) } catch {
             store.remove(record.id)
@@ -329,7 +329,7 @@ public actor TranscriptionQueue: TranscriptionService {
             if store.result(for: job.id) != nil { return job }
             if isPaused { continue }
             guard let engine = engine(job.request.engine) else {
-                await fail(job, TranscriptionFailureCode.engineMissing, "This version of AvaNevis does not have the engine this recording was queued for.")
+                await fail(job, TranscriptionFailureCode.engineMissing, "This version of AvaNevis does not have the engine chosen for this recording.")
                 continue
             }
             let generation = setupGeneration
@@ -480,7 +480,7 @@ public actor TranscriptionQueue: TranscriptionService {
                 compute: compute
             )
             do { try store.save(record, for: job.id) } catch {
-                return await fail(job, TranscriptionFailureCode.checkpointFailed, "Progress could not be saved. Check the free storage.")
+                return await fail(job, TranscriptionFailureCode.checkpointFailed, "Progress could not be saved. Check your free storage.")
             }
             checkpoint.windows.append(record)
             finishedWindows += 1
@@ -512,7 +512,7 @@ public actor TranscriptionQueue: TranscriptionService {
         // Kept until the library has it: a crash from here on saves this very
         // transcript again and not a new one.
         do { try store.saveResult(transcript, for: job.id) } catch {
-            return await fail(job, TranscriptionFailureCode.checkpointFailed, "Progress could not be saved. Check the free storage.")
+            return await fail(job, TranscriptionFailureCode.checkpointFailed, "Progress could not be saved. Check your free storage.")
         }
         await finish(job, transcript)
     }
@@ -727,7 +727,7 @@ public actor TranscriptionQueue: TranscriptionService {
                 try await library.saveTranscript(transcript, for: job.recordingID)
             }
         } catch {
-            await end(job, code: TranscriptionFailureCode.saveFailed, message: "The transcript could not be saved. Check the free storage.")
+            await end(job, code: TranscriptionFailureCode.saveFailed, message: "The transcript could not be saved. Check your free storage.")
             return
         }
         forget(job)

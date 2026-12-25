@@ -43,7 +43,7 @@ actor AppleSpeechEngine: TranscriptionEngine {
         EngineDescriptor(
             id: id,
             name: "Apple Speech",
-            summary: "Apple's speech model, running on this device. Needs a language model from Apple once per language.",
+            summary: "Apple’s speech model, running on this device. Needs a language pack from Apple once per language.",
             languages: await assets.supportedLanguages(),
             requiredModel: nil
         )
@@ -51,7 +51,7 @@ actor AppleSpeechEngine: TranscriptionEngine {
 
     func availability(language: String?) async -> EngineAvailability {
         guard assets.isDeviceSupported else {
-            return .unsupportedDevice(reason: "This device cannot run Apple's on-device speech model.")
+            return .unsupportedDevice(reason: "This device cannot run Apple’s on-device speech model.")
         }
         guard let locale = await assets.locale(for: language) else { return .unsupportedLanguage }
         return await assets.state(of: locale) == .ready ? .ready : .needsSetup

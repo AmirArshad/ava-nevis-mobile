@@ -91,7 +91,7 @@ import Testing
         #expect(facts.repository == "FluidInference/parakeet-tdt-0.6b-v3-coreml")
         #expect(facts.revision == "7dd20fe")
         #expect(facts.license == "CC-BY-4.0")
-        #expect(facts.privacy == "Stays on this iPad and is used only on this device.")
+        #expect(facts.privacy == "Stays on this iPad and is used only here.")
         #expect(!facts.purpose.isEmpty)
     }
 

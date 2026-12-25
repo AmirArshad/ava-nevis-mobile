@@ -50,7 +50,7 @@ public actor AppleSpeechAssets {
         return ModelDescriptor(
             id: ModelID(rawValue: "apple-speech-\(code)"),
             name: "Apple Speech: \(name)",
-            purpose: "Transcribes \(name) on this device. Apple provides the language model and does not state its size. Once it is installed, the system keeps it up to date by itself.",
+            purpose: "Transcribes \(name) on this device. Apple provides the language pack and does not state its size. Once it is installed, the system keeps it up to date by itself.",
             kind: .systemAsset,
             downloadSize: nil,
             source: "Apple",
@@ -169,14 +169,14 @@ public actor AppleSpeechAssets {
     }
 
     private static let unsupported = ModelSetupState.failed(
-        code: "APPLE_SPEECH_UNSUPPORTED", message: "Apple's speech model does not support this language on this device."
+        code: "APPLE_SPEECH_UNSUPPORTED", message: "Apple’s speech model does not support this language on this device."
     )
 
     private static func message(for error: any Error) -> String {
         if (error as? SFSpeechError)?.code == .tooManyAssetLocalesAllocated {
             return "The system allows only a few languages per app. Remove one and try again."
         }
-        return "The language could not be installed. Check the connection and the free storage, then try again."
+        return "The language pack could not be installed. Check your connection and free storage, then try again."
     }
 }
 
