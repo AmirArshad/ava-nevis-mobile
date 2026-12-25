@@ -43,7 +43,7 @@ let package = Package(
 
         // Microphone capture, crash-safe pieces on disk, recovery, discard.
         .target(name: "AVCapture", dependencies: ["AVCore"]),
-        .testTarget(name: "AVCaptureTests", dependencies: ["AVCapture", "AVCore"]),
+        .testTarget(name: "AVCaptureTests", dependencies: ["AVCapture", "AVEncoding", "AVLibrary", "AVCore"]),
 
         // Ogg Opus writing and reading, M4A and WAV for sharing.
         .target(name: "AVEncoding", dependencies: ["AVCore", .product(name: "OpusKit", package: "OpusKit")]),

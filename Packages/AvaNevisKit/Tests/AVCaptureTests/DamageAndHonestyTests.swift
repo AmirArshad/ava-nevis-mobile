@@ -1,0 +1,175 @@
+import AVCore
+import Foundation
+import Testing
+@testable import AVCapture
+
+/// Rarer ways to lose audio, or to say something that is not true.
+@Suite struct DamageAndHonestyTests {
+    /// Manifests cannot be written for a while, but audio can. Then one audio write
+    /// fails, a new piece starts, and the app dies. The first piece holds more
+    /// committed audio than the old manifest knows.
+    @Test func audioCommittedAfterTheLastManifestIsNotDropped() async throws {
+        let bench = Bench()
+        let recorder = bench.recorder(configure: { $0.commitInterval = 0 })
+        let id = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        bench.disk.failManifests(Array(repeating: EIO, count: 1_000))
+        await bench.record(recorder, seconds: 1)
+        bench.disk.failWrites([EIO])
+        await bench.record(recorder, seconds: 1)
+        #expect(await recorder.status().capturedDuration == 3)
+        #expect(bench.files(id).filter { $0.hasSuffix(".pcm") }.count == 2)
+
+        bench.disk.failManifests([])
+        _ = try await bench.recorder().recover(id)
+        #expect(isPattern(bench.library.saved.first?.samples, seconds: 3))
+    }
+
+    /// The status right after the failed write, before the recording ends by itself.
+    @Test(arguments: [ENOSPC, EIO]) func aRecordingThatCannotBeWrittenNeverLooksAlive(_ error: Int32) async throws {
+        let bench = Bench()
+        let recorder = bench.recorder(configure: { $0.commitInterval = 0 })
+        _ = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        let stream = await recorder.statusStream()
+        bench.disk.failAllWrites(error)
+        await bench.record(recorder, seconds: 0.1)
+        while await recorder.status().phase != .idle { await Task.yield() }
+        var seen: [RecorderStatus] = []
+        for await status in stream {
+            seen.append(status)
+            if status.phase == .idle { break }
+        }
+        let afterTheFailure = seen.filter { $0.warnings.contains(.writeFailed) }
+        #expect(!afterTheFailure.isEmpty)
+        #expect(!afterTheFailure.contains { $0.phase == .recording && $0.audioArriving })
+    }
+
+    /// The recording ends by itself, and the user presses Stop or Discard while it is
+    /// being saved. The save goes on: Stop gets its result, Discard is told it lost.
+    @Test func stopAndDiscardWhileARecordingEndsByItself() async throws {
+        let bench = Bench()
+        let gate = AsyncStream<Void>.makeStream()
+        let recorder = bench.recorder(hook: { step in if step == .encoded { for await _ in gate.stream {} } })
+        let events = await recorder.eventStream()
+        _ = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        bench.source.send(.interruptionBegan)
+        await recorder.settle()
+        bench.clock.advance(31 * 60)
+        await recorder.tick()
+        #expect(await recorder.status().phase == .stopping)
+        #expect(await failure { () async throws(RecorderError) in try await recorder.discard() } == .superseded)
+        let stop = Task { try await recorder.stop() }
+        try await Task.sleep(for: .milliseconds(5))
+        gate.continuation.finish()
+        let stopped = try await stop.value
+        #expect(stopped.endReason == .interruptionNotResumed)
+        #expect(isPattern(bench.library.saved.first?.samples, seconds: 1))
+        #expect(bench.library.calls == 1)
+        for await event in events where event != .interrupted {
+            #expect(event == .endedEarly(stopped))
+            break
+        }
+    }
+
+    /// The disk hangs in a write. No audio reaches it, and the app should be told.
+    @Test func aHangingDiskIsNoticed() async throws {
+        let bench = Bench()
+        let hang = DispatchSemaphore(value: 0)
+        let hangs = Flag()
+        var files = CaptureFileOperations.live
+        files.write = { fd, bytes in
+            if hangs.isSet { hang.wait(); hangs.isSet = false }
+            return try CaptureFileOperations.live.write(fd, bytes)
+        }
+        var configuration = CaptureConfiguration()
+        configuration.watchdogInterval = 0.2
+        configuration.tickInterval = 0.05
+        configuration.commitInterval = 0
+        let source = SyntheticAudioSource(script: [.audio(seconds: .infinity)])
+        let recorder = CaptureRecorder(
+            directories: bench.directories, encoders: bench.encoders, library: bench.library, makeSource: { source },
+            clock: SystemCaptureClock(), storage: bench.storage, configuration: configuration, files: files, hook: nil
+        )
+        let last = LastStatus()
+        let stream = await recorder.statusStream()
+        let listener = Task { for await status in stream { last.value = status } }
+        _ = try await recorder.start(RecordingOptions())
+        while last.value?.audioArriving != true { try await Task.sleep(for: .milliseconds(5)) }
+        hangs.isSet = true
+        try await Task.sleep(for: .seconds(1))
+        withKnownIssue("The watchdog runs on the queue that the write blocks") {
+            #expect(last.value?.audioArriving == false)
+        }
+        hang.signal()
+        listener.cancel()
+        try await recorder.discard()
+    }
+
+    /// More audio than the queue holds arrives while the disk hangs. What is dropped
+    /// has to show as a gap of the right length.
+    @Test func audioDroppedBehindAHangingDiskBecomesAGap() async throws {
+        let clock = ManualClock()
+        let bench = Bench()
+        let inbox = AudioInbox(clock: clock, sampleLimit: 48_000)
+        for _ in 0..<30 { clock.advance(0.1); inbox.deliver(.audio([Int16](repeating: 1, count: 4_800))) }
+        var kept = 0
+        while let item = inbox.next() { if case .audio(let samples) = item.event { kept += samples.count } }
+        #expect(kept == 48_000)
+
+        // The recorder sees the same jump between arrival times.
+        let recorder = bench.recorder()
+        _ = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        bench.clock.advance(2)
+        await bench.record(recorder, seconds: 1)
+        _ = try await recorder.stop()
+        let gaps = try #require(bench.library.saved.first).capture.gaps
+        #expect(gaps.map(\.reason) == [.unknown] && near(gaps.first?.position, 1) && near(gaps.first?.duration, 2))
+    }
+
+    /// Without a manifest nothing says how long the missing piece was.
+    @Test func aMissingPieceWithoutAManifestIsMarked() async throws {
+        let bench = Bench()
+        let recorder = bench.recorder(configure: { $0.pieceDuration = 1; $0.commitInterval = 0 })
+        let id = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 3.5)
+        try FileManager.default.removeItem(at: bench.pieceURL(id, 2))
+        try FileManager.default.removeItem(at: bench.folder(id).appendingPathComponent("manifest.json"))
+        _ = try await bench.recorder().recover(id)
+        let capture = try #require(bench.library.saved.first).capture
+        withKnownIssue("The audio is joined without a mark: the length of the lost part is unknown") {
+            #expect(capture.gaps.count == 1)
+        }
+    }
+
+    /// A link named like a capture must not lead the clean-up out of the folder.
+    @Test func aLinkIsNotACapture() async throws {
+        let bench = Bench()
+        let outside = bench.root.appendingPathComponent("outside")
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: bench.directories.captures, withIntermediateDirectories: true)
+        try Data("abcd".utf8).write(to: outside.appendingPathComponent("piece-000001.pcm"))
+        var manifest = CaptureManifest(sessionID: .init(rawValue: "x"), startedAt: ManualClock.start, audioOnly: false)
+        manifest.state = .saved
+        try manifest.data().write(to: outside.appendingPathComponent("manifest.json"))
+        try FileManager.default.createSymbolicLink(
+            at: bench.directories.captures.appendingPathComponent("x.capture"), withDestinationURL: outside
+        )
+        await bench.recorder().housekeeping()
+        #expect(try FileManager.default.contentsOfDirectory(atPath: outside.path).count == 2)
+    }
+}
+
+private final class Flag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    var isSet: Bool { get { lock.withLock { value } } set { lock.withLock { value = newValue } } }
+}
+
+private final class LastStatus: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: RecorderStatus?
+    var value: RecorderStatus? { get { lock.withLock { stored } } set { lock.withLock { stored = newValue } } }
+}

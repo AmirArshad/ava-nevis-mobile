@@ -809,6 +809,8 @@ public actor CaptureRecorder: Recorder {
     private func stopWriting(_ s: Session) {
         s.storageRanOut = true
         s.pending = []
+        // Published before the phase changes: no status may show living audio now.
+        audioStopped(s)
         publish()
         endEarly(s, .storageFull)
     }
