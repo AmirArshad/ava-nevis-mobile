@@ -116,7 +116,7 @@ private struct OlderTranscriptsContent: View {
             VStack(alignment: .leading, spacing: AvaTheme.gap) {
                 OlderTranscriptRow(version: version)
                 Button("Delete", systemImage: "trash", role: .destructive) { model.question = .delete(version) }
-                    .buttonStyle(.bordered).controlSize(.large)
+                    .contentButton(.destructive)
                     .padding(.bottom, AvaTheme.gap)
             }
             .swipeActions(edge: .trailing, allowsFullSwipe: false) { deleteButton(version) }
@@ -137,7 +137,7 @@ private struct OlderTranscriptsContent: View {
             } description: {
                 Text(verbatim: message)
             } actions: {
-                Button("Try again") { Task { await model.load() } }.buttonStyle(.bordered)
+                Button("Try again") { Task { await model.load() } }.contentButton(.secondary)
             }
         case .ready:
             if model.versions.isEmpty {
@@ -225,7 +225,7 @@ private struct OlderTranscriptReader: View {
                     } description: {
                         Text(verbatim: message)
                     } actions: {
-                        Button("Try again") { Task { await load() } }.buttonStyle(.bordered)
+                        Button("Try again") { Task { await load() } }.contentButton(.secondary)
                     }
                 case .ready(let timeline): reader(timeline)
                 }

@@ -127,17 +127,13 @@ struct RawAudioSheet: View {
             }
             if let text = AttentionWording.shorter(export, than: capture) { StatusLine(text: text, tone: .warning) }
             Button { model.isSharing = true } label: {
-                Label("Share the file", systemImage: "square.and.arrow.up").prominentLabel()
+                Label("Share the file", systemImage: "square.and.arrow.up")
             }
-            .buttonStyle(.borderedProminent)
-            .tint(AvaTheme.accent)
-            .controlSize(.large)
+            .contentButton(.primary)
         case .failed(let message):
             StatusLine(text: message, tone: .error)
             Button("Try again") { Task { await model.prepare() } }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
-                .foregroundStyle(AvaTheme.ink)
+                .contentButton(.secondary)
         }
     }
 }

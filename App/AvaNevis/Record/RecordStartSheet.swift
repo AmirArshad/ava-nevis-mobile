@@ -60,11 +60,7 @@ struct RecordStartSheet: View {
     private func primary(_ title: LocalizedStringKey, action: @escaping () async -> Void) -> some View {
         Button { Task { await action() } } label: {
             Text(title)
-                .font(.headline)
-                .frame(maxWidth: .infinity, minHeight: AvaTheme.target)
-                .prominentLabel()
         }
-        .buttonStyle(.borderedProminent)
-        .tint(AvaTheme.accent)
+        .contentButton(.primary, maxWidth: .infinity)
     }
 }

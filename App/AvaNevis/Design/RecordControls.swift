@@ -5,15 +5,11 @@ struct RecordButton: View {
 
     var body: some View {
         Button(action: action) {
-            Label("Record", systemImage: "record.circle")
-                .font(AvaTheme.recordButton)
-                .tracking(em: -0.01, of: .title3)
-                .frame(minWidth: 148, minHeight: AvaTheme.target)
-                .foregroundStyle(AvaTheme.background)
+            Label("Record", systemImage: "record.circle").tracking(em: -0.01, of: .body)
         }
-        .buttonStyle(.borderedProminent)
-        .controlSize(.large)
-        .tint(AvaTheme.recordStart)
+        .contentButton(.record, minSize: CGSize(width: 160, height: RecordControls.height))
+        // Longer words or larger text widen it up to here, and then wrap.
+        .frame(maxWidth: 480)
         .accessibilityLabel("Start recording")
         .keyboardShortcut("r", modifiers: .command)
     }
@@ -29,60 +25,68 @@ struct RecordControls: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.horizontalSizeClass) private var width
 
-    private var inlineMenu: Bool { typeSize.isAccessibilitySize && width == .compact }
+    static let height: CGFloat = 48
+    private static let side = CGSize(width: height, height: height)
+    private static let spacing: CGFloat = 12
 
     var body: some View {
-        VStack(spacing: AvaTheme.inset) {
-            HStack(spacing: inlineMenu ? AvaTheme.gap : AvaTheme.section) {
-                // Balance the menu so Stop stays in the centre at every size.
-                if inlineMenu { Color.clear.frame(width: AvaTheme.target, height: AvaTheme.target) }
-                if state != .interrupted {
-                    Button(action: togglePause) {
-                        Label(state == .paused ? "Resume" : "Pause",
-                              systemImage: state == .paused ? "play.fill" : "pause.fill")
-                            .frame(width: 54, height: 54)
-                            .contentShape(.circle)
-                    }
-                    .keyboardShortcut("p", modifiers: .command)
+        if typeSize.isAccessibilitySize, width == .compact {
+            // The words above need the room of a second row.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: AvaTheme.gap) {
+                    // Balances the menu, so that Stop stays in the centre.
+                    more.labelStyle(.iconOnly).hidden().accessibilityHidden(true)
+                    transport
+                    more.labelStyle(.iconOnly)
                 }
-                Button(action: stop) {
-                    Label("Stop and save", systemImage: "stop.fill")
-                        .frame(width: 68, height: 68)
-                        .foregroundStyle(AvaTheme.background)
-                        .background(AvaTheme.recording, in: .circle)
-                }
-                .keyboardShortcut(".", modifiers: .command)
-                if state == .live {
-                    Button(action: mark) {
-                        Label("Mark this moment", systemImage: "bookmark.fill")
-                            .frame(width: 54, height: 54)
-                            .contentShape(.circle)
-                    }
-                    .keyboardShortcut("m", modifiers: [.command, .shift])
-                } else if state != .interrupted {
-                    Color.clear.frame(width: 54, height: 54)
-                }
-                if inlineMenu { more }
+                rows
             }
-            .font(.title2)
-            // The circles have a fixed size; a larger symbol would cover them.
-            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-            .labelStyle(.iconOnly)
-            .foregroundStyle(AvaTheme.ink)
-            .buttonStyle(.plain)
-
-            if !inlineMenu { more }
+        } else {
+            rows
         }
+    }
+
+    private var rows: some View {
+        VStack(spacing: AvaTheme.gap) {
+            HStack(spacing: Self.spacing) { transport }
+            more
+        }
+    }
+
+    @ViewBuilder private var transport: some View {
+        Group {
+            if state != .interrupted {
+                Button(action: togglePause) {
+                    Label(state == .paused ? "Resume" : "Pause", systemImage: state == .paused ? "play.fill" : "pause.fill")
+                }
+                .contentButton(.secondary, minSize: Self.side)
+                .keyboardShortcut("p", modifiers: .command)
+            }
+            Button(action: stop) { Label("Stop and save", systemImage: "stop.fill") }
+                .contentButton(.recordingStop, minSize: CGSize(width: 80, height: Self.height))
+                .keyboardShortcut(".", modifiers: .command)
+            if state == .live {
+                markButton.keyboardShortcut("m", modifiers: [.command, .shift])
+            } else if state != .interrupted {
+                // Keeps the place of a button that has nothing to mark.
+                markButton.disabled(true).hidden().accessibilityHidden(true)
+            }
+        }
+        .labelStyle(.iconOnly)
+    }
+
+    private var markButton: some View {
+        Button(action: mark) { Label("Mark this moment", systemImage: "bookmark.fill") }
+            .contentButton(.secondary, minSize: Self.side)
     }
 
     private var more: some View {
         Menu {
             Button("Discard recording…", systemImage: "trash", role: .destructive, action: requestDiscard)
         } label: {
-            Label("More", systemImage: "ellipsis.circle")
-                .frame(minWidth: AvaTheme.target, minHeight: AvaTheme.target)
+            Label("More", systemImage: "ellipsis.circle").contentLinkLabel()
         }
-        .foregroundStyle(AvaTheme.secondary)
+        .contentLink()
         .accessibilityLabel("More recording actions")
     }
 }

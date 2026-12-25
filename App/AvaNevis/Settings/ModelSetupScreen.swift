@@ -35,7 +35,7 @@ struct SetupPage<Content: View>: View {
 extension View {
     /// Buttons inside a card.
     func cardButton() -> some View {
-        buttonStyle(.bordered).controlSize(.large).foregroundStyle(AvaTheme.ink)
+        contentButton(.secondary)
     }
 }
 

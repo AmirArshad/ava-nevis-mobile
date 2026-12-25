@@ -86,11 +86,8 @@ private struct RecordContent: View {
                     Button("Try to continue now", systemImage: "arrow.clockwise") {
                         Task { await model.continueAfterInterruption() }
                     }
-                    .buttonStyle(.bordered)
+                    .contentButton(.secondary)
                     .font(typeSize.isAccessibilitySize ? .subheadline : .body)
-                    .buttonBorderShape(.roundedRectangle(radius: AvaTheme.radius))
-                    .controlSize(.large)
-                    .foregroundStyle(AvaTheme.ink)
                     .disabled(model.isChangingPause)
                 }
                 // A result to read takes the place of the empty timer and waveform.
@@ -224,9 +221,7 @@ private struct RecordContent: View {
             Button("Recordings to recover: \(attention.unsaved.count)", systemImage: "arrow.counterclockwise") {
                 isShowingRecovery = true
             }
-            .buttonStyle(.bordered)
-            .controlSize(.large)
-            .foregroundStyle(AvaTheme.ink)
+            .contentButton(.secondary)
         }
     }
 
@@ -241,9 +236,7 @@ private struct RecordContent: View {
                 }
             case .starting:
                 Button("Cancel") { Task { await model.cancelStart() } }
-                    .buttonStyle(.bordered)
-                    .controlSize(.large)
-                    .foregroundStyle(AvaTheme.ink)
+                    .contentButton(.secondary, minSize: CGSize(width: AvaTheme.target, height: RecordControls.height))
             case .session:
                 RecordControls(
                     state: display.waveform,
@@ -329,11 +322,8 @@ struct SettingsButton: View {
             if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
         } label: {
             Label("Open Settings", systemImage: "gearshape")
-                .frame(minHeight: AvaTheme.target)
-                .prominentLabel()
         }
-        .buttonStyle(.borderedProminent)
-        .tint(AvaTheme.accent)
+        .contentButton(.primary)
         .accessibilityHint("Opens the AvaNevis page in Settings")
     }
 }
@@ -352,15 +342,13 @@ private struct RecordNoticeCard: View {
                     Button("Notify me if a recording is interrupted", systemImage: "bell") {
                         Task { await model.allowNotifications() }
                     }
-                    .buttonStyle(.bordered)
-                    .foregroundStyle(AvaTheme.ink)
+                    .contentButton(.secondary)
                 }
             }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: AvaTheme.inset) { actions }
                 VStack(alignment: .leading, spacing: AvaTheme.gap) { actions }
             }
-            .controlSize(.large)
         }
         .multilineTextAlignment(.leading)
         .frame(maxWidth: 540)
@@ -414,25 +402,22 @@ private struct RecordNoticeCard: View {
         case .saved(let saved):
             if let openRecording {
                 Button { openRecording(saved.id) } label: {
-                    Text("Open in History").prominentLabel()
+                    Text("Open in History")
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(AvaTheme.accent)
+                .contentButton(.primary)
             }
         case .problem(let problem):
             switch problem.remedy {
             case .recovery:
                 Button { showRecovery() } label: {
-                    Text("Recover audio").prominentLabel()
+                    Text("Recover audio")
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(AvaTheme.accent)
+                .contentButton(.primary)
             case .settings: SettingsButton()
             case .none: EmptyView()
             }
         }
         Button("Dismiss") { model.dismissNotice() }
-            .buttonStyle(.bordered)
-            .foregroundStyle(AvaTheme.ink)
+            .contentButton(.secondary)
     }
 }

@@ -126,7 +126,7 @@ private struct RecordingDetailContent: View {
                 } description: {
                     Text(verbatim: message)
                 } actions: {
-                    Button("Try again") { Task { await model.load() } }.buttonStyle(.bordered)
+                    Button("Try again") { Task { await model.load() } }.contentButton(.secondary)
                 }
             case .ready:
                 if let row = model.row { reader(row) }
@@ -296,14 +296,13 @@ private struct TranscriptStatus: View {
                 }
                 if state == .needsSetup {
                     if let host {
-                        Button("Set up model", systemImage: "arrow.down.circle") { host.openModelSetup() }.buttonStyle(.bordered)
+                        Button("Set up model", systemImage: "arrow.down.circle") { host.openModelSetup() }.contentButton(.secondary)
                     } else {
                         Text("Set up the model in Settings.").foregroundStyle(AvaTheme.secondary)
                     }
                 }
-                TranscriptionButton(row: row, actions: actions, host: host).buttonStyle(.bordered)
+                TranscriptionButton(row: row, actions: actions, host: host).contentButton(.secondary)
             }
-            .controlSize(.large)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(AvaTheme.inset)
             .background(AvaTheme.surface, in: .rect(cornerRadius: AvaTheme.contentRadius))

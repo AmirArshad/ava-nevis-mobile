@@ -241,20 +241,19 @@ private struct FirstLaunchPreview: View {
                 case .backup:
                     InfoCard(title: "Include recordings in device backups?",
                              purpose: "Backups can restore your recordings if you replace this \(DesignSamples.device). If you use iCloud Backup, your audio and transcripts may be stored in iCloud.") {
-                        Button("Include recordings") {}.buttonStyle(.bordered).controlSize(.large)
-                        Button("Keep out of backups") {}.buttonStyle(.bordered).controlSize(.large)
+                        Button("Include recordings") {}.contentButton(.secondary)
+                        Button("Keep out of backups") {}.contentButton(.secondary)
                     }
                     Text("You can change this in Settings.").foregroundStyle(AvaTheme.secondary)
                 case .models:
-                    Button("Record audio only · No download") {}.buttonStyle(.bordered).controlSize(.large)
-                        .foregroundStyle(AvaTheme.ink)
+                    Button("Record audio only · No download") {}.contentButton(.secondary)
                     ConsentCard(model: DesignSamples.model(system: true)) {}
                     ConsentCard(model: DesignSamples.model(system: false)) {}
                 default:
                     InfoCard(title: "Before you record",
                              purpose: "Make sure everyone agrees to be recorded. AvaNevis records what the microphone hears.") {
                         RecordButton {}
-                        Button("Cancel") {}.frame(minHeight: AvaTheme.target)
+                        Button("Cancel") {}.contentButton(.quietest)
                     }
                 }
             }.frame(maxWidth: 540).padding()

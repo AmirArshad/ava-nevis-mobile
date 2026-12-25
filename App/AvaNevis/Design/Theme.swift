@@ -52,7 +52,6 @@ enum AvaTheme {
     /// Headings the app draws in its content. Navigation, lists and sheets keep the system's.
     static let coverHeading = Font.title2.weight(.semibold)
     static let heading = Font.title3.weight(.semibold)
-    static let recordButton = Font.title3.weight(.semibold)
     static let transcript = Font.body
     static let metadata = Font.subheadline.monospacedDigit()
 
@@ -61,8 +60,10 @@ enum AvaTheme {
     static let inset: CGFloat = 16
     static let section: CGFloat = 24
     static let radius: CGFloat = 16
-    /// Cards the app draws in its content. Buttons keep `radius`.
+    /// Cards the app draws in its content.
     static let contentRadius: CGFloat = 8
+    /// Buttons in the content. See `ContentButtonStyle`.
+    static let buttonRadius: CGFloat = 6
     static let target: CGFloat = 44
 
     private static func adaptive(_ choose: @escaping @Sendable (UITraitCollection) -> ColorResource) -> Color {
@@ -76,11 +77,6 @@ extension View {
     /// the interface runs right to left: spacing breaks joined letters.
     func tracking(em: Double, of style: Font.TextStyle, scale: CGFloat = 1) -> some View {
         modifier(EmTracking(em: em, style: style, scale: scale))
-    }
-
-    /// The words on a main button. Its fill is the accent, or red for Stop.
-    func prominentLabel() -> some View {
-        fontWeight(.semibold).foregroundStyle(AvaTheme.background)
     }
 }
 

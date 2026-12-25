@@ -176,10 +176,8 @@ struct AppLockCover: View {
                     if let message = lock.message { StatusLine(text: message, tone: .warning) }
                     Button { Task { await lock.unlock() } } label: {
                         Label("Unlock", systemImage: "lock.open")
-                            .frame(maxWidth: 280, minHeight: AvaTheme.target)
-                            .prominentLabel()
                     }
-                    .buttonStyle(.borderedProminent).tint(AvaTheme.accent)
+                    .contentButton(.primary, maxWidth: 280)
                     .disabled(lock.isAuthenticating)
                 }
             }
@@ -195,10 +193,8 @@ struct AppLockCover: View {
     private var stopButton: some View {
         Button { Task { await lock.stopRecording(with: commands) } } label: {
             Label("Stop and save", systemImage: "stop.fill")
-                .frame(maxWidth: 280, minHeight: AvaTheme.target)
-                .prominentLabel()
         }
-        .buttonStyle(.borderedProminent).tint(AvaTheme.recording)
+        .contentButton(.recordingStop, maxWidth: 280)
         .disabled(lock.isStoppingRecording)
     }
 }

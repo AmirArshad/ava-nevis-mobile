@@ -244,7 +244,7 @@ private struct ShareRecordingContent: View {
                     Text("Making a copy").foregroundStyle(AvaTheme.secondary)
                     Spacer()
                 }
-                Button("Cancel") { model.cancel() }.buttonStyle(.bordered)
+                Button("Cancel") { model.cancel() }.contentButton(.secondary)
             }
         } else {
             Button { model.prepare(recording, as: format) } label: {

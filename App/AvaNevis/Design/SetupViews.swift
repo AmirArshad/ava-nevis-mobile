@@ -59,10 +59,8 @@ struct ConsentCard<Facts: View>: View {
             if model.downloadSize != nil || model.kind == .systemAsset {
                 Button(action: download) {
                     Label(buttonTitle, systemImage: "arrow.down.circle")
-                        .frame(maxWidth: .infinity, minHeight: AvaTheme.target)
-                        .prominentLabel()
                 }
-                .buttonStyle(.borderedProminent).tint(AvaTheme.accent)
+                .contentButton(.primary, maxWidth: .infinity)
                 .disabled(!isEnabled)
                 .accessibilityLabel("\(buttonTitle), \(model.name)")
                 .accessibilityHint(model.purpose)

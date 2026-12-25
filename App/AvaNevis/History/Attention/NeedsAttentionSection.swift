@@ -65,9 +65,9 @@ struct NeedsAttentionSection: View {
             AttentionProgressOrFailure(state: state)
             if !state.isBusy, !entry.actions.isEmpty {
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: AvaTheme.gap) { buttons(entry.actions, capture) }
+                    HStack(spacing: AvaTheme.gap) { buttons(entry.actions, capture).lineLimit(1) }
                     VStack(alignment: .leading, spacing: AvaTheme.gap) {
-                        HStack(spacing: AvaTheme.gap) { buttons(entry.actions.dropLast(), capture) }
+                        HStack(spacing: AvaTheme.gap) { buttons(entry.actions.dropLast(), capture).lineLimit(1) }
                         buttons(entry.actions.suffix(1), capture)
                     }
                     VStack(alignment: .leading, spacing: AvaTheme.gap) { buttons(entry.actions, capture) }
@@ -82,29 +82,23 @@ struct NeedsAttentionSection: View {
     }
 
     private func buttons(_ actions: some Sequence<AttentionAction>, _ capture: KeptCapture?) -> some View {
-        ForEach(Array(actions), id: \.self) { button($0, capture).lineLimit(1) }
+        ForEach(Array(actions), id: \.self) { button($0, capture) }
     }
 
     @ViewBuilder private func button(_ action: AttentionAction, _ capture: KeptCapture?) -> some View {
         switch action {
         case .recover:
-            Button { if let capture { Task { await model.recover(capture.id) } } } label: {
-                Text("Recover").prominentLabel()
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .font(.subheadline)
-            .tint(AvaTheme.accent)
+            Button("Recover") { if let capture { Task { await model.recover(capture.id) } } }.attentionButton(.primary)
         case .saveRawAudio:
             Button("Save raw audio") { questions.exporting = capture }.attentionButton()
         case .deleteCapture:
-            Button("Delete", role: .destructive) { questions.deleting = capture }.attentionButton(AvaTheme.recording)
+            Button("Delete", role: .destructive) { questions.deleting = capture }.attentionButton(.destructive)
         case .open(let id):
             Button("Open") { open(id) }.attentionButton()
         case .deleteRecording(let recording):
-            Button("Delete", role: .destructive) { deleteRecording(recording) }.attentionButton(AvaTheme.recording)
+            Button("Delete", role: .destructive) { deleteRecording(recording) }.attentionButton(.destructive)
         case .removeUnreadable(let entry):
-            Button("Remove anyway", role: .destructive) { questions.removing = entry }.attentionButton(AvaTheme.recording)
+            Button("Remove anyway", role: .destructive) { questions.removing = entry }.attentionButton(.destructive)
         case .checkAgain:
             Button("Check again") { Task { await checkAgain() } }
                 .attentionButton()
@@ -135,7 +129,7 @@ struct UnreadableEntryRow: View {
             AttentionProgressOrFailure(state: state)
             if !state.isBusy {
                 Button("Remove anyway", role: .destructive) { questions.removing = entry }
-                    .attentionButton(AvaTheme.recording)
+                    .attentionButton(.destructive)
             }
         }
         .padding(.vertical, AvaTheme.gap)
@@ -143,9 +137,8 @@ struct UnreadableEntryRow: View {
 }
 
 private extension View {
-    /// Tinted, because the plain one has no visible fill on a light sidebar row.
-    func attentionButton(_ color: Color = AvaTheme.ink) -> some View {
-        buttonStyle(.bordered).controlSize(.large).font(.subheadline).tint(color)
+    func attentionButton(_ role: ContentButtonStyle.Role = .secondary) -> some View {
+        contentButton(role).font(.subheadline)
     }
 }
 
@@ -243,10 +236,7 @@ private struct DismissButton: View {
     var body: some View {
         Button("Dismiss", systemImage: "xmark", action: action)
             .labelStyle(.iconOnly)
-            .buttonStyle(.borderless)
-            .foregroundStyle(AvaTheme.secondary)
-            .frame(width: AvaTheme.target, height: AvaTheme.target)
-            .contentShape(.rect)
+            .contentButton(.quietest)
     }
 }
 

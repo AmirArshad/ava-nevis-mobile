@@ -232,7 +232,7 @@ private struct HistoryListContent: View {
         } description: {
             Text(verbatim: message)
         } actions: {
-            Button("Try again") { Task { await retry() } }.buttonStyle(.bordered)
+            Button("Try again") { Task { await retry() } }.contentButton(.secondary)
         }
     }
 }

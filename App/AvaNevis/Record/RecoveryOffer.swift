@@ -116,10 +116,9 @@ struct RecoverySheet: View {
             AttentionProgressOrFailure(state: item.state)
             if !item.state.isBusy {
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: AvaTheme.inset) { buttonPair(item) }
+                    HStack(spacing: AvaTheme.gap) { buttonPair(item) }
                     VStack(alignment: .leading, spacing: AvaTheme.gap) { buttonPair(item) }
                 }
-                .controlSize(.large)
             }
         }
         .padding(.vertical, AvaTheme.gap)
@@ -127,15 +126,10 @@ struct RecoverySheet: View {
 
     @ViewBuilder private func buttonPair(_ item: KeptCaptureItem) -> some View {
         if item.capture.canRecover {
-            Button { Task { await model.recover(item.id) } } label: {
-                Text("Recover").prominentLabel()
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(AvaTheme.accent)
+            Button("Recover") { Task { await model.recover(item.id) } }.contentButton(.primary)
         }
         if item.capture.deletion == .allowed {
-            Button("Discard", role: .destructive) { discarding = item.capture }
-                .buttonStyle(.bordered)
+            Button("Discard", role: .destructive) { discarding = item.capture }.contentButton(.destructive)
         }
     }
 }

@@ -100,7 +100,7 @@ private struct RecentlyDeletedContent: View {
             } description: {
                 Text(verbatim: message)
             } actions: {
-                Button("Try again") { Task { await model.load() } }.buttonStyle(.bordered)
+                Button("Try again") { Task { await model.load() } }.contentButton(.secondary)
             }
             .background(AvaTheme.background)
         case .ready:
