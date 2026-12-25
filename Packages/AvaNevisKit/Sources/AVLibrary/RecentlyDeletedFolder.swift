@@ -174,7 +174,10 @@ struct TimeMark: Hashable, Codable {
 ///   in between, also of the list, found it not past its time.
 ///
 /// The limit: without a trusted time a clock left wrong for more than a day, with no look
-/// at the right time, cannot be told from real time.
+/// at the right time, cannot be told from real time. Nor can two different wrong clocks
+/// with no look at the right time between them: deleted with the clock ahead, and the next
+/// look with the clock much too early. The time then runs from that early look, and at the
+/// right time the entry is past it: the second check, a day after the first, removes it.
 struct RecentlyDeletedClock: Hashable {
     enum Verdict { case keep, remove }
 
