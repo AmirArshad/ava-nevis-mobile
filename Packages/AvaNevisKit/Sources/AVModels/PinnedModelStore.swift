@@ -27,8 +27,24 @@ public actor PinnedModelStore: ModelSetupService {
     private let environment: Environment
     private let board = ModelStateBoard()
     private var allowsCellular: Bool
-    private var operations: [ModelID: Task<Result<Void, ModelSetupError>, Never>] = [:]
+    private var operations: [ModelID: Operation] = [:]
+    /// Models whose last check or removal failed. Counts while that failure is
+    /// the state shown.
+    private var doubted: Set<ModelID> = []
+    /// What was hashed in this run of the app, by the receipt it was hashed against.
+    private var verified: [ModelID: InstallReceipt] = [:]
+    private var useChecks: [ModelID: Task<UseCheck, Never>] = [:]
     private var housekeeping: Task<Void, Never>?
+
+    private struct Operation {
+        /// An install works beside what is installed. A check or a removal is
+        /// about the installed files themselves.
+        enum Kind { case install, check, remove }
+        var kind: Kind
+        var task: Task<Result<Void, ModelSetupError>, Never>
+    }
+
+    private enum UseCheck { case good, failed, replacedMeanwhile }
 
     /// The parts tests replace. The app always uses `.live`.
     struct Environment: Sendable {
@@ -110,11 +126,61 @@ public actor PinnedModelStore: ModelSetupService {
         return board.stream(model, onDisk: stateOnDisk(model))
     }
 
-    /// While a newer revision downloads, this is still the older, verified one.
+    /// While an update downloads, and after one that failed, this is still the
+    /// older set.
     public func installedLocation(of model: ModelID) async -> URL? {
         guard let pinned = catalogue[model] else { return nil }
         await performHousekeeping()
-        return files.usableSet(pinned)?.folder
+        return availableSet(pinned)?.folder
+    }
+
+    /// Files can change on disk after an install, so the first use in each run of
+    /// the app hashes them again. An install or a check in this run counts. A
+    /// damaged set stops being installed and the state says so; files that cannot
+    /// be read are left alone and not used. Until the check ends an update, a
+    /// removal and `verifyInstalled` answer `busy`, but an update that is already
+    /// downloading goes on.
+    ///
+    /// A change made after the check, while the app runs, is not noticed. An older
+    /// set is checked against its own receipt: the catalogue no longer has its hashes.
+    public func verifiedLocation(of model: ModelID) async -> URL? {
+        guard let pinned = catalogue[model] else { return nil }
+        await performHousekeeping()
+        while let installed = availableSet(pinned) {
+            if verified[model] == installed.receipt { return installed.folder }
+            // One check serves everyone who asks. It is not bound to a caller:
+            // a stopped transcription would only make the next one start again.
+            let check = useChecks[model] ?? Task { await self.checkBeforeUse(installed, of: pinned) }
+            useChecks[model] = check
+            if await check.value == .failed { return nil }
+        }
+        return nil
+    }
+
+    private func availableSet(_ model: PinnedModel) -> InstalledSet? {
+        if let operation = operations[model.id], operation.kind != .install { return nil }
+        if doubted.contains(model.id), case .failed = board.live(model.id) { return nil }
+        return files.usableSet(model)
+    }
+
+    private func checkBeforeUse(_ installed: InstalledSet, of model: PinnedModel) async -> UseCheck {
+        defer { useChecks[model.id] = nil }
+        var failure: SetupFailure?
+        do {
+            try await hash(installed)
+        } catch {
+            failure = SetupFailure(error)
+        }
+        // An update that was under way may have taken its place.
+        guard files.usableSet(model)?.receipt == installed.receipt else { return .replacedMeanwhile }
+        guard let failure else {
+            verified[model.id] = installed.receipt
+            return .good
+        }
+        if case .verificationFailed(let file) = failure.error { try? takeOut(installed, of: model, damaged: file) }
+        // A download under way shows its own state.
+        if operations[model.id] == nil { fail(model.id, failure, isDoubted: true) }
+        return .failed
     }
 
     private func stateOnDisk(_ model: ModelID) -> ModelSetupState {
@@ -153,7 +219,7 @@ public actor PinnedModelStore: ModelSetupService {
             if board.live(model) != .preparing { board.clear(model, onDisk: .ready) }
             return
         }
-        try await run(model) { try await self.performInstall(pinned) }
+        try await run(.install, model) { try await self.performInstall(pinned) }
     }
 
     /// Returns once the transfer has stopped. Files already verified are kept.
@@ -161,28 +227,31 @@ public actor PinnedModelStore: ModelSetupService {
     /// too late to cancel: the install then finishes, without the network.
     public func cancel(_ model: ModelID) async {
         guard let operation = operations[model] else { return }
-        operation.cancel()
-        _ = await operation.value
+        operation.task.cancel()
+        _ = await operation.task.value
     }
 
     /// Runs one operation on a model at a time and turns its outcome into a state.
     private func run(
+        _ kind: Operation.Kind,
         _ model: ModelID,
         _ body: @escaping @Sendable () async throws -> Void
     ) async throws(ModelSetupError) {
         // An engine that is loading the files must not have them moved or deleted.
-        guard operations[model] == nil, board.live(model) != .preparing else { throw .busy }
+        guard operations[model] == nil, useChecks[model] == nil, board.live(model) != .preparing else { throw .busy }
         let task = Task { () -> Result<Void, ModelSetupError> in
             var failure: SetupFailure?
             do { try await body() } catch { failure = SetupFailure(error) }
-            return self.finish(model, failure)
+            return self.finish(kind, model, failure)
         }
-        operations[model] = task
+        operations[model] = Operation(kind: kind, task: task)
         let result = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
         try result.get()
     }
 
-    private func finish(_ model: ModelID, _ failure: SetupFailure?) -> Result<Void, ModelSetupError> {
+    private func finish(
+        _ kind: Operation.Kind, _ model: ModelID, _ failure: SetupFailure?
+    ) -> Result<Void, ModelSetupError> {
         operations[model] = nil
         guard let failure else {
             board.clear(model, onDisk: stateOnDisk(model))
@@ -191,9 +260,19 @@ public actor PinnedModelStore: ModelSetupService {
         if failure.error == .cancelled {
             board.clear(model, onDisk: stateOnDisk(model))
         } else {
-            board.set(.failed(code: failure.code, message: failure.message), for: model)
+            fail(model, failure, isDoubted: kind != .install)
         }
         return .failure(failure.error)
+    }
+
+    private func fail(_ model: ModelID, _ failure: SetupFailure, isDoubted: Bool) {
+        if isDoubted {
+            doubted.insert(model)
+            verified[model] = nil
+        } else {
+            doubted.remove(model)
+        }
+        board.set(.failed(code: failure.code, message: failure.message), for: model)
     }
 
     private func performInstall(_ model: PinnedModel) async throws {
@@ -341,8 +420,18 @@ public actor PinnedModelStore: ModelSetupService {
 
     /// The last steps of an install, also after a crash between the move and the
     /// receipt: hash every file where it lies, write the receipt, then drop the
-    /// staging folder and older revisions.
+    /// staging folder and older revisions. Whatever goes wrong, a variant that
+    /// was moved aside for this one is put back.
     private func complete(_ model: PinnedModel) async throws {
+        do {
+            try await checkAndWriteReceipt(model)
+        } catch {
+            if files.currentSet(model) == nil, files.hasReplaced(model) { try? files.demote(model) }
+            throw error
+        }
+    }
+
+    private func checkAndWriteReceipt(_ model: PinnedModel) async throws {
         let folder = files.installFolder(model)
         for file in model.files {
             let url = folder.appendingPathComponent(file.path)
@@ -358,6 +447,7 @@ public actor PinnedModelStore: ModelSetupService {
             }
         }
         try files.writeReceipt(for: model, date: environment.now())
+        verified[model.id] = files.currentSet(model)?.receipt
         try environment.checkpoint(.receiptWritten)
         removeLeftovers(of: model)
     }
@@ -377,12 +467,14 @@ public actor PinnedModelStore: ModelSetupService {
     /// installed, or not there. Returns whether it is the current set.
     private func settle(_ model: PinnedModel) async -> Bool {
         let folder = files.installFolder(model)
+        // Killed between moving one variant out and the other one in.
+        try? files.restoreReplaced(model)
         if files.currentSet(model) != nil {
             removeLeftovers(of: model)
             return true
         }
         // Another set of the same revision that is whole stays until replaced.
-        guard FileState.of(folder).kind != .nothing, files.installedSet(in: folder) == nil else { return false }
+        guard FileState.of(folder).kind != .nothing, files.installedSet(in: folder, of: model) == nil else { return false }
         switch files.receipt(in: folder) {
         case .unreadable:
             // Cannot be judged now, for example before the first unlock.
@@ -393,7 +485,8 @@ public actor PinnedModelStore: ModelSetupService {
             return (try? await complete(model)) != nil
         case .missing, .invalid, .valid:
             try? files.demote(model)
-            return false
+            // What came back may be the set the catalogue asks for now.
+            return files.currentSet(model) != nil
         }
     }
 
@@ -407,28 +500,39 @@ public actor PinnedModelStore: ModelSetupService {
         await performHousekeeping()
         guard operations[model] == nil else { throw .busy }
         guard let installed = files.usableSet(pinned) else { return false }
-        try await run(model) { try await self.performVerify(installed, of: pinned) }
+        try await run(.check, model) { try await self.performVerify(installed, of: pinned) }
         return true
     }
 
     private func performVerify(_ installed: InstalledSet, of model: PinnedModel) async throws {
         board.set(.verifying, for: model.id)
+        do {
+            try await hash(installed)
+        } catch let failure as SetupFailure {
+            if case .verificationFailed(let file) = failure.error { try takeOut(installed, of: model, damaged: file) }
+            throw failure
+        }
+        verified[model.id] = installed.receipt
+    }
+
+    private func hash(_ installed: InstalledSet) async throws {
         for file in installed.receipt.files {
-            let url = installed.folder.appendingPathComponent(file.path)
-            switch try await files.check(file, at: url) {
-            case .good:
-                break
-            case .unreadable:
-                throw SetupFailure.storageProblem
-            case .wrong, .missing:
-                if installed.receipt.manifestDigest == model.manifestDigest {
-                    try? files.discard(url)
-                    try files.demote(model)
-                } else {
-                    try files.discard(installed.folder)
-                }
-                throw SetupFailure.verification(file.path)
+            switch try await files.check(file, at: installed.folder.appendingPathComponent(file.path)) {
+            case .good: break
+            case .unreadable: throw SetupFailure.storageProblem
+            case .wrong, .missing: throw SetupFailure.verification(file.path)
             }
+        }
+    }
+
+    /// Ends the installation of a set with a damaged file. The catalogue's own
+    /// set goes back to staging, so that only the damaged file is fetched again.
+    private func takeOut(_ installed: InstalledSet, of model: PinnedModel, damaged file: String) throws {
+        if installed.receipt.manifestDigest == model.manifestDigest {
+            try? files.discard(installed.folder.appendingPathComponent(file))
+            try files.demote(model)
+        } else {
+            try files.discard(installed.folder)
         }
     }
 
@@ -437,7 +541,7 @@ public actor PinnedModelStore: ModelSetupService {
     public func remove(_ model: ModelID) async throws(ModelSetupError) {
         guard catalogue[model] != nil else { throw .unknownModel(model) }
         await performHousekeeping()
-        try await run(model) { try await self.performRemove(model) }
+        try await run(.remove, model) { try await self.performRemove(model) }
     }
 
     private func performRemove(_ model: ModelID) throws {
@@ -485,7 +589,7 @@ public actor PinnedModelStore: ModelSetupService {
         for model in catalogue.models {
             if await settle(model) { continue }
             for folder in files.contents(files.modelFolder(model.id))
-            where folder.lastPathComponent != model.revision && files.installedSet(in: folder) == nil {
+            where folder.lastPathComponent != model.revision && files.installedSet(in: folder, of: model) == nil {
                 if case .unreadable = files.receipt(in: folder) { continue }
                 try? files.discard(folder)
             }
