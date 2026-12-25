@@ -52,6 +52,8 @@ struct RootView: View {
                 SettingsScreen()
             }
         }
+        // A sidebar on iPad, the tab bar on iPhone.
+        .tabViewStyle(.sidebarAdaptable)
         .onAppear {
             if historyHost == nil { historyHost = makeHistoryHost() }
         }
