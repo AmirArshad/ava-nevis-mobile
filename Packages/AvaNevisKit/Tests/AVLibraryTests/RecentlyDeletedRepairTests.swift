@@ -327,7 +327,7 @@ private extension TestLibrary {
     @Test func onlyWhatWasAskedAboutIsRemoved() async throws {
         let files = try TestLibrary()
         let library = files.open()
-        for number in 0..<4 { try await library.commit(files.capture("s\(number)", at: start - Double(number))) }
+        for number in 0..<4 { _ = try await library.commit(files.capture("s\(number)", at: start - Double(number))) }
         let recordings = try await library.recordings().map(\.id)
         for id in recordings.prefix(3) { try await library.delete(id) }
         let asked = try await library.recentlyDeleted().map(\.id)
