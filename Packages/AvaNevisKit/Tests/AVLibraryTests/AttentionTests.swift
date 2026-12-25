@@ -241,4 +241,30 @@ private extension TestLibrary {
         ]
         #expect(Set(items.map(\.id)).count == items.count)
     }
+
+    /// The list is damaged while the library is open. Being asked reports it without a copy,
+    /// and the next use of the library makes the copy.
+    @Test func damageThatNobodyHasMetYet() async throws {
+        let files = try TestLibrary()
+        try files.seedDesktop()
+        let library = files.open()
+        _ = try await library.start()
+        // Set aside, and the damaged list cannot say whether it was to go.
+        try files.write("12345", to: ".meeting_20250101_000000.opus.deleting.1")
+        try files.write("[1, \(desktopRecord())]", to: "meetings.json")
+        let problem = "entries that are not recordings", kept = LibraryAttentionItem.filesKeptInDoubt(count: 1, byteCount: 5)
+        #expect(try await files.attention(library).items == [.listDamaged(problem: problem, backupName: nil, recordingsKept: 1), kept])
+        #expect(try await library.recordings().count == 1)
+        #expect(try await files.attention(library).items
+            == [.listDamaged(problem: problem, backupName: "meetings.corrupt.20261225_153000.json", recordingsKept: 1), kept])
+    }
+
+    /// A folder has the name of the note, so the scan leaves the audio out.
+    @Test func audioWhoseNoteCannotBeWrittenIsReported() async throws {
+        let files = try TestLibrary()
+        try files.seedDesktop()
+        try FileManager.default.createDirectory(at: files["talk.md"], withIntermediateDirectories: false)
+        try TestLibrary.audio.write(to: files["talk.wav"])
+        #expect(try await files.attention().items == [.filesKeptInDoubt(count: 1, byteCount: Int64(TestLibrary.audio.count))])
+    }
 }

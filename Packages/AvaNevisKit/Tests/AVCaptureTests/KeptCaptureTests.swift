@@ -578,4 +578,112 @@ private func wave(_ url: URL) throws -> [Int16] {
         else { Issue.record("exported?"); return }
         #expect(await recorder.keptCaptures().captures.count == 1)
     }
+
+    /// By its own path, through a link, or a folder that would only be made there.
+    @Test func anExportNeverGoesAmongTheCaptures() async throws {
+        let bench = Bench()
+        let id = try await bench.cutOff()
+        let captures = bench.directories.captures
+        let link = bench.root.appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: bench.folder(id))
+        let before = try bench.state(id), names = try FileManager.default.contentsOfDirectory(atPath: captures.path).sorted()
+        let recorder = bench.recorder()
+        for target in [
+            captures, bench.folder(id), captures.appendingPathComponent("new.capture"), link.appendingPathComponent("a/b"), link,
+            bench.out.appendingPathComponent("../captures/\(id).capture"),
+        ] {
+            guard case .failed = await exportFailure({ () async throws(RawAudioExportError) in try await recorder.exportRawAudio(of: id, to: target) })
+            else { Issue.record("exported into \(target.lastPathComponent)"); continue }
+        }
+        #expect(try bench.state(id) == before)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: captures.path).sorted() == names)
+        // A folder whose name only begins the same is another folder.
+        let beside = bench.root.appendingPathComponent("captures-shared")
+        _ = try await recorder.exportRawAudio(of: id, to: beside)
+    }
+
+    @Test func whatADeadExportLeftGoesWithTheNextOne() async throws {
+        let bench = Bench()
+        let id = try await bench.cutOff()
+        try FileManager.default.createDirectory(at: bench.out, withIntermediateDirectories: true)
+        for name in [".raw-audio.tmp-\(UUID().uuidString)", ".raw-audio.tmp-mine", "mine.wav"] {
+            try Data("x".utf8).write(to: bench.out.appendingPathComponent(name))
+        }
+        let export = try await bench.recorder().exportRawAudio(of: id, to: bench.out)
+        #expect(bench.outNames() == [".raw-audio.tmp-mine", export.file.lastPathComponent, "mine.wav"].sorted())
+    }
+
+    /// Two exports into one folder: the second does not take the first one's file for a leftover.
+    @Test func twoExportsAtOnceDoNotDisturbEachOther() async throws {
+        let bench = Bench()
+        let ids = [try await bench.cutOff(), try await bench.saveFailed()]
+        let recorder = bench.recorder()
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for _ in 0..<2 { for id in ids { group.addTask {
+                do { _ = try await recorder.exportRawAudio(of: id, to: bench.out) } catch RawAudioExportError.inUse {}
+            } } }
+            try await group.waitForAll()
+        }
+        #expect(bench.outNames().count >= 2 && bench.outNames().allSatisfy { $0.hasSuffix(".wav") })
+    }
+
+    // MARK: Delete without a marker
+
+    /// Only a full disk is a reason to go on without the marker, and also then nothing goes
+    /// while the library cannot be asked to forget its copy.
+    @Test(arguments: [(EIO, true), (EIO, false), (ENOSPC, false)])
+    func aDeleteWithoutItsMarkerRemovesNothing(_ error: Int32, libraryWorks: Bool) async throws {
+        let bench = Bench()
+        let id = try await bench.saveFailed()
+        let recorder = bench.recorder()
+        #expect(try await only(recorder).deletion == .allowed)
+        let before = try bench.state(id)
+        bench.disk.failManifests([error, error])
+        bench.library.refuseToForget(!libraryWorks)
+        #expect(await failure { () async throws(RecorderError) in try await recorder.discardRecoverable(id) } != nil)
+        #expect(try bench.state(id) == before)
+        #expect(bench.library.forgottenCaptures.isEmpty)
+        let after = await recorder.keptCaptures()
+        #expect(after.captures.map(\.id) == [id] && after.settled.isEmpty)
+        bench.disk.failManifests([])
+        bench.library.refuseToForget(false)
+        try await recorder.discardRecoverable(id)
+        #expect(!bench.exists(id))
+    }
+
+    @Test(arguments: [1, 2]) func aFullDiskDoesNotStopADelete(_ failures: Int) async throws {
+        let bench = Bench()
+        let id = try await bench.saveFailed()
+        let recorder = bench.recorder()
+        _ = await recorder.keptCaptures()
+        bench.disk.failManifests(Array(repeating: ENOSPC, count: failures))
+        try await recorder.discardRecoverable(id)
+        #expect(!bench.exists(id) && bench.library.forgottenCaptures == [id])
+    }
+
+    // MARK: A mark "saved" that names no recording
+
+    @Test(arguments: ["silent", "has it", "deleted"]) func theLibrarySaysWhatBecameOfAListedCapture(_ library: String) async throws {
+        let bench = Bench()
+        let id = try await bench.saveFailed()
+        let recorder = bench.recorder()
+        #expect(try await only(recorder).condition == .saveFailed)
+        try Data("{\"schemaVersion\": 1, \"state\": \"saved\"}".utf8).write(to: URL(fileURLWithPath: bench.manifestPath(id)))
+        switch library {
+        case "silent":
+            bench.library.refuseToAnswer(true)
+            #expect(try await only(recorder).condition == .libraryUnavailable)
+            #expect(bench.files(id).contains("piece-000001.pcm"))
+        case "deleted":
+            bench.library.delete(id)
+            #expect(await recorder.keptCaptures() == KeptCaptures(settled: [SettledCapture(id: id, outcome: .recordingDeleted)]))
+            #expect(!bench.exists(id))
+        default:
+            let recording = try await bench.library.commit(FinishedCapture(
+                sessionID: id, audioFile: bench.folder(id).appendingPathComponent("recording.raw"), startedAt: ManualClock.start, duration: 2, audioOnly: false, endReason: .stopped
+            ))
+            #expect(await recorder.keptCaptures() == KeptCaptures(settled: [SettledCapture(id: id, outcome: .saved(recording))]))
+            #expect(!bench.exists(id))
+        }
+    }
 }

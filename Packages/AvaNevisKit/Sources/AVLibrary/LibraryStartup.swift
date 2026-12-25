@@ -220,11 +220,13 @@ extension FileRecordingLibrary {
     /// The files that were set aside and stay for good, because no list can account for
     /// them or because another file has their name. Without those that a list has
     /// condemned: they go as soon as they can be removed. Changes nothing.
-    func leftoversKept(_ rows: [JSONObject]) -> [String] {
+    ///
+    /// - Parameter isDamaged: also when nobody has loaded the damaged list yet.
+    func leftoversKept(_ rows: [JSONObject], isDamaged: Bool) -> [String] {
         let references = FileReferences(rows)
         let doubt = leftoversInDoubt()
         let deleted = filesOfACompletedDelete() ?? []
-        let canRemove = folder.exists(LibraryFolder.libraryName) && canJudgeLeftovers(by: rows)
+        let canRemove = !isDamaged && folder.exists(LibraryFolder.libraryName) && canJudgeLeftovers(by: rows)
         return ((try? folder.names()) ?? []).filter { name in
             guard let original = LibraryFolder.originalName(ofTombstone: name), folder.info(name) != nil else { return false }
             // It belongs to a listed recording and goes back, unless its place is taken.
@@ -296,9 +298,7 @@ extension FileRecordingLibrary {
     // MARK: Audio that no recording lists
 
     private func importUnlisted(_ rows: [JSONObject], waiting: Set<String>, _ report: inout LibraryStartupReport) throws {
-        let listed = Set(rows.flatMap { row in
-            ["audioPath", "transcriptPath"].compactMap { RecordMapping.fileName(row, $0) }.map { DesktopNaming.stem($0).lowercased() }
-        } + waiting.map { DesktopNaming.stem($0).lowercased() })
+        let listed = Self.listedStems(rows).union(waiting.map { DesktopNaming.stem($0).lowercased() })
 
         // By name without extension, in lower case: `foo.opus` and `FOO.wav` would share their Markdown
         // file. Of a WAV and an Opus file with one name the WAV is taken, as on desktop.

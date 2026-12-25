@@ -225,4 +225,62 @@ private func refusal(_ work: () async throws -> Void) async -> LibraryError? {
         #expect(try files.contents() == before)
         try await library.removeUnreadableDeleted(bad)
     }
+
+    // MARK: Files that no record names
+
+    /// What the entry of a cut-off delete can hold of a listed recording by its name alone.
+    @Test(arguments: ["speakers.json", "transcript-old.md", "summary.md", "wav"])
+    func whatHasTheNameOfAListedRecordingIsNotRemoved(_ suffix: String) async throws {
+        let files = try TestLibrary()
+        try files.seedDesktop()
+        let name = "meeting_\(first).\(suffix)"
+        let place = files.directories.recentlyDeleted.appendingPathComponent("a")
+        try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+        try? FileManager.default.removeItem(at: files[name])
+        try Data("x".utf8).write(to: place.appendingPathComponent(name))
+        try Data("[1".utf8).write(to: place.appendingPathComponent(".entry.json"))
+        let library = files.open()
+        guard case .writeFailed? = await refusal({ try await library.removeUnreadableDeleted(DeletedRecordingID("a")) }) else { Issue.record("removed?"); return }
+        #expect(FileManager.default.fileExists(atPath: place.appendingPathComponent(name).path))
+        // The recording has one of its own.
+        try files.write("own", to: name)
+        try await library.removeUnreadableDeleted(DeletedRecordingID("a"))
+        #expect(try files.entryNames().isEmpty)
+    }
+
+    /// The deleted recording took such files along, and the listed one only shares its audio.
+    @Test func filesOfAnotherRecordingWithTheSameAudioDoNotKeepItsEntry() async throws {
+        let (files, library, bad, _) = try await bench()
+        try Data("x".utf8).write(to: files.place(bad).appendingPathComponent("meeting_\(first).speakers.json"))
+        #expect(!files.exists("meeting_\(first).speakers.json"))
+        try await library.removeUnreadableDeleted(bad)
+        #expect(!FileManager.default.fileExists(atPath: files.place(bad).path))
+    }
+
+    // MARK: Folders inside
+
+    @Test func aClosedFolderInsideGoesAndItsLinksAreNotFollowed() async throws {
+        let (files, library, bad, _) = try await bench()
+        let inner = files.place(bad).appendingPathComponent("inner/more")
+        try FileManager.default.createDirectory(at: inner, withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: inner.appendingPathComponent("file"))
+        try FileManager.default.createSymbolicLink(at: inner.appendingPathComponent("link"), withDestinationURL: files.directories.recordings)
+        let recordings = try files.contents().filter { $0.key.hasPrefix("recordings/") }
+        chmod(inner.path, 0)
+        #expect(try await library.unreadableRecentlyDeleted().first { $0.id == bad }?.byteCount == nil)
+        try await library.removeUnreadableDeleted(bad)
+        #expect(try files.entryNames().count == 1)
+        #expect(try files.contents().filter { $0.key.hasPrefix("recordings/") } == recordings)
+    }
+
+    /// The app of an earlier version, or a crash, left the folder with one inside.
+    @Test func theNextStartFinishesARemovalWithAFolderInside() async throws {
+        let files = try TestLibrary()
+        try files.seedDesktop()
+        let inner = files.directories.recentlyDeleted.appendingPathComponent(".removing-a/inner")
+        try FileManager.default.createDirectory(at: inner, withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: inner.appendingPathComponent("file"))
+        #expect(try await files.open().recentlyDeletedByteCount() == 0)
+        #expect(try files.entryNames().isEmpty)
+    }
 }
