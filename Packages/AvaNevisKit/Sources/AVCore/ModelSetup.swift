@@ -25,6 +25,9 @@ public struct ModelDescriptor: Hashable, Identifiable, Codable, Sendable {
     public var source: String?
     /// The pinned revision. `nil` for a system asset.
     public var revision: String?
+    /// Which variant of the files is pinned, for example `int8-v2`. `nil` for a
+    /// system asset. An engine loads only the variant it was built for.
+    public var variant: String?
     public var license: String?
     /// The credit the licence asks for, shown in the notices screen.
     public var attribution: String?
@@ -37,6 +40,7 @@ public struct ModelDescriptor: Hashable, Identifiable, Codable, Sendable {
         downloadSize: Int64?,
         source: String?,
         revision: String?,
+        variant: String? = nil,
         license: String?,
         attribution: String?
     ) {
@@ -47,6 +51,7 @@ public struct ModelDescriptor: Hashable, Identifiable, Codable, Sendable {
         self.downloadSize = downloadSize
         self.source = source
         self.revision = revision
+        self.variant = variant
         self.license = license
         self.attribution = attribution
     }
@@ -69,6 +74,11 @@ public enum ModelSetupState: Hashable, Sendable {
     /// Installed and loading for the first time. Can take over a minute.
     case preparing
     case ready
+    /// An older set of files is installed and the pinned set is not. The older
+    /// set is never used: the model cannot run until the pinned set is installed.
+    /// It stays on the device until the pinned set has been verified, so a failed
+    /// or cancelled update loses nothing. `install` starts the update.
+    case updateRequired
     case removing
     /// Nothing partial counts as installed. `code` is stable; `message` is for the user.
     case failed(code: String, message: String)
@@ -102,7 +112,8 @@ public protocol ModelSetupService: Sendable {
     /// Deletes only app-managed files of this model.
     func remove(_ model: ModelID) async throws(ModelSetupError)
 
-    /// The folder of an installed model that may be used. `nil` while it is being
+    /// The folder of an installed model that may be used: always the pinned set,
+    /// never an older one (see `updateRequired`). `nil` while it is being
     /// checked or removed, and after a check or removal that failed. Reads no
     /// file contents: to load the model, ask `verifiedLocation`.
     func installedLocation(of model: ModelID) async -> URL?
