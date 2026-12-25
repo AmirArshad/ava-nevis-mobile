@@ -445,11 +445,12 @@ private final class Snapshots: @unchecked Sendable {
         await crashed.record(recorder, seconds: 2)
         let results = await [a, b]
         let discarded = await c == nil
-        let recovered = results.compactMap { try? $0.get() }
+        // Both get the same recording when one comes after the other.
+        let recovered = Set(results.compactMap { try? $0.get() })
         let stopped = try await recorder.stop()
         #expect(old != new)
-        // One of the three wins. A discard that comes after a finished recovery finds nothing to do.
-        #expect(recovered.count == 1 || (recovered.isEmpty && discarded))
+        // Recover or Discard wins, never both.
+        #expect(recovered.count == (discarded ? 0 : 1))
         #expect(try await library.recordings().count == 1 + recovered.count)
         #expect(crashed.captures().isEmpty)
         try await expectAudio(library, stopped.recordingID, seconds: 2)
@@ -497,7 +498,8 @@ private final class Snapshots: @unchecked Sendable {
         let recorder = crashed.recorder(library)
         #expect(await recorder.recoverableCaptures().isEmpty)
         #expect(!crashed.exists(session))
-        try await recorder.discardRecoverable(session)
+        // Saying "discarded" would be untrue: the recording is in the library.
+        #expect(await failure { () async throws(RecorderError) in try await recorder.discardRecoverable(session) } == .superseded)
         #expect(try await library.recordings().map(\.id) == [id])
         try await expectAudio(library, id, seconds: 1)
     }
@@ -649,5 +651,108 @@ private final class Snapshots: @unchecked Sendable {
         _ = try await recorder.start(RecordingOptions())
         #expect(try isExcluded() == true)
         try await recorder.discard()
+    }
+}
+
+/// The real library behind failures that only show after its work was done.
+private final class LateFailures: FinishedCaptureSink, @unchecked Sendable {
+    let library: FileRecordingLibrary
+    private let lock = NSLock()
+    private var commitsToFail: Int, answersToFail: Int
+    init(_ library: FileRecordingLibrary, commits: Int = 1, answers: Int) {
+        self.library = library
+        commitsToFail = commits
+        answersToFail = answers
+    }
+    func commit(_ capture: FinishedCapture) async throws -> RecordingID {
+        let id = try await library.commit(capture)
+        if lock.withLock({ commitsToFail -= 1; return commitsToFail >= 0 }) { throw TestFailure() }
+        return id
+    }
+    func recordingID(forCapture sessionID: CaptureSessionID) async throws -> CaptureSaveState {
+        if lock.withLock({ answersToFail -= 1; return answersToFail >= 0 }) { throw TestFailure() }
+        return try await library.recordingID(forCapture: sessionID)
+    }
+    func forgetUnfinishedCommit(of sessionID: CaptureSessionID) async throws {
+        try await library.forgetUnfinishedCommit(of: sessionID)
+    }
+}
+
+/// The seam between recorder and library, where one of them is wrong or cut short.
+@Suite struct SaveSeamTests {
+    /// A commit can fail after the new list is in place. Then the recording is saved,
+    /// and "not saved" would be untrue.
+    @Test func aCommitThatFailsAfterItSavedIsASuccess() async throws {
+        let bench = try RealBench()
+        let library = bench.library()
+        let recorder = bench.recorder(LateFailures(library, answers: 0))
+        _ = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        let stopped = try await recorder.stop()
+        #expect(try await library.recordings().map(\.id) == [stopped.recordingID])
+        #expect(bench.captures().isEmpty)
+    }
+
+    /// The library cannot be asked at Stop either, so Stop has to say "not saved".
+    /// Whatever the user then does must end in a true answer.
+    @Test(arguments: [true, false]) func afterAnUntoldSaveTheAnswersAreTrue(discard: Bool) async throws {
+        let bench = try RealBench()
+        let library = bench.library()
+        let recorder = bench.recorder(LateFailures(library, answers: 1))
+        let session = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        guard case .saveFailed = await failure({ () async throws(RecorderError) in try await recorder.stop() }) else { Issue.record("saved?"); return }
+        let id = try #require(try await library.recordings().first).id
+        if discard {
+            // The recording stays, so this discard did not happen.
+            #expect(await failure { () async throws(RecorderError) in try await recorder.discardRecoverable(session) } == .superseded)
+        } else {
+            let recovered = try await recorder.recover(session)
+            #expect(recovered.recordingID == id && near(recovered.duration, 1) && recovered.endReason == .stopped)
+        }
+        #expect(try await library.recordings().map(\.id) == [id])
+        #expect(bench.captures().isEmpty)
+    }
+
+    /// Two windows show the same offer: one recovers, then the other one acts.
+    @Test func aDiscardAfterARecoveryDoesNotClaimToHaveDeleted() async throws {
+        let bench = try RealBench()
+        let first = bench.recorder(bench.library())
+        let session = try await first.start(RecordingOptions())
+        await bench.record(first, seconds: 1)
+        let library = bench.library()
+        let recorder = bench.recorder(library)
+        let recovered = try await recorder.recover(session)
+        #expect(await failure { () async throws(RecorderError) in try await recorder.discardRecoverable(session) } == .superseded)
+        #expect(try await recorder.recover(session) == recovered)
+        #expect(try await library.recordings().count == 1)
+        // Once the user has deleted the recording there is nothing to show as saved.
+        try await library.delete(recovered.recordingID)
+        #expect(await failure { () async throws(RecorderError) in try await recorder.recover(session) } == .noAudio)
+        #expect(try await library.recordings().isEmpty)
+    }
+
+    /// In one process: saved, the folder could not be removed, then the copy is lost.
+    @Test func aSavedCaptureIsOfferedAgainWhenItsCopyIsLost() async throws {
+        let bench = try RealBench()
+        let disk = TestDisk()
+        var files = CaptureFileOperations.live
+        files.remove = { url in try disk.operations.remove(url) }
+        let library = bench.library()
+        let recorder = bench.recorder(library, files: files)
+        let session = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        disk.forbidRemoving(true)
+        // Only the `encoded` marker is there, as when the disk was full.
+        let encoded = bench.manifestURL(session)
+        let id = try await recorder.stop().recordingID
+        disk.forbidRemoving(false)
+        var text = try String(contentsOf: encoded, encoding: .utf8)
+        text = text.replacingOccurrences(of: "\"state\" : \"saved\"", with: "\"state\" : \"encoded\"")
+        try Data(text.utf8).write(to: encoded)
+        try FileManager.default.removeItem(at: await library.audioURL(for: id))
+        #expect(await recorder.recoverableCaptures().map(\.id) == [session])
+        #expect(try await recorder.recover(session).recordingID == id)
+        try await expectAudio(library, id, seconds: 1)
     }
 }

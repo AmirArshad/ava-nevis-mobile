@@ -271,10 +271,12 @@ public protocol Recorder: Sendable {
     /// discarded capture.
     func recoverableCaptures() async -> [RecoverableCapture]
 
-    /// Saves a capture found at launch as a recording that "ended early".
+    /// Saves a capture found at launch as a recording that "ended early". Answers with
+    /// the same recording when it has been saved already.
     func recover(_ id: CaptureSessionID) async throws(RecorderError) -> StoppedRecording
 
-    /// Discards a capture found at launch. It can never come back.
+    /// Discards a capture found at launch. It can never come back. Throws
+    /// `superseded` when it has been saved meanwhile: the library has the recording.
     func discardRecoverable(_ id: CaptureSessionID) async throws(RecorderError)
 }
 
