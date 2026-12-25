@@ -18,7 +18,7 @@ struct Blueprint: View {
             if width == .regular {
                 NavigationSplitView(columnVisibility: .constant(.all)) {
                     List {
-                        Label("Record", systemImage: "waveform")
+                        Label("Record", systemImage: "mic")
                         Label("Settings", systemImage: "gearshape")
                         Section("History") {
                             if page != .empty { HistoryRows() }
@@ -36,10 +36,10 @@ struct Blueprint: View {
                 }.navigationSplitViewStyle(.balanced)
             } else {
                 TabView(selection: .constant(tab)) {
-                    Tab("Record", systemImage: "waveform", value: 0) {
+                    Tab("Record", systemImage: "mic", value: 0) {
                         NavigationStack { CapturePreview(page: page) }
                     }
-                    Tab("History", systemImage: "clock", value: 1) {
+                    Tab("History", systemImage: "clock.arrow.circlepath", value: 1) {
                         NavigationStack {
                             if page == .transcript { ReaderPreview() }
                             else { HistoryPreview(empty: page == .empty) }

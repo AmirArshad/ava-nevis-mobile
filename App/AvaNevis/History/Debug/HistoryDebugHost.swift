@@ -63,8 +63,8 @@ struct HistoryDebugHost: View {
         Group {
             if let fixture {
                 TabView(selection: .constant(1)) {
-                    Tab("Record", systemImage: "waveform", value: 0) { Color.clear }
-                    Tab("History", systemImage: "clock", value: 1) { screen(fixture) }
+                    Tab("Record", systemImage: "mic", value: 0) { Color.clear }
+                    Tab("History", systemImage: "clock.arrow.circlepath", value: 1) { screen(fixture) }
                         .badge(fixture.attention.count)
                     Tab("Settings", systemImage: "gearshape", value: 2) { Color.clear }
                 }

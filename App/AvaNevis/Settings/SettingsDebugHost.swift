@@ -43,8 +43,8 @@ struct SettingsDebugHost: View {
         switch page {
         case .settings, .persian:
             TabView(selection: .constant(2)) {
-                Tab("Record", systemImage: "waveform", value: 0) { Color(.background) }
-                Tab("History", systemImage: "clock", value: 1) { Color(.background) }
+                Tab("Record", systemImage: "mic", value: 0) { Color(.background) }
+                Tab("History", systemImage: "clock.arrow.circlepath", value: 1) { Color(.background) }
                 Tab("Settings", systemImage: "gearshape", value: 2) { SettingsScreen() }
             }
         case .engines: NavigationStack { ModelSetupScreen() }

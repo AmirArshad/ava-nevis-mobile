@@ -28,10 +28,10 @@ struct RecordDebugHost: View {
         Group {
             if let stage {
                 TabView(selection: $tab) {
-                    Tab("Record", systemImage: "waveform", value: 0) {
+                    Tab("Record", systemImage: "mic", value: 0) {
                         RecordScreen(model: stage.model)
                     }
-                    Tab("History", systemImage: "clock", value: 1) { Text(verbatim: "Debug host") }
+                    Tab("History", systemImage: "clock.arrow.circlepath", value: 1) { Text(verbatim: "Debug host") }
                     Tab("Settings", systemImage: "gearshape", value: 2) { Text(verbatim: "Debug host") }
                 }
                 .recoveryOffer()

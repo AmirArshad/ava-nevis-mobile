@@ -41,10 +41,10 @@ struct RootView: View {
 
     private var tabs: some View {
         TabView(selection: $tab) {
-            Tab("Record", systemImage: "waveform", value: AppTab.record) {
+            Tab("Record", systemImage: "mic", value: AppTab.record) {
                 RecordScreen()
             }
-            Tab("History", systemImage: "clock", value: AppTab.history) {
+            Tab("History", systemImage: "clock.arrow.circlepath", value: AppTab.history) {
                 HistoryScreen(selection: historyOpening)
                     .id(historyToken)
                     .environment(historyHost)
