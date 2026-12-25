@@ -214,4 +214,127 @@ import Testing
         try rig.expectFirstSetOnDisk()
         #expect(files.olderSet(new)?.receipt.variant == "int8")
     }
+
+    /// The new files cannot be read after the move, for example on a device that
+    /// was locked. The old set returns and the download is not lost.
+    @Test func theOldSetReturnsWhenTheNewFilesCannotBeRead() async throws {
+        let (rig, new) = try await rigWithOldSet()
+        let moved = rig.installFolder().appendingPathComponent(Rig.correctedMil).path
+        let store = try rig.store(new, checkpoint: { step in
+            if step == .moved { try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: moved) }
+        })
+        await #expect(throws: ModelSetupError.self) { try await store.install(Rig.id) }
+        try await rig.expectUpdateRequired(store)
+        let staged = ModelFiles(directories: rig.directories).stagedFiles(new).appendingPathComponent(Rig.correctedMil).path
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: staged)
+        rig.server.clearLog()
+        try await rig.store(new).install(Rig.id)
+        try await rig.expectInstalled(try rig.store(new), new, contents: Rig.correctedContents())
+        #expect(rig.server.requests.isEmpty)
+    }
+
+    /// Everything else is asked for while the update runs.
+    @Test func nothingElseGetsInTheWayOfAnUpdate() async throws {
+        let (rig, new) = try await rigWithOldSet()
+        let store = try rig.store(new)
+        rig.server.plan([.stall(after: 100)], for: Rig.address("vocab.json"))
+        let first = Task { try await store.install(Rig.id) }
+        while FileState.of(rig.partialFile(new, "vocab.json")).size != 100 { try await Task.sleep(for: .milliseconds(5)) }
+        await #expect(throws: ModelSetupError.busy) { try await store.install(Rig.id) }
+        await #expect(throws: ModelSetupError.busy) { try await store.remove(Rig.id) }
+        await #expect(throws: ModelSetupError.busy) { _ = try await store.verifyInstalled(Rig.id) }
+        await store.markPreparing(Rig.id)
+        #expect(await store.state(of: Rig.id).received != nil)
+        await store.cancel(Rig.id)
+        await #expect(throws: ModelSetupError.cancelled) { try await first.value }
+
+        // Asked without a pause, also while the two sets trade places and the new
+        // one is hashed.
+        let install = Task { try await store.install(Rig.id) }
+        while !Task.isCancelled {
+            let location = await store.verifiedLocation(of: Rig.id)
+            await store.markPreparing(Rig.id)
+            await store.markReady(Rig.id)
+            guard let location else { continue }
+            #expect(rig.exists(location.appendingPathComponent(Rig.correctedMil)))
+            #expect(rig.exists(location.appendingPathComponent("installed.json")))
+            break
+        }
+        try await install.value
+        try await rig.expectInstalled(store, new, contents: Rig.correctedContents())
+    }
+
+    // MARK: The catalogue changes again after an update was cut off
+
+    enum CutOff: CaseIterable { case betweenTheRenames, afterTheMove, afterTheReceipt }
+
+    /// Leaves the disk as an update from the first set to the corrected one does
+    /// when the app is killed at that point.
+    private func cutOff(_ rig: Rig, _ new: PinnedModel, _ point: CutOff) async throws {
+        let step: PinnedModelStore.Step = switch point {
+        case .betweenTheRenames: .allVerified
+        case .afterTheMove: .moved
+        case .afterTheReceipt: .receiptWritten
+        }
+        await #expect(throws: ModelSetupError.self) { try await rig.store(new, crashAt: step).install(Rig.id) }
+        let replaced = rig.stagingFolder().appendingPathComponent("replaced")
+        if point == .betweenTheRenames { try FileManager.default.moveItem(at: rig.installFolder(), to: replaced) }
+        // The old set is still here, moved aside.
+        #expect(rig.exists(replaced.appendingPathComponent("installed.json")))
+    }
+
+    @Test(arguments: CutOff.allCases)
+    func aCutOffUpdateFollowedByAnotherRevision(point: CutOff) async throws {
+        let (rig, new) = try await rigWithOldSet()
+        try await cutOff(rig, new, point)
+        let next = try rig.publish(revision: Rig.revisionB, seed: 80)
+        rig.server.clearLog()
+
+        let store = try rig.store(next)
+        if point == .afterTheReceipt {
+            // The corrected set is whole, so it is the one that stays.
+            #expect(await store.state(of: Rig.id) == .updateRequired)
+            #expect(ModelFiles(directories: rig.directories).olderSet(next)?.receipt.variant == "int8-v2")
+        } else {
+            try await rig.expectUpdateRequired(store)
+        }
+        #expect(!rig.exists(rig.stagingFolder()))
+        #expect(rig.server.requests.isEmpty)
+        try await store.install(Rig.id)
+        try await rig.expectInstalled(store, next, seed: 80)
+        #expect(!rig.exists(rig.installFolder()))
+    }
+
+    /// Which of the two sets is whole cannot be told yet, so both stay.
+    @Test func aCutOffUpdateWithAReceiptThatCannotBeReadKeepsBothSets() async throws {
+        let (rig, new) = try await rigWithOldSet()
+        try await cutOff(rig, new, .afterTheReceipt)
+        let receipt = rig.installFolder().appendingPathComponent("installed.json").path
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: receipt)
+        let next = try rig.publish(revision: Rig.revisionB, seed: 80)
+        await (try rig.store(next)).performHousekeeping()
+        #expect(rig.exists(rig.installFolder()))
+        #expect(rig.exists(rig.stagingFolder().appendingPathComponent("replaced/installed.json")))
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: receipt)
+        #expect(try await rig.store(next).state(of: Rig.id) == .updateRequired)
+        #expect(!rig.exists(rig.stagingFolder()))
+    }
+
+    @Test(arguments: CutOff.allCases)
+    func aCutOffUpdateFollowedByAnotherVariant(point: CutOff) async throws {
+        let (rig, new) = try await rigWithOldSet()
+        try await cutOff(rig, new, point)
+        let next = try rig.publish(variant: "int8-v3", seed: 80)
+        let store = try rig.store(next)
+        if point == .afterTheReceipt {
+            #expect(await store.state(of: Rig.id) == .updateRequired)
+            #expect(await store.verifiedLocation(of: Rig.id) == nil)
+            #expect(ModelFiles(directories: rig.directories).olderSet(next)?.receipt.variant == "int8-v2")
+        } else {
+            try await rig.expectUpdateRequired(store)
+        }
+        try await store.install(Rig.id)
+        try await rig.expectInstalled(store, next, seed: 80)
+    }
 }
