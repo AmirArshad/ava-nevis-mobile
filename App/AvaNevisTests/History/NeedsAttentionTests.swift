@@ -80,7 +80,7 @@ private struct AttentionBench {
         let recording = sample("r", title: "Choir")
         #expect(entry(.audioMissing(recording)).actions == [.open(recording.id), .deleteRecording(recording)])
         #expect(entry(.audioMissing(recording)).reason.contains("no transcript"))
-        #expect(entry(.audioMissing(sample("r", status: .completed))).reason.contains("transcript is still there"))
+        #expect(entry(.audioMissing(sample("r", status: .completed))).reason.contains("listed with a transcript"))
         #expect(entry(.unfinishedWork(["one", "two"])).technical == ["one", "two"])
         #expect(entry(.unreadableDeletedRecordings([unread("x")])).actions == [.removeUnreadable(unread("x"))])
         for item in [LibraryAttentionItem.filesKeptInDoubt(count: 3, byteCount: 5_000_000), .unfinishedWork(["x"]),
