@@ -34,10 +34,12 @@ final class AudioInbox: @unchecked Sendable {
     }
 
     func deliver(_ event: AudioSourceEvent) {
-        let arrival = clock.seconds()
         lock.lock()
         defer { lock.unlock() }
         guard !isClosed else { return }
+        // Read under the lock, so that the times follow the queue's order when two
+        // threads deliver at once.
+        let arrival = clock.seconds()
         if case .audio(let samples) = event {
             guard !samples.isEmpty else { return }
             guard bufferedSamples + samples.count <= sampleLimit else {
