@@ -32,6 +32,7 @@ import Foundation
 /// | `mobileCapture.endReason` | a `CaptureEndReason` |
 /// | `mobileCapture.gaps` | list of `{position, duration, reason}`, in seconds; a duration of 0 means that the length is not known |
 /// | `mobileCapture.markers` | list of positions in seconds |
+/// | `mobileCapture.audioBytes` | the size of the audio file at the save; missing in older records |
 /// | `mobileCapture.inputName`, `.inputPortType` | the microphone |
 /// | `mobileTranscriptionRequest` | `{engine, language}`: asked for and not yet run |
 /// | `mobileTranscriptionFailure` | `{code, error}`; valid while `error` equals `transcriptionError` |
@@ -56,6 +57,17 @@ struct RecordMapping {
     static func id(_ row: JSONObject) -> String { row["id"]?.stringValue ?? "" }
 
     static func sessionID(_ row: JSONObject) -> String? { row[Key.capture]?.objectValue?["sessionId"]?.stringValue }
+
+    /// The size the audio had when it was saved, if the record says so.
+    static func audioBytes(_ row: JSONObject) -> Int64? {
+        row[Key.capture]?.objectValue?["audioBytes"]?.intValue.map(Int64.init)
+    }
+
+    static func setAudioBytes(_ bytes: Int64, in row: inout JSONObject) {
+        guard var capture = row[Key.capture]?.objectValue else { return }
+        capture["audioBytes"] = .int(Int(bytes))
+        row[Key.capture] = .object(capture)
+    }
 
     static func fileName(_ row: JSONObject, _ key: String) -> String? {
         row[key]?.stringValue.flatMap(DesktopNaming.fileName(inPath:))

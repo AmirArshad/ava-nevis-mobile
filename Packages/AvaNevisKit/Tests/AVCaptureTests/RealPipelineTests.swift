@@ -732,6 +732,52 @@ private final class LateFailures: FinishedCaptureSink, @unchecked Sendable {
         #expect(try await library.recordings().isEmpty)
     }
 
+    /// The library lists the recording, but part of its audio is gone. The capture
+    /// holds the only whole copy.
+    @Test(arguments: [true, false]) func aCaptureStaysWhenTheSavedAudioIsCutOff(libraryFirst: Bool) async throws {
+        let bench = try RealBench()
+        let snapshots = Snapshots(of: bench.root)
+        let first = bench.recorder(bench.library(), hook: { if $0 == .libraryCommitted { snapshots.take("saved") } })
+        let session = try await first.start(RecordingOptions())
+        await bench.record(first, seconds: 2)
+        let id = try await first.stop().recordingID
+        let crashed = try #require(snapshots.all.first).bench
+        let copy = crashed.directories.recordings.appendingPathComponent(try #require(crashed.audioCopies.first))
+        #expect(truncate(copy.path, 5_000) == 0)
+
+        let library = crashed.library()
+        if libraryFirst { try await library.start() }
+        let recorder = crashed.recorder(library)
+        #expect(await recorder.recoverableCaptures().map(\.id) == [session])
+        #expect(try await recorder.recover(session).recordingID == id)
+        try await expectAudio(library, id, seconds: 2)
+        #expect(crashed.captures().isEmpty)
+    }
+
+    /// The same when the capture has to be encoded again, which gives another size.
+    @Test func cutOffAudioIsReplacedByANewEncoding() async throws {
+        let bench = try RealBench()
+        let snapshots = Snapshots(of: bench.root)
+        let first = bench.recorder(bench.library(), hook: { if $0 == .libraryCommitted { snapshots.take("saved") } })
+        let session = try await first.start(RecordingOptions())
+        await bench.record(first, seconds: 2)
+        let id = try await first.stop().recordingID
+        let crashed = try #require(snapshots.all.first).bench
+        let copy = crashed.directories.recordings.appendingPathComponent(try #require(crashed.audioCopies.first))
+        #expect(truncate(copy.path, 5_000) == 0)
+        #expect(truncate(crashed.folder(session).appendingPathComponent("recording.opus").path, 5_000) == 0)
+        // Half the raw audio is gone too, so that the size is certainly another one.
+        try FileManager.default.removeItem(at: crashed.folder(session).appendingPathComponent("piece-000002.pcm"))
+        let library = crashed.library()
+        let recorder = crashed.recorder(library)
+        #expect(await recorder.recoverableCaptures().map(\.id) == [session])
+        let recovered = try await recorder.recover(session)
+        #expect(recovered.recordingID == id)
+        #expect(crashed.captures().isEmpty)
+        #expect(try await library.recordingID(forCapture: session) == .saved(id))
+        #expect(try decode(await library.audioURL(for: id)).count == Int(PCMFormat.capture.frames(in: recovered.duration)))
+    }
+
     /// In one process: saved, the folder could not be removed, then the copy is lost.
     @Test func aSavedCaptureIsOfferedAgainWhenItsCopyIsLost() async throws {
         let bench = try RealBench()
