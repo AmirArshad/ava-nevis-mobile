@@ -43,18 +43,25 @@ final class WAVFileReader: AudioFileReader {
 
     func read(maxFrames: Int) throws -> [Int16] {
         guard fd >= 0 else { throw AudioFileError.closed }
-        let wanted = Int(min(Int64(max(maxFrames, 0)), frameCount - position))
+        let wanted = Int(min(Int64(max(maxFrames, 0)), frameCount - position, AudioFileLimit.framesPerRead))
         guard wanted > 0 else { return [] }
         let offset = dataOffset + position * Int64(format.bytesPerFrame)
         // WAV is little-endian, and so is every device this runs on.
         let samples = try [Int16](unsafeUninitializedCapacity: wanted * format.channels) { buffer, count in
             let bytes = UnsafeMutableRawBufferPointer(buffer)
-            let read = try Self.read(fd, into: bytes, at: offset, name: name)
+            let read = try readFully(fd, into: bytes, at: offset, name: name)
             count = read / format.bytesPerFrame * format.channels
         }
         position += Int64(samples.count / format.channels)
         return samples
     }
+
+    /// Far more chunks than any program writes ahead of the audio. Without a limit
+    /// a file of empty chunks costs one system call for every eight bytes.
+    private static let maxChunks = 1_000
+
+    /// The GUID of plain PCM in the extensible format.
+    private static let pcmGUID: [UInt8] = [1, 0, 0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xAA, 0, 0x38, 0x9B, 0x71]
 
     private struct Layout {
         var format: PCMFormat
@@ -73,7 +80,7 @@ final class WAVFileReader: AudioFileReader {
         }
         var format: PCMFormat?
         var offset: Int64 = 12
-        while offset + 8 <= fileSize {
+        for _ in 0..<maxChunks where offset + 8 <= fileSize {
             let header = try bytes(fd, count: 8, at: offset, name: name)
             guard header.count == 8 else { break }
             let size = Int64(uint32(header, 4))
@@ -93,37 +100,28 @@ final class WAVFileReader: AudioFileReader {
 
     private static func parseFormat(_ fmt: [UInt8], name: String) throws -> PCMFormat {
         guard fmt.count >= 16 else { throw AudioFileError.damaged(name: name, detail: "the WAV header is incomplete") }
-        var tag = uint16(fmt, 0)
-        // The extensible form carries the real tag at the start of its GUID.
-        if tag == 0xFFFE, fmt.count >= 26 { tag = uint16(fmt, 24) }
+        // The extensible form names the real format in a GUID.
+        let isPCM = switch uint16(fmt, 0) {
+        case 1: true
+        case 0xFFFE: fmt.count >= 40 && Array(fmt[24..<40]) == pcmGUID
+        default: false
+        }
         let format = PCMFormat(sampleRate: Int(uint32(fmt, 4)), channels: Int(uint16(fmt, 2)))
-        guard tag == 1, uint16(fmt, 14) == 16, (1...2).contains(format.channels), format.sampleRate > 0,
+        guard isPCM, uint16(fmt, 14) == 16, (1...2).contains(format.channels),
               Int(uint16(fmt, 12)) == format.bytesPerFrame
         else {
             throw AudioFileError.unsupportedFormat("\(name) is not 16-bit PCM in mono or stereo")
+        }
+        guard AudioFileLimit.sampleRates.contains(format.sampleRate) else {
+            throw AudioFileError.unsupportedFormat("\(name) has an impossible sample rate, \(format.sampleRate) Hz")
         }
         return format
     }
 
     private static func bytes(_ fd: Int32, count: Int, at offset: Int64, name: String) throws -> [UInt8] {
         try [UInt8](unsafeUninitializedCapacity: count) { buffer, filled in
-            filled = try read(fd, into: UnsafeMutableRawBufferPointer(buffer), at: offset, name: name)
+            filled = try readFully(fd, into: UnsafeMutableRawBufferPointer(buffer), at: offset, name: name)
         }
-    }
-
-    /// Reads until `bytes` is full or the file ends.
-    private static func read(_ fd: Int32, into bytes: UnsafeMutableRawBufferPointer, at offset: Int64, name: String) throws -> Int {
-        var done = 0
-        while done < bytes.count {
-            let count = pread(fd, bytes.baseAddress! + done, bytes.count - done, off_t(offset) + off_t(done))
-            if count < 0 {
-                if errno == EINTR { continue }
-                throw AudioFileError.readFailed(name: name, errno: errno)
-            }
-            if count == 0 { break }
-            done += count
-        }
-        return done
     }
 
     private static func uint16(_ bytes: [UInt8], _ at: Int) -> UInt16 {
@@ -140,8 +138,16 @@ enum WAVHeader {
     static let size = 44
 
     static func make(format: PCMFormat, frames: Int64) throws -> Data {
-        let dataSize = frames * Int64(format.bytesPerFrame)
-        guard let size = UInt32(exactly: dataSize + 36) else {
+        guard let channels = UInt16(exactly: format.channels), channels > 0,
+              let bytesPerFrame = UInt16(exactly: Int(channels) * 2),
+              let sampleRate = UInt32(exactly: format.sampleRate), sampleRate > 0,
+              let bytesPerSecond = UInt32(exactly: Int64(sampleRate) * Int64(bytesPerFrame)),
+              frames >= 0
+        else {
+            throw AudioFileError.unsupportedFormat("a WAV file cannot hold \(frames) frames at \(format.sampleRate) Hz with \(format.channels) channels")
+        }
+        let (dataSize, overflow) = frames.multipliedReportingOverflow(by: Int64(bytesPerFrame))
+        guard !overflow, dataSize <= Int64(UInt32.max) - 36 else {
             throw AudioFileError.unsupportedFormat("the recording is too long for a WAV file, which holds at most 4 GB")
         }
         var header = Data()
@@ -150,14 +156,14 @@ enum WAVHeader {
             withUnsafeBytes(of: value.littleEndian) { header.append(contentsOf: $0) }
         }
         append("RIFF")
-        append(size)
+        append(UInt32(dataSize + 36))
         append("WAVEfmt ")
         append(UInt32(16))
         append(UInt16(1))
-        append(UInt16(format.channels))
-        append(UInt32(format.sampleRate))
-        append(UInt32(format.sampleRate * format.bytesPerFrame))
-        append(UInt16(format.bytesPerFrame))
+        append(channels)
+        append(sampleRate)
+        append(bytesPerSecond)
+        append(bytesPerFrame)
         append(UInt16(16))
         append("data")
         append(UInt32(dataSize))
