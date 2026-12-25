@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import AVCapture
 
-@Suite struct InterruptionTests {
+@Suite(.timeLimit(.minutes(5))) struct InterruptionTests {
     @Test func aPauseStopsTheTimerAndMarksAGap() async throws {
         let bench = Bench()
         let recorder = bench.recorder()
@@ -219,7 +219,7 @@ import Testing
         _ = try await recorder.start(RecordingOptions())
         source.inner.deliver(seconds: 1)
         source.inner.send(.interruptionBegan)
-        while await recorder.status().phase != .interrupted { await recorder.tick() }
+        try await until("the interruption") { await recorder.tick(); return await recorder.status().phase == .interrupted }
         #expect(await recorder.status().audioArriving == false)
         bench.clock.advance(1)
         await recorder.tick()
@@ -398,6 +398,31 @@ import Testing
         #expect(entry.capture.gaps.count == 1 && near(entry.capture.gaps.first?.duration, 0.2))
     }
 
+    /// The service that would have said that the interruption is over is gone.
+    @Test func aMediaServicesResetEndsAnInterruptionButNotAPause() async throws {
+        let bench = Bench()
+        let recorder = bench.recorder()
+        _ = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        bench.source.send(.interruptionBegan)
+        await bench.pass(recorder, seconds: 10)
+        #expect(await recorder.status().phase == .interrupted)
+        bench.source.send(.mediaServicesReset)
+        await bench.pass(recorder, seconds: 1)
+        #expect(await recorder.status().phase == .recording)
+        await bench.record(recorder, seconds: 1)
+
+        try await recorder.pause()
+        bench.source.send(.mediaServicesReset)
+        await bench.pass(recorder, seconds: 10)
+        #expect(await recorder.status().phase == .paused)
+        #expect(bench.source.openCount == 2)
+        _ = try await recorder.stop()
+        let entry = try #require(bench.library.saved.first)
+        #expect(isPattern(entry.samples, seconds: 2))
+        #expect(entry.capture.gaps.map(\.reason) == [.interruption] && near(entry.capture.gaps.first?.duration, 11))
+    }
+
     @Test func aLostMicrophoneIsReopenedOrTheRecordingEnds() async throws {
         let bench = Bench()
         let recorder = bench.recorder()
@@ -555,7 +580,7 @@ private final class ClosingSource: AudioSource, @unchecked Sendable {
     func shutDown() async { await inner.shutDown() }
 }
 
-@Suite struct StorageTests {
+@Suite(.timeLimit(.minutes(5))) struct StorageTests {
     @Test func aFullDeviceRefusesTheStart() async throws {
         let bench = Bench()
         bench.storage.set(200_000_000)

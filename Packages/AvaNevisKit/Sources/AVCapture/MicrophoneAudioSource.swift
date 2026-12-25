@@ -220,26 +220,32 @@ public final class MicrophoneAudioSource: AudioSource, @unchecked Sendable {
         })
     }
 
-    private struct NotificationInfo: Sendable {
+    /// Not private, for the tests.
+    struct NotificationInfo: Sendable {
         var wasInterrupted = false
         var interruptionEnded = false
         var shouldResume = false
 
         init(_ note: Notification) {
-            let info = note.userInfo
-            if #available(iOS 27, *) {
-                // Our own `setActive(false)` also reports "inactive"; it is no interruption.
-                let deactivation = info?[AVAudioSession.deactivationContextKey] as? AVAudioSession.DeactivationContext
-                wasInterrupted = deactivation?.source == .system
-                let resumption = info?[AVAudioSession.resumptionContextKey] as? AVAudioSession.ResumptionContext
-                shouldResume = resumption?.recommendation == .shouldResume
-            } else {
-                let type = (info?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init)
-                wasInterrupted = type == .began
-                interruptionEnded = type == .ended
-                let options = info?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
-                shouldResume = AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume)
+            guard #available(iOS 27, *) else {
+                self.init(interruption: note.userInfo)
+                return
             }
+            self.init(interruption: nil)
+            // Our own `setActive(false)` also reports "inactive"; it is no interruption.
+            let deactivation = note.userInfo?[AVAudioSession.deactivationContextKey] as? AVAudioSession.DeactivationContext
+            wasInterrupted = deactivation?.source == .system
+            let resumption = note.userInfo?[AVAudioSession.resumptionContextKey] as? AVAudioSession.ResumptionContext
+            shouldResume = resumption?.recommendation == .shouldResume
+        }
+
+        /// What `interruptionNotification` carries, the only one before iOS 27.
+        init(interruption info: [AnyHashable: Any]?) {
+            let type = (info?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init)
+            wasInterrupted = type == .began
+            interruptionEnded = type == .ended
+            let options = info?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+            shouldResume = AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume)
         }
     }
 }

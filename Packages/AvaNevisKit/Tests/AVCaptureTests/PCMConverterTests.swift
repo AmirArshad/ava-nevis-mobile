@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import AVCapture
 
-@Suite struct PCMConverterTests {
+@Suite(.timeLimit(.minutes(5))) struct PCMConverterTests {
     private func buffer(rate: Double, channels: UInt32, frames: Range<Int>, _ value: (Int, Int) -> Float) throws -> AVAudioPCMBuffer {
         let format = try #require(AVAudioFormat(standardFormatWithSampleRate: rate, channels: channels))
         let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames.count)))

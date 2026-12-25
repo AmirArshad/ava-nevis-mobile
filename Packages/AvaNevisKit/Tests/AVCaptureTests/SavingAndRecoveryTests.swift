@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import AVCapture
 
-@Suite struct SavingAndRecoveryTests {
+@Suite(.timeLimit(.minutes(5))) struct SavingAndRecoveryTests {
     // MARK: Crashes
 
     @Test func crashWhileRecordingIsRecovered() async throws {
@@ -617,9 +617,11 @@ import Testing
         _ = try await recorder.start(RecordingOptions())
         await bench.record(recorder, seconds: 1)
         let first = Task { try await recorder.stop() }
-        while await recorder.status().phase != .stopping { await Task.yield() }
-        let second = Task { try await recorder.stop() }
-        try await Task.sleep(for: .milliseconds(5))
+        try await until("the first stop") { await recorder.status().phase == .stopping }
+        // Runs up to the recorder's queue before the next line, so the answer to
+        // `status` comes after the second Stop has begun to wait.
+        let second = Task.immediate { try await recorder.stop() }
+        _ = await recorder.status()
         gate.continuation.finish()
         #expect(try await first.value == second.value)
         #expect(bench.library.calls == 1)

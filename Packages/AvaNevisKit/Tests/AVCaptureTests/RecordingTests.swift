@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import AVCapture
 
-@Suite struct RecordingTests {
+@Suite(.timeLimit(.minutes(5))) struct RecordingTests {
     @Test func savesEverySampleInOrder() async throws {
         let bench = Bench()
         let recorder = bench.recorder(configure: { $0.pieceDuration = 2 })
@@ -93,7 +93,7 @@ import Testing
         let bench = Bench()
         let recorder = bench.recorder(source: HangingSource())
         let start = Task { await failure { () async throws(RecorderError) in try await recorder.start(RecordingOptions()) } }
-        while await recorder.status().phase != .starting { await Task.yield() }
+        try await until("the start") { await recorder.status().phase == .starting }
         bench.clock.advance(16)
         await recorder.tick()
         guard case .startFailed = await start.value else { Issue.record("no answer"); return }
@@ -104,7 +104,7 @@ import Testing
         let bench = Bench()
         let recorder = bench.recorder(source: HangingSource())
         let start = Task { await failure { () async throws(RecorderError) in try await recorder.start(RecordingOptions()) } }
-        while await recorder.status().phase != .starting { await Task.yield() }
+        try await until("the start") { await recorder.status().phase == .starting }
         if stop {
             #expect(await failure { () async throws(RecorderError) in try await recorder.stop() } == .noAudio)
         } else {
@@ -146,7 +146,7 @@ import Testing
         _ = try await recorder.start(RecordingOptions())
         source.inner.deliver(seconds: 1)
         let stop = Task { try await recorder.stop() }
-        while await recorder.status().phase != .stopping { await Task.yield() }
+        try await until("the stop") { await recorder.status().phase == .stopping }
         // The limit's timer starts a moment later; time passes until it fires.
         let time = Task { while !Task.isCancelled { bench.clock.advance(1); try? await Task.sleep(for: .milliseconds(1)) } }
         _ = try await stop.value
@@ -233,9 +233,11 @@ import Testing
         let recorder = CaptureRecorder(
             directories: bench.directories, encoders: bench.encoders, library: bench.library, makeSource: { source }
         )
+        // 50 ms of audio each.
+        var levels = await recorder.levelStream().makeAsyncIterator()
         _ = try await recorder.start(RecordingOptions())
         for await status in await recorder.statusStream() where status.capturedDuration > 0 { break }
-        try await Task.sleep(for: .milliseconds(200))
+        for _ in 0..<4 { _ = await levels.next() }
         let stopped = try await recorder.stop()
         #expect(stopped.duration > 0.05)
         #expect(isPattern(bench.library.saved.first?.samples, seconds: stopped.duration))
@@ -253,7 +255,7 @@ import Testing
         )
         let recorder = bench.recorder(source: source)
         _ = try await recorder.start(RecordingOptions())
-        while await recorder.status().capturedDuration < 3.9 { await recorder.tick() }
+        try await until("the end of the script") { await recorder.tick(); return await recorder.status().capturedDuration >= 3.9 }
         _ = try await recorder.stop()
         let entry = try #require(bench.library.saved.first)
         #expect(isPattern(entry.samples, seconds: 4))
