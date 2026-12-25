@@ -6,6 +6,8 @@
 	<string>AvaNevis</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>AvaNevis records audio with the microphone and keeps it on this device.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>AvaNevis uses Face ID to unlock the app when you turn on the app lock.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>UIBackgroundModes</key>

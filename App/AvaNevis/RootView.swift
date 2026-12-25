@@ -27,6 +27,8 @@ struct RootView: View {
             HistoryDebugHost()
         } else if let host = RecordDebugHost.requested {
             host
+        } else if SettingsDebugHost.isRequested {
+            SettingsDebugHost()
         } else {
             tabs
         }
@@ -46,13 +48,16 @@ struct RootView: View {
                     .environment(historyHost)
             }
             Tab("Settings", systemImage: "gearshape", value: AppTab.settings) {
-                NotBuiltYetView(name: "Settings")
+                SettingsScreen()
             }
         }
         .onAppear {
             if historyHost == nil { historyHost = makeHistoryHost() }
         }
-        .recoveryOffer(when: preferences.firstLaunchDone || !firstLaunchExists)
+        .recoveryOffer(when: preferences.firstLaunchDone)
+        .fullScreenCover(isPresented: firstLaunchShown) {
+            FirstLaunchFlow(onFinished: {})
+        }
         .onOpenRecording { id in
             historyOpening = HistorySelection(id)
             historyToken += 1
@@ -61,9 +66,11 @@ struct RootView: View {
         .damagedCaptureCount { [damaged = LiveServices.damagedCaptureCount] in await damaged() }
     }
 
-    /// The first-launch flow is not built yet, so nothing can collide with the
-    /// recovery offer.
-    private var firstLaunchExists: Bool { false }
+    /// First launch is shown until it is finished or skipped. It sets
+    /// `firstLaunchDone` itself.
+    private var firstLaunchShown: Binding<Bool> {
+        Binding { !preferences.firstLaunchDone } set: { _ in }
+    }
 
     /// What History asks the rest of the app for.
     private func makeHistoryHost() -> HistoryHost {
@@ -72,22 +79,5 @@ struct RootView: View {
             openModelSetup: { tab = .settings },
             preferredRequest: { await MainActor.run { preferences.transcriptionRequest } }
         )
-    }
-}
-
-/// Stands in for a screen until it is built. It says so; it shows no sample data.
-private struct NotBuiltYetView: View {
-    let name: String
-
-    var body: some View {
-        NavigationStack {
-            ContentUnavailableView(
-                "\(name) is not built yet",
-                systemImage: "hammer",
-                description: Text("This screen arrives in a later step of the proof of concept.")
-            )
-            .background(Color(.background))
-            .navigationTitle(name)
-        }
     }
 }

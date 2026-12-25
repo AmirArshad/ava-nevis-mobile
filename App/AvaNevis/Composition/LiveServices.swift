@@ -22,6 +22,20 @@ final class LiveServices {
     let models: PinnedModelStore
     let speechAssets: AppleSpeechAssets
     let gate = HeavyWorkGate()
+    let backup: DeviceBackupSetting
+
+    /// The user's choices. One for the whole app.
+    let preferences = AppPreferences()
+
+    /// What Settings, model setup and first launch need beyond `AppServices`.
+    /// One for the whole app, so every window shares one lock.
+    private(set) lazy var settings = SettingsDependencies(
+        modelDetails: models,
+        speech: speechAssets,
+        backup: backup,
+        storage: DeviceStorage(directories: services.directories),
+        appLock: AppLockController(preferences: preferences)
+    )
 
     /// What the library found when it started (damage, imported recordings).
     private(set) var libraryReport: LibraryStartupReport?
@@ -52,6 +66,7 @@ final class LiveServices {
         self.transcription = transcription
         self.models = models
         self.speechAssets = speechAssets
+        backup = DeviceBackupSetting(library: library, directories: directories)
         services = AppServices(
             recorder: recorder,
             library: library,
@@ -97,13 +112,13 @@ final class LiveServices {
     /// Start-up work, in the order that keeps recordings safe: the library
     /// first, so the recorder can ask it which captures it already holds.
     /// Nothing here opens a network connection.
-    func launch(preferences: AppPreferences) async {
+    func launch() async {
         guard !launched else { return }
         launched = true
         libraryReport = try? await library.start()
-        if let include = preferences.includeRecordingsInDeviceBackup {
-            try? await library.setIncludedInDeviceBackup(include)
-        }
+        // Re-applied at every launch: the system can reset the setting, and
+        // unfinished captures and transcription jobs must stay out of backups.
+        try? await backup.applyAtLaunch(preferences.includeRecordingsInDeviceBackup)
         await recorder.housekeeping()
         let alerts = RecordingAlerts(services: services, preferences: preferences)
         alerts.start()

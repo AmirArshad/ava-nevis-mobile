@@ -4,16 +4,6 @@ import Foundation
 import Testing
 @testable import AvaNevis
 
-/// Lets other tasks run until `condition` holds.
-@MainActor
-func eventually(_ condition: () async -> Bool) async -> Bool {
-    for _ in 0..<400 {
-        if await condition() { return true }
-        try? await Task.sleep(for: .milliseconds(5))
-    }
-    return await condition()
-}
-
 @MainActor
 private func makeModel(_ script: SettingsScript, isInUse: Bool = false) -> ModelSetupModel {
     ModelSetupModel(

@@ -2,7 +2,6 @@ import SwiftUI
 
 @main
 struct AvaNevisApp: App {
-    @State private var preferences = AppPreferences()
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
@@ -10,9 +9,11 @@ struct AvaNevisApp: App {
             switch LiveServices.shared {
             case .success(let live):
                 RootView()
+                    .appLock()
+                    .environment(live.settings)
                     .environment(live.services)
-                    .environment(preferences)
-                    .task { await live.launch(preferences: preferences) }
+                    .environment(live.preferences)
+                    .task { await live.launch() }
                     .onChange(of: scenePhase, initial: true) { _, phase in
                         Task { await live.sceneBecameActive(phase == .active) }
                     }

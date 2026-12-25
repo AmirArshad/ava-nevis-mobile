@@ -9,14 +9,6 @@ func sample(_ id: String, title: String = "Title", status: TranscriptionStatus =
               audioOnly: audioOnly, transcription: status, transcriptionRequest: request)
 }
 
-/// Waits for something another task does. Fails by returning false, not by hanging.
-@MainActor func eventually(_ condition: () async -> Bool) async -> Bool {
-    for _ in 0..<400 {
-        if await condition() { return true }
-        try? await Task.sleep(for: .milliseconds(5))
-    }
-    return false
-}
 
 actor LibraryDouble: RecordingLibrary {
     var items: [Recording]

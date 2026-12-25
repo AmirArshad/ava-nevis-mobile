@@ -220,6 +220,8 @@ struct ScriptedRecorder: Recorder {
 
 /// An empty library.
 struct EmptyLibrary: RecordingLibrary {
+    func recordingID(forCapture sessionID: CaptureSessionID) async throws -> CaptureSaveState { .notSaved }
+    func forgetUnfinishedCommit(of sessionID: CaptureSessionID) async throws {}
     func recordings() async throws -> [Recording] { [] }
     func recording(_ id: RecordingID) async throws -> Recording? { nil }
     func changes() async -> AsyncStream<LibraryChange> { AsyncStream { $0.finish() } }
