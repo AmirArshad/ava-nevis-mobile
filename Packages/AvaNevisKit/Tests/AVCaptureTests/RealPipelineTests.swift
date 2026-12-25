@@ -508,6 +508,30 @@ private final class Snapshots: @unchecked Sendable {
         try await expectAudio(library, id, seconds: 1)
     }
 
+    /// The copy in the library is whole and not listed yet, and neither the capture nor the
+    /// list can be read, as before the first unlock. Delete must not take the copy along.
+    @Test func whileNothingCanBeReadADeleteRemovesNothingInEitherPlace() async throws {
+        let (crashed, session, _) = try await crashed("library.audioInPlace", others: true)
+        let copies = crashed.libraryFiles()
+        let pieces = try FileManager.default.contentsOfDirectory(atPath: crashed.folder(session).path).sorted()
+        for url in [crashed.manifestURL(session), crashed.libraryFile] { chmod(url.path, 0) }
+        let library = crashed.library()
+        let recorder = crashed.recorder(library)
+        let kept = await recorder.keptCaptures().captures
+        #expect(kept.map(\.condition) == [.libraryUnavailable] && kept.map(\.deletion) == [.libraryUnavailable])
+        guard case .saveFailed = await failure({ () async throws(RecorderError) in try await recorder.discardRecoverable(session) })
+        else { Issue.record("discarded?"); return }
+        #expect(crashed.libraryFiles() == copies)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: crashed.folder(session).path).sorted() == pieces)
+
+        for url in [crashed.manifestURL(session), crashed.libraryFile] { chmod(url.path, 0o644) }
+        #expect(await recorder.keptCaptures().captures.map(\.condition) == [.saveFailed])
+        let id = try await recorder.recover(session).recordingID
+        #expect(await recorder.keptCaptures() == KeptCaptures(settled: [SettledCapture(id: session, outcome: .saved(id))]))
+        try await expectAudio(library, id, seconds: 1)
+        #expect(await library.attention().items.isEmpty)
+    }
+
     /// The same crash, but the user first deletes the recording in the library.
     @Test(arguments: [true, false]) func aDeletedRecordingIsNotOfferedAgain(relaunch: Bool) async throws {
         let (crashed, session, id) = try await crashed("libraryCommitted", others: true)
