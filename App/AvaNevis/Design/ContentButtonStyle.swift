@@ -111,8 +111,8 @@ extension View {
 
     /// The same look for a `Menu` or a `NavigationLink`, which get the system's style
     /// directly: this goes on the label, and `contentLink()` on the control.
-    func contentLinkLabel() -> some View {
-        modifier(ContentButtonLabel(role: .secondary, minSize: ContentButtonStyle.leastSize))
+    func contentLinkLabel(minSize: CGSize = ContentButtonStyle.leastSize) -> some View {
+        modifier(ContentButtonLabel(role: .secondary, minSize: minSize))
     }
 
     func contentLink() -> some View {

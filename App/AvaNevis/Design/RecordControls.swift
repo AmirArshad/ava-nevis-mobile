@@ -34,9 +34,9 @@ struct RecordControls: View {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: AvaTheme.gap) {
                     // Balances the menu, so that Stop stays in the centre.
-                    more.labelStyle(.iconOnly).hidden().accessibilityHidden(true)
+                    more(minSize: Self.side).labelStyle(.iconOnly).hidden().accessibilityHidden(true)
                     transport
-                    more.labelStyle(.iconOnly)
+                    more(minSize: Self.side).labelStyle(.iconOnly)
                 }
                 // Symbols alone. Larger ones would not fit in one row, and a second row
                 // would cover the words above.
@@ -51,7 +51,7 @@ struct RecordControls: View {
     private var rows: some View {
         VStack(spacing: AvaTheme.gap) {
             HStack(spacing: Self.spacing) { transport }
-            more
+            more(minSize: ContentButtonStyle.leastSize)
         }
     }
 
@@ -82,11 +82,11 @@ struct RecordControls: View {
             .contentButton(.secondary, minSize: Self.side)
     }
 
-    private var more: some View {
+    private func more(minSize: CGSize) -> some View {
         Menu {
             Button("Discard recording…", systemImage: "trash", role: .destructive, action: requestDiscard)
         } label: {
-            Label("More", systemImage: "ellipsis.circle").contentLinkLabel()
+            Label("More", systemImage: "ellipsis.circle").contentLinkLabel(minSize: minSize)
         }
         .contentLink()
         .accessibilityLabel("More recording actions")

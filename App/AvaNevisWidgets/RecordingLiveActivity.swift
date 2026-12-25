@@ -27,7 +27,8 @@ struct RecordingLiveActivity: Widget {
                 DynamicIslandExpandedRegion(.trailing) {
                     ActivityTimer(display: display)
                         .font(.title3.weight(.medium))
-                        .frame(maxWidth: 84, alignment: .trailing)
+                        // Fixed, because the words would take the width and cut the time off.
+                        .frame(width: 84, alignment: .trailing)
                         .padding(.trailing, 4)
                 }
                 DynamicIslandExpandedRegion(.center) {
