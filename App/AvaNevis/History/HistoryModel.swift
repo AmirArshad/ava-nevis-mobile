@@ -60,7 +60,8 @@ final class HistoryModel {
     private(set) var search = SearchState.idle
     private var recordings: [Recording] = []
     private var jobs: [RecordingID: TranscriptionJobState] = [:]
-    /// How many recordings are in Recently Deleted. `nil` when that could not be
+    /// How many recordings are in Recently Deleted, also those that cannot be read right
+    /// now. `nil` when that could not be
     /// read; the way there is then shown without a number.
     private(set) var deletedCount: Int? = 0
     /// Counts what can change search results, for the view to search again.
@@ -143,7 +144,11 @@ final class HistoryModel {
     }
 
     private func countDeleted() async {
-        do { deletedCount = try await library.recentlyDeleted().count } catch { deletedCount = nil }
+        do {
+            deletedCount = try await library.recentlyDeleted().count + library.recentlyDeletedUnreadableCount()
+        } catch {
+            deletedCount = nil
+        }
     }
 
     private func remove(_ id: RecordingID) {

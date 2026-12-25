@@ -26,6 +26,9 @@ actor LibraryDouble: RecordingLibrary {
     var transcripts: [RecordingID: Transcript] = [:]
     var hits: [SearchHit] = []
     var failure: LibraryError?
+    var unreadable = 0
+    /// Set: a delete and a restore happen, and then this is thrown.
+    var doubt: LibraryError?
     /// Only the purge fails.
     var purgeFailure: LibraryError?
     var log: CallLog?
@@ -39,6 +42,8 @@ actor LibraryDouble: RecordingLibrary {
 
     func set(items: [Recording]) { self.items = items }
     func set(entries: [DeletedRecording]) { self.entries = entries }
+    func set(unreadable: Int) { self.unreadable = unreadable }
+    func set(doubt: LibraryError?) { self.doubt = doubt }
     func set(purgeFailure: LibraryError?) { self.purgeFailure = purgeFailure }
     func set(log: CallLog) { self.log = log }
     func set(hits: [SearchHit]) { self.hits = hits }
@@ -72,6 +77,7 @@ actor LibraryDouble: RecordingLibrary {
         entries.insert(entry, at: 0)
         send(.deleted(id))
         send(.recentlyDeletedChanged)
+        if let doubt { throw doubt }
     }
     func recentlyDeleted() throws -> [DeletedRecording] { try check(); return entries }
     private func take(_ id: DeletedRecordingID) throws -> DeletedRecording {
@@ -86,6 +92,7 @@ actor LibraryDouble: RecordingLibrary {
         items.append(recording)
         send(.added(recording.id))
         send(.recentlyDeletedChanged)
+        if let doubt { throw doubt }
         return recording.id
     }
     func deletePermanently(_ id: DeletedRecordingID) throws {
@@ -94,10 +101,10 @@ actor LibraryDouble: RecordingLibrary {
         _ = try take(id)
         send(.recentlyDeletedChanged)
     }
-    func deleteAllRecentlyDeleted() throws {
-        calls.append("delete all")
+    func deletePermanently(_ ids: [DeletedRecordingID]) throws {
+        calls.append("delete all \(ids.map(\.rawValue).joined(separator: " "))")
         try check()
-        entries = []
+        entries.removeAll { ids.contains($0.id) }
         send(.recentlyDeletedChanged)
     }
     func purgeExpiredRecentlyDeleted() throws -> Int {
@@ -109,6 +116,7 @@ actor LibraryDouble: RecordingLibrary {
         send(.recentlyDeletedChanged)
         return due
     }
+    func recentlyDeletedUnreadableCount() throws -> Int { try check(); return unreadable }
     func recentlyDeletedByteCount() throws -> Int64 { try check(); return entries.reduce(0) { $0 + $1.byteCount } }
     func setTag(_ tag: String?, for id: RecordingID) {}
     func audioURL(for id: RecordingID) throws -> URL { throw LibraryError.audioMissing(id) }
@@ -149,6 +157,7 @@ actor TranscriptionDouble: TranscriptionService {
         if let failure { throw failure }
     }
     func cancel(_ id: RecordingID) async { calls.append("cancel \(id)"); await log?.add("queue cancel \(id)") }
+    func dropJobIfDeleted(_ id: RecordingID) async { calls.append("drop \(id)"); await log?.add("queue drop \(id)") }
     func resumePending() async { resumes += 1; await log?.add("queue resume") }
     func setAppActive(_ active: Bool) {}
     func jobState(for id: RecordingID) -> TranscriptionJobState? { states[id] }
@@ -157,7 +166,6 @@ actor TranscriptionDouble: TranscriptionService {
         listeners.append(continuation)
         return stream
     }
-    func dropJobIfDeleted(_ id: RecordingID) async { calls.append("drop \(id)"); await log?.add("queue drop \(id)") }
 }
 
 actor RecorderDouble: Recorder {

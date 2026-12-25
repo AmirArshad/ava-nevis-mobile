@@ -87,7 +87,7 @@ private final class Page {
         #expect(script.dependencies.appLock.isLocked)
         #expect(await eventually { cover() != nil })
         await model.askDeleteAll()
-        #expect(model.question == .deleteAll(1))
+        #expect(model.question == .deleteAll([DeletedRecordingID("entry-a")]))
         #expect(await eventually { hosted.window.rootViewController?.presentedViewController != nil })
         #expect(cover()?.isKeyWindow == true)
         #expect(cover()?.isOpaque == true)

@@ -7,8 +7,8 @@ import SwiftUI
 /// Shows History on a library made for looking at it.
 ///
 /// Launch with `-HistoryPreview list|detail|rtl|empty|states|search|failed|audio|share|engine|rename|delete|transcribe`,
-/// or, for Recently Deleted, `deleted|deletednone|deletednow|deletedall`: the list, its empty
-/// state and its two questions; `short|onlydeleted`: the way there from a History with two
+/// or, for Recently Deleted, `deleted|deletednone|deletedunread|deletednow|deletedall`: the list, its
+/// empty state, one entry that cannot be read, and its two questions; `short|onlydeleted`: the way there from a History with two
 /// recordings, and from one with none left.
 /// Everything is written to a temporary folder by the real library and the real
 /// encoder. Add `-HistoryAutoplay YES` to start playback (`detail`) and
@@ -16,7 +16,7 @@ import SwiftUI
 struct HistoryDebugHost: View {
     enum Page: String {
         case list, detail, rtl, empty, states, search, failed, audio, share, engine, rename, delete, transcribe
-        case deleted, deletednone, deletednow, deletedall, short, onlydeleted
+        case deleted, deletednone, deletedunread, deletednow, deletedall, short, onlydeleted
     }
 
     static var isRequested: Bool { UserDefaults.standard.string(forKey: "HistoryPreview") != nil }
@@ -44,8 +44,9 @@ struct HistoryDebugHost: View {
         }
         .task {
             do { fixture = try await HistoryFixture.make(
-                empty: [.empty, .onlydeleted, .deletednone].contains(page), short: page == .short,
-                deleted: [.empty, .deletednone].contains(page) ? [] : HistoryFixture.deletedEntries()
+                empty: [.empty, .onlydeleted, .deletednone, .deletedunread].contains(page), short: page == .short,
+                deleted: [.empty, .deletednone, .deletedunread].contains(page) ? [] : HistoryFixture.deletedEntries(),
+                unreadable: page == .deletedunread ? 1 : 0
             ) } catch { problem = "\(error)" }
         }
     }
@@ -74,7 +75,7 @@ struct HistoryDebugHost: View {
                 default: await asking.startTranscription(recording)
                 }
             }
-        case .deleted, .deletednone: HistoryScreen(page: .recentlyDeleted)
+        case .deleted, .deletednone, .deletedunread: HistoryScreen(page: .recentlyDeleted)
         case .deletednow, .deletedall:
             let asking = fixture.deleted
             HistoryScreen(page: .recentlyDeleted).recentlyDeletedQuestions(asking).task {
@@ -100,12 +101,12 @@ struct HistoryFixture {
     var failed: RecordingID?
     var audioOnly: RecordingID?
 
-    static func make(empty: Bool, short: Bool = false, deleted: [DeletedRecording] = []) async throws -> HistoryFixture {
+    static func make(empty: Bool, short: Bool = false, deleted: [DeletedRecording] = [], unreadable: Int = 0) async throws -> HistoryFixture {
         let root = FileManager.default.temporaryDirectory.appending(path: "HistoryPreview", directoryHint: .isDirectory)
         // Written by an earlier run of this preview only.
         try? FileManager.default.removeItem(at: root)
         let directories = AppDirectories(root: root.appending(path: "Library"), exports: root.appending(path: "Exports"))
-        let library = PreviewLibrary(base: FileRecordingLibrary(directories: directories), entries: deleted)
+        let library = PreviewLibrary(base: FileRecordingLibrary(directories: directories), entries: deleted, unreadable: unreadable)
         let jobs = PreviewTranscription(library: library)
         var fixture = HistoryFixture(services: AppServices(
             recorder: PreviewRecorder(), library: library, transcription: jobs, models: PreviewModels(),
@@ -221,11 +222,13 @@ struct HistoryFixture {
 private actor PreviewLibrary: RecordingLibrary {
     private let base: FileRecordingLibrary
     private var entries: [DeletedRecording]
+    private let unreadable: Int
     private var restored: [Recording] = []
     private var listeners: [AsyncStream<LibraryChange>.Continuation] = []
 
-    init(base: FileRecordingLibrary, entries: [DeletedRecording]) {
+    init(base: FileRecordingLibrary, entries: [DeletedRecording], unreadable: Int) {
         self.base = base
+        self.unreadable = unreadable
         self.entries = entries
     }
 
@@ -239,6 +242,7 @@ private actor PreviewLibrary: RecordingLibrary {
     }
 
     func recentlyDeleted() -> [DeletedRecording] { entries }
+    func recentlyDeletedUnreadableCount() -> Int { unreadable }
     func recentlyDeletedByteCount() -> Int64 { entries.reduce(0) { $0 + $1.byteCount } }
     /// Keeps the due entry on screen.
     func purgeExpiredRecentlyDeleted() -> Int { 0 }
@@ -252,8 +256,8 @@ private actor PreviewLibrary: RecordingLibrary {
         _ = try take(id)
         send(.recentlyDeletedChanged)
     }
-    func deleteAllRecentlyDeleted() {
-        entries = []
+    func deletePermanently(_ ids: [DeletedRecordingID]) {
+        entries.removeAll { ids.contains($0.id) }
         send(.recentlyDeletedChanged)
     }
     func delete(_ id: RecordingID) async throws {
@@ -323,11 +327,11 @@ private actor PreviewTranscription: TranscriptionService {
         set(.waiting(.queued), for: id)
     }
     func cancel(_ id: RecordingID) { states[id] = nil }
+    func dropJobIfDeleted(_ id: RecordingID) { states[id] = nil }
     func resumePending() {}
     func setAppActive(_ active: Bool) {}
     func jobState(for id: RecordingID) -> TranscriptionJobState? { states[id] }
     func jobUpdates() -> AsyncStream<TranscriptionJobUpdate> {
-    func dropJobIfDeleted(_ id: RecordingID) { states[id] = nil }
         let (stream, continuation) = AsyncStream.makeStream(of: TranscriptionJobUpdate.self)
         listeners.append(continuation)
         return stream
