@@ -40,7 +40,8 @@ import Testing
             HistoryRow(recording: recording, job: job).transcriptionAction
         }
         #expect(action(sample("a")) == .transcribe)
-        #expect(action(sample("a", status: .completed)) == nil)
+        #expect(action(sample("a", status: .completed)) == .again)
+        #expect(action(sample("a", status: .completed), .running(fraction: 0.2)) == nil)
         #expect(action(sample("a", status: .failed(code: "X", message: nil))) == .retry)
         #expect(action(sample("a", status: .failed(code: TranscriptionStatus.audioOnlyCode, message: nil), audioOnly: true)) == .transcribe)
         #expect(action(sample("a", status: .failed(code: "X", message: nil)), .running(fraction: 0)) == nil)

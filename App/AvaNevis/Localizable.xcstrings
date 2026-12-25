@@ -2020,6 +2020,9 @@
     "This older transcript is no longer in the library." : {
 
     },
+    "This recording already has a transcript. A new one takes its place when it is saved. Its audio is transcribed on this %@ and stays here." : {
+
+    },
     "This recording already has a transcript with changes made by hand. It was kept. To transcribe again, open the recording in History." : {
 
     },
@@ -2162,6 +2165,9 @@
 
     },
     "Transcribe" : {
+
+    },
+    "Transcribe again" : {
 
     },
     "Transcribe “%@” again?" : {

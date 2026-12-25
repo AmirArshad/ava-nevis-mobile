@@ -19,7 +19,11 @@ struct HistoryRow: Hashable, Identifiable, Sendable {
         }
     }
 
-    enum TranscriptionAction: Hashable, Sendable { case transcribe, retry }
+    enum TranscriptionAction: Hashable, Sendable {
+        case transcribe, retry
+        /// A finished transcript is there. A new one takes its place.
+        case again
+    }
 
     /// What the user can start by hand. Nothing while a job is on its way.
     var transcriptionAction: TranscriptionAction? {
@@ -28,7 +32,7 @@ struct HistoryRow: Hashable, Identifiable, Sendable {
         if recording.audioOnly { return .transcribe }
         return switch recording.transcription {
         case .pending: .transcribe
-        case .completed: nil
+        case .completed: .again
         case .failed(TranscriptionStatus.audioOnlyCode, _): .transcribe
         case .failed: .retry
         }

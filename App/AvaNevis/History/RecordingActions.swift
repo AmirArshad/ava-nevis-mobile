@@ -262,7 +262,10 @@ private struct RecordingActionsPresenter: ViewModifier {
         case .rename: EmptyView()
         case .delete: Text(HistoryText.deleteMessage)
         case .transcribe(let recording, _):
-            if recording.audioOnly {
+            if recording.engineRun != nil {
+                // True with and without hand-made changes: with them, the next question offers to keep the old one.
+                Text("This recording already has a transcript. A new one takes its place when it is saved. Its audio is transcribed on this \(HistoryText.device) and stays here.")
+            } else if recording.audioOnly {
                 Text("You saved this recording as audio only. Its audio is transcribed on this \(HistoryText.device) and stays here.")
             } else {
                 Text("Its audio is transcribed on this \(HistoryText.device) and stays here.")

@@ -237,7 +237,7 @@ private struct HistoryListContent: View {
     }
 }
 
-/// "Transcribe" or "Retry transcription", when the recording can use it.
+/// "Transcribe", "Retry transcription" or "Transcribe again", when the recording can use it.
 struct TranscriptionButton: View {
     let row: HistoryRow
     let actions: RecordingActions
@@ -247,6 +247,7 @@ struct TranscriptionButton: View {
         switch row.transcriptionAction {
         case .transcribe: Button("Transcribe", systemImage: "text.bubble", action: start)
         case .retry: Button("Retry transcription", systemImage: "arrow.clockwise", action: start)
+        case .again: Button("Transcribe again", systemImage: "arrow.clockwise", action: start)
         case nil: EmptyView()
         }
     }
