@@ -343,6 +343,28 @@ struct ModelFiles: Sendable {
         try DurableFile.syncDirectory(stagingFolder(model))
     }
 
+    /// Deletes what is staged for a revision the catalogue no longer names. An
+    /// update to that revision may have been cut off while the set it was to
+    /// replace was moved aside. That set is then put back first, unless the new
+    /// one is whole.
+    func discardStaging(of model: PinnedModel, revision: String) throws {
+        let staged = folder(stagingFolder(model.id), revision)
+        let replaced = folder(staged, "replaced")
+        let target = folder(modelFolder(model.id), revision)
+        if FileState.of(replaced).kind == .folder, installedSet(in: target, of: model) == nil {
+            // Which of the two is whole cannot be told now, so both stay.
+            if case .unreadable = receipt(in: target) { return }
+            try requireInside(replaced)
+            try discard(target)
+            try createFolder(target.deletingLastPathComponent())
+            try move(replaced, to: target)
+            try applyAttributes(to: target)
+            try DurableFile.syncDirectory(target.deletingLastPathComponent())
+            try DurableFile.syncDirectory(staged)
+        }
+        try discard(staged)
+    }
+
     /// Takes a folder that is not a whole model out of `models`. Its files go
     /// back to staging, where the next install checks each one and fetches only
     /// what is missing or wrong. The variant it was to replace returns.

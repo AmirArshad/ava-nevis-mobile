@@ -594,7 +594,7 @@ public actor PinnedModelStore: ModelSetupService {
                 continue
             }
             for revision in files.contents(folder) where revision.lastPathComponent != model.revision {
-                try? files.discard(revision)
+                try? files.discardStaging(of: model, revision: revision.lastPathComponent)
             }
         }
         for model in catalogue.models {

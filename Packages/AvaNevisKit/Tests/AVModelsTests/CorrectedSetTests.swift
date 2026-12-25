@@ -214,4 +214,78 @@ import Testing
         try rig.expectFirstSetOnDisk()
         #expect(files.olderSet(new)?.receipt.variant == "int8")
     }
+
+    // MARK: The catalogue changes again after an update was cut off
+
+    enum CutOff: CaseIterable { case betweenTheRenames, afterTheMove, afterTheReceipt }
+
+    /// Leaves the disk as an update from the first set to the corrected one does
+    /// when the app is killed at that point.
+    private func cutOff(_ rig: Rig, _ new: PinnedModel, _ point: CutOff) async throws {
+        let step: PinnedModelStore.Step = switch point {
+        case .betweenTheRenames: .allVerified
+        case .afterTheMove: .moved
+        case .afterTheReceipt: .receiptWritten
+        }
+        await #expect(throws: ModelSetupError.self) { try await rig.store(new, crashAt: step).install(Rig.id) }
+        let replaced = rig.stagingFolder().appendingPathComponent("replaced")
+        if point == .betweenTheRenames { try FileManager.default.moveItem(at: rig.installFolder(), to: replaced) }
+        // The old set is still here, moved aside.
+        #expect(rig.exists(replaced.appendingPathComponent("installed.json")))
+    }
+
+    @Test(arguments: CutOff.allCases)
+    func aCutOffUpdateFollowedByAnotherRevision(point: CutOff) async throws {
+        let (rig, new) = try await rigWithOldSet()
+        try await cutOff(rig, new, point)
+        let next = try rig.publish(revision: Rig.revisionB, seed: 80)
+        rig.server.clearLog()
+
+        let store = try rig.store(next)
+        if point == .afterTheReceipt {
+            // The corrected set is whole, so it is the one that stays.
+            #expect(await store.state(of: Rig.id) == .updateRequired)
+            #expect(ModelFiles(directories: rig.directories).olderSet(next)?.receipt.variant == "int8-v2")
+        } else {
+            try await rig.expectUpdateRequired(store)
+        }
+        #expect(!rig.exists(rig.stagingFolder()))
+        #expect(rig.server.requests.isEmpty)
+        try await store.install(Rig.id)
+        try await rig.expectInstalled(store, next, seed: 80)
+        #expect(!rig.exists(rig.installFolder()))
+    }
+
+    /// Which of the two sets is whole cannot be told yet, so both stay.
+    @Test func aCutOffUpdateWithAReceiptThatCannotBeReadKeepsBothSets() async throws {
+        let (rig, new) = try await rigWithOldSet()
+        try await cutOff(rig, new, .afterTheReceipt)
+        let receipt = rig.installFolder().appendingPathComponent("installed.json").path
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: receipt)
+        let next = try rig.publish(revision: Rig.revisionB, seed: 80)
+        await (try rig.store(next)).performHousekeeping()
+        #expect(rig.exists(rig.installFolder()))
+        #expect(rig.exists(rig.stagingFolder().appendingPathComponent("replaced/installed.json")))
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: receipt)
+        #expect(try await rig.store(next).state(of: Rig.id) == .updateRequired)
+        #expect(!rig.exists(rig.stagingFolder()))
+    }
+
+    @Test(arguments: CutOff.allCases)
+    func aCutOffUpdateFollowedByAnotherVariant(point: CutOff) async throws {
+        let (rig, new) = try await rigWithOldSet()
+        try await cutOff(rig, new, point)
+        let next = try rig.publish(variant: "int8-v3", seed: 80)
+        let store = try rig.store(next)
+        if point == .afterTheReceipt {
+            #expect(await store.state(of: Rig.id) == .updateRequired)
+            #expect(await store.verifiedLocation(of: Rig.id) == nil)
+            #expect(ModelFiles(directories: rig.directories).olderSet(next)?.receipt.variant == "int8-v2")
+        } else {
+            try await rig.expectUpdateRequired(store)
+        }
+        try await store.install(Rig.id)
+        try await rig.expectInstalled(store, next, seed: 80)
+    }
 }
