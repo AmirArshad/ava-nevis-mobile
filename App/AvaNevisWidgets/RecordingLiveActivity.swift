@@ -80,8 +80,8 @@ struct RecordingBanner: View {
             }
             if display.isLive || !display.controls.isEmpty {
                 HStack(spacing: 12) {
-                    // The system cuts off what is taller than 160 points. With very large
-                    // text the words and the buttons go first.
+                    // The words and the buttons matter more than the level when the text
+                    // is very large.
                     if display.isLive, !typeSize.isAccessibilitySize {
                         LevelBars(levels: display.levels).frame(height: 32)
                     }
@@ -92,6 +92,7 @@ struct RecordingBanner: View {
             }
         }
         .padding(16)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
     }
 }
 
@@ -108,21 +109,28 @@ private struct StatusSymbol: View {
 
 private struct StatusWords: View {
     let display: RecordingActivityDisplay
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    /// The system cuts off what is taller than 160 points, and at the bottom are the
+    /// buttons. With large text Stop is worth more than the second line, which
+    /// VoiceOver still reads.
+    private var isTight: Bool { typeSize >= .xxLarge && !display.controls.isEmpty }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(display.title)
                 .font(.headline)
                 .foregroundStyle(Color(.textPrimary))
-            if let detail = display.detail {
+            if let detail = display.detail, !isTight {
                 Text(detail)
                     .font(.subheadline)
                     .foregroundStyle(Color(.textSecondary))
             }
         }
-        .lineLimit(2)
-        .minimumScaleFactor(0.8)
-        .accessibilityElement(children: .combine)
+        .lineLimit(isTight ? 1 : 2)
+        .minimumScaleFactor(isTight ? 0.6 : 0.8)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(display.detail.map { Text("\(Text(display.title)). \(Text($0))") } ?? Text(display.title))
     }
 }
 
