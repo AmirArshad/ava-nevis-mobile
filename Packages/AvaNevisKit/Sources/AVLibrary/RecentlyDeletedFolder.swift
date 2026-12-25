@@ -10,11 +10,13 @@ import Foundation
 /// | `schemaVersion` | 1 |
 /// | `deletedAt` | when the user deleted it, UTC |
 /// | `countedFrom` | see `RecentlyDeletedClock`; usually missing |
+/// | `earlierSince` | see `RecentlyDeletedClock`; usually missing |
+/// | `clockWasBehind` | see `RecentlyDeletedClock`; usually missing |
 /// | `dueSince` | the first check that found it past its time; usually missing |
 /// | `files` | list of `{name, size}` |
-/// | `sharedFiles` | files its row names that stayed, because another recording uses them |
+/// | `sharedFiles` | list of `{name, size}`: files that stayed too, because another recording uses them; the entry has a copy of each. An older entry has only names here, and no copies |
 /// | `row` | its row of `meetings.json`, unchanged, also the fields this app does not know |
-/// | `restore` | `{row, files: [{name, newName}]}` while a restore is under way |
+/// | `restore` | `{row, files: [{name, newName}], shared: [name]}` while a restore is under way. `shared`: a listed recording has the same file in place, so that this one goes at the end |
 struct DeletedEntry: Hashable {
     struct File: Hashable {
         var name: String
@@ -30,6 +32,8 @@ struct DeletedEntry: Hashable {
         /// The row as the list gets it.
         var row: JSONObject
         var files: [Move]
+        /// Files that are in place already. The restored recording shares them.
+        var shared: [String] = []
         var id: String { RecordMapping.id(row) }
     }
 
@@ -41,11 +45,13 @@ struct DeletedEntry: Hashable {
     var clock: RecentlyDeletedClock
     var row: JSONObject
     var files: [File]
-    var sharedFiles: [String]
+    /// The size is below zero when it is not known.
+    var sharedFiles: [File]
     var plan: Plan?
 
     /// Where the files go when nothing is in the way.
     var ownPlaces: [Plan.Move] { files.map { .init(name: $0.name, newName: $0.name) } }
+    var sharedPlaces: [Plan.Move] { sharedFiles.map { .init(name: $0.name, newName: $0.name) } }
 
     func serialized(_ naming: DesktopNaming) -> Data {
         var object = JSONObject([
@@ -53,9 +59,14 @@ struct DeletedEntry: Hashable {
             ("deletedAt", .string(naming.isoUTC(clock.deletedAt))),
         ])
         if let date = clock.countedFrom { object["countedFrom"] = .string(naming.isoUTC(date)) }
+        if let date = clock.earlierSince { object["earlierSince"] = .string(naming.isoUTC(date)) }
+        if clock.wasBehind { object["clockWasBehind"] = .bool(true) }
         if let date = clock.dueSince { object["dueSince"] = .string(naming.isoUTC(date)) }
-        object["files"] = .array(files.map { .object(JSONObject([("name", .string($0.name)), ("size", .int(Int($0.size)))])) })
-        object["sharedFiles"] = .array(sharedFiles.map(JSONValue.string))
+        func list(_ files: [File]) -> JSONValue {
+            .array(files.map { $0.size < 0 ? .string($0.name) : .object(JSONObject([("name", .string($0.name)), ("size", .int(Int($0.size)))])) })
+        }
+        object["files"] = list(files)
+        object["sharedFiles"] = list(sharedFiles)
         object["row"] = .object(row)
         if let plan {
             object["restore"] = .object(JSONObject([
@@ -63,6 +74,7 @@ struct DeletedEntry: Hashable {
                 ("files", .array(plan.files.map {
                     .object(JSONObject([("name", .string($0.name)), ("newName", .string($0.newName))]))
                 })),
+                ("shared", .array(plan.shared.map(JSONValue.string))),
             ]))
         }
         return JSONValue.object(object).serialized()
@@ -81,8 +93,15 @@ struct DeletedEntry: Hashable {
         else { return nil }
         self.token = token
         self.row = row
-        clock = RecentlyDeletedClock(deletedAt: deletedAt, countedFrom: date(object["countedFrom"]), dueSince: date(object["dueSince"]))
-        sharedFiles = object["sharedFiles"]?.arrayValue?.compactMap(\.stringValue) ?? []
+        clock = RecentlyDeletedClock(
+            deletedAt: deletedAt, wasBehind: object["clockWasBehind"]?.boolValue == true,
+            countedFrom: date(object["countedFrom"]), earlierSince: date(object["earlierSince"]), dueSince: date(object["dueSince"])
+        )
+        sharedFiles = []
+        for item in object["sharedFiles"]?.arrayValue ?? [] {
+            guard let name = name(item.stringValue.map(JSONValue.string) ?? item.objectValue?["name"]) else { return nil }
+            sharedFiles.append(File(name: name, size: item.objectValue?["size"]?.intValue.map(Int64.init) ?? -1))
+        }
         files = []
         for item in items {
             guard let name = name(item.objectValue?["name"]), let size = item.objectValue?["size"]?.intValue else { return nil }
@@ -97,69 +116,101 @@ struct DeletedEntry: Hashable {
             guard let old = name(move.objectValue?["name"]), let new = name(move.objectValue?["newName"]) else { return nil }
             plan.files.append(.init(name: old, newName: new))
         }
+        for item in restore.objectValue?["shared"]?.arrayValue ?? [] {
+            guard let name = name(item) else { return nil }
+            plan.shared.append(name)
+        }
         self.plan = plan
     }
 
-    init(token: String, deletedAt: Date, row: JSONObject, files: [File], sharedFiles: [String]) {
+    init(token: String, clock: RecentlyDeletedClock, row: JSONObject, files: [File], sharedFiles: [File]) {
         self.token = token
         self.row = row
         self.files = files
         self.sharedFiles = sharedFiles
-        clock = RecentlyDeletedClock(deletedAt: deletedAt)
+        self.clock = clock
+    }
+}
+
+/// A time that only goes up. A clock that is earlier for a moment does not lower it. One
+/// that stays earlier for `RecentlyDeleted.graceTime` does: then the high time was wrong.
+struct TimeMark: Hashable, Codable {
+    var value: Date
+    /// The first look that was before `value`, with no look at or after `value` since.
+    var earlierSince: Date?
+
+    /// Stored dates are rounded to microseconds, so a moment ago can seem to be ahead.
+    static func isAhead(_ date: Date, of now: Date) -> Bool { date.timeIntervalSince(now) > 1 }
+
+    mutating func look(_ now: Date) {
+        guard Self.isAhead(value, of: now) else {
+            earlierSince = nil
+            return
+        }
+        guard let since = earlierSince, !Self.isAhead(since, of: now) else {
+            earlierSince = now
+            return
+        }
+        if now.timeIntervalSince(since) >= RecentlyDeleted.graceTime { self = TimeMark(value: now) }
     }
 }
 
 /// When an entry is removed for good. The device's clock can be wrong, now or when the
-/// user deleted, and nothing here can ask for the right time.
+/// user deleted, and nothing here can ask for the right time. In between, a look with the
+/// right time makes good what a wrong one did.
 ///
 /// - The time runs from `deletedAt`. A clock set back only makes that later.
 /// - When `deletedAt` is ahead of the clock, one of the two is wrong. The time then runs
-///   from the check that saw it first, so the entry does not live for ever. `deletedAt`
+///   from the look that saw it first, so the entry does not live for ever. `deletedAt`
 ///   is kept: when it was only the clock that stood too early for a while, `deletedAt`
 ///   counts again. Writing the early date over it would remove the entry soon after.
+/// - That first look, `countedFrom`, is not lowered by a clock that is earlier for a
+///   moment: see `TimeMark`.
+/// - `wasBehind`: at the delete the clock stood before a time the library had seen. Then
+///   `deletedAt` is that time, and the real one is later. The first look that is not
+///   before it takes its place.
 /// - The first check that finds an entry past its time only writes that down. A later
-///   one removes it, at least `RecentlyDeleted.graceTime` after that and only when the
-///   entry is still past its time. So a clock that was too late, and is put right within a
-///   day, destroys nothing.
+///   one removes it, at least `RecentlyDeleted.graceTime` after that and only when no look
+///   in between, also of the list, found it not past its time.
 ///
-/// The limit: without a trusted time a clock left wrong for more than a day cannot be
-/// told from real time. The same goes for one that stood far too early at the delete.
+/// The limit: without a trusted time a clock left wrong for more than a day, with no look
+/// at the right time, cannot be told from real time.
 struct RecentlyDeletedClock: Hashable {
     enum Verdict { case keep, remove }
 
     var deletedAt: Date
+    var wasBehind = false
     var countedFrom: Date?
+    var earlierSince: Date?
     var dueSince: Date?
-
-    /// Stored dates are rounded to microseconds, so a moment ago can seem to be ahead.
-    private static func isAhead(_ date: Date, of now: Date) -> Bool { date.timeIntervalSince(now) > 1 }
 
     /// The date the time runs from.
     var start: Date { countedFrom ?? deletedAt }
 
     func isPastItsTime(_ now: Date) -> Bool { now.timeIntervalSince(start) >= RecentlyDeleted.keepingTime }
 
-    /// To be called before anything is asked about the time.
+    /// One look at the entry. To be called before anything is asked about the time.
     mutating func settle(_ now: Date) {
-        if !Self.isAhead(deletedAt, of: now) {
-            countedFrom = nil
-        } else if countedFrom.map({ Self.isAhead($0, of: now) }) ?? true {
-            countedFrom = now
+        if TimeMark.isAhead(deletedAt, of: now) {
+            var mark = TimeMark(value: countedFrom ?? now, earlierSince: earlierSince)
+            mark.look(now)
+            (countedFrom, earlierSince) = (mark.value, mark.earlierSince)
+        } else {
+            if wasBehind { (deletedAt, wasBehind) = (now, false) }
+            (countedFrom, earlierSince) = (nil, nil)
         }
+        if !isPastItsTime(now) { dueSince = nil }
     }
 
     /// One check of the purge.
     mutating func check(_ now: Date) -> Verdict {
         settle(now)
-        guard isPastItsTime(now) else {
-            dueSince = nil
-            return .keep
-        }
+        guard isPastItsTime(now) else { return .keep }
         guard let seen = dueSince else {
             dueSince = now
             return .keep
         }
-        if Self.isAhead(seen, of: now) {
+        if TimeMark.isAhead(seen, of: now) {
             dueSince = nil
             return .keep
         }
@@ -174,7 +225,8 @@ struct RecentlyDeletedClock: Hashable {
 ///
 /// A file is renamed from one folder to the other and so is always in exactly one of
 /// them. That is how an interrupted move is told from another recording that has taken
-/// the same name.
+/// the same name. Only a file that another recording uses too is copied: it is needed in
+/// both places.
 extension FileRecordingLibrary {
     private var deletedFolder: LibraryFolder { LibraryFolder(url: directories.recentlyDeleted, hooks: folder.hooks) }
 
@@ -191,13 +243,16 @@ extension FileRecordingLibrary {
         return try deletedFolder.names()
     }
 
-    private static func isFolder(_ url: URL) -> Bool {
+    /// Throws when it cannot be told. Only "not found" means that there is none.
+    private static func isFolder(_ url: URL) throws -> Bool {
         var info = stat()
-        return lstat(url.path, &info) == 0 && info.st_mode & S_IFMT == S_IFDIR
+        if lstat(url.path, &info) == 0 { return info.st_mode & S_IFMT == S_IFDIR }
+        guard errno == ENOENT else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        return false
     }
 
     private func entryTokens() throws -> [String] {
-        try deletedNames().filter { !$0.hasPrefix(".") && Self.isFolder(entryFolder($0).url) }
+        try deletedNames().filter { try !$0.hasPrefix(".") && Self.isFolder(entryFolder($0).url) }
     }
 
     /// Every entry whose record can be read, as it is on disk. Changes nothing.
@@ -211,6 +266,31 @@ extension FileRecordingLibrary {
         try entryFolder(entry.token).write(entry.serialized(naming), to: DeletedEntry.recordName)
     }
 
+    // MARK: The note about files on their way
+    //
+    // `.recently-deleted-<token>.json` in the recordings folder, a list of file names. It is
+    // there while files of an entry move in or out. When the entry then cannot be read, it
+    // still tells which files of the recordings folder belong to it, so that the scan leaves
+    // those alone and goes on importing all others.
+
+    private static let moveNotePrefix = ".recently-deleted-"
+    private static func moveNote(_ token: String) -> String { "\(moveNotePrefix)\(token).json" }
+
+    private func writeMoveNote(_ token: String, _ names: [String]) throws {
+        try folder.write(JSONValue.array(names.map(JSONValue.string)).serialized(), to: Self.moveNote(token))
+    }
+
+    /// `nil` when there is a note and it cannot be read now. One that is damaged as well
+    /// says nothing, now or later.
+    private func namesOnTheirWay(_ token: String) -> [String]? {
+        do throws(POSIXError) {
+            let data = try folder.contents(Self.moveNote(token))
+            return (try? JSONValue.parse(data))?.value.arrayValue?.compactMap(\.stringValue) ?? []
+        } catch {
+            return error.code == .ENOENT ? [] : nil
+        }
+    }
+
     // MARK: Settling
 
     private struct Settled {
@@ -218,51 +298,69 @@ extension FileRecordingLibrary {
         var deleted: [DeletedEntry] = []
         /// A move or restore was cut off, and it could not be finished or undone now.
         var stuck: [DeletedEntry] = []
+        /// The recording is listed and has back what it could get. The rest stays here,
+        /// because other files have the names.
+        var conflicting: [DeletedEntry] = []
         /// Their record cannot be read or understood. They are kept.
-        var unreadable = 0
-        /// A record is there and could not be read just now.
+        var unreadable: [String] = []
+        /// Files of the recordings folder that can belong to an unreadable entry.
+        var held: Set<String> = []
+        /// Which files those are cannot be known just now.
         var isUnsure = false
         var restoredFiles: [String] = []
         var problems: [String] = []
+    }
+
+    /// Some files could not go back, because others have their names.
+    private struct NamesTaken: LocalizedError {
+        var names: [String]
+        var errorDescription: String? { "other files have these names: \(names.joined(separator: ", "))" }
     }
 
     /// Brings every entry in line with the list. All use of Recently Deleted starts here,
     /// so that nothing of a listed recording can be shown as deleted or be removed.
     private func settleEntries(_ rows: [JSONObject]) throws -> Settled {
         var settled = Settled()
+        func keepUnread(_ token: String, _ problem: String) {
+            settled.unreadable.append(token)
+            settled.problems.append("An entry of Recently Deleted \(problem)")
+            // Its other files carry the name of the recording.
+            settled.held.formUnion((try? entryFolder(token).names()) ?? [])
+            if let names = namesOnTheirWay(token) { settled.held.formUnion(names) } else { settled.isUnsure = true }
+        }
         for token in try entryTokens() {
             let place = entryFolder(token)
-            guard place.exists(DeletedEntry.recordName) else {
-                // The record is written first and removed last. Without one the folder is empty.
-                do { try removeEmptyEntry(place) } catch {
-                    settled.unreadable += 1
-                    settled.problems.append("An entry of Recently Deleted has no record and was kept: \(token)")
-                }
-                continue
-            }
             let data: Data
-            do { data = try place.contents(DeletedEntry.recordName) } catch {
-                settled.unreadable += 1
-                settled.isUnsure = true
-                settled.problems.append("An entry of Recently Deleted could not be read and was kept: \(token): \(error.localizedDescription)")
+            do throws(POSIXError) { data = try place.contents(DeletedEntry.recordName) } catch {
+                // Only "not found" is certain. Without access nothing is known.
+                guard error.code == .ENOENT else {
+                    keepUnread(token, "could not be read and was kept: \(token): \(error.localizedDescription)")
+                    continue
+                }
+                // The record is written first and removed last. Without one the folder is empty.
+                do { try removeEmptyEntry(place) } catch { keepUnread(token, "has no record and was kept: \(token)") }
                 continue
             }
             guard let entry = DeletedEntry(token: token, data: data, naming: naming) else {
-                settled.unreadable += 1
-                settled.problems.append("An entry of Recently Deleted could not be understood and was kept: \(token)")
+                keepUnread(token, "could not be understood and was kept: \(token)")
                 continue
             }
             do {
                 guard let deleted = try settle(entry, rows, &settled) else { continue }
                 settled.deleted.append(deleted)
-                let missing = deleted.files.filter { !place.exists($0.name) }.map(\.name)
+                let missing = (deleted.files + deleted.sharedFiles.filter { $0.size >= 0 }).filter { !place.exists($0.name) }.map(\.name)
                 if !missing.isEmpty {
                     settled.problems.append("An entry of Recently Deleted is not complete and was kept: \(token): \(missing.joined(separator: ", "))")
                 }
             } catch {
-                settled.stuck.append(entry)
+                if error is NamesTaken { settled.conflicting.append(entry) } else { settled.stuck.append(entry) }
                 settled.problems.append("An entry of Recently Deleted could not be settled: \(token): \(error.localizedDescription)")
             }
+        }
+        // A note stays only while its entry may still have files on their way.
+        let open = Set(settled.unreadable + settled.stuck.map(\.token)).map(Self.moveNote)
+        for name in try folder.names() where name.hasPrefix(Self.moveNotePrefix) && !LibraryFolder.isOwnTemporary(name) && !open.contains(name) {
+            try? folder.remove(name)
         }
         return settled
     }
@@ -275,7 +373,7 @@ extension FileRecordingLibrary {
         if let plan = entry.plan {
             if isListed(plan.row, plan.files, in: place, rows) {
                 // The restore became real.
-                try finishReturn(plan.files, from: place, &settled)
+                try finishReturn(plan.files + plan.shared.map { .init(name: $0, newName: $0) }, from: place, &settled)
                 return nil
             }
             // It did not. A file that is there and missing here is the one that was moved.
@@ -286,18 +384,25 @@ extension FileRecordingLibrary {
         }
         if isListed(entry.row, entry.ownPlaces, in: place, rows) {
             // The move never became real, or an older list is back.
-            try finishReturn(entry.ownPlaces, from: place, &settled)
+            try finishReturn(entry.ownPlaces + entry.sharedPlaces, from: place, &settled)
             return nil
         }
         // The move was cut off, and then the list was lost. The rest belongs here too, and
         // must not be imported as a new recording.
         let sizes = Dictionary(entry.files.map { ($0.name, $0.size) }, uniquingKeysWith: { first, _ in first })
         try takeBack(entry.ownPlaces.filter { !references.contains($0.name) && folder.info($0.name)?.size == sizes[$0.name] }, into: place)
+        // The same for a shared file that was not copied yet. When there is no room for it
+        // now, the file is still where it was, and the next look tries again.
+        for file in entry.sharedFiles where !place.exists(file.name) {
+            guard let size = folder.info(file.name)?.size, file.size < 0 || file.size == size else { continue }
+            if (try? folder.copy(file.name, to: place)) != nil { try? place.sync() }
+        }
         return entry
     }
 
     /// Whether the list has this very recording, and not another one that took its ID.
-    /// Then its audio would be in both folders.
+    /// Then its audio would be in both folders. `files` are those that were moved: a copy
+    /// of a shared file says nothing.
     private func isListed(_ row: JSONObject, _ files: [DeletedEntry.Plan.Move], in place: LibraryFolder, _ rows: [JSONObject]) -> Bool {
         let audio = RecordMapping.fileName(row, "audioPath")?.lowercased()
         guard rows.contains(where: {
@@ -318,15 +423,32 @@ extension FileRecordingLibrary {
         try folder.sync()
     }
 
-    /// Puts the files of a listed recording back, never over an existing file, and drops the entry.
+    /// Puts the files of a listed recording back, never over an existing file, and drops the
+    /// entry. One file that cannot go back does not keep the others away.
     private func finishReturn(_ files: [DeletedEntry.Plan.Move], from place: LibraryFolder, _ settled: inout Settled) throws {
+        var taken: [String] = []
+        var failure: (any Error)?
+        var copies: [DeletedEntry.Plan.Move] = []
         for file in files where place.exists(file.name) {
-            try place.move(file.name, to: folder, as: file.newName)
-            settled.restoredFiles.append(file.newName)
+            do {
+                if !folder.exists(file.newName) {
+                    try place.move(file.name, to: folder, as: file.newName)
+                    settled.restoredFiles.append(file.newName)
+                } else if try place.hasSameBytes(file.name, as: file.newName, in: folder) {
+                    copies.append(file)
+                } else {
+                    taken.append(file.newName)
+                }
+            } catch {
+                failure = failure ?? error
+            }
         }
         // Also when an earlier run moved them: it may have ended before this.
         try folder.sync()
+        for file in copies { try place.remove(file.name) }
         try place.sync()
+        if let failure { throw failure }
+        guard taken.isEmpty else { throw NamesTaken(names: taken) }
         try removeEmptyEntry(place)
     }
 
@@ -351,10 +473,21 @@ extension FileRecordingLibrary {
             report.restoredFiles += settled.restoredFiles
             report.problems += settled.problems
             guard !settled.isUnsure else { return nil }
-            return Set(settled.stuck.flatMap { $0.files.map(\.name) + ($0.plan?.files.map(\.newName) ?? []) })
+            return settled.held.union(settled.stuck.flatMap { $0.files.map(\.name) + ($0.plan?.files.map(\.newName) ?? []) })
         } catch {
             report.problems.append("Recently Deleted could not be read: \(error.localizedDescription)")
             return nil
+        }
+    }
+
+    /// Gives a listed recording back what an entry still holds of it. `false`: some of it
+    /// could not come back now.
+    func settleRecentlyDeleted(for row: JSONObject) throws -> Bool {
+        do {
+            let id = RecordMapping.id(row)
+            return try !settleEntries(try load()).stuck.contains { RecordMapping.id($0.row) == id || $0.plan?.id == id }
+        } catch {
+            throw error as? LibraryError ?? .writeFailed("Recently Deleted could not be read: \(error.localizedDescription)")
         }
     }
 
@@ -367,7 +500,9 @@ extension FileRecordingLibrary {
         func failure(_ error: any Error) -> LibraryError {
             error as? LibraryError ?? .writeFailed("The recording could not be deleted: \(error.localizedDescription)")
         }
-        // Some of its files can still be in an entry that an earlier try could not undo.
+        // Some of its files can still be in an entry that an earlier try could not undo. What
+        // only finds its name taken does not come back by waiting: that entry then stays one of
+        // its own.
         do {
             let stuck = try settleEntries(rows).stuck
             guard !stuck.contains(where: { RecordMapping.id($0.row) == id.rawValue || $0.plan?.id == id.rawValue }) else {
@@ -383,14 +518,17 @@ extension FileRecordingLibrary {
         let token = UUID().uuidString.lowercased()
         let place = entryFolder(token)
         var moved: [String] = []
+        var copied: [String] = []
         func putBack() {
             // What cannot be put back now stays in the entry for the next start.
             for name in moved.reversed() { try? place.move(name, to: folder, as: name) }
+            for name in copied where folder.exists(name) { try? place.remove(name) }
             if isNoteReplaced {
                 // The list is the one that the earlier note is about.
                 if let earlierNote { try? folder.write(earlierNote, to: DeletionNote.name) } else { try? folder.remove(DeletionNote.name) }
             }
-            if (try? folder.sync()) != nil, Self.isFolder(place.url) { try? removeEmptyEntry(place) }
+            if (try? folder.sync()) != nil, (try? Self.isFolder(place.url)) == true { try? removeEmptyEntry(place) }
+            if moved.allSatisfy(folder.exists) { try? folder.remove(Self.moveNote(token)) }
             if let session { forgetDeletedCapture(session) }
         }
         /// Undone when it fails. A test's cut comes after it, like a crash.
@@ -406,20 +544,34 @@ extension FileRecordingLibrary {
         try folder.hooks.cut(.deletionNoted)
 
         var names: [String] = []
+        var shared: [String] = []
         try attempt {
             names = try ownedFiles(of: row, others: rows)
             let (named, others) = (FileReferences([row]), FileReferences(rows))
+            shared = try folder.names().filter {
+                !$0.hasPrefix(".") && !Self.isLibraryFile($0) && named.contains($0) && others.contains($0) && folder.info($0) != nil
+            }
+            func files(_ names: [String]) -> [DeletedEntry.File] { names.map { .init(name: $0, size: folder.info($0)?.size ?? 0) } }
+            // The library may have seen a later time than the clock has now.
+            let now = self.now(), latest = noteTime(now)
+            let isBehind = TimeMark.isAhead(latest, of: now)
             let entry = DeletedEntry(
-                token: token, deletedAt: now(), row: row,
-                files: names.map { .init(name: $0, size: folder.info($0)?.size ?? 0) },
-                sharedFiles: try folder.names().filter { named.contains($0) && others.contains($0) }
+                token: token, clock: .init(deletedAt: isBehind ? latest : now, wasBehind: isBehind), row: row,
+                files: files(names), sharedFiles: files(shared)
             )
             try makeFolder(directories.recentlyDeleted)
             repeatBackupChoice(directories.recentlyDeleted)
+            try writeMoveNote(token, names)
             try makeFolder(place.url)
             try write(entry)
         }
         try folder.hooks.cut(.entryWritten)
+        // The recordings that stay go on changing and removing these files.
+        for (index, name) in shared.enumerated() {
+            try attempt { try folder.copy(name, to: place) }
+            copied.append(name)
+            try folder.hooks.cut(.fileCopied(index + 1))
+        }
         for (index, name) in names.enumerated() {
             try attempt { try folder.move(name, to: place, as: name) }
             moved.append(name)
@@ -439,11 +591,12 @@ extension FileRecordingLibrary {
         do throws(SaveFailure) {
             try save(rows)
         } catch {
-            // In doubt the next start decides by what the library says then.
-            if case .notSaved = error { putBack() }
+            // In doubt the list that is there now decides. The change may be real.
+            if case .notSaved = error { putBack() } else { announceDoubt() }
             throw error.reported
         }
         try folder.hooks.cut(.metadataSaved)
+        try? folder.remove(Self.moveNote(token))
         if let session { try? folder.remove(CommitIntent.fileName(sessionID: session)) }
         do { try openIndex().remove(id.rawValue) } catch { discardIndex() }
         repeatBackupChoice(directories.recentlyDeleted)
@@ -451,20 +604,60 @@ extension FileRecordingLibrary {
         broadcaster.send(.recentlyDeletedChanged)
     }
 
+    /// A save failed after its rename. Screens read again what is true.
+    private func announceDoubt() {
+        broadcaster.send(.reloaded)
+        broadcaster.send(.recentlyDeletedChanged)
+    }
+
+    // MARK: The latest time
+    //
+    // `library-clock.json` in the private root: the latest time this library has seen. It is
+    // only asked when the user deletes, for a clock that stands too early at that moment. When
+    // it was a wrong clock that made it late, the entry's date is ahead of the right time, and
+    // the time runs from the first look, as for a delete with that wrong clock.
+
+    private var clockFile: (folder: LibraryFolder, name: String) {
+        (LibraryFolder(url: directories.root, hooks: folder.hooks), "library-clock.json")
+    }
+
+    /// Notes one look at the clock and returns the latest time seen. A file that cannot be
+    /// read or written costs nothing but this knowledge.
+    @discardableResult
+    func noteTime(_ now: Date) -> Date {
+        let (folder, name) = clockFile
+        let stored = latestTime ?? (try? folder.contents(name)).flatMap { try? JSONDecoder().decode(TimeMark.self, from: $0) }
+        var mark = stored ?? TimeMark(value: now)
+        mark.look(now)
+        mark.value = max(mark.value, now)
+        // Once an hour is enough: a delete counts the difference in from its first look.
+        let written = latestTime == nil ? stored : writtenTime
+        if written.map({ $0.earlierSince != mark.earlierSince || abs(mark.value.timeIntervalSince($0.value)) >= 3_600 }) ?? true,
+           let data = try? JSONEncoder().encode(mark), (try? folder.write(data, to: name)) != nil {
+            writtenTime = mark
+        } else {
+            writtenTime = written
+        }
+        latestTime = mark
+        return mark.value
+    }
+
     // MARK: Showing
 
     public func recentlyDeleted() throws -> [DeletedRecording] {
         try start()
         let now = self.now()
+        noteTime(now)
         let entries = try settleEntries(try load()).deleted.compactMap { stored -> DeletedRecording? in
             var entry = stored
             entry.clock.settle(now)
             // When this fails the date shown is right all the same, and is written the next time.
             if entry != stored { try? write(entry) }
             let place = entryFolder(entry.token)
-            let sizes = entry.files.compactMap { place.info($0.name)?.size }
+            let files = entry.files + entry.sharedFiles
+            let sizes = files.compactMap { place.info($0.name)?.size }
             // Nothing of it is left to restore.
-            guard entry.files.isEmpty || !sizes.isEmpty else { return nil }
+            guard files.isEmpty || !sizes.isEmpty else { return nil }
             return DeletedRecording(
                 id: DeletedRecordingID(entry.token),
                 recording: recording(entry.row, in: place),
@@ -477,11 +670,22 @@ extension FileRecordingLibrary {
         return Self.newestFirst(entries, date: \.deletedAt)
     }
 
+    /// Also an entry whose interrupted move cannot be undone now, unless its recording is
+    /// listed: that one is not missed here.
+    public func recentlyDeletedUnreadableCount() throws -> Int {
+        try start()
+        let rows = try load()
+        let settled = try settleEntries(rows)
+        let listed = Set(rows.map(RecordMapping.id))
+        return settled.unreadable.count
+            + settled.stuck.count { !listed.contains(RecordMapping.id($0.row)) && !listed.contains($0.plan?.id ?? "") }
+    }
+
     public func recentlyDeletedByteCount() throws -> Int64 {
         try start()
         return try deletedNames().reduce(0) { total, name in
             let place = entryFolder(name)
-            guard Self.isFolder(place.url) else { return total + (deletedFolder.info(name)?.size ?? 0) }
+            guard try Self.isFolder(place.url) else { return total + (deletedFolder.info(name)?.size ?? 0) }
             return try place.names().reduce(total) { $0 + (place.info($1)?.size ?? 0) }
         }
     }
@@ -513,6 +717,7 @@ extension FileRecordingLibrary {
                 try? folder.sync()
                 entry.plan = nil
                 try? write(entry)
+                try? folder.remove(Self.moveNote(entry.token))
             }
         }
         func attempt(_ step: () throws -> Void) throws {
@@ -528,6 +733,7 @@ extension FileRecordingLibrary {
             if let session { try folder.remove(CommitIntent.fileName(sessionID: session)) }
             plan = try restorePlan(for: entry, rows)
             entry.plan = plan
+            try writeMoveNote(entry.token, plan.files.map(\.newName))
             try write(entry)
         }
         try folder.hooks.cut(.restorePlanned)
@@ -548,12 +754,17 @@ extension FileRecordingLibrary {
         do throws(SaveFailure) {
             try save(restored)
         } catch {
-            if case .notSaved = error { putBack() }
+            if case .notSaved = error { putBack() } else { announceDoubt() }
             throw error.reported
         }
         try folder.hooks.cut(.metadataSaved)
-        // It is listed now. What fails from here on is done by the next start.
+        // It is listed now. What fails from here on is done by the next look.
+        for (index, name) in plan.shared.enumerated() {
+            try? place.remove(name)
+            try folder.hooks.cut(.copyDropped(index + 1))
+        }
         try? removeEmptyEntry(place)
+        try? folder.remove(Self.moveNote(entry.token))
         try? pruneDeletedCaptures(restored)
         repeatBackupChoice(directories.recentlyDeleted)
         let newID = RecordingID(plan.id)
@@ -566,12 +777,23 @@ extension FileRecordingLibrary {
     private func restorePlan(for entry: DeletedEntry, _ rows: [JSONObject]) throws -> DeletedEntry.Plan {
         let id = RecordMapping.id(entry.row)
         let place = entryFolder(entry.token)
-        let files = entry.ownPlaces.filter { place.exists($0.name) }
+        let own = entry.ownPlaces.filter { place.exists($0.name) }
+        let copies = entry.sharedPlaces.filter { place.exists($0.name) }
         let ids = Set(rows.map(RecordMapping.id))
         let references = FileReferences(rows)
-        guard ids.contains(id) || files.contains(where: { folder.exists($0.newName) || references.contains($0.newName) }) else {
-            return .init(row: entry.row, files: files)
+        // A listed recording has the very same file in place, as before the delete.
+        let inPlace = Set((own + copies).map(\.name).filter {
+            references.contains($0) && (try? place.hasSameBytes($0, as: $0, in: folder)) == true
+        })
+        func isTaken(_ file: DeletedEntry.Plan.Move) -> Bool {
+            !inPlace.contains(file.name) && (folder.exists(file.newName) || references.contains(file.newName))
         }
+        guard ids.contains(id) || (own + copies).contains(where: isTaken) else {
+            return .init(row: entry.row, files: (own + copies).filter { !inPlace.contains($0.name) }, shared: inPlace.sorted())
+        }
+        // Under a new ID its own files get new names. What it shared it goes on sharing.
+        let shared = Set(copies.map(\.name)).intersection(inPlace)
+        let files = (own + copies).filter { !shared.contains($0.name) }
 
         let base = naming.date(fromID: id) == nil ? id : id.split(separator: "_").prefix(2).joined(separator: "_")
         let newID = try freeID(base, taken: ids)
@@ -592,13 +814,14 @@ extension FileRecordingLibrary {
             newNames[file.name.lowercased()] = new
             return DeletedEntry.Plan.Move(name: file.name, newName: new)
         }
-        let shared = Set(entry.sharedFiles.map { $0.lowercased() })
+        // Also a file that was shared and has no copy here.
+        let kept = Set(entry.sharedFiles.map { $0.name.lowercased() })
         guard case .object(var row) = Self.replacingFileNames(in: .object(entry.row), { name in
             // A missing file gets its new name too. The old one is another recording's now.
-            shared.contains(name.lowercased()) ? name : newNames[name.lowercased()] ?? renamed(name)
-        }) else { return .init(row: entry.row, files: files) }
+            newNames[name.lowercased()] ?? (kept.contains(name.lowercased()) ? name : renamed(name))
+        }) else { throw LibraryError.writeFailed("The recording could not be given another name.") }
         row["id"] = .string(newID)
-        return .init(row: row, files: moves)
+        return .init(row: row, files: moves, shared: shared.sorted())
     }
 
     /// Changes the last component of every path, found as `FileReferences` finds them.
@@ -629,16 +852,20 @@ extension FileRecordingLibrary {
         broadcaster.send(.recentlyDeletedChanged)
     }
 
-    public func deleteAllRecentlyDeleted() throws {
+    public func deletePermanently(_ ids: [DeletedRecordingID]) throws {
         try start()
         let rows = try load()
         finishRemovals()
-        let settled = try settleEntries(rows)
-        // Kept, because nobody can tell whether they are deleted.
-        var failed = settled.stuck.count + settled.unreadable
-        var removed = 0
+        let deleted = Dictionary(try settleEntries(rows).deleted.map { ($0.token, $0) }, uniquingKeysWith: { first, _ in first })
+        var (removed, failed) = (0, 0)
         defer { if removed > 0 { broadcaster.send(.recentlyDeletedChanged) } }
-        for entry in settled.deleted {
+        for token in Set(ids.map(\.rawValue)).sorted() {
+            guard let entry = deleted[token] else {
+                // Gone is what was asked for. An entry that is still there is kept, because
+                // nobody can tell whether it is deleted.
+                if DesktopNaming.fileName(inPath: token) != token || (try? Self.isFolder(entryFolder(token).url)) != false { failed += 1 }
+                continue
+            }
             do {
                 try removeForGood(entry, rows)
                 removed += 1
@@ -659,6 +886,7 @@ extension FileRecordingLibrary {
         let rows = try load()
         finishRemovals()
         let now = self.now()
+        noteTime(now)
         var removed = 0
         var isChanged = false
         defer { if removed > 0 || isChanged { broadcaster.send(.recentlyDeletedChanged) } }

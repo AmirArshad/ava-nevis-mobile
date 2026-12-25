@@ -137,7 +137,16 @@ private extension TestLibrary {
         defer { chmod(record.path, 0o644) }
         let library = files.open()
         #expect(try await library.recentlyDeletedByteCount() > Int64(TestLibrary.audio.count))
-        await #expect(throws: (any Error).self) { try await library.recentlyDeleted() }
+        #expect(try await library.recentlyDeletedUnreadableCount() == 1)
+        #expect(try await library.recentlyDeleted().isEmpty)
+        // Not by the user, and not by time.
+        let token = try DeletedRecordingID(files.onlyEntry().lastPathComponent)
+        await #expect(throws: LibraryError.self) { try await library.deletePermanently([token]) }
+        for days in [90.0, 92] { #expect(try await files.purge(at: start + days * day) == 0) }
+        files.setTime(start)
+        chmod(record.path, 0o644)
+        #expect(try await library.recentlyDeletedUnreadableCount() == 0)
+        #expect(try await library.recentlyDeleted().count == 1)
     }
 
     // MARK: A recording that is listed while its files are in an entry

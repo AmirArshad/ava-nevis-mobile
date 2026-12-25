@@ -528,7 +528,7 @@ private final class Snapshots: @unchecked Sendable {
         let next = crashed.library()
         #expect(try await next.start().imported.isEmpty)
         #expect(try await next.recordings().count == 1)
-        try await next.deleteAllRecentlyDeleted()
+        try await next.deletePermanently(next.recentlyDeleted().map(\.id))
         #expect(crashed.soundFiles().count == 1)
         // The note about the deletion has done its work.
         #expect(crashed.libraryFiles().allSatisfy { !$0.hasPrefix(".") })
@@ -844,7 +844,8 @@ private final class LateFailures: FinishedCaptureSink, @unchecked Sendable {
                 // Wherever it is and whatever it is called: there is one sound of it, and none
                 // once Recently Deleted is empty.
                 #expect(crashed.soundFiles().count == (others ? 1 : 0) + 1, what)
-                try await crashed.library().deleteAllRecentlyDeleted()
+                let cleared = crashed.library()
+                try await cleared.deletePermanently(cleared.recentlyDeleted().map(\.id))
                 #expect(crashed.soundFiles().count == (others ? 1 : 0) + (isDeleted ? 0 : 1), what)
                 _ = session
             }

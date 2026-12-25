@@ -45,7 +45,8 @@ actor FakeLibrary: RecordingLibrary {
     func recentlyDeleted() async throws -> [DeletedRecording] { [] }
     func restore(_ id: DeletedRecordingID) async throws -> RecordingID { throw LibraryError.notInRecentlyDeleted(id) }
     func deletePermanently(_ id: DeletedRecordingID) async throws { throw LibraryError.notInRecentlyDeleted(id) }
-    func deleteAllRecentlyDeleted() async throws {}
+    func deletePermanently(_ ids: [DeletedRecordingID]) async throws {}
+    func recentlyDeletedUnreadableCount() async throws -> Int { 0 }
     func purgeExpiredRecentlyDeleted() async throws -> Int { 0 }
     func recentlyDeletedByteCount() async throws -> Int64 { 0 }
     func setTag(_ tag: String?, for id: RecordingID) async throws {}

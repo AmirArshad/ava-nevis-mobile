@@ -502,7 +502,7 @@ private let removalSteps: [LibraryStep] = [.removalDecided] + (1...fileCount + 1
         #expect(try await library.recentlyDeleted().isEmpty)
         let token = DeletedRecordingID(try #require(files.deletedNames.first))
         await #expect(throws: LibraryError.self) { try await library.deletePermanently(token) }
-        await #expect(throws: LibraryError.self) { try await library.deleteAllRecentlyDeleted() }
+        await #expect(throws: LibraryError.self) { try await library.deletePermanently([token]) }
         files.time.now += 90 * day
         for _ in 0..<2 {
             #expect(try await library.purgeExpiredRecentlyDeleted() == 0)
@@ -549,7 +549,9 @@ private let removalSteps: [LibraryStep] = [.removalDecided] + (1...fileCount + 1
         #expect(try await library.recentlyDeleted().isEmpty)
         files.time.now += 90 * day
         #expect(try await library.purgeExpiredRecentlyDeleted() == 0)
-        await #expect(throws: LibraryError.self) { try await library.deleteAllRecentlyDeleted() }
+        #expect(try await library.recentlyDeletedUnreadableCount() == 1)
+        let token = DeletedRecordingID(files.deletedNames[0])
+        await #expect(throws: LibraryError.self) { try await library.deletePermanently([token]) }
         #expect(try files.entryContents() == before)
         #expect(try await library.recentlyDeletedByteCount() > Int64(TestLibrary.audio.count))
     }
