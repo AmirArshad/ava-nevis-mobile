@@ -32,7 +32,7 @@ struct RecordScreen: View {
                     if let startRequests {
                         RecordContent(model: model)
                             .onRecordingStartRequest(startRequests) { audioOnly in
-                                await model.startTapped(audioOnly: audioOnly)
+                                await model.startFromOutside(audioOnly: audioOnly)
                             }
                     } else {
                         RecordContent(model: model)

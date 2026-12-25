@@ -29,6 +29,9 @@ public struct RecordingCommands: Sendable {
         case .waitingInApp: .startWaitsInApp
         case .alreadyOpen(let phase): .alreadyOpen(phase)
         case .notShown: .startNotShown
+        case .waitsForUnlock: .startWaitsForUnlock
+        case .alreadyStarting: .busy(.starting)
+        case .needsSetup: .startNeedsSetup
         }
     }
 

@@ -1,4 +1,5 @@
 import AVCore
+import AVIntents
 import SwiftUI
 
 /// The optional app lock, one for the whole app.
@@ -10,9 +11,8 @@ import SwiftUI
 ///   `gracePeriod` or longer, the next return is locked.
 /// - The clock is monotonic, so changing the device's time does not help.
 /// - The lock never touches a recording. The cover says that a recording is in
-///   progress and for how long, without titles or content, and every control,
-///   Stop included, is behind authentication. The Live Activity keeps its own
-///   Stop, so the owner is never cut off from ending a recording.
+///   progress and for how long, and has Stop: no title, no waveform, no other
+///   control. What is allowed from outside the app is in `RecordingStartAccess`.
 /// - If the device's passcode was removed there is nothing to authenticate
 ///   with. The app stays locked and says how to get back in.
 @MainActor
@@ -32,6 +32,11 @@ final class AppLockController {
     private(set) var message: String?
     /// What the recorder says, for the cover. Set by the root modifier.
     var recorderStatus: RecorderStatus?
+    private(set) var isStoppingRecording = false
+    /// How the Stop on the cover went. Never a title.
+    private(set) var stopResult: StopResult?
+    /// The last window left the screen.
+    @ObservationIgnored var onLeavingApp: (@MainActor () -> Void)?
 
     @ObservationIgnored private var windowsOnScreen: Set<ObjectIdentifier> = []
     @ObservationIgnored private var leftAt: ContinuousClock.Instant?
@@ -76,6 +81,7 @@ final class AppLockController {
     func unlock() async {
         guard isLocked, await authenticate(reason: String(localized: "Open AvaNevis")) else { return }
         isLocked = false
+        stopResult = nil
     }
 
     /// Called when a window becomes active.
@@ -83,6 +89,30 @@ final class AppLockController {
         guard isLocked, !hasPrompted, !isAuthenticating else { return }
         hasPrompted = true
         await unlock()
+    }
+
+    // MARK: The recording
+
+    struct StopResult: Equatable {
+        var text: String
+        var isSaved: Bool
+    }
+
+    /// Stops and saves from the cover, with the same command and the same words as
+    /// the Live Activity and Siri.
+    func stopRecording(with commands: RecordingCommands) async {
+        guard isLocked, !isStoppingRecording, CoverRecordingStatus(recorderStatus)?.canStop == true else { return }
+        isStoppingRecording = true
+        defer { isStoppingRecording = false }
+        stopResult = nil
+        do {
+            let reply = try await commands.stop()
+            stopResult = StopResult(text: String(localized: reply.text), isSaved: reply.savedDuration != nil)
+        } catch let error as RecordingIntentError {
+            stopResult = StopResult(text: String(localized: error.localizedStringResource), isSaved: false)
+        } catch {
+            stopResult = StopResult(text: String(localized: RecordingIntentError.notStopped.localizedStringResource), isSaved: false)
+        }
     }
 
     private func authenticate(reason: String) async -> Bool {
@@ -126,6 +156,7 @@ final class AppLockController {
         leftAt = now()
         // The next return may prompt again.
         hasPrompted = false
+        onLeavingApp?()
     }
 
     private func lock() {
@@ -133,6 +164,7 @@ final class AppLockController {
         isLocked = true
         hasPrompted = false
         message = nil
+        stopResult = nil
     }
 }
 
@@ -142,10 +174,13 @@ struct CoverRecordingStatus: Hashable {
     var tone: StatusLine.Tone
     var symbol: String?
     var elapsed: TimeInterval
+    /// The microphone session is open and not on its way out.
+    var canStop: Bool
 
     init?(_ status: RecorderStatus?) {
         guard let status else { return nil }
         elapsed = status.capturedDuration
+        canStop = [.recording, .paused, .interrupted].contains(status.phase)
         switch status.phase {
         case .idle, .cancelling:
             return nil

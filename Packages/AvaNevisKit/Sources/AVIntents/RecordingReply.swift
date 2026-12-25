@@ -7,6 +7,8 @@ public enum RecordingReply: Hashable, Sendable {
     case startedWithoutAudio
     case startWaitsInApp
     case startNotShown
+    case startWaitsForUnlock
+    case startNeedsSetup
     case alreadyOpen(RecorderPhase)
     case saved(TimeInterval)
     case savedEndedEarly(TimeInterval)
@@ -34,6 +36,8 @@ public enum RecordingReply: Hashable, Sendable {
         case .startedWithoutAudio: "The microphone is open, but no audio is arriving yet. Check AvaNevis."
         case .startWaitsInApp: "Not recording yet. Continue in AvaNevis."
         case .startNotShown: "Not recording. Open AvaNevis and start there."
+        case .startWaitsForUnlock: "Unlock AvaNevis to start recording."
+        case .startNeedsSetup: "Not recording. Finish setting up AvaNevis first."
         case .alreadyOpen(.paused): "A recording is already open and paused. Nothing was changed."
         case .alreadyOpen(.interrupted): "A recording is already open and interrupted. Nothing was changed."
         case .alreadyOpen(.recording): "AvaNevis is already recording. Nothing was changed."

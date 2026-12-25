@@ -27,6 +27,9 @@ private struct CannotOpen: Error {}
         (.openWithoutAudio, .startedWithoutAudio),
         (.waitingInApp, .startWaitsInApp),
         (.notShown, .startNotShown),
+        (.waitsForUnlock, .startWaitsForUnlock),
+        (.alreadyStarting, .busy(.starting)),
+        (.needsSetup, .startNeedsSetup),
         (.alreadyOpen(.paused), .alreadyOpen(.paused)),
     ])
     func theAnswerSaysWhatReallyHappened(_ outcome: RecordingStartOutcome, _ reply: RecordingReply) async {

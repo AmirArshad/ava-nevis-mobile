@@ -16,10 +16,10 @@ import Testing
     private let session = CaptureSessionID()
 
     private func makeController(
-        saved: RecordingActivityController.SavedRecording? = nil
+        saved: RecordingActivityController.SavedRecording? = nil, eventWait: Duration = .milliseconds(200)
     ) async -> RecordingActivityController {
         var timing = RecordingActivityController.Timing()
-        timing.eventWait = .milliseconds(200)
+        timing.eventWait = eventWait
         let controller = RecordingActivityController(sink: sink, timing: timing) { [clock] in clock.now }
         controller.start(recorder: recorder) { _ in saved }
         #expect(await becomesTrue { await recorder.isWatched })
@@ -110,11 +110,13 @@ import Testing
     }
 
     @Test func anUnsavedEarlyEndIsKeptForRecoveryAlsoWhenTheEventComesLate() async {
-        let controller = await makeController()
+        let controller = await makeController(eventWait: .seconds(30))
         await beginRecording()
         await recorder.keep(session)
         await recorder.send(.idle)
-        try? await Task.sleep(for: .milliseconds(30))
+        // The controller has seen the end and now waits for the reason.
+        #expect(await becomesTrue { await recorder.recoveryReads == 1 })
+        #expect(sink.ends.isEmpty)
         await recorder.send(.endedEarlyUnsaved(session, .storageFull))
         #expect(await becomesTrue { !sink.ends.isEmpty })
         #expect(sink.ends == [.init(id: "activity-1", outcome: .endedEarlyKept, duration: 10, dismissal: .system)])
@@ -152,12 +154,17 @@ import Testing
     }
 
     @Test func withLiveActivitiesOffNothingIsAskedFor() async {
-        sink.isEnabled = false
+        sink.enabled = false
         let controller = await makeController(saved: .init(duration: 12, endReason: .stopped))
         await recorder.send(status(.recording, arriving: true))
         await recorder.send(status(.paused))
         await recorder.send(.idle)
-        try? await Task.sleep(for: .milliseconds(50))
+        // Statuses are handled one after the other: once the next recording has been
+        // looked at, everything before it has been dealt with.
+        var second = status(.recording, arriving: true)
+        second.sessionID = CaptureSessionID()
+        await recorder.send(second)
+        #expect(await becomesTrue { sink.enabledReads == 2 })
         #expect(sink.attempts == 0 && sink.updates.isEmpty && sink.ends.isEmpty)
         #expect(await recorder.calls.isEmpty)
         withExtendedLifetime(controller) {}
@@ -170,13 +177,28 @@ import Testing
         #expect(await becomesTrue { sink.attempts == 1 })
         clock.now += 10
         await recorder.send(status(.recording, arriving: true))
-        try? await Task.sleep(for: .milliseconds(30))
+        #expect(await becomesTrue { sink.enabledReads == 2 })
         #expect(sink.attempts == 1)
         sink.refuses = false
         clock.now += 25
         await recorder.send(status(.recording, arriving: true))
         #expect(await becomesTrue { sink.requested.count == 1 })
         withExtendedLifetime(controller) {}
+    }
+
+    @Test func earlyEndsWithoutAnActivityDoNotPileUp() async {
+        sink.enabled = false
+        let controller = await makeController()
+        for count in 1...3 {
+            var open = status(.recording, arriving: true)
+            open.sessionID = CaptureSessionID()
+            await recorder.send(open)
+            #expect(await becomesTrue { sink.enabledReads == count })
+            await recorder.send(.idle)
+            await recorder.send(.endedEarlyUnsaved(open.sessionID!, .storageFull))
+            #expect(await becomesTrue { controller.endedUnsaved.contains(open.sessionID!) })
+        }
+        #expect(controller.endedUnsaved.count == 1)
     }
 
     @Test func leftoversOfACrashedProcessAreEndedAndDoNotLookLive() async {
