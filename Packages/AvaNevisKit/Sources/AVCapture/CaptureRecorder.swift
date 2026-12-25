@@ -84,7 +84,7 @@ public actor CaptureRecorder: Recorder {
 
     private nonisolated let board = StatusBoard()
     private nonisolated let locks = CaptureLocks()
-    private let levels = Broadcaster<AudioLevel>()
+    private nonisolated let levels = LevelBoard()
     private let events = Broadcaster<RecorderEvent>()
     private let log = Logger(subsystem: "AvaNevis", category: "capture")
 
@@ -202,8 +202,16 @@ public actor CaptureRecorder: Recorder {
     }
 
     private func currentStatusStream() -> AsyncStream<RecorderStatus> { board.stream(initial: currentStatus()) }
-    public func levelStream() -> AsyncStream<AudioLevel> { levels.stream() }
     public func eventStream() -> AsyncStream<RecorderEvent> { events.stream() }
+
+    // These answer also while a write hangs. They are `async` although none waits:
+    // otherwise a caller that knows this type gets the protocol's stand-ins, which are
+    // empty.
+    public nonisolated func levelStream() async -> AsyncStream<AudioLevel> { levels.stream() }
+    public nonisolated func recentLevels() async -> RecentAudioLevels { levels.recent }
+    public nonisolated func followLevels() async -> (recent: RecentAudioLevels, stream: AsyncStream<AudioLevel>) {
+        levels.follow()
+    }
 
     // MARK: - Start
 
