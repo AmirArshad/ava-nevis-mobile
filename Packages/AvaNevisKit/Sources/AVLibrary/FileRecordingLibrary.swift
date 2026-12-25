@@ -41,7 +41,7 @@ public actor FileRecordingLibrary: RecordingLibrary {
     let now: @Sendable () -> Date
     let broadcaster = Broadcaster<LibraryChange>()
 
-    private var startup: LibraryStartupReport?
+    private(set) var startup: LibraryStartupReport?
     private var cache: (info: LibraryFolder.Info, rows: [JSONObject])?
     /// The bytes of a damaged library file until a copy of them is on disk.
     private var unsecuredDamage: Data?
@@ -52,6 +52,8 @@ public actor FileRecordingLibrary: RecordingLibrary {
     /// The latest time seen, and what of it is on disk. See `noteTime`.
     var latestTime: TimeMark?
     var writtenTime: TimeMark?
+    /// From the last time the entries of Recently Deleted were settled.
+    var entryState = EntryState()
     private var index: SearchIndex?
     var includedInBackup: Bool?
 
@@ -249,7 +251,7 @@ public actor FileRecordingLibrary: RecordingLibrary {
         return try load().first { RecordMapping.id($0) == id.rawValue }.map(recording)
     }
 
-    private func recording(_ row: JSONObject) -> Recording { recording(row, in: folder) }
+    func recording(_ row: JSONObject) -> Recording { recording(row, in: folder) }
 
     /// - Parameter folder: where the files of the recording are.
     func recording(_ row: JSONObject, in folder: LibraryFolder) -> Recording {
@@ -423,7 +425,7 @@ public actor FileRecordingLibrary: RecordingLibrary {
 
     /// The audio is there with the size it was saved with. Nothing in the app changes a
     /// saved audio file. An older record does not say the size; then it must not be empty.
-    private func hasWholeAudio(_ row: JSONObject) -> Bool {
+    func hasWholeAudio(_ row: JSONObject) -> Bool {
         guard let name = RecordMapping.fileName(row, "audioPath"), let size = folder.info(name)?.size, size > 0 else { return false }
         return RecordMapping.audioBytes(row).map { $0 == size } ?? true
     }

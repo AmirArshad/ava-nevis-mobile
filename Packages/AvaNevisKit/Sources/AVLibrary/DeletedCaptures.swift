@@ -41,14 +41,14 @@ extension FileRecordingLibrary {
     }
 
     /// The process or the system is short of something.
-    private static func passes(_ code: POSIXErrorCode) -> Bool {
+    static func passes(_ code: POSIXErrorCode) -> Bool {
         [.EINTR, .EAGAIN, .EBUSY, .EMFILE, .ENFILE, .ENOMEM, .ETIMEDOUT].contains(code)
     }
 
     /// Before the first unlock no file can be read, and the error is the same as for a
     /// file without permission. The library file has the same protection, so it tells
     /// the two apart. Asked for now: its rows can come from memory.
-    private func isLibraryReadable() -> Bool {
+    func isLibraryReadable() -> Bool {
         guard folder.exists(LibraryFolder.libraryName) else { return true }
         return (try? folder.contents(LibraryFolder.libraryName)) != nil
     }
