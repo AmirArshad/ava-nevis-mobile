@@ -263,6 +263,25 @@ actor ScriptedEngine: TranscriptionEngine {
     }
 }
 
+/// The real Parakeet adapter for everything known without the model, and a
+/// scripted engine in place of the model files.
+struct ParakeetWithScriptedModel: TranscriptionEngine {
+    let adapter: ParakeetEngine
+    let scripted: ScriptedEngine
+
+    var id: EngineID { adapter.id }
+    var label: String { adapter.label }
+    var hasWordTimings: Bool { adapter.hasWordTimings }
+    func descriptor() async -> EngineDescriptor { await adapter.descriptor() }
+    func availability(language: String?) async -> EngineAvailability { await adapter.availability(language: language) }
+    func readySignals(language: String?) async -> AsyncStream<Void> { await adapter.readySignals(language: language) }
+    func identity(language: String?) async -> EngineModelIdentity { await adapter.identity(language: language) }
+    func loadKey(language: String?) async -> String { await adapter.loadKey(language: language) }
+    func prepare(language: String?) async throws -> EngineCompute { try await scripted.prepare(language: language) }
+    func transcribe(_ window: AudioWindow) async throws -> EngineOutput { try await scripted.transcribe(window) }
+    func unload() async { await scripted.unload() }
+}
+
 // MARK: - Time
 
 /// Time for the queue: it either stands still or runs as fast as it can.
@@ -330,6 +349,7 @@ final class World: @unchecked Sendable {
     func launch(
         active: Bool = true,
         policy: TranscriptionActivityPolicy = .pauseWhenInactive,
+        parakeet: ParakeetEngine? = nil,
         prepare: @Sendable (isolated ScriptedEngine) -> Void = { _ in }
     ) async -> TranscriptionQueue {
         gate = HeavyWorkGate()
@@ -338,6 +358,11 @@ final class World: @unchecked Sendable {
         self.engine = engine
         self.other = other
         await engine.configure(prepare)
+        let first: any TranscriptionEngine = if let parakeet {
+            ParakeetWithScriptedModel(adapter: parakeet, scripted: engine)
+        } else {
+            engine
+        }
         return TranscriptionQueue(
             library: library,
             decoder: decoder,
@@ -345,7 +370,7 @@ final class World: @unchecked Sendable {
             directories: directories,
             environment: Self.environment,
             registrations: [
-                .init(id: .parakeetV3) { engine },
+                .init(id: .parakeetV3) { first },
                 .init(id: .appleSpeech) { other },
             ],
             activityPolicy: policy,

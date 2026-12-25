@@ -142,6 +142,53 @@ import Testing
         }
     }
 
+    // MARK: With the queue
+
+    @Test func aWaitingJobStartsWhenTheUpdateIsInstalled() async throws {
+        let world = try World(seconds: 10)
+        try await world.add()
+        let setup = FakeSetup()
+        await setup.requireUpdate()
+        let queue = await world.launch(parakeet: ParakeetEngine(setup: setup, encoder: .corrected))
+        try await queue.enqueue(World.id, request: World.request)
+        try await queue.wait(for: .waiting(.needsModelSetup))
+        #expect(world.log.count("prepare") == 0)
+
+        await setup.finish(URL(fileURLWithPath: "/nowhere"))
+        try await queue.wait(for: .completed)
+        let run = try #require(await world.library.transcripts[World.id]?.engineRun)
+        #expect(run.model == "parakeet-tdt-0.6b-v3-coreml (int8-v2)" && run.modelRevision == "rev")
+    }
+
+    /// The corrected and the original set have the same revision, so only the encoder
+    /// tells their checkpoints apart.
+    @Test(arguments: [ParakeetEncoder.palettized, .corrected])
+    func aCheckpointIsContinuedOnlyWithTheSameEncoder(next: ParakeetEncoder) async throws {
+        func engine(_ encoder: ParakeetEncoder) async -> ParakeetEngine {
+            let setup = FakeSetup(variant: encoder.rawValue)
+            await setup.finish(URL(fileURLWithPath: "/nowhere"))
+            return ParakeetEngine(setup: setup, encoder: encoder)
+        }
+        let world = try World()
+        try await world.add()
+        let first = await world.launch(parakeet: await engine(.palettized)) { $0.behaviours = [2: .hangIgnoringCancel] }
+        try await first.enqueue(World.id, request: World.request)
+        let before = world.engine
+        try await eventually("two windows are done") { await before.offsets.count == 3 }
+
+        world.words = world.words.map { SpokenWord(start: $0.start, end: $0.end, text: "new" + $0.text) }
+        let second = await world.launch(parakeet: await engine(next))
+        await second.resumePending()
+        try await second.wait(for: .completed)
+
+        let restarted = next == .corrected
+        #expect(await world.engine.offsets.count == (restarted ? 3 : 1))
+        let transcript = try #require(await world.library.transcripts[World.id])
+        #expect(transcript.wordTexts.count == 80)
+        #expect(transcript.wordTexts.allSatisfy { $0.hasPrefix("new") } == restarted)
+        #expect(transcript.engineRun.model == next.modelName)
+    }
+
     // MARK: Setup and loading
 
     @Test func theNetworkIsOffOnceAnEngineExists() {
