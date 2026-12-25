@@ -18,11 +18,19 @@ struct EmptyState: View {
 struct InfoCard<Actions: View>: View {
     let title: String
     let purpose: String
+    /// Puts the symbol of a result before the title.
+    var tone: StatusLine.Tone?
     @ViewBuilder let actions: () -> Actions
 
     var body: some View {
         VStack(alignment: .leading, spacing: AvaTheme.inset) {
-            Text(title).font(AvaTheme.heading).accessibilityAddTraits(.isHeader)
+            HStack(alignment: .firstTextBaseline, spacing: AvaTheme.gap) {
+                if let tone {
+                    Image(systemName: tone.symbol).fontWeight(.regular).foregroundStyle(tone.color).accessibilityHidden(true)
+                }
+                Text(title).accessibilityAddTraits(.isHeader)
+            }
+            .font(AvaTheme.heading)
             Text(purpose).foregroundStyle(AvaTheme.secondary)
             actions()
         }

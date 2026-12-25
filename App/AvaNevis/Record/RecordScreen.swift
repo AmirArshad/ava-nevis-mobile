@@ -64,6 +64,7 @@ private struct RecordContent: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.horizontalSizeClass) private var width
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openRecording) private var openRecording
     @State private var isConfirmingDiscard = false
     @State private var isShowingRecovery = false
     @State private var scroll = ScrollPosition(edge: .top)
@@ -78,10 +79,12 @@ private struct RecordContent: View {
         let display = model.display
         ScrollView {
             VStack(spacing: typeSize.isAccessibilitySize ? AvaTheme.gap : AvaTheme.section) {
-                if let notice = model.notice {
-                    RecordNoticeCard(model: model, notice: notice) { isShowingRecovery = true }
+                let notice = noticeContent
+                if let notice, notice.place == .card { noticeView(notice) }
+                VStack(spacing: typeSize.isAccessibilitySize ? AvaTheme.gap : AvaTheme.inset) {
+                    RecordStatusBlock(line: display.line)
+                    if let notice, notice.place == .inline { noticeView(notice) }
                 }
-                RecordStatusBlock(line: display.line)
                 if model.shownStatus.phase == .interrupted {
                     Button("Try to continue now", systemImage: "arrow.clockwise") {
                         Task { await model.continueAfterInterruption() }
@@ -128,8 +131,9 @@ private struct RecordContent: View {
         .task(id: Choices(audioOnly: preferences.recordAudioOnly, request: preferences.transcriptionRequest)) {
             await model.refreshPlan()
         }
-        .onChange(of: model.notice == nil) { _, isGone in
-            if !isGone { scroll.scrollTo(edge: .top) }
+        // Not for the outcome of its transcription, which can change while the user reads.
+        .onChange(of: noticeContent.map { [$0.title, $0.detail] }) { _, words in
+            if words != nil { scroll.scrollTo(edge: .top) }
         }
         .onChange(of: display.controls) { _, controls in
             // The recording can end by itself while the question is open.
@@ -141,6 +145,15 @@ private struct RecordContent: View {
         .sheet(isPresented: $isShowingRecovery, onDismiss: { Task { await model.recoveryClosed() } }) {
             RecoverySheet(model: RecoveryModel(attention: attention))
         }
+    }
+
+    private var noticeContent: RecordNoticeContent? {
+        model.notice.map { RecordNoticeContent($0, device: model.device, canOpenHistory: openRecording != nil) }
+    }
+
+    private func noticeView(_ content: RecordNoticeContent) -> some View {
+        let id: RecordingID? = if case .saved(let saved) = model.notice { saved.id } else { nil }
+        return RecordNoticeView(model: model, content: content, recordingID: id) { isShowingRecovery = true }
     }
 
     private var canSeeWaveform: Bool { scenePhase == .active && settings?.appLock.isLocked != true }
@@ -328,96 +341,89 @@ struct SettingsButton: View {
     }
 }
 
-private struct RecordNoticeCard: View {
+/// A result, in the place its content asks for.
+private struct RecordNoticeView: View {
     let model: RecordModel
-    let notice: RecordNotice
+    let content: RecordNoticeContent
+    let recordingID: RecordingID?
     let showRecovery: () -> Void
     @Environment(\.openRecording) private var openRecording
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        InfoCard(title: title, purpose: purpose) {
-            if case .saved(let saved) = notice {
-                transcription(saved)
-                if model.canAskForNotifications {
-                    Button("Notify me if a recording is interrupted", systemImage: "bell") {
-                        Task { await model.allowNotifications() }
-                    }
-                    .contentButton(.secondary)
+        Group {
+            switch content.place {
+            case .card:
+                InfoCard(title: content.title, purpose: content.detail, tone: content.tone) {
+                    outcome
+                    actions
+                    bell
                 }
-            }
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: AvaTheme.inset) { actions }
-                VStack(alignment: .leading, spacing: AvaTheme.gap) { actions }
+                .frame(maxWidth: 540)
+            case .inline:
+                VStack(alignment: .leading, spacing: AvaTheme.gap) {
+                    VStack(alignment: .leading, spacing: AvaTheme.small) {
+                        VStack(alignment: .leading, spacing: AvaTheme.small) {
+                            HStack(alignment: .firstTextBaseline, spacing: AvaTheme.gap) {
+                                Image(systemName: content.tone.symbol)
+                                    .foregroundStyle(content.tone.color).accessibilityHidden(true)
+                                Text(content.title).fontWeight(.semibold).foregroundStyle(AvaTheme.ink)
+                            }
+                            Text(content.detail).font(AvaTheme.metadata).foregroundStyle(AvaTheme.secondary)
+                        }
+                        .accessibilityElement(children: .combine)
+                        outcome
+                    }
+                    actions
+                    bell
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 480, alignment: .leading)
+                .transition(reduceMotion ? .identity : .opacity.animation(.easeOut(duration: 0.15)))
             }
         }
         .multilineTextAlignment(.leading)
-        .frame(maxWidth: 540)
     }
 
-    private var title: String {
-        switch notice {
-        case .problem(let problem): problem.title
-        case .saved(let saved):
-            saved.endReason == .stopped ? String(localized: "Recording saved") : String(localized: "Recording ended early and was saved")
+    @ViewBuilder private var outcome: some View {
+        if let outcome = content.outcome {
+            StatusLine(text: outcome.text, tone: outcome.tone, symbol: outcome.symbol).font(.subheadline)
         }
     }
 
-    private var purpose: String {
-        switch notice {
-        case .problem(let problem): return problem.detail
-        case .saved(let saved):
-            let length = String(localized: "\(RecordWording.length(saved.duration)) of audio is on this \(model.device).")
-            guard let why = RecordWording.endedEarly(saved.endReason, device: model.device) else { return length }
-            return "\(why) \(length)"
-        }
-    }
-
-    @ViewBuilder private func transcription(_ saved: RecordNotice.Saved) -> some View {
-        if let outcome = saved.transcription {
-            StatusLine(text: outcome.text(device: model.device), tone: tone(outcome), symbol: symbol(outcome))
-                .font(.subheadline)
-        }
-    }
-
-    private func tone(_ outcome: TranscriptionOutcome) -> StatusLine.Tone {
-        switch outcome {
-        case .notQueued: .warning
-        case .queued(_, .failed): .error
-        case .queued(_, .completed): .success
-        default: .neutral
-        }
-    }
-
-    private func symbol(_ outcome: TranscriptionOutcome) -> String? {
-        switch outcome {
-        case .audioOnly: "waveform"
-        case .queued(_, .waiting): "clock"
-        case .queued(_, .preparing), .queued(_, .running): "hourglass"
-        default: nil
-        }
-    }
-
-    @ViewBuilder private var actions: some View {
-        switch notice {
-        case .saved(let saved):
-            if let openRecording {
-                Button { openRecording(saved.id) } label: {
-                    Text("Open in History")
-                }
-                .contentButton(.primary)
+    /// Its own row. Only a tap on it asks for the permission.
+    @ViewBuilder private var bell: some View {
+        if recordingID != nil, model.canAskForNotifications {
+            Button("Notify me if a recording is interrupted", systemImage: "bell") {
+                Task { await model.allowNotifications() }
             }
-        case .problem(let problem):
-            switch problem.remedy {
-            case .recovery:
-                Button { showRecovery() } label: {
-                    Text("Recover audio")
-                }
-                .contentButton(.primary)
-            case .settings: SettingsButton()
-            case .none: EmptyView()
+            .contentButton(.quiet)
+        }
+    }
+
+    private var actions: some View {
+        let isInline = content.place == .inline
+        return ViewThatFits(in: .horizontal) {
+            if !typeSize.isAccessibilitySize {
+                // Without a fill, only the space tells two buttons apart.
+                HStack(spacing: isInline ? AvaTheme.section : AvaTheme.gap) { buttons(isInline: isInline) }
+            }
+            VStack(alignment: .leading, spacing: AvaTheme.gap) { buttons(isInline: isInline) }
+        }
+    }
+
+    private func buttons(isInline: Bool) -> some View {
+        ForEach(content.actions, id: \.self) { action in
+            switch action {
+            case .openInHistory:
+                Button("Open in History") { if let recordingID { openRecording?(recordingID) } }
+                    .contentButton(isInline ? .quiet : .primary)
+            case .recoverAudio: Button("Recover audio", action: showRecovery).contentButton(.primary)
+            case .openSettings: SettingsButton()
+            case .dismiss:
+                Button("Dismiss") { model.dismissNotice() }.contentButton(isInline ? .quietest : .secondary)
             }
         }
-        Button("Dismiss") { model.dismissNotice() }
-            .contentButton(.secondary)
     }
 }
