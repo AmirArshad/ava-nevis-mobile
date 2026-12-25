@@ -25,8 +25,8 @@ struct TranscriptionPerformance {
         var pieces = 0
         let time = ContinuousClock().measure {
             for (index, following) in heard.enumerated() {
-                let added = PieceAssembly.join(previous: checkpoint.pieces, lookahead: [], following: following, seam: Double(index) * 30)
-                checkpoint.windows.append(WindowRecord(
+                let added = PieceAssembly.join(previous: checkpoint.tail, lookahead: [], following: following, seam: Double(index) * 30)
+                checkpoint.append(WindowRecord(
                     index: index, start: Int64(index) * 480_000, end: Int64(index + 1) * 480_000,
                     pieces: added, lookahead: [], binding: binding, compute: EngineCompute()
                 ))

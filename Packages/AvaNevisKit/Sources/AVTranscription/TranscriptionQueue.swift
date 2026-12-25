@@ -582,7 +582,7 @@ public actor TranscriptionQueue: TranscriptionService {
                 start: window.start,
                 end: window.end,
                 pieces: PieceAssembly.join(
-                    previous: checkpoint.pieces,
+                    previous: checkpoint.tail,
                     lookahead: checkpoint.windows.last?.lookahead ?? [],
                     following: heard.filter { isLast || $0.start < edge },
                     seam: Double(window.start) / Double(AudioWindow.sampleRate)
@@ -594,7 +594,7 @@ public actor TranscriptionQueue: TranscriptionService {
             do { try store.save(record, for: job.id) } catch {
                 return await fail(job, TranscriptionFailureCode.checkpointFailed, "Progress could not be saved. Check your free storage.")
             }
-            checkpoint.windows.append(record)
+            checkpoint.append(record)
             finishedWindows += 1
             setState(.running(fraction: Double(checkpoint.position) / Double(total)), for: job)
         }

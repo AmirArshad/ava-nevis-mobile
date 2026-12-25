@@ -179,7 +179,7 @@ import Testing
             let lookahead = heard(seam, Double(index)).filter { $0.start >= seam }
             let following = heard(max(0, seam - 1), Double(index) + 0.5)
             let whole = PieceAssembly.join(previous: previous, lookahead: lookahead, following: following, seam: seam)
-            #expect(PieceAssembly.join(previous: previous.suffix(8), lookahead: lookahead, following: following, seam: seam) == whole)
+            #expect(PieceAssembly.join(previous: previous.suffix(PieceAssembly.seamPieces), lookahead: lookahead, following: following, seam: seam) == whole)
             previous += whole
         }
     }
