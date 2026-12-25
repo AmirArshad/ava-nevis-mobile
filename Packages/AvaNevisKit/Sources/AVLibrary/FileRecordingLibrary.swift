@@ -648,13 +648,29 @@ public actor FileRecordingLibrary: RecordingLibrary {
         #"(?:opus|wav|m4a|mp3|flac|md|captions\.json|speakers\.json|summary\.json|summary\.md|transcript-[^/]+\.(?:md|json)|captions-[^/]+\.json)"#
     )
 
-    /// The files that go with a recording: those its record names, and those
-    /// that carry its ID. Files another recording refers to are left out.
+    private static let audioSuffixes: Set<String> = ["opus", "wav", "m4a", "mp3", "flac"]
+
+    /// The list itself and the copies of a damaged one. A recording can be named
+    /// `meetings.standup.opus`.
+    static func isLibraryFile(_ name: String) -> Bool {
+        let name = name.lowercased()
+        return name == LibraryFolder.libraryName || name.hasPrefix("meetings.corrupt.") && name.hasSuffix(".json")
+    }
+
+    /// The files that go with a recording: those its record names, those that carry its ID,
+    /// and its audio in another format. The desktop removes only what the record names, and
+    /// its scan then lists such audio as a new recording. Files another recording refers to,
+    /// or that carry the name of another one's audio, are left out.
     func ownedFiles(of row: JSONObject, others: [JSONObject]) throws -> [String] {
         let used = FileReferences(others)
         let named = FileReferences([row])
         let stem = RecordMapping.fileName(row, "audioPath").map(DesktopNaming.stem)
-        let prefix = stem.flatMap { DesktopNaming.id(fromStem: $0) != nil ? "\($0)." : nil }
+        let otherStems = Set(others.flatMap { row in
+            ["audioPath", "transcriptPath"].compactMap { RecordMapping.fileName(row, $0).map { DesktopNaming.stem($0).lowercased() } }
+        })
+        // The scan does not tell upper from lower case either.
+        let ownStem = stem.map { $0.lowercased() }.flatMap { otherStems.contains($0) ? nil : $0 }
+        let prefix = ownStem == nil ? nil : stem.flatMap { DesktopNaming.id(fromStem: $0) != nil ? "\($0)." : nil }
         return try folder.names().filter { name in
             guard !name.hasPrefix("."), !name.hasPrefix("meetings."), !used.contains(name), folder.info(name) != nil else { return false }
             if named.contains(name) { return true }
@@ -674,6 +690,8 @@ public actor FileRecordingLibrary: RecordingLibrary {
         let opened = try SearchIndex(url: indexURL)
         LibraryFolder.protect(indexURL)
         index = opened
+            let lower = name.lowercased()
+            if let ownStem, DesktopNaming.stem(lower) == ownStem, Self.audioSuffixes.contains(String(lower.dropFirst(ownStem.count + 1))) { return true }
         return opened
     }
 
