@@ -58,6 +58,10 @@ public enum ParakeetEncoder: Sendable {
 private struct FluidAudioRuntime: Sendable {
     /// Neural engine and processor, never the graphics chip: iOS does not allow
     /// graphics work in the background, and the neural engine uses less power.
+    ///
+    /// This is what the app asks for, and what is stored with a transcript. For the
+    /// small preprocessor FluidAudio replaces it with the processor alone
+    /// (`.cpuOnly` in AsrModels.swift); that choice is not the app's.
     static let computeUnits = MLComputeUnits.cpuAndNeuralEngine
     static let computeUnitsName = "cpuAndNeuralEngine"
 
