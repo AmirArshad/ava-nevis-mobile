@@ -63,11 +63,21 @@ struct StorageUsage: Hashable, Sendable {
     var free: Int64?
 }
 
+/// What lies in the Exports folder, whoever put it there.
+struct ExportedFiles: Hashable, Sendable {
+    var count = 0
+    var bytes: Int64 = 0
+}
+
 protocol StorageReporting: Sendable {
     func usage() async -> StorageUsage
     func freeBytes() async -> Int64?
     /// Makes the Exports folder, so that the Files app shows it.
     func prepareExports() async throws
+    func exportedFiles() async -> ExportedFiles
+    /// Empties the Exports folder and touches nothing else. Goes on after a file
+    /// that cannot be deleted, and then throws.
+    func deleteExportedFiles() async throws
 }
 
 // MARK: - The real services
@@ -136,7 +146,7 @@ struct DeviceStorage: StorageReporting {
         StorageUsage(
             recordings: Self.size(of: directories.recordings) + Self.size(of: directories.captures),
             models: Self.size(of: directories.models) + Self.size(of: directories.modelStaging),
-            exports: Self.size(of: directories.exports),
+            exports: Self.files(in: directories.exports).bytes,
             free: Self.free(at: directories)
         )
     }
@@ -147,6 +157,27 @@ struct DeviceStorage: StorageReporting {
         try FileManager.default.createDirectory(at: directories.exports, withIntermediateDirectories: true)
     }
 
+    @concurrent func exportedFiles() async -> ExportedFiles { Self.files(in: directories.exports) }
+
+    @concurrent func deleteExportedFiles() async throws {
+        let folder = directories.exports
+        let values = try? URL(fileURLWithPath: folder.path).resourceValues(forKeys: [.isSymbolicLinkKey])
+        // A link could lead into the library.
+        guard values?.isSymbolicLink != true else { throw CocoaError(.fileWriteUnknown) }
+        guard FileManager.default.fileExists(atPath: folder.path) else { return }
+        var failure: (any Error)?
+        for item in try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) {
+            do {
+                try FileManager.default.removeItem(at: item)
+            } catch CocoaError.fileNoSuchFile {
+                // Deleted in the Files app just now.
+            } catch {
+                failure = failure ?? error
+            }
+        }
+        if let failure { throw failure }
+    }
+
     private static func free(at directories: AppDirectories) -> Int64? {
         // Documents, because the private root may not have been made yet.
         let folder = directories.exports.deletingLastPathComponent()
@@ -155,15 +186,18 @@ struct DeviceStorage: StorageReporting {
         return values?.volumeAvailableCapacityForImportantUsage.flatMap { $0 > 0 ? $0 : nil }
     }
 
-    static func size(of folder: URL) -> Int64 {
+    static func size(of folder: URL) -> Int64 { files(in: folder).bytes }
+
+    private static func files(in folder: URL) -> ExportedFiles {
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .totalFileAllocatedSizeKey]
-        guard let files = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: Array(keys)) else { return 0 }
-        var total: Int64 = 0
+        guard let files = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: Array(keys)) else { return ExportedFiles() }
+        var found = ExportedFiles()
         for case let file as URL in files {
             guard let values = try? file.resourceValues(forKeys: keys), values.isRegularFile == true else { continue }
-            total += Int64(values.totalFileAllocatedSize ?? 0)
+            found.count += 1
+            found.bytes += Int64(values.totalFileAllocatedSize ?? 0)
         }
-        return total
+        return found
     }
 }
 

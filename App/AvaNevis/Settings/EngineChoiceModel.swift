@@ -139,7 +139,9 @@ final class EngineChoiceModel {
         }
         let name = chosen?.name ?? engine.rawValue
         return switch availability[engine] {
-        case .ready, nil:
+        case nil:
+            String(localized: "Checking whether \(name) can transcribe new recordings.")
+        case .ready:
             String(localized: "New recordings are transcribed on this \(deviceName) with \(name).")
         case .needsSetup:
             String(localized: "New recordings are saved and wait until \(name) is set up.")

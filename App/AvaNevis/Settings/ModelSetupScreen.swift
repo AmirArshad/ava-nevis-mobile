@@ -58,7 +58,8 @@ struct ParakeetSetupScreen: View {
 /// The cards for every state of the downloadable model.
 struct ParakeetSetup: View {
     @State private var model: ModelSetupModel
-    /// Called when the user starts a download.
+    /// Called when a download the user agreed to starts. Not when there turns out to
+    /// be no room for it.
     private let onAgree: () -> Void
     @Environment(AppPreferences.self) private var preferences
     @Environment(\.scenePhase) private var scenePhase
@@ -117,7 +118,7 @@ struct ParakeetSetup: View {
         if let facts = model.facts, let action = presentation.actions.first(where: \.startsDownload) {
             ConsentCard(
                 model: descriptor(facts), buttonTitle: action.title, isEnabled: model.gate == .allowed,
-                download: { onAgree(); run(action) }
+                download: { run(action) }
             ) {
                 DownloadFacts(facts: facts, details: model.details, freeBytes: model.freeBytes, deviceName: model.deviceName)
                 mobileDataToggle
@@ -190,7 +191,8 @@ struct ParakeetSetup: View {
     /// Not tied to the view: a download goes on when the user leaves the screen.
     private func run(_ action: ModelSetupPresentation.Action) {
         let model = model
-        Task { await model.perform(action) }
+        let onAgree = onAgree
+        Task { await model.perform(action, willDownload: onAgree) }
     }
 }
 

@@ -175,9 +175,19 @@ actor ScriptedBackup: BackupSettingApplying {
 
 actor ScriptedStorage: StorageReporting {
     private var free: Int64?
+    private var exports = ExportedFiles(count: 3, bytes: 1_300_000)
+    private var deletionFails = false
+    private(set) var deletions = 0
     init(free: Int64? = 48_000_000_000) { self.free = free }
+    func set(exports: ExportedFiles, deletionFails: Bool = false) { self.exports = exports; self.deletionFails = deletionFails }
+    func exportedFiles() -> ExportedFiles { exports }
+    func deleteExportedFiles() throws {
+        deletions += 1
+        if deletionFails { throw CocoaError(.fileWriteNoPermission) }
+        exports = ExportedFiles()
+    }
     func setFree(_ free: Int64?) { self.free = free }
-    func usage() -> StorageUsage { StorageUsage(recordings: 212_400_000, models: 0, exports: 1_300_000, free: free) }
+    func usage() -> StorageUsage { StorageUsage(recordings: 212_400_000, models: 0, exports: exports.bytes, free: free) }
     func freeBytes() -> Int64? { free }
     func prepareExports() {}
 }

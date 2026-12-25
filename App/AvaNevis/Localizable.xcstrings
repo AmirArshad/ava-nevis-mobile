@@ -210,6 +210,16 @@
     "Any available" : {
 
     },
+    "Anyone who can use this %@ can open them there. The app lock doesn’t cover them, and they follow this %@’s own backup, not the choice above." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Anyone who can use this %1$@ can open them there. The app lock doesn’t cover them, and they follow this %2$@’s own backup, not the choice above."
+          }
+        }
+      }
+    },
     "App reopened" : {
 
     },
@@ -300,6 +310,9 @@
     "Checking what is installed" : {
 
     },
+    "Checking whether %@ can transcribe new recordings." : {
+
+    },
     "Choose a language" : {
 
     },
@@ -344,6 +357,12 @@
 
     },
     "Delete" : {
+
+    },
+    "Delete exported files" : {
+
+    },
+    "Delete exported files?" : {
 
     },
     "Delete “%@”?" : {
@@ -1146,6 +1165,9 @@
     "Small, plays everywhere" : {
 
     },
+    "Some exported files could not be deleted. Try again." : {
+
+    },
     "Speaker, %@" : {
 
     },
@@ -1282,7 +1304,7 @@
     "The copy could not be written." : {
 
     },
-    "The copy is also kept in the Exports folder in the Files app." : {
+    "The copy is also kept in the Exports folder in the Files app. The app lock doesn’t cover it, and it follows this %@’s own backup." : {
 
     },
     "The details of this download are missing, so it can’t be started." : {
@@ -1399,6 +1421,28 @@
     },
     "This connection is mobile data, a personal hotspot, or in Low Data Mode. The download starts on Wi-Fi." : {
 
+    },
+    "This deletes %lld files (%@) in the Exports folder. Recordings and transcripts in AvaNevis stay." : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "This deletes %1$lld file (%2$@) in the Exports folder. Recordings and transcripts in AvaNevis stay."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "This deletes %1$lld files (%2$@) in the Exports folder. Recordings and transcripts in AvaNevis stay."
+                }
+              }
+            }
+          }
+        }
+      }
     },
     "This deletes the model’s files (%@) from this %@. Recordings and transcripts stay. To use it again, download it again." : {
       "localizations" : {

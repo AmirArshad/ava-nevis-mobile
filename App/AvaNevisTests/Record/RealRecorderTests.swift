@@ -23,6 +23,7 @@ func savedRecording(
 /// What a crash leaves behind: a copy of the captures of a running recording.
 func abandonedCapture(in directories: AppDirectories, request: TranscriptionRequest?) async throws {
     let other = AppDirectories.temporary()
+    defer { other.remove() }
     let source = SyntheticAudioSource()
     let recorder = CaptureRecorder(
         directories: other, encoders: OpusFileEncoderFactory(),
@@ -30,20 +31,25 @@ func abandonedCapture(in directories: AppDirectories, request: TranscriptionRequ
     )
     _ = try await recorder.start(RecordingOptions(transcription: request))
     source.deliver(seconds: 3)
-    while await recorder.status().capturedDuration < 3 { try await Task.sleep(for: .milliseconds(10)) }
+    guard await eventually({ await recorder.status().capturedDuration >= 3 }) else {
+        try? await recorder.discard()
+        throw RecorderError.noAudio
+    }
     try FileManager.default.createDirectory(at: directories.root, withIntermediateDirectories: true)
     try FileManager.default.copyItem(at: other.captures, to: directories.captures)
     try await recorder.discard()
 }
 
 @MainActor
-@Suite struct RealRecorderTests {
+@Suite(.timeLimit(.minutes(2))) struct RealRecorderTests {
     @Test func aRecordingFromStartToLibrary() async throws {
         let directories = AppDirectories.temporary()
+        defer { directories.remove() }
         let library = FileRecordingLibrary(directories: directories)
         let source = SyntheticAudioSource()
         var limits = CaptureConfiguration()
-        limits.watchdogInterval = 0.4
+        // Live lasts this long after a delivery. Shorter, and a busy machine never sees it.
+        limits.watchdogInterval = 1.5
         limits.tickInterval = 0.05
         let recorder = CaptureRecorder(
             directories: directories, encoders: OpusFileEncoderFactory(), library: library,
@@ -87,6 +93,7 @@ func abandonedCapture(in directories: AppDirectories, request: TranscriptionRequ
 
     @Test func recoveryNeedsATapAndMarksTheRecordingAsEndedEarly() async throws {
         let directories = AppDirectories.temporary()
+        defer { directories.remove() }
         try await abandonedCapture(in: directories, request: .init(engine: .parakeetV3))
         let library = FileRecordingLibrary(directories: directories)
         let recorder = CaptureRecorder(

@@ -67,6 +67,21 @@ import Testing
         #expect(bench.permission.asked == 0)
     }
 
+    @Test func theDenialGoesAwayOnceTheMicrophoneIsAllowed() async {
+        let bench = RecordBench(permission: .denied)
+        await bench.follow()
+        await bench.model.startTapped()
+        await bench.model.activate()
+        #expect(bench.model.startStep == .denied, "back from Settings without a change")
+        bench.permission.permission = .granted
+        await bench.model.activate()
+        #expect(bench.model.startStep == nil)
+        #expect(!bench.model.microphoneIsDenied)
+        #expect(await bench.recorder.calls.isEmpty, "it does not start by itself")
+        await bench.model.startTapped()
+        #expect(await bench.recorder.calls == ["start"])
+    }
+
     @Test func whileTheMicrophoneOpensItSaysStartingAndNotRecording() async {
         let bench = RecordBench()
         await bench.follow()
@@ -258,6 +273,34 @@ import Testing
         #expect(await eventually { bench.model.markedPosition == nil })
     }
 
+    @Test func aSecondTapWhileAMomentIsBeingMarkedDoesNothing() async {
+        let bench = await RecordBench.recording()
+        let before = bench.model.haptic.count
+        let first = Task { await bench.model.mark() }
+        let second = Task { await bench.model.mark() }
+        await first.value
+        await second.value
+        #expect(await bench.recorder.calls == ["start", "mark"])
+        #expect(bench.model.haptic.count == before + 1)
+        await bench.model.mark()
+        #expect(await bench.recorder.calls == ["start", "mark", "mark"], "the next moment can be marked")
+    }
+
+    @Test func storageThatFallsBehindIsSaidAndFelt() async {
+        let bench = await RecordBench.recording()
+        let before = bench.model.haptic.count
+        var status = await bench.recorder.status()
+        status.warnings = [.storageSlow]
+        await bench.recorder.set(status)
+        #expect(await eventually(within: .seconds(2)) { bench.spoken.texts.contains { $0.contains("some may be lost") } })
+        #expect(bench.model.haptic == .init(kind: .warning, count: before + 1))
+        // Once, not with every status.
+        status.capturedDuration += 1
+        await bench.recorder.set(status)
+        #expect(await eventually { bench.model.status.capturedDuration == status.capturedDuration })
+        #expect(bench.model.haptic.count == before + 1)
+    }
+
     @Test func aMomentThatWasNotKeptIsNotConfirmed() async {
         let bench = await RecordBench.recording()
         await bench.recorder.losesMarkers()
@@ -357,6 +400,7 @@ import Testing
     @Test(arguments: [true, false])
     func appLockHidesTheTitle(_ isLocked: Bool) async throws {
         let directories = AppDirectories.temporary()
+        defer { directories.remove() }
         let (library, id) = try await savedRecording(in: directories, request: .init(engine: .parakeetV3))
         try await library.rename(id, to: "Salary talk")
         let bench = RecordBench(directories: directories, library: library)

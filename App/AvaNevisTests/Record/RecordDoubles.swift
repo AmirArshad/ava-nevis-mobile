@@ -185,18 +185,32 @@ struct RecordBench {
 
     final class Spoken { var texts: [String] = [] }
 
+    /// Removes what the bench itself put on disk when the bench is gone.
+    private final class Leftovers {
+        let suite = "RecordTests-\(UUID().uuidString)"
+        let folder: AppDirectories?
+        init(folder: AppDirectories?) { self.folder = folder }
+        deinit {
+            folder?.remove()
+            UserDefaults.standard.removePersistentDomain(forName: suite)
+        }
+    }
+    private let leftovers: Leftovers
+
     init(
         permission: RecordEnvironment.Permission = .granted,
         reminderSeen: Bool = true,
         engine: EngineID? = nil,
         audioOnly: Bool = false,
         recorder other: (any Recorder)? = nil,
-        directories: AppDirectories = .temporary(),
+        directories given: AppDirectories? = nil,
         library: (any RecordingLibrary)? = nil
     ) {
+        let directories = given ?? .temporary()
+        leftovers = Leftovers(folder: given == nil ? directories : nil)
         let permission = PermissionDouble(permission)
         self.permission = permission
-        preferences = AppPreferences(defaults: UserDefaults(suiteName: "RecordTests-\(UUID().uuidString)")!)
+        preferences = AppPreferences(defaults: UserDefaults(suiteName: leftovers.suite)!)
         preferences.recordingReminderSeen = reminderSeen
         preferences.transcriptionEngine = engine
         preferences.recordAudioOnly = audioOnly
@@ -254,6 +268,9 @@ extension AppDirectories {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("RecordTests-\(UUID().uuidString)")
         return AppDirectories(root: root, exports: root.appendingPathComponent("Exports"))
     }
+
+    /// Everything below the root, once a test is done with it.
+    func remove() { try? FileManager.default.removeItem(at: root) }
 }
 
 /// Waits for something that arrives over a stream.

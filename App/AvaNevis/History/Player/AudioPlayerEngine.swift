@@ -60,6 +60,9 @@ actor AudioPlayerEngine {
     private var generation = 0
     private var ticker: Task<Void, Never>?
     private var resumesAfterInterruption = false
+    /// Counts everything that stops the sound, so that a start which had to wait
+    /// can tell that it is no longer wanted.
+    private var stops = 0
     private var holdsSession = false
     private var listener: AsyncStream<PlaybackSnapshot>.Continuation?
 
@@ -127,21 +130,27 @@ actor AudioPlayerEngine {
     private func play() async {
         guard reader != nil, state.phase != .playing else { return }
         state.problem = nil
-        // Checked before anything touches the audio session.
-        guard await recorder.status().phase == .idle else { return await refuse() }
+        // Asked first, so that the usual refusal touches nothing. A recording that
+        // begins after the answer is caught by the session itself.
+        let before = stops
+        let isIdle = await recorder.status().phase == .idle
+        guard stops == before else { return }
+        guard isIdle else { return await refuse() }
         guard reader != nil, state.phase != .playing else { return }
         await attempt {
-            holdsSession = true
             try session.activate()
+            holdsSession = true
             try begin(at: anchor >= timeline.frameCount ? 0 : anchor)
             state.phase = .playing
             startTicking()
         }
+        await finishIfNothingIsLeft()
         publish()
     }
 
     /// Stops the sound at the current frame.
     private func pause(problem: PlaybackFailure? = nil) async {
+        stops += 1
         if state.phase == .playing {
             anchor = currentFrame()
             state.phase = .paused
@@ -158,6 +167,7 @@ actor AudioPlayerEngine {
                 await finish()
             } else {
                 await attempt { try begin(at: frame) }
+                await finishIfNothingIsLeft()
             }
         } else {
             anchor = frame
@@ -198,8 +208,9 @@ actor AudioPlayerEngine {
         switch event {
         case .interrupted:
             guard state.phase == .playing else { return }
-            await pause()
+            // Before the pause, which waits: the user may press Pause meanwhile.
             resumesAfterInterruption = true
+            await pause()
         case .interruptionEnded(let shouldResume):
             guard resumesAfterInterruption else { return }
             resumesAfterInterruption = false
@@ -222,6 +233,7 @@ actor AudioPlayerEngine {
         try? await Task.sleep(for: .milliseconds(300))
         guard state.phase == .playing, generation == interrupted else { return }
         await attempt { try begin(at: currentFrame()) }
+        await finishIfNothingIsLeft()
         publish()
     }
 
@@ -310,10 +322,16 @@ actor AudioPlayerEngine {
             // Decoding fell behind and the output ran dry while its clock went
             // on. Reports come late, so the clock is asked and not only counted.
             await attempt { try begin(at: queuedEnd) }
+            await finishIfNothingIsLeft()
         } else {
             await attempt { try fill() }
         }
         publish()
+    }
+
+    /// After a start at the very end there is no buffer whose report would end playback.
+    private func finishIfNothingIsLeft() async {
+        if state.phase == .playing, reachedEnd, queuedFrames <= 0 { await finish() }
     }
 
     private func finish() async {
@@ -342,7 +360,8 @@ actor AudioPlayerEngine {
     }
 
     /// Never while a recording is open: the session is shared, and closing it
-    /// would end the capture.
+    /// would end the capture. The session refuses that too; asking the recorder
+    /// also covers one whose microphone is only about to open.
     private func releaseSession() async {
         guard holdsSession else { return }
         let phase = await recorder.status().phase

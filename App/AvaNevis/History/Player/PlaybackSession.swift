@@ -1,3 +1,4 @@
+import AVCapture
 import AVFAudio
 import Foundation
 
@@ -36,20 +37,32 @@ extension PlaybackSessionEvent {
 /// The app's audio session as playback uses it: taken when playback starts and
 /// given back when it stops, so that it never stands in the way of a recording.
 protocol PlaybackSession: Sendable {
+    /// Throws `PlaybackFailure.recordingInProgress` when a recording has the session.
     func activate() throws
+    /// Does nothing when a recording has taken the session since.
     func deactivate()
     func events() -> AsyncStream<PlaybackSessionEvent>
 }
 
 struct SystemPlaybackSession: PlaybackSession {
-    func activate() throws {
+    var gate = AudioSessionGate.shared
+    /// Takes the session, or gives it back.
+    var setActive: @Sendable (Bool) throws -> Void = { isActive in
         let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playback, mode: .spokenAudio)
-        try session.setActive(true)
+        if isActive {
+            try session.setCategory(.playback, mode: .spokenAudio)
+            try session.setActive(true)
+        } else {
+            try session.setActive(false, options: .notifyOthersOnDeactivation)
+        }
+    }
+
+    func activate() throws {
+        guard try gate.ifNotRecording({ try setActive(true) }) else { throw PlaybackFailure.recordingInProgress }
     }
 
     func deactivate() {
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        _ = try? gate.ifNotRecording { try setActive(false) }
     }
 
     func events() -> AsyncStream<PlaybackSessionEvent> {

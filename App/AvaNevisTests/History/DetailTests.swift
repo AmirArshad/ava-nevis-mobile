@@ -118,6 +118,25 @@ private func line(_ start: Double, _ end: Double, _ text: String = "x", speaker:
         #expect(ShareModel.fileName(String(repeating: "ج", count: 300)).utf8.count <= 200)
     }
 
+    @Test func onlyOldLeftoversOfSharingAreRemoved() throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appending(path: "ShareTests-\(UUID().uuidString)", directoryHint: .isDirectory)
+        // Nothing was ever shared: no folder, no trouble.
+        ShareModel.removeLeftovers(in: root)
+        #expect(!files.fileExists(atPath: root.path))
+
+        defer { try? files.removeItem(at: root) }
+        for (name, age) in [("old", 90_000.0), ("another-window", 3_600)] {
+            let folder = root.appending(path: name, directoryHint: .isDirectory)
+            try files.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data("audio".utf8).write(to: folder.appending(path: "Talk.m4a"))
+            try files.setAttributes([.creationDate: Date(timeIntervalSinceNow: -age)], ofItemAtPath: folder.path)
+        }
+        ShareModel.removeLeftovers(in: root)
+        #expect(try files.contentsOfDirectory(atPath: root.path) == ["another-window"])
+        #expect(files.fileExists(atPath: root.appending(path: "another-window/Talk.m4a").path))
+    }
+
     @Test func audioIsConvertedToATemporaryCopyThatIsRemoved() async throws {
         let fixture = try await HistoryFixture.make(empty: false)
         let root = FileManager.default.temporaryDirectory.appending(path: "ShareTests-\(UUID().uuidString)", directoryHint: .isDirectory)

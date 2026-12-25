@@ -216,6 +216,8 @@ private struct RecordingHeader: View {
                 }
                 .onChange(of: recording.title, initial: true) { if !editing.wrappedValue { title = recording.title } }
                 .onChange(of: editing.wrappedValue) { if !editing.wrappedValue { commit() } }
+                // A page that goes away does not report that the field lost the focus.
+                .onDisappear { commit() }
             VStack(alignment: .leading, spacing: AvaTheme.gap) {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: AvaTheme.inset) { date; length }
