@@ -6,7 +6,11 @@ import Testing
 // MARK: - Library
 
 actor FakeLibrary: RecordingLibrary {
-    enum SaveBehaviour { case normal, hangBeforeSaving, hangAfterSaving, fail }
+    enum SaveBehaviour {
+        case normal, hangBeforeSaving, hangAfterSaving, fail
+        /// The user deletes the recording just before the save.
+        case deletedBeforeSaving
+    }
 
     private(set) var records: [RecordingID: Recording] = [:]
     private(set) var transcripts: [RecordingID: Transcript] = [:]
@@ -55,6 +59,8 @@ actor FakeLibrary: RecordingLibrary {
         saveCalls += 1
         if behaviour == .hangBeforeSaving { await hangForever() }
         if behaviour == .fail { throw LibraryError.writeFailed("full") }
+        if behaviour == .deletedBeforeSaving { records[id] = nil }
+        guard records[id] != nil else { throw LibraryError.notFound(id) }
         saves.append(transcript)
         transcripts[id] = transcript
         records[id]?.transcription = .completed
