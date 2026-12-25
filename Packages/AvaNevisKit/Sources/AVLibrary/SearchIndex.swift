@@ -108,7 +108,11 @@ final class SearchIndex {
 
     /// `values` has one entry for each parameter, so nothing of an earlier run is left.
     private func run(_ statement: OpaquePointer, _ values: [Any?], row: (OpaquePointer) -> Void = { _ in }) throws {
-        defer { sqlite3_reset(statement) }
+        defer {
+            sqlite3_reset(statement)
+            // The words of the last row are not kept until the next one.
+            sqlite3_clear_bindings(statement)
+        }
         for (offset, value) in values.enumerated() {
             let index = Int32(offset + 1)
             let status = switch value {
@@ -178,24 +182,43 @@ final class SearchIndex {
         let changed = signatures.filter { known[$0.key] != $0.value }
         guard !gone.isEmpty || !changed.isEmpty else { return }
         try transaction {
-            for id in gone { try removeRows(id) }
-            try prepared("INSERT INTO lines(recording, position, text, folded) VALUES (?, ?, ?, ?)") { insert in
+            try withStatements { statements in
+                for id in gone { try removeRows(id, statements) }
                 for (id, signature) in changed {
-                    try removeRows(id)
-                    for line in lines(id) { try run(insert, [id, line.position, line.text, SearchText.folded(line.text)]) }
-                    try query("INSERT INTO recordings(id, signature) VALUES (?, ?)", [id, signature])
+                    try removeRows(id, statements)
+                    for line in lines(id) { try run(statements.addLine, [id, line.position, line.text, SearchText.folded(line.text)]) }
+                    try run(statements.addRecording, [id, signature])
                 }
             }
         }
     }
 
     func remove(_ id: String) throws {
-        try transaction { try removeRows(id) }
+        try transaction { try withStatements { try removeRows(id, $0) } }
     }
 
-    private func removeRows(_ id: String) throws {
-        try query("DELETE FROM lines WHERE recording = ?", [id])
-        try query("DELETE FROM recordings WHERE id = ?", [id])
+    private struct Statements {
+        var removeLines, removeRecording, addLine, addRecording: OpaquePointer
+    }
+
+    /// All that changes rows, compiled once for as many recordings as `body` has.
+    private func withStatements(_ body: (Statements) throws -> Void) throws {
+        try prepared("DELETE FROM lines WHERE recording = ?") { removeLines in
+            try prepared("DELETE FROM recordings WHERE id = ?") { removeRecording in
+                try prepared("INSERT INTO lines(recording, position, text, folded) VALUES (?, ?, ?, ?)") { addLine in
+                    try prepared("INSERT INTO recordings(id, signature) VALUES (?, ?)") { addRecording in
+                        try body(Statements(
+                            removeLines: removeLines, removeRecording: removeRecording, addLine: addLine, addRecording: addRecording
+                        ))
+                    }
+                }
+            }
+        }
+    }
+
+    private func removeRows(_ id: String, _ statements: Statements) throws {
+        try run(statements.removeLines, [id])
+        try run(statements.removeRecording, [id])
     }
 
     /// Lines with every word, the title first and then by position.

@@ -166,7 +166,7 @@ import Testing
         try await library.saveTranscript(transcript([(0, 1, "budget line 2, changed"), (1, 2, "今日は会議")]), for: ids[3])
         try await library.rename(ids[4], to: "Budget title 3")
         try await library.delete(ids[5])
-        try await library.commit(files.capture("new", at: TestLibrary.clock + 5_000))
+        _ = try await library.commit(files.capture("new", at: TestLibrary.clock + 5_000))
         try files.write(desktopTranscript.replacingOccurrences(of: "roadmap", with: "budget"), to: "meeting_20260302_101500.md")
         try await expectAll(files, library, "changed")
         var rows = try files.rows()
