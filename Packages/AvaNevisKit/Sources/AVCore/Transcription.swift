@@ -1,0 +1,173 @@
+import Foundation
+
+// Transcription as the rest of the app sees it. AVTranscription implements
+// `TranscriptionService`.
+
+/// Whether an engine can run on this device right now.
+public enum EngineAvailability: Hashable, Sendable {
+    case ready
+    /// The model or language pack is not installed. Setup is an explicit step.
+    case needsSetup
+    /// The engine does not have this language.
+    case unsupportedLanguage
+    /// The device cannot run the engine. `reason` is shown to the user as it is.
+    case unsupportedDevice(reason: String)
+}
+
+public struct EngineDescriptor: Hashable, Identifiable, Sendable {
+    public var id: EngineID
+    /// "Apple Speech", "Parakeet v3".
+    public var name: String
+    /// One plain sentence for Settings, naming where processing happens.
+    public var summary: String
+    /// BCP 47 codes the engine can transcribe. Empty means "detects by itself".
+    public var languages: [String]
+    /// The catalogue model the engine needs. `nil` for system models.
+    public var requiredModel: ModelID?
+
+    public init(id: EngineID, name: String, summary: String, languages: [String], requiredModel: ModelID?) {
+        self.id = id
+        self.name = name
+        self.summary = summary
+        self.languages = languages
+        self.requiredModel = requiredModel
+    }
+}
+
+/// Why a job is not running.
+public enum TranscriptionWaitReason: Hashable, Sendable {
+    /// Behind another job. One heavy model runs at a time.
+    case queued
+    /// The app left the screen. The job continues when the user returns.
+    case appNotActive
+    /// The engine's model is not set up.
+    case needsModelSetup
+    /// Another heavy job (a summary, for example) holds the device.
+    case deviceBusy
+}
+
+/// The live state of a recording's transcription job. Not stored in the
+/// library; the stored state is `Recording.transcription`.
+public enum TranscriptionJobState: Hashable, Sendable {
+    case waiting(TranscriptionWaitReason)
+    /// The model is loading. First load after an install can take over a minute.
+    case preparing
+    /// `fraction` is 0...1 of the audio already transcribed and checkpointed.
+    case running(fraction: Double)
+    case completed
+    case failed(code: String, message: String?)
+}
+
+public struct TranscriptionJobUpdate: Hashable, Sendable {
+    public var recordingID: RecordingID
+    public var engine: EngineID
+    public var state: TranscriptionJobState
+
+    public init(recordingID: RecordingID, engine: EngineID, state: TranscriptionJobState) {
+        self.recordingID = recordingID
+        self.engine = engine
+        self.state = state
+    }
+}
+
+public enum TranscriptionError: Error, Hashable, Sendable {
+    case engineUnavailable(EngineID, EngineAvailability)
+    case audioOnlyRecording
+    case audioUnreadable(String)
+    case modelLoadFailed(String)
+    case engineFailed(String)
+    case cancelled
+}
+
+public protocol TranscriptionService: Sendable {
+    func engines() async -> [EngineDescriptor]
+    func availability(of engine: EngineID, language: String?) async -> EngineAvailability
+
+    /// Queues a recording. The job is saved to disk at once, runs in short
+    /// windows with a checkpoint after each, and survives a relaunch. It never
+    /// runs with another engine than the one asked for.
+    func enqueue(_ id: RecordingID, request: TranscriptionRequest) async throws(TranscriptionError)
+
+    func cancel(_ id: RecordingID) async
+
+    /// Queues every `pending` recording that has a stored request. Called at launch.
+    func resumePending() async
+
+    /// The app tells the service when it is on screen. Off screen on iPhone the
+    /// running job stops after its current window and waits.
+    func setAppActive(_ active: Bool) async
+
+    func jobState(for id: RecordingID) async -> TranscriptionJobState?
+
+    /// A new stream for each caller.
+    func jobUpdates() async -> AsyncStream<TranscriptionJobUpdate>
+}
+
+// MARK: - One heavy model at a time
+
+/// The one gate every heavy model job goes through: transcription today,
+/// summaries later. One holder at a time, first come first served.
+public actor HeavyWorkGate {
+    public struct Lease: Hashable, Sendable {
+        public let id: UUID
+        public let owner: String
+    }
+
+    private var current: Lease?
+    private var waiters: [(id: UUID, owner: String, continuation: CheckedContinuation<Lease?, Never>)] = []
+
+    public init() {}
+
+    /// The owner of the current lease, for "the device is busy with …".
+    public var holder: String? { current?.owner }
+
+    /// Waits for the gate. Throws `CancellationError` when the task is
+    /// cancelled while waiting; the place in the queue is given up.
+    public func acquire(owner: String) async throws -> Lease {
+        try Task.checkCancellation()
+        if current == nil {
+            let lease = Lease(id: UUID(), owner: owner)
+            current = lease
+            return lease
+        }
+        let waiterID = UUID()
+        let lease = await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Lease?, Never>) in
+                if Task.isCancelled {
+                    continuation.resume(returning: nil)
+                } else {
+                    waiters.append((waiterID, owner, continuation))
+                }
+            }
+        } onCancel: {
+            Task { await self.cancelWaiter(waiterID) }
+        }
+        guard let lease else { throw CancellationError() }
+        return lease
+    }
+
+    /// Takes the gate only if it is free.
+    public func tryAcquire(owner: String) -> Lease? {
+        guard current == nil else { return nil }
+        let lease = Lease(id: UUID(), owner: owner)
+        current = lease
+        return lease
+    }
+
+    /// Gives the gate back. Releasing a lease that is not the current one does nothing.
+    public func release(_ lease: Lease) {
+        guard current == lease else { return }
+        current = nil
+        guard !waiters.isEmpty else { return }
+        let next = waiters.removeFirst()
+        let granted = Lease(id: UUID(), owner: next.owner)
+        current = granted
+        next.continuation.resume(returning: granted)
+    }
+
+    private func cancelWaiter(_ id: UUID) {
+        guard let index = waiters.firstIndex(where: { $0.id == id }) else { return }
+        let waiter = waiters.remove(at: index)
+        waiter.continuation.resume(returning: nil)
+    }
+}

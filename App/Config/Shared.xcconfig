@@ -1,0 +1,17 @@
+// Settings shared by every target. Machine-specific values (the signing team)
+// go in Local.xcconfig beside this file, which is never committed.
+// Copy Local.xcconfig.example to Local.xcconfig and fill it in.
+
+AVANEVIS_BUNDLE_ID = com.avanevis.app.poc
+MARKETING_VERSION = 0.1.0
+CURRENT_PROJECT_VERSION = 1
+
+IPHONEOS_DEPLOYMENT_TARGET = 26.0
+SWIFT_VERSION = 6.0
+SWIFT_STRICT_CONCURRENCY = complete
+SUPPORTED_PLATFORMS = iphoneos iphonesimulator
+SUPPORTS_MACCATALYST = NO
+SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO
+SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO
+
+#include? "Local.xcconfig"

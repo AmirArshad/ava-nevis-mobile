@@ -1,0 +1,318 @@
+import Foundation
+
+// The recorder as the rest of the app sees it. AVCapture implements `Recorder`.
+// The rules behind these types are the recording rules in AGENTS.md and the
+// desktop's recording contract.
+
+/// The states are the desktop's, plus `paused` and `interrupted` for the phone.
+public enum RecorderPhase: String, Codable, Sendable {
+    case idle
+    case starting
+    /// Audio is being captured and written.
+    case recording
+    /// The user paused. Nothing is captured.
+    case paused
+    /// The system took the audio away (a call, an alarm, another app). Nothing is
+    /// captured. The recorder resumes when it can and marks the gap.
+    case interrupted
+    /// Stop was asked for; the file is being finished and saved.
+    case stopping
+    /// Discard was asked for; the capture is being removed.
+    case cancelling
+}
+
+/// Why nothing was captured for a stretch of a recording.
+public enum CaptureGapReason: String, Codable, Sendable {
+    case userPause
+    case interruption
+    case routeChange
+    case appRelaunch
+    case unknown
+}
+
+/// A stretch of wall-clock time inside a recording with no audio. The saved
+/// file does not contain silence for it: `position` is where the gap sits in
+/// the saved audio, and `duration` is how long it lasted in real time.
+public struct CaptureGap: Hashable, Codable, Sendable {
+    public var position: TimeInterval
+    public var duration: TimeInterval
+    public var reason: CaptureGapReason
+
+    public init(position: TimeInterval, duration: TimeInterval, reason: CaptureGapReason) {
+        self.position = position
+        self.duration = duration
+        self.reason = reason
+    }
+}
+
+/// How a recording came to its end. Anything but `stopped` is shown to the user
+/// as "ended early", never as a crash.
+public enum CaptureEndReason: String, Codable, Sendable {
+    /// The user pressed Stop.
+    case stopped
+    /// An interruption never ended and the user never returned.
+    case interruptionNotResumed
+    /// The microphone was lost and could not be reopened.
+    case inputLost
+    /// The storage ran out.
+    case storageFull
+    /// The capture was cut off (crash, forced quit, dead battery) and was
+    /// recovered at a later launch.
+    case recoveredAfterInterruption
+}
+
+public enum RecorderWarning: String, Codable, Sendable {
+    /// The microphone is open but has delivered nothing for a while. Shown in
+    /// the warning colour with words: the screen must never look like it is
+    /// recording when no audio arrives.
+    case noAudioArriving
+    case storageLow
+    case storageCritical
+    /// Encoding during the recording failed. The raw capture goes on and the
+    /// file is encoded at Stop.
+    case liveEncodingFailed
+    /// Writing audio to disk failed. The recording keeps what was committed.
+    case writeFailed
+}
+
+/// How much recording time the free storage allows.
+public struct StorageEstimate: Hashable, Codable, Sendable {
+    public var freeBytes: Int64
+    /// Recording time left at the capture's raw data rate, after the reserve.
+    public var remainingRecordingTime: TimeInterval
+
+    public init(freeBytes: Int64, remainingRecordingTime: TimeInterval) {
+        self.freeBytes = freeBytes
+        self.remainingRecordingTime = remainingRecordingTime
+    }
+}
+
+/// A snapshot of the recorder. Sent on every change and about once per second
+/// while recording. Levels come separately and faster: see `Recorder.levelStream()`.
+public struct RecorderStatus: Hashable, Sendable {
+    public var phase: RecorderPhase
+    public var sessionID: CaptureSessionID?
+    /// When capture opened. `nil` outside a session.
+    public var startedAt: Date?
+    /// Audio captured and committed to disk so far. This is the timer the user
+    /// sees: it stands still while paused or interrupted.
+    public var capturedDuration: TimeInterval
+    /// True only while audio has arrived within the watchdog's window.
+    public var audioArriving: Bool
+    public var input: AudioInputDescriptor?
+    public var storage: StorageEstimate?
+    public var warnings: Set<RecorderWarning>
+    public var gaps: [CaptureGap]
+    /// Positions in the captured audio of "mark this moment".
+    public var markers: [TimeInterval]
+    public var audioOnly: Bool
+
+    public init(
+        phase: RecorderPhase = .idle,
+        sessionID: CaptureSessionID? = nil,
+        startedAt: Date? = nil,
+        capturedDuration: TimeInterval = 0,
+        audioArriving: Bool = false,
+        input: AudioInputDescriptor? = nil,
+        storage: StorageEstimate? = nil,
+        warnings: Set<RecorderWarning> = [],
+        gaps: [CaptureGap] = [],
+        markers: [TimeInterval] = [],
+        audioOnly: Bool = false
+    ) {
+        self.phase = phase
+        self.sessionID = sessionID
+        self.startedAt = startedAt
+        self.capturedDuration = capturedDuration
+        self.audioArriving = audioArriving
+        self.input = input
+        self.storage = storage
+        self.warnings = warnings
+        self.gaps = gaps
+        self.markers = markers
+        self.audioOnly = audioOnly
+    }
+
+    public static let idle = RecorderStatus()
+}
+
+/// One level reading for the waveform, from real incoming audio.
+public struct AudioLevel: Hashable, Sendable {
+    /// Peak of the block, 0...1.
+    public var peak: Float
+    /// Root mean square of the block, 0...1.
+    public var rms: Float
+
+    public init(peak: Float, rms: Float) {
+        self.peak = peak
+        self.rms = rms
+    }
+
+    public static let silence = AudioLevel(peak: 0, rms: 0)
+}
+
+public struct RecordingOptions: Hashable, Codable, Sendable {
+    /// "Record audio only": fixed at start, belongs to the capture. Such a
+    /// recording is saved and never queued for transcription.
+    public var audioOnly: Bool
+    /// The engine chosen at capture time, kept through recovery so a recovered
+    /// recording is transcribed with what the user chose.
+    public var transcription: TranscriptionRequest?
+
+    public init(audioOnly: Bool = false, transcription: TranscriptionRequest? = nil) {
+        self.audioOnly = audioOnly
+        self.transcription = transcription
+    }
+}
+
+public enum RecorderError: Error, Hashable, Sendable {
+    /// Microphone permission is denied or restricted.
+    case microphoneDenied
+    /// Start was called while a session exists, or Stop without one.
+    case invalidState(RecorderPhase)
+    /// Not enough storage to start.
+    case storageFull
+    /// The audio session or engine could not be started.
+    case startFailed(String)
+    /// The capture is safe on disk but could not be saved to the library. It
+    /// will be offered for recovery.
+    case saveFailed(String)
+    /// The capture holds no audio.
+    case noAudio
+    /// Stop lost against an earlier Discard, or Discard against an earlier Stop.
+    case superseded
+}
+
+/// The result of a Stop that saved a recording.
+public struct StoppedRecording: Hashable, Sendable {
+    public var recordingID: RecordingID
+    public var duration: TimeInterval
+    public var endReason: CaptureEndReason
+
+    public init(recordingID: RecordingID, duration: TimeInterval, endReason: CaptureEndReason) {
+        self.recordingID = recordingID
+        self.duration = duration
+        self.endReason = endReason
+    }
+}
+
+/// A capture found on disk at launch that was never saved and never discarded.
+public struct RecoverableCapture: Hashable, Identifiable, Sendable {
+    public var id: CaptureSessionID
+    public var startedAt: Date
+    /// Audio that reached the disk and can be saved.
+    public var recoverableDuration: TimeInterval
+    public var audioOnly: Bool
+
+    public init(id: CaptureSessionID, startedAt: Date, recoverableDuration: TimeInterval, audioOnly: Bool) {
+        self.id = id
+        self.startedAt = startedAt
+        self.recoverableDuration = recoverableDuration
+        self.audioOnly = audioOnly
+    }
+}
+
+/// Something the recorder did by itself that the user must be told about, also
+/// by a notification when the app is not on screen.
+public enum RecorderEvent: Hashable, Sendable {
+    case interrupted
+    case resumedAfterInterruption(gap: TimeInterval)
+    /// The recording ended without the user pressing Stop and was saved.
+    case endedEarly(StoppedRecording)
+    /// The recording ended without the user and could not be saved; it is kept
+    /// for recovery.
+    case endedEarlyUnsaved(CaptureSessionID, CaptureEndReason)
+}
+
+public protocol Recorder: Sendable {
+    func status() async -> RecorderStatus
+
+    /// A new stream for each caller. It starts with the current status.
+    func statusStream() async -> AsyncStream<RecorderStatus>
+
+    /// Levels of real incoming audio, about 20 per second while recording.
+    /// Nothing is sent while paused, interrupted or when no audio arrives.
+    func levelStream() async -> AsyncStream<AudioLevel>
+
+    func eventStream() async -> AsyncStream<RecorderEvent>
+
+    /// Opens the microphone and starts a capture. Answers exactly once: with
+    /// the session, or with an error and no session left behind.
+    func start(_ options: RecordingOptions) async throws(RecorderError) -> CaptureSessionID
+
+    func pause() async throws(RecorderError)
+    func resume() async throws(RecorderError)
+
+    /// Marks the current position ("mark this moment").
+    func addMarker() async
+
+    /// Finishes the file, saves it to the library and only then removes the
+    /// capture data. Stop and Discard are mutually exclusive: the first wins.
+    func stop() async throws(RecorderError) -> StoppedRecording
+
+    /// Discards the capture. It is never saved and can never come back.
+    func discard() async throws(RecorderError)
+
+    /// Captures left by a crash, forced quit or dead battery. Never contains a
+    /// discarded capture.
+    func recoverableCaptures() async -> [RecoverableCapture]
+
+    /// Saves a capture found at launch as a recording that "ended early".
+    func recover(_ id: CaptureSessionID) async throws(RecorderError) -> StoppedRecording
+
+    /// Discards a capture found at launch. It can never come back.
+    func discardRecoverable(_ id: CaptureSessionID) async throws(RecorderError)
+}
+
+// MARK: - Library seam (implemented by AVLibrary, used by AVCapture)
+
+/// A finished, encoded capture on its way into the library.
+public struct FinishedCapture: Hashable, Codable, Sendable {
+    public var sessionID: CaptureSessionID
+    /// The complete audio file, already forced to disk, inside the capture folder.
+    public var audioFile: URL
+    public var startedAt: Date
+    public var duration: TimeInterval
+    public var audioOnly: Bool
+    public var endReason: CaptureEndReason
+    public var gaps: [CaptureGap]
+    public var markers: [TimeInterval]
+    public var input: AudioInputDescriptor?
+    public var transcription: TranscriptionRequest?
+
+    public init(
+        sessionID: CaptureSessionID,
+        audioFile: URL,
+        startedAt: Date,
+        duration: TimeInterval,
+        audioOnly: Bool,
+        endReason: CaptureEndReason,
+        gaps: [CaptureGap] = [],
+        markers: [TimeInterval] = [],
+        input: AudioInputDescriptor? = nil,
+        transcription: TranscriptionRequest? = nil
+    ) {
+        self.sessionID = sessionID
+        self.audioFile = audioFile
+        self.startedAt = startedAt
+        self.duration = duration
+        self.audioOnly = audioOnly
+        self.endReason = endReason
+        self.gaps = gaps
+        self.markers = markers
+        self.input = input
+        self.transcription = transcription
+    }
+}
+
+public protocol FinishedCaptureSink: Sendable {
+    /// Adds the capture to the library.
+    ///
+    /// - Copies the audio file; it never moves or deletes the source. The
+    ///   recorder removes the capture only after this has returned.
+    /// - Returns only after the audio copy and the library metadata are forced
+    ///   to disk.
+    /// - Idempotent by `sessionID`: a second call for a capture that is already
+    ///   in the library returns the same recording and adds nothing.
+    func commit(_ capture: FinishedCapture) async throws -> RecordingID
+}

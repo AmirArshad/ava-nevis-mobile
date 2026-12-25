@@ -1,29 +1,63 @@
-# AvaNevis mobile research
+# AvaNevis for iPhone and iPad
 
-This repository holds research only. It asks what it would take to ship AvaNevis for iPhone and iPad with the same product rules as the desktop app.
+The home of AvaNevis on iPhone and iPad: the app, and the research behind it.
 
-It contains no app, no Xcode project, no Swift package, no copied desktop source and no models.
+This branch holds a **proof of concept**. It is a native SwiftUI app for iOS and iPadOS 26 or later that records with the microphone, keeps the recording safe on the device, transcribes it on the device and shows it back. It is not a release. The desktop app, `AmirArshad/ava-nevis`, is the reference product.
+
+## Product rules
+
+The same as the desktop app's.
+
+- Recording and transcription happen on the device.
+- No cloud processing, no telemetry, no analytics, no crash reporting and no background uploads.
+- No hidden downloads. Setting up a model is an explicit step that shows its size first. Idle, the app opens no network connection.
+- Summaries are started by the user, never automatically.
+- A phone cannot record what other apps play. AvaNevis on iPhone and iPad records what the microphone hears.
 
 ## What is here
 
-- [docs/ios-ipados-research.md](docs/ios-ipados-research.md) is the research note. It classifies each area of the desktop app as reuse, adapt or rewrite, lists the Apple rules that force a different design, and ends with a sequenced plan.
+| Path | What it is |
+|---|---|
+| `AvaNevis.xcodeproj` | The Xcode project: the app and its tests |
+| `App/AvaNevis/` | The app: screens, colours, system features |
+| `App/Config/` | Build settings, the Info.plist and entitlements |
+| `Packages/AvaNevisKit/` | Everything that is not a screen, as a Swift package |
+| `scripts/` | The build and test commands |
+| `docs/ios-ipados-research.md` | The research note: what carries over from desktop and what Apple's rules change |
 
-## What it is based on
+The package is split into modules:
 
-- A static reading of the public desktop repository `AmirArshad/ava-nevis` at commit `d64bf9bc` (release `v0.5.4`).
-- Apple platform rules, taken from Apple's documentation and developer forums in December 2026. The note marks which of these were looked up and which were not checked.
+| Module | What it owns |
+|---|---|
+| `AVCore` | Shared types and the interfaces between modules |
+| `AVCapture` | Microphone capture, crash-safe pieces on disk, recovery, discard |
+| `AVEncoding` | Ogg Opus writing and reading, M4A and WAV for sharing |
+| `AVLibrary` | The recordings library in the desktop's file formats |
+| `AVModels` | Model setup: consent, download, verify, remove |
+| `AVTranscription` | Engines and the resumable transcription queue |
 
-Nothing was run. The desktop app was not started, no model was downloaded, and no transcription was performed. The reading was done on headless CPU-only Linux, which cannot build or test an iOS app, audio hardware or local models. Every statement about how the software behaves at run time comes from its source and its contract documents, not from observation.
+## Build and test
 
-## Product rules the mobile app must keep
+You need a Mac with Xcode 27 or later and an iOS simulator.
 
-These come from the desktop repository's agent guide and its local AI contract.
+```sh
+scripts/build.sh        # build the app for the simulator
+scripts/test.sh         # all tests: on the Mac, then in the simulator
+scripts/test.sh host    # package tests on the Mac only (fast)
+```
 
-- Recording and transcription happen on the device.
-- No cloud processing, no telemetry and no background uploads.
-- No hidden downloads. Setting up a model or an add-on is always an explicit step that shows its size first.
-- Summaries are started by the user, never automatically.
+The scripts use the full Xcode even when `xcode-select` points elsewhere, and they never ask the keychain for credentials, so they can run unattended.
 
-## Status
+To run on a device, copy `App/Config/Local.xcconfig.example` to `App/Config/Local.xcconfig` and set your developer team. That file is never committed.
 
-Research, December 2026. No decision in the note has been made yet. The last section of the note lists what has to be decided before any code is written.
+There is no hosted continuous integration while the repository is private.
+
+## What the tests do and do not show
+
+Tests run on a Mac and in the simulator. They cover logic: saving and recovering a capture at every step, the library's file formats, downloads against a local test server, the transcription queue.
+
+They prove nothing about real audio, models, memory, heat or background behaviour. Those claims need a real iPhone or iPad, and none has been made yet.
+
+## Licence and credits
+
+The project is MIT-licensed like the desktop app. Third-party code and models keep their own licences; the app shows them on its notices screen.

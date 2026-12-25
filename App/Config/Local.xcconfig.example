@@ -1,0 +1,3 @@
+// Copy to Local.xcconfig (ignored by git) and set your Apple developer team.
+// Needed only to run on a real device; the simulator builds without it.
+DEVELOPMENT_TEAM = YOURTEAMID

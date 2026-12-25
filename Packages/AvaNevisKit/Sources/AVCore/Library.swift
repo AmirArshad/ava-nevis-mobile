@@ -1,0 +1,166 @@
+import Foundation
+
+// The library as the rest of the app sees it. AVLibrary implements
+// `RecordingLibrary` on top of the desktop's file formats (`meetings.json`,
+// `meeting_<id>.*`, Markdown transcripts, caption timing files). Fields the
+// mobile app does not know are kept as they are when a record is rewritten.
+
+/// The saved state of a recording's transcript, as on desktop: `pending`,
+/// `completed` or `failed`. Live progress (running, paused, waiting for a model)
+/// is not stored here: ask the transcription queue.
+public enum TranscriptionStatus: Hashable, Codable, Sendable {
+    /// Waiting to be transcribed.
+    case pending
+    case completed
+    /// `code` is stable (for example `AUDIO_ONLY_NOT_TRANSCRIBED`); `message` is
+    /// for the user.
+    case failed(code: String, message: String?)
+
+    /// The desktop's code for "Record audio only".
+    public static let audioOnlyCode = "AUDIO_ONLY_NOT_TRANSCRIBED"
+}
+
+public struct Recording: Hashable, Identifiable, Codable, Sendable {
+    public var id: RecordingID
+    public var title: String
+    /// Local time of the start of the recording.
+    public var date: Date
+    public var duration: TimeInterval
+    public var audioOnly: Bool
+    /// Set when the recording ended without the user pressing Stop.
+    public var endReason: CaptureEndReason?
+    public var gaps: [CaptureGap]
+    public var markers: [TimeInterval]
+    public var inputName: String?
+    public var transcription: TranscriptionStatus
+    /// What made the saved transcript. `nil` without a transcript.
+    public var engineRun: EngineRun?
+    /// The engine asked for and not yet run (kept for retry and recovery).
+    public var transcriptionRequest: TranscriptionRequest?
+    /// One of the desktop's canonical tags (`meeting`, `lecture`, …) or `nil`.
+    public var tag: String?
+    public var audioByteCount: Int64?
+
+    public init(
+        id: RecordingID,
+        title: String,
+        date: Date,
+        duration: TimeInterval,
+        audioOnly: Bool = false,
+        endReason: CaptureEndReason? = nil,
+        gaps: [CaptureGap] = [],
+        markers: [TimeInterval] = [],
+        inputName: String? = nil,
+        transcription: TranscriptionStatus = .pending,
+        engineRun: EngineRun? = nil,
+        transcriptionRequest: TranscriptionRequest? = nil,
+        tag: String? = nil,
+        audioByteCount: Int64? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.date = date
+        self.duration = duration
+        self.audioOnly = audioOnly
+        self.endReason = endReason
+        self.gaps = gaps
+        self.markers = markers
+        self.inputName = inputName
+        self.transcription = transcription
+        self.engineRun = engineRun
+        self.transcriptionRequest = transcriptionRequest
+        self.tag = tag
+        self.audioByteCount = audioByteCount
+    }
+}
+
+public enum LibraryChange: Hashable, Sendable {
+    case added(RecordingID)
+    case updated(RecordingID)
+    case deleted(RecordingID)
+    /// The whole list should be read again (first load, repair of a damaged file).
+    case reloaded
+}
+
+public struct SearchHit: Hashable, Identifiable, Sendable {
+    public var recordingID: RecordingID
+    /// Start of the matching transcript line; `nil` for a title match.
+    public var position: TimeInterval?
+    /// The matching line or title, plain text.
+    public var snippet: String
+
+    public var id: String { "\(recordingID.rawValue)@\(position.map { String($0) } ?? "title")" }
+
+    public init(recordingID: RecordingID, position: TimeInterval?, snippet: String) {
+        self.recordingID = recordingID
+        self.position = position
+        self.snippet = snippet
+    }
+}
+
+public enum LibraryError: Error, Hashable, Sendable {
+    case notFound(RecordingID)
+    /// The library file is damaged. A byte-exact copy was kept before any rewrite.
+    case damaged(String)
+    case writeFailed(String)
+    case audioMissing(RecordingID)
+    case invalidTitle
+}
+
+public enum TranscriptExportFormat: String, CaseIterable, Codable, Sendable {
+    case markdown
+    case plainText
+    case srt
+    case vtt
+
+    public var fileExtension: String {
+        switch self {
+        case .markdown: "md"
+        case .plainText: "txt"
+        case .srt: "srt"
+        case .vtt: "vtt"
+        }
+    }
+}
+
+public protocol RecordingLibrary: FinishedCaptureSink {
+    /// Newest first.
+    func recordings() async throws -> [Recording]
+    func recording(_ id: RecordingID) async throws -> Recording?
+
+    /// A new stream for each caller.
+    func changes() async -> AsyncStream<LibraryChange>
+
+    /// Changes the title in metadata. Never renames files.
+    func rename(_ id: RecordingID, to title: String) async throws
+
+    /// Removes the recording, its audio, transcript and sidecars.
+    func delete(_ id: RecordingID) async throws
+
+    func setTag(_ tag: String?, for id: RecordingID) async throws
+
+    /// The audio file of a recording, inside the private library.
+    func audioURL(for id: RecordingID) async throws -> URL
+
+    /// The saved transcript with its timings. `nil` when there is none.
+    func transcript(for id: RecordingID) async throws -> Transcript?
+
+    /// Saves a finished transcript (Markdown and caption timings written to
+    /// temporary files, synced, renamed; then one atomic metadata write) and
+    /// marks the recording `completed`. The previous transcript stays readable
+    /// until that write has succeeded.
+    func saveTranscript(_ transcript: Transcript, for id: RecordingID) async throws
+
+    /// Marks the recording `pending` with the engine asked for.
+    func markTranscriptionPending(_ id: RecordingID, request: TranscriptionRequest) async throws
+
+    /// Marks the recording `failed`. Audio and any earlier transcript stay.
+    func markTranscriptionFailed(_ id: RecordingID, code: String, message: String?) async throws
+
+    /// Titles and transcript lines.
+    func search(_ query: String) async throws -> [SearchHit]
+
+    /// Writes the transcript in `format` into the Exports folder (visible in
+    /// the Files app) and returns the file, for the share sheet.
+    func exportTranscript(_ id: RecordingID, as format: TranscriptExportFormat) async throws -> URL
+}

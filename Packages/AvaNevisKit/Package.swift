@@ -1,0 +1,69 @@
+// swift-tools-version: 6.2
+import PackageDescription
+
+// AvaNevisKit: everything in the app that is not a screen.
+//
+// The package also builds for macOS so that logic tests run on the host with
+// `swift test`, without a simulator. iOS-only code (the audio session, Live
+// Activities) sits behind `#if os(iOS)`.
+//
+// Dependency rules (see AGENTS.md): pinned to exact versions, no analytics, no
+// crash reporting, nothing that phones home.
+
+let package = Package(
+    name: "AvaNevisKit",
+    platforms: [
+        .iOS(.v26),
+        .macOS(.v26),
+    ],
+    products: [
+        .library(name: "AVCore", targets: ["AVCore"]),
+        .library(name: "AVCapture", targets: ["AVCapture"]),
+        .library(name: "AVEncoding", targets: ["AVEncoding"]),
+        .library(name: "AVLibrary", targets: ["AVLibrary"]),
+        .library(name: "AVTranscription", targets: ["AVTranscription"]),
+        .library(name: "AVModels", targets: ["AVModels"]),
+    ],
+    dependencies: [
+        // FluidAudio 0.18.8, Apache-2.0. `traits: []` leaves out text-to-speech,
+        // speaker models and the prebuilt text-normalization binary: speech
+        // recognition only. The revision is the commit behind tag v0.18.8.
+        .package(
+            url: "https://github.com/FluidInference/FluidAudio.git",
+            revision: "7e73ea3099706a21cf06e478c4440d1e9cdd0830",
+            traits: []
+        ),
+    ],
+    targets: [
+        // Shared types and the interfaces between modules. Depends on nothing.
+        .target(name: "AVCore"),
+        .testTarget(name: "AVCoreTests", dependencies: ["AVCore"]),
+
+        // Microphone capture, crash-safe pieces on disk, recovery, discard.
+        .target(name: "AVCapture", dependencies: ["AVCore"]),
+        .testTarget(name: "AVCaptureTests", dependencies: ["AVCapture", "AVCore"]),
+
+        // Ogg Opus writing and reading, M4A and WAV for sharing.
+        .target(name: "AVEncoding", dependencies: ["AVCore"]),
+        .testTarget(name: "AVEncodingTests", dependencies: ["AVEncoding", "AVCore"]),
+
+        // The recordings library in the desktop's file formats.
+        .target(name: "AVLibrary", dependencies: ["AVCore"]),
+        .testTarget(name: "AVLibraryTests", dependencies: ["AVLibrary", "AVCore"]),
+
+        // Explicit model setup: consent, download, verify, remove.
+        .target(name: "AVModels", dependencies: ["AVCore"]),
+        .testTarget(name: "AVModelsTests", dependencies: ["AVModels", "AVCore"]),
+
+        // Engines and the resumable transcription queue.
+        .target(
+            name: "AVTranscription",
+            dependencies: [
+                "AVCore",
+                .product(name: "FluidAudio", package: "FluidAudio"),
+            ]
+        ),
+        .testTarget(name: "AVTranscriptionTests", dependencies: ["AVTranscription", "AVCore"]),
+    ],
+    swiftLanguageModes: [.v6]
+)

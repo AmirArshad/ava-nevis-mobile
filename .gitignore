@@ -1,0 +1,19 @@
+# Xcode and SwiftPM
+DerivedData/
+.build/
+.swiftpm/
+xcuserdata/
+*.xcuserstate
+*.xcresult
+build/
+
+# Machine-specific settings: the signing team lives here and is never committed
+App/Config/Local.xcconfig
+
+# Models are never committed
+*.mlmodelc/
+*.mlpackage/
+*.gguf
+*.onnx
+
+.DS_Store

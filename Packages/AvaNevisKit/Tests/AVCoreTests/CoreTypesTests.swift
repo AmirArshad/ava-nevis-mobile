@@ -1,0 +1,54 @@
+import Foundation
+import Testing
+@testable import AVCore
+
+@Suite struct CoreTypesTests {
+    @Test func timestampsMatchTheDesktopFormat() {
+        #expect(formatTranscriptTimestamp(0) == "00:00")
+        #expect(formatTranscriptTimestamp(59.9) == "00:59")
+        #expect(formatTranscriptTimestamp(61) == "01:01")
+        #expect(formatTranscriptTimestamp(3600) == "01:00:00")
+        #expect(formatTranscriptTimestamp(-4) == "00:00")
+        #expect(formatTranscriptTimestamp(.nan) == "00:00")
+    }
+
+    @Test func identifiersEncodeAsPlainStrings() throws {
+        let data = try JSONEncoder().encode([RecordingID("20261225_101500")])
+        #expect(String(decoding: data, as: UTF8.self) == "[\"20261225_101500\"]")
+        #expect(try JSONDecoder().decode([RecordingID].self, from: data) == [RecordingID("20261225_101500")])
+    }
+
+    @Test func captureFormatIs48kMono() {
+        #expect(PCMFormat.capture.sampleRate == 48_000)
+        #expect(PCMFormat.capture.channels == 1)
+        #expect(PCMFormat.capture.bytesPerFrame == 2)
+        #expect(PCMFormat.capture.frames(in: 1.5) == 72_000)
+        #expect(PCMFormat.capture.duration(ofFrames: 24_000) == 0.5)
+    }
+
+    @Test func atomicWriteReplacesTheWholeFile() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("avcore-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("state.json")
+        try DurableFile.writeAtomically(Data("first".utf8), to: file)
+        try DurableFile.writeAtomically(Data("second".utf8), to: file)
+        #expect(try String(contentsOf: file, encoding: .utf8) == "second")
+        // No temporary file is left behind.
+        #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == ["state.json"])
+    }
+
+    @Test func aBroadcasterDeliversToEverySubscriber() async {
+        let broadcaster = Broadcaster<Int>()
+        let first = broadcaster.stream(initial: 0)
+        let second = broadcaster.stream()
+        broadcaster.send(1)
+        broadcaster.finish()
+        var a: [Int] = []
+        for await value in first { a.append(value) }
+        var b: [Int] = []
+        for await value in second { b.append(value) }
+        #expect(a == [0, 1])
+        #expect(b == [1])
+    }
+}

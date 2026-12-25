@@ -1,0 +1,107 @@
+import Foundation
+
+// Model setup as the rest of the app sees it. AVModels implements
+// `ModelSetupService` for catalogue models (Parakeet). Apple's speech language
+// pack is a system asset with the same states but no size and no pin: iOS
+// reports progress only and updates installed assets by itself.
+
+public enum ModelKind: String, Codable, Sendable {
+    /// Files the app downloads from a pinned source and verifies itself.
+    case pinnedDownload
+    /// An asset iOS downloads and keeps up to date after the app asks for it.
+    case systemAsset
+}
+
+public struct ModelDescriptor: Hashable, Identifiable, Codable, Sendable {
+    public var id: ModelID
+    public var name: String
+    /// What it is for, in one plain sentence. Shown before any download.
+    public var purpose: String
+    public var kind: ModelKind
+    /// Bytes to download. `nil` for a system asset: the system exposes no size,
+    /// and the app must say so and not invent one.
+    public var downloadSize: Int64?
+    /// Where the files come from, for the consent screen (`huggingface.co/...`).
+    public var source: String?
+    /// The pinned revision. `nil` for a system asset.
+    public var revision: String?
+    public var license: String?
+    /// The credit the licence asks for, shown in the notices screen.
+    public var attribution: String?
+
+    public init(
+        id: ModelID,
+        name: String,
+        purpose: String,
+        kind: ModelKind,
+        downloadSize: Int64?,
+        source: String?,
+        revision: String?,
+        license: String?,
+        attribution: String?
+    ) {
+        self.id = id
+        self.name = name
+        self.purpose = purpose
+        self.kind = kind
+        self.downloadSize = downloadSize
+        self.source = source
+        self.revision = revision
+        self.license = license
+        self.attribution = attribution
+    }
+}
+
+public enum ModelWaitReason: String, Codable, Sendable {
+    /// No connection, or the system is holding the transfer for Wi-Fi.
+    case waitingForConnection
+    case waitingForWiFi
+}
+
+public enum ModelSetupState: Hashable, Sendable {
+    case notInstalled
+    /// The user agreed and the download has not been able to start or go on.
+    case waiting(ModelWaitReason)
+    /// `totalBytes` is `nil` for a system asset.
+    case downloading(receivedBytes: Int64, totalBytes: Int64?, fraction: Double)
+    /// Every file is being hashed against the pinned manifest.
+    case verifying
+    /// Installed and loading for the first time. Can take over a minute.
+    case preparing
+    case ready
+    case removing
+    /// Nothing partial counts as installed. `code` is stable; `message` is for the user.
+    case failed(code: String, message: String)
+}
+
+public enum ModelSetupError: Error, Hashable, Sendable {
+    case unknownModel(ModelID)
+    case notEnoughStorage(neededBytes: Int64, freeBytes: Int64)
+    /// A file did not match its pinned size or SHA-256. Nothing was installed.
+    case verificationFailed(file: String)
+    case downloadFailed(String)
+    case cancelled
+    case busy
+}
+
+public protocol ModelSetupService: Sendable {
+    func models() async -> [ModelDescriptor]
+    func state(of model: ModelID) async -> ModelSetupState
+
+    /// A new stream for each caller. It starts with the current state.
+    func stateStream(of model: ModelID) async -> AsyncStream<ModelSetupState>
+
+    /// Starts or resumes the download. Call only after the user has seen the
+    /// size and agreed: this is the consent point, and the only place in the app
+    /// that opens a network connection.
+    func install(_ model: ModelID) async throws(ModelSetupError)
+
+    /// Stops a download. What was there before stays as it was.
+    func cancel(_ model: ModelID) async
+
+    /// Deletes only app-managed files of this model.
+    func remove(_ model: ModelID) async throws(ModelSetupError)
+
+    /// The folder of a verified, installed model. `nil` unless `ready`.
+    func installedLocation(of model: ModelID) async -> URL?
+}
