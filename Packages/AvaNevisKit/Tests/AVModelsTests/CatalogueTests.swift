@@ -1,0 +1,186 @@
+import AVCore
+@testable import AVModels
+import Foundation
+import Testing
+
+@Suite(.timeLimit(.minutes(1))) struct CatalogueTests {
+    private func manifest() throws -> ModelManifest {
+        let url = try ModelCatalogue.manifestURL(try #require(ModelCatalogue.manifestNames.first))
+        return try ModelManifest.decode(Data(contentsOf: url))
+    }
+
+    @Test func bundledManifestIsConsistent() throws {
+        let manifest = try manifest()
+        for variant in manifest.model.variants {
+            let files = variant.files
+            #expect(files.reduce(0) { $0 + $1.sizeBytes } == variant.totalSizeBytes)
+            #expect(Set(files.map { $0.path.lowercased() }).count == files.count)
+            #expect(files.allSatisfy { !$0.path.contains("..") && !$0.path.hasPrefix("/") && !$0.path.contains("\\") })
+            #expect(files.allSatisfy { $0.sha256.wholeMatch(of: /[0-9a-f]{64}/) != nil })
+        }
+        #expect(manifest.model.revision.wholeMatch(of: /[0-9a-f]{40}/) != nil)
+        #expect(manifest.model.host == "huggingface.co")
+    }
+
+    @Test func bundledCatalogueHasTheFilesTheEngineLoads() throws {
+        let catalogue = try ModelCatalogue.bundled()
+        let model = try #require(catalogue[ModelCatalogue.parakeetV3])
+        #expect(catalogue.models.count == 1)
+        #expect(model.repository == "FluidInference/parakeet-tdt-0.6b-v3-coreml")
+        #expect(model.revision == "7dd20fe6b1797d35f5e3307e8b1732d9a178edfe")
+        #expect(Set(model.files.map { $0.path.components(separatedBy: "/")[0] }) == [
+            "Preprocessor.mlmodelc", "Encoder.mlmodelc", "Decoder.mlmodelc", "JointDecisionv3.mlmodelc",
+            "parakeet_vocab.json",
+        ])
+        #expect(model.descriptor.downloadSize == model.files.reduce(0) { $0 + $1.sizeBytes })
+        #expect(model.descriptor.license == "CC-BY-4.0")
+        #expect(model.attribution.contains("NVIDIA") && model.attribution.contains("FluidInference"))
+        for file in model.files {
+            let url = try #require(URL(string: "https://\(model.host)\(model.urlPath(of: file))"))
+            #expect(DownloadPolicy.production.allows(url))
+            #expect(url.path.contains("/resolve/\(model.revision)/"))
+        }
+    }
+
+    @Test func aSecondVariantFitsTheManifest() throws {
+        var manifest = try manifest()
+        var second = manifest.model.variants[0]
+        second.id = "int4"
+        second.files.removeLast()
+        second.totalSizeBytes = second.files.reduce(0) { $0 + $1.sizeBytes }
+        manifest.model.variants.append(second)
+        let first = try manifest.pinnedModel()
+        let other = try manifest.pinnedModel(variant: "int4")
+        #expect(first.variant == "int8" && other.variant == "int4")
+        #expect(first.manifestDigest != other.manifestDigest)
+        #expect(throws: ModelCatalogueError.self) { try manifest.pinnedModel(variant: "none") }
+        manifest.model.variants[0].totalSizeBytes += 1
+        #expect(throws: ModelCatalogueError.self) { try manifest.pinnedModel() }
+    }
+
+    @Test(arguments: [
+        "../x", "a/../../x", "/etc/passwd", "a//b", "a/", "", ".", "..", ".hidden", "a/.trash", "a\\b", "a\0b",
+        "%2e%2e/x", "é", "installed.json", "a?b", "a#b",
+    ])
+    func hostilePathsAreRefused(path: String) {
+        #expect(throws: ModelCatalogueError.self) { try model(files: [file(path)]) }
+    }
+
+    @Test func otherHostileFieldsAreRefused() throws {
+        _ = try model(files: [file("a/b"), file("a/c")])
+        #expect(throws: ModelCatalogueError.self) { try model(files: [file("a/b"), file("A/B")]) }
+        #expect(throws: ModelCatalogueError.self) { try model(files: [file("a"), file("a/b")]) }
+        #expect(throws: ModelCatalogueError.self) { try model(files: []) }
+        #expect(throws: ModelCatalogueError.self) { try model(files: [file("a", size: 0)]) }
+        #expect(throws: ModelCatalogueError.self) { try model(files: [file("a", size: .max), file("b")]) }
+        #expect(throws: ModelCatalogueError.self) { try model(files: [file("a", hash: String(repeating: "A", count: 64))]) }
+        #expect(throws: ModelCatalogueError.self) { try model(files: [file("a", hash: "ab")]) }
+        #expect(throws: ModelCatalogueError.self) { try model(id: "..", files: [file("a")]) }
+        #expect(throws: ModelCatalogueError.self) { try model(revision: "main", files: [file("a")]) }
+        #expect(throws: ModelCatalogueError.self) { try model(host: "example.com", files: [file("a")]) }
+        #expect(throws: ModelCatalogueError.self) { try model(repository: "a/../b", files: [file("a")]) }
+    }
+
+    @Test func consentFactsNameEverything() throws {
+        let model = try #require(try ModelCatalogue.bundled()[ModelCatalogue.parakeetV3])
+        let facts = model.consentFacts(deviceName: "iPad", locale: Locale(identifier: "en_US"))
+        #expect(facts.modelName == "Parakeet v3")
+        #expect(facts.downloadBytes == 483_105_645)
+        #expect(facts.downloadSize == "483.1 MB (483,105,645 bytes)")
+        #expect(facts.sourceHost == "huggingface.co")
+        #expect(facts.repository == "FluidInference/parakeet-tdt-0.6b-v3-coreml")
+        #expect(facts.revision == "7dd20fe")
+        #expect(facts.license == "CC-BY-4.0")
+        #expect(facts.privacy == "Stays on this iPad and is used only on this device.")
+        #expect(!facts.purpose.isEmpty)
+    }
+
+    private func file(_ path: String, size: Int64 = 1, hash: String = String(repeating: "0", count: 64)) -> PinnedFile {
+        PinnedFile(path: path, sizeBytes: size, sha256: hash)
+    }
+
+    private func model(
+        id: String = "m", host: String = "huggingface.co", repository: String = "a/b",
+        revision: String = Rig.revisionA, files: [PinnedFile]
+    ) throws -> PinnedModel {
+        try PinnedModel(
+            id: ModelID(rawValue: id), name: "n", purpose: "p", host: host, repository: repository,
+            revision: revision, license: "l", attribution: "a", variant: "v", files: files
+        )
+    }
+}
+
+@Suite(.timeLimit(.minutes(1))) struct DownloadRulesTests {
+    @Test func productionHostsAreFixed() {
+        #expect(DownloadPolicy.production.scheme == "https")
+        #expect(DownloadPolicy.production.hosts == ["huggingface.co", "us.aws.cdn.hf.co"])
+        #expect(PinnedModelStore.Environment.live.origin == nil)
+        #expect(PinnedModelStore.Environment.live.policy.hosts == DownloadPolicy.production.hosts)
+    }
+
+    @Test(arguments: [
+        ("https://huggingface.co/a", true),
+        ("https://us.aws.cdn.hf.co/a?signature=x", true),
+        ("https://HuggingFace.co:443/a", true),
+        ("http://huggingface.co/a", false),
+        ("https://huggingface.co:8443/a", false),
+        ("https://huggingface.co.example.com/a", false),
+        ("https://evil.hf.co/a", false),
+        ("https://user:pw@huggingface.co/a", false),
+        ("https://huggingface.co@example.com/a", false),
+        ("file:///etc/passwd", false),
+    ])
+    func productionPolicy(address: String, allowed: Bool) throws {
+        #expect(DownloadPolicy.production.allows(try #require(URL(string: address))) == allowed)
+    }
+
+    @Test func waitReasons() {
+        let metered = NetworkFacts(hasConnection: true, isMetered: true)
+        let wifi = NetworkFacts(hasConnection: true, isMetered: false)
+        let none = NetworkFacts(hasConnection: false, isMetered: false)
+        #expect(DownloadRules.waitReason(network: metered, allowsCellular: false) == .waitingForWiFi)
+        #expect(DownloadRules.waitReason(network: metered, allowsCellular: true) == .waitingForConnection)
+        #expect(DownloadRules.waitReason(network: wifi, allowsCellular: false) == .waitingForConnection)
+        #expect(DownloadRules.waitReason(network: none, allowsCellular: false) == .waitingForConnection)
+        #expect(DownloadRules.waitReason(network: nil, allowsCellular: false) == .waitingForConnection)
+        #expect(!DownloadRules.isUsable(metered, allowsCellular: false) && DownloadRules.isUsable(metered, allowsCellular: true))
+        #expect(DownloadRules.isUsable(wifi, allowsCellular: false))
+        #expect(!DownloadRules.isUsable(none, allowsCellular: true) && !DownloadRules.isUsable(nil, allowsCellular: true))
+    }
+
+    @Test func sessionKeepsNothing() {
+        for allowed in [false, true] {
+            let configuration = DownloadRules.configuration(allowsCellular: allowed)
+            #expect(configuration.httpCookieStorage == nil && configuration.urlCache == nil)
+            #expect(configuration.urlCredentialStorage == nil && configuration.identifier == nil)
+            #expect(configuration.waitsForConnectivity)
+            #expect(configuration.allowsCellularAccess == allowed)
+            #expect(configuration.allowsExpensiveNetworkAccess == allowed)
+            #expect(configuration.allowsConstrainedNetworkAccess == allowed)
+        }
+    }
+
+    @Test func transientErrors() {
+        #expect(DownloadRules.isTransient(.networkConnectionLost) && DownloadRules.isTransient(.timedOut))
+        #expect(!DownloadRules.isTransient(.serverCertificateUntrusted) && !DownloadRules.isTransient(.cancelled))
+        #expect(DownloadRules.isTransient(httpStatus: 503) && !DownloadRules.isTransient(httpStatus: 404))
+    }
+
+    @Test func responsePlans() {
+        func plan(_ status: Int, _ range: String? = nil, _ length: Int64? = nil, from offset: Int64) -> DownloadRules.ResponsePlan {
+            DownloadRules.plan(status: status, contentRange: range, contentLength: length, offset: offset, expectedSize: 100)
+        }
+        #expect(plan(200, nil, 100, from: 0) == .write(at: 0))
+        #expect(plan(200, nil, 100, from: 40) == .write(at: 0))
+        #expect(plan(200, nil, 99, from: 0) == .wrongSize)
+        #expect(plan(206, "bytes 40-99/100", 60, from: 40) == .write(at: 40))
+        #expect(plan(206, "bytes 40-99/*", 60, from: 40) == .write(at: 40))
+        #expect(plan(206, "bytes 41-99/100", 59, from: 40) == .startOver)
+        #expect(plan(206, "bytes 40-98/100", 59, from: 40) == .startOver)
+        #expect(plan(206, "bytes 40-199/200", 160, from: 40) == .wrongSize)
+        #expect(plan(206, nil, 60, from: 40) == .startOver)
+        #expect(plan(206, "bytes 0-99/100", 100, from: 0) == .startOver)
+        #expect(plan(416, "bytes */100", 0, from: 40) == .startOver)
+        #expect(plan(404, nil, 0, from: 0) == .serverError(404))
+    }
+}

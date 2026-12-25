@@ -1,0 +1,151 @@
+import AVCore
+import Foundation
+
+/// Where a download may go. Checked for the first address and again for every
+/// redirect, before any connection to it is made.
+struct DownloadPolicy: Sendable {
+    var scheme: String
+    /// Exact names. No wildcards: a new delivery host is a reviewed change here.
+    var hosts: Set<String>
+    /// `nil` accepts only the scheme's own port.
+    var ports: Set<Int>?
+
+    /// `huggingface.co` serves small files itself and sends large ones to
+    /// `us.aws.cdn.hf.co`. Those are the hosts seen in the redirects of the
+    /// pinned files when the manifest was made. If the source moves to another
+    /// delivery host, downloads fail with a clear message until it is added.
+    static let production = DownloadPolicy(
+        scheme: "https",
+        hosts: ["huggingface.co", "us.aws.cdn.hf.co"],
+        ports: nil
+    )
+
+    func allows(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == scheme,
+              let host = url.host(percentEncoded: false)?.lowercased(), hosts.contains(host),
+              url.user == nil, url.password == nil
+        else { return false }
+        guard let port = url.port else { return true }
+        return ports.map { $0.contains(port) } ?? (port == 443)
+    }
+}
+
+/// What the network looks like, reduced to what decides the wording of a wait.
+struct NetworkFacts: Hashable, Sendable {
+    /// There is a usable connection, or one the system withholds because it is
+    /// cellular.
+    var hasConnection: Bool
+    /// Cellular, a personal hotspot, or Low Data Mode.
+    var isMetered: Bool
+}
+
+enum DownloadRules {
+    static let userAgent = "AvaNevis"
+    static let maximumRedirects = 5
+
+    /// Whether this download could be running on the network as it is.
+    static func isUsable(_ network: NetworkFacts?, allowsCellular: Bool) -> Bool {
+        guard let network else { return false }
+        return network.hasConnection && (allowsCellular || !network.isMetered)
+    }
+
+    /// Waiting for Wi-Fi means: there is a connection, and it is one the user
+    /// has not allowed for this download. Anything else is waiting for a connection.
+    static func waitReason(network: NetworkFacts?, allowsCellular: Bool) -> ModelWaitReason {
+        guard let network, network.hasConnection, network.isMetered, !allowsCellular else {
+            return .waitingForConnection
+        }
+        return .waitingForWiFi
+    }
+
+    /// Errors that a later attempt can cure without anything else changing.
+    static func isTransient(_ code: URLError.Code) -> Bool {
+        switch code {
+        case .timedOut, .networkConnectionLost, .notConnectedToInternet,
+             .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed:
+            true
+        default:
+            false
+        }
+    }
+
+    static func isTransient(httpStatus: Int) -> Bool {
+        [408, 429, 500, 502, 503, 504].contains(httpStatus)
+    }
+
+    /// A foreground session that keeps nothing: no cookies, cache or credentials.
+    ///
+    /// Transfers stop when the app is suspended. A background `URLSession` would
+    /// let the system carry on, at times it chooses. It would need download
+    /// tasks in place of data tasks (the system hands over a finished file, so
+    /// the partial file is the system's and not ours), a fixed session identifier
+    /// reconnected at launch, and wait states taken from elsewhere because
+    /// `waitsForConnectivity` is ignored there. It must stay visible and
+    /// cancellable in the app, and pass the same verification.
+    static func configuration(allowsCellular: Bool) -> URLSessionConfiguration {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpCookieStorage = nil
+        configuration.httpCookieAcceptPolicy = .never
+        configuration.httpShouldSetCookies = false
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.urlCredentialStorage = nil
+        configuration.waitsForConnectivity = true
+        configuration.allowsCellularAccess = allowsCellular
+        configuration.allowsExpensiveNetworkAccess = allowsCellular
+        configuration.allowsConstrainedNetworkAccess = allowsCellular
+        configuration.timeoutIntervalForRequest = 60
+        configuration.httpAdditionalHeaders = headers
+        return configuration
+    }
+
+    /// `identity` keeps byte counts equal to the pinned sizes. The language is
+    /// fixed so the request does not carry the user's own.
+    static let headers = [
+        "User-Agent": userAgent,
+        "Accept": "*/*",
+        "Accept-Encoding": "identity",
+        "Accept-Language": "*",
+    ]
+
+    enum ResponsePlan: Hashable, Sendable {
+        case write(at: Int64)
+        /// The partial file cannot be continued. Delete it and start over.
+        case startOver
+        case wrongSize
+        case serverError(Int)
+    }
+
+    /// Decides what to do with a response to a request that asked for the bytes
+    /// from `offset` (0: the whole file).
+    static func plan(
+        status: Int,
+        contentRange: String?,
+        contentLength: Int64?,
+        offset: Int64,
+        expectedSize: Int64
+    ) -> ResponsePlan {
+        switch status {
+        case 200:
+            // The whole file, also when a range was asked for and ignored.
+            if let contentLength, contentLength != expectedSize { return .wrongSize }
+            return .write(at: 0)
+        case 206:
+            guard offset > 0, let range = contentRange.flatMap(parseContentRange) else { return .startOver }
+            if let total = range.total, total != expectedSize { return .wrongSize }
+            guard range.start == offset, range.end == expectedSize - 1 else { return .startOver }
+            return .write(at: offset)
+        case 416:
+            return offset > 0 ? .startOver : .serverError(status)
+        default:
+            return .serverError(status)
+        }
+    }
+
+    static func parseContentRange(_ value: String) -> (start: Int64, end: Int64, total: Int64?)? {
+        guard let match = value.wholeMatch(of: /(?i:bytes)\s+(\d+)-(\d+)\/(\d+|\*)/),
+              let start = Int64(match.1), let end = Int64(match.2), start <= end
+        else { return nil }
+        return (start, end, Int64(match.3))
+    }
+}

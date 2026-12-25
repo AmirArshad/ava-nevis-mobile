@@ -1,0 +1,166 @@
+import AVCore
+@testable import AVModels
+import CryptoKit
+import Foundation
+import Testing
+
+struct SimulatedCrash: Error {}
+
+/// A temporary app container, a loopback server and a small pinned model on it.
+final class Rig: Sendable {
+    static let revisionA = String(repeating: "a1", count: 20)
+    static let revisionB = String(repeating: "b2", count: 20)
+    static let id = ModelID(rawValue: "test-model")
+    static let big = "Encoder.mlmodelc/weights/weight.bin"
+
+    let root: URL
+    let directories: AppDirectories
+    let server: LoopbackServer
+    /// Whether a partial file of this size is on disk.
+    let hasArrived: @Sendable (Int) -> Bool
+
+    init() async throws {
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("AVModelsTests-\(UUID().uuidString)")
+        directories = AppDirectories(root: root.appendingPathComponent("app"), exports: root.appendingPathComponent("exports"))
+        let partials = directories.modelStaging.appendingPathComponent("test-model")
+        hasArrived = { count in
+            [Rig.revisionA, Rig.revisionB].contains { revision in
+                let folder = partials.appendingPathComponent("\(revision)/partial")
+                let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+                return names.contains { FileState.of(folder.appendingPathComponent($0)).size == Int64(count) }
+            }
+        }
+        server = LoopbackServer(hasArrived: hasArrived)
+        try await server.start()
+    }
+
+    deinit { try? FileManager.default.removeItem(at: root) }
+
+    static func bytes(_ count: Int, seed: UInt64) -> Data {
+        var state = seed
+        var data = Data(capacity: count + 8)
+        while data.count < count {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            withUnsafeBytes(of: state >> 8) { data.append(contentsOf: $0.prefix(7)) }
+        }
+        return data.prefix(count)
+    }
+
+    /// Four files in nested folders; the largest is 2 MB.
+    static func contents(seed: UInt64 = 1) -> [(path: String, data: Data)] {
+        [
+            ("Encoder.mlmodelc/model.mil", bytes(5_000, seed: seed)),
+            (big, bytes(2_000_000, seed: seed + 1)),
+            ("Decoder.mlmodelc/weights/weight.bin", bytes(300_000, seed: seed + 2)),
+            ("vocab.json", bytes(1_234, seed: seed + 3)),
+        ]
+    }
+
+    /// Puts the files on the server and pins them.
+    func publish(
+        revision: String = revisionA, variant: String = "int8", seed: UInt64 = 1
+    ) throws -> PinnedModel {
+        let contents = Self.contents(seed: seed)
+        let model = try PinnedModel(
+            id: Self.id, name: "Test", purpose: "Testing.", host: "huggingface.co", repository: "Test/model",
+            revision: revision, license: "MIT", attribution: "Nobody", variant: variant,
+            files: contents.map {
+                PinnedFile(path: $0.path, sizeBytes: Int64($0.data.count), sha256: SHA256.hash(data: $0.data).hexString)
+            }
+        )
+        for (path, data) in contents { server.serve(data, at: Self.address(path, revision)) }
+        return model
+    }
+
+    static func address(_ path: String, _ revision: String = revisionA) -> String {
+        "/Test/model/resolve/\(revision)/\(path)"
+    }
+
+    func store(
+        _ models: PinnedModel...,
+        retries: Int = 0,
+        delay: Duration = .zero,
+        policy: DownloadPolicy? = nil,
+        freeBytes: Int64? = nil,
+        crashAt: PinnedModelStore.Step? = nil
+    ) throws -> PinnedModelStore {
+        var environment = PinnedModelStore.Environment.live
+        environment.origin = server.origin
+        environment.policy = policy ?? DownloadPolicy(scheme: "http", hosts: ["127.0.0.1"], ports: [Int(server.port)])
+        environment.retryDelays = Array(repeating: delay, count: retries)
+        environment.waitLimit = .milliseconds(50)
+        environment.freeBytes = { _ in freeBytes }
+        if let crashAt {
+            environment.checkpoint = { if $0 == crashAt { throw SimulatedCrash() } }
+        }
+        // The Mac running the tests may itself be on a metered connection.
+        environment.configuration = { _ in DownloadRules.configuration(allowsCellular: true) }
+        return PinnedModelStore(
+            directories: directories, catalogue: try ModelCatalogue(models: models), environment: environment
+        )
+    }
+
+    func installFolder(_ revision: String = revisionA) -> URL {
+        directories.models.appendingPathComponent("test-model/\(revision)")
+    }
+    func stagingFolder(_ revision: String = revisionA) -> URL {
+        directories.modelStaging.appendingPathComponent("test-model/\(revision)")
+    }
+    func partialFile(_ model: PinnedModel, _ path: String) -> URL {
+        stagingFolder(model.revision).appendingPathComponent("partial/\(model.files.first { $0.path == path }!.sha256)")
+    }
+
+    func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
+
+    /// Installed, whole, and nothing left behind.
+    func expectInstalled(_ store: PinnedModelStore, _ model: PinnedModel, seed: UInt64 = 1) async throws {
+        #expect(await store.state(of: Self.id) == .ready)
+        let folder = try #require(await store.installedLocation(of: Self.id))
+        #expect(folder.lastPathComponent == model.revision)
+        for (path, data) in Self.contents(seed: seed) {
+            #expect(try Data(contentsOf: folder.appendingPathComponent(path)) == data)
+        }
+        #expect(!exists(stagingFolder(model.revision)))
+        #expect(try trash().isEmpty)
+    }
+
+    func expectNotInstalled(_ store: PinnedModelStore) async {
+        #expect(await store.installedLocation(of: Self.id) == nil)
+        #expect(await store.state(of: Self.id) != .ready)
+    }
+
+    func trash() throws -> [String] {
+        let url = directories.modelStaging.appendingPathComponent(".trash")
+        return exists(url) ? try FileManager.default.contentsOfDirectory(atPath: url.path) : []
+    }
+}
+
+/// Collects every state a subscriber hears.
+actor StateLog {
+    private(set) var states: [ModelSetupState] = []
+    private var task: Task<Void, Never>?
+
+    init(_ store: PinnedModelStore) async {
+        let stream = await store.stateStream(of: Rig.id)
+        task = Task { [weak self] in
+            for await state in stream { await self?.add(state) }
+        }
+    }
+
+    deinit { task?.cancel() }
+    private func add(_ state: ModelSetupState) { states.append(state) }
+
+    /// Waits for a state, at most ten seconds.
+    func wait(until matches: @Sendable (ModelSetupState) -> Bool) async -> Bool {
+        for _ in 0..<2_000 {
+            if states.contains(where: matches) { return true }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        return false
+    }
+}
+
+extension ModelSetupState {
+    var received: Int64? { if case .downloading(let bytes, _, _) = self { bytes } else { nil } }
+    var failureCode: String? { if case .failed(let code, _) = self { code } else { nil } }
+}

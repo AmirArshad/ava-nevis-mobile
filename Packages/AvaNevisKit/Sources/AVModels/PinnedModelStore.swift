@@ -1,0 +1,568 @@
+import AVCore
+import Foundation
+
+/// What a setup screen needs beyond the state.
+public struct ModelSetupDetails: Hashable, Sendable {
+    /// Bytes of an unfinished download that are already on the device. Above
+    /// zero with state `notInstalled` means "partly downloaded"; going on is the
+    /// user's tap on the same button, which calls `install`.
+    public var stagedBytes: Int64
+    public var totalBytes: Int64
+    /// Free space `install` asks for right now.
+    public var neededBytes: Int64
+    /// The revision that would be used today. `nil`: none.
+    public var installedRevision: String?
+    /// An older set is installed and usable, and the catalogue has a newer one.
+    public var updateAvailable: Bool
+}
+
+/// Downloads, verifies, installs and removes the catalogue's models.
+///
+/// It is the only place in the app that opens a network connection, and only
+/// inside `install`. Making the store, listing models, reading states and
+/// tidying up after a crash never do.
+public actor PinnedModelStore: ModelSetupService {
+    private let catalogue: ModelCatalogue
+    private let files: ModelFiles
+    private let environment: Environment
+    private let board = ModelStateBoard()
+    private var allowsCellular: Bool
+    private var operations: [ModelID: Task<Result<Void, ModelSetupError>, Never>] = [:]
+    private var housekeeping: Task<Void, Never>?
+
+    /// The parts tests replace. The app always uses `.live`.
+    struct Environment: Sendable {
+        var policy = DownloadPolicy.production
+        /// Replaces `https://<host>` in tests.
+        var origin: URL?
+        var configuration: @Sendable (_ allowsCellular: Bool) -> URLSessionConfiguration = DownloadRules.configuration
+        var freeBytes: @Sendable (URL) -> Int64? = PinnedModelStore.freeBytes
+        /// Pauses before the second, third… attempt at a file after a lost
+        /// connection. Their number bounds the attempts.
+        var retryDelays: [Duration] = [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(15)]
+        /// How long one attempt may wait for a connection before a new one is made.
+        var waitLimit: Duration = .seconds(10)
+        var now: @Sendable () -> Date = { Date() }
+        /// Called between steps. Tests throw here to stop as a crash would.
+        var checkpoint: @Sendable (Step) throws -> Void = { _ in }
+
+        static let live = Environment()
+    }
+
+    enum Step: Hashable, Sendable {
+        case staged(String)
+        case allVerified
+        case moved
+        case receiptWritten
+        case removedStaging
+    }
+
+    /// Room kept free beyond the model itself, so a download never fills the
+    /// device while a recording may need space.
+    static let storageMargin: Int64 = 200_000_000
+
+    /// - Parameter allowsCellular: Off, a download waits for Wi-Fi that is
+    ///   neither a personal hotspot nor in Low Data Mode.
+    public init(directories: AppDirectories, catalogue: ModelCatalogue, allowsCellular: Bool = false) {
+        self.init(directories: directories, catalogue: catalogue, allowsCellular: allowsCellular, environment: .live)
+    }
+
+    init(directories: AppDirectories, catalogue: ModelCatalogue, allowsCellular: Bool = false, environment: Environment) {
+        self.catalogue = catalogue
+        self.allowsCellular = allowsCellular
+        self.environment = environment
+        files = ModelFiles(directories: directories)
+    }
+
+    /// Takes effect with the next `install`.
+    public func setAllowsCellular(_ allowed: Bool) { allowsCellular = allowed }
+
+    // MARK: Reading
+
+    public func models() -> [ModelDescriptor] { catalogue.models.map(\.descriptor) }
+
+    /// What the user must see before `install`. `nil` for an unknown model.
+    public func consentFacts(for model: ModelID, deviceName: String) -> ModelConsentFacts? {
+        catalogue[model]?.consentFacts(deviceName: deviceName)
+    }
+
+    public func details(of model: ModelID) async -> ModelSetupDetails? {
+        guard let pinned = catalogue[model] else { return nil }
+        await performHousekeeping()
+        let usable = files.usableSet(pinned)
+        let staged = files.stagedBytes(pinned)
+        return ModelSetupDetails(
+            stagedBytes: staged,
+            totalBytes: pinned.totalSizeBytes,
+            neededBytes: Self.neededBytes(total: pinned.totalSizeBytes, staged: staged),
+            installedRevision: usable?.receipt.revision,
+            updateAvailable: usable != nil && usable?.receipt.manifestDigest != pinned.manifestDigest
+        )
+    }
+
+    public func state(of model: ModelID) async -> ModelSetupState {
+        await performHousekeeping()
+        return board.live(model) ?? stateOnDisk(model)
+    }
+
+    public func stateStream(of model: ModelID) async -> AsyncStream<ModelSetupState> {
+        await performHousekeeping()
+        return board.stream(model, onDisk: stateOnDisk(model))
+    }
+
+    /// While a newer revision downloads, this is still the older, verified one.
+    public func installedLocation(of model: ModelID) async -> URL? {
+        guard let pinned = catalogue[model] else { return nil }
+        await performHousekeeping()
+        return files.usableSet(pinned)?.folder
+    }
+
+    private func stateOnDisk(_ model: ModelID) -> ModelSetupState {
+        catalogue[model].flatMap(files.usableSet) == nil ? .notInstalled : .ready
+    }
+
+    // MARK: First load
+
+    /// Shows `preparing` while the transcription engine loads the model for the
+    /// first time. The store does not load models and cannot know when that
+    /// starts or ends, so whoever loads tells it. Ignored unless the model is
+    /// installed and nothing else is going on. It is never stored: after a
+    /// restart the state is `ready` again. Until `markReady`, an update, a check
+    /// and a removal of this model answer `busy`.
+    public func markPreparing(_ model: ModelID) async {
+        await performHousekeeping()
+        guard operations[model] == nil, stateOnDisk(model) == .ready else { return }
+        board.set(.preparing, for: model)
+    }
+
+    /// Ends `preparing`, also after a load that failed: the files are still
+    /// installed. Call `verifyInstalled` if a failed load casts doubt on them.
+    public func markReady(_ model: ModelID) {
+        guard operations[model] == nil, board.live(model) == .preparing else { return }
+        board.clear(model, onDisk: stateOnDisk(model))
+    }
+
+    // MARK: Install
+
+    /// Returns when the model is installed. At once, without a connection, if the
+    /// catalogue's set is there already.
+    public func install(_ model: ModelID) async throws(ModelSetupError) {
+        guard let pinned = catalogue[model] else { throw .unknownModel(model) }
+        await performHousekeeping()
+        if operations[model] == nil, files.currentSet(pinned) != nil {
+            if board.live(model) != .preparing { board.clear(model, onDisk: .ready) }
+            return
+        }
+        try await run(model) { try await self.performInstall(pinned) }
+    }
+
+    /// Returns once the transfer has stopped. Files already verified are kept.
+    /// From the moment the whole set is verified and being moved into place it is
+    /// too late to cancel: the install then finishes, without the network.
+    public func cancel(_ model: ModelID) async {
+        guard let operation = operations[model] else { return }
+        operation.cancel()
+        _ = await operation.value
+    }
+
+    /// Runs one operation on a model at a time and turns its outcome into a state.
+    private func run(
+        _ model: ModelID,
+        _ body: @escaping @Sendable () async throws -> Void
+    ) async throws(ModelSetupError) {
+        // An engine that is loading the files must not have them moved or deleted.
+        guard operations[model] == nil, board.live(model) != .preparing else { throw .busy }
+        let task = Task { () -> Result<Void, ModelSetupError> in
+            var failure: SetupFailure?
+            do { try await body() } catch { failure = SetupFailure(error) }
+            return self.finish(model, failure)
+        }
+        operations[model] = task
+        let result = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+        try result.get()
+    }
+
+    private func finish(_ model: ModelID, _ failure: SetupFailure?) -> Result<Void, ModelSetupError> {
+        operations[model] = nil
+        guard let failure else {
+            board.clear(model, onDisk: stateOnDisk(model))
+            return .success(())
+        }
+        if failure.error == .cancelled {
+            board.clear(model, onDisk: stateOnDisk(model))
+        } else {
+            board.set(.failed(code: failure.code, message: failure.message), for: model)
+        }
+        return .failure(failure.error)
+    }
+
+    private func performInstall(_ model: PinnedModel) async throws {
+        try files.prepareRoots()
+        // A folder that lost files since launch goes back to staging first.
+        if await settle(model) { return }
+
+        let total = model.totalSizeBytes
+        try await recheckStaged(model)
+        let staged = files.stagedBytes(model)
+        let needed = Self.neededBytes(total: total, staged: staged)
+        if let free = environment.freeBytes(files.staging), free < needed {
+            throw SetupFailure.storage(needed: needed, free: free)
+        }
+        board.progress(staged, of: total, for: model.id)
+
+        try await download(model)
+        try environment.checkpoint(.allVerified)
+        try Task.checkCancellation()
+
+        board.set(.verifying, for: model.id)
+        try files.promote(model)
+        try environment.checkpoint(.moved)
+        // Not bound to this task's cancellation: the set is in place, and only
+        // the last check and the receipt are missing.
+        try await Task { try await self.complete(model) }.value
+    }
+
+    /// Hashes what an earlier attempt left as finished, so damage is found
+    /// before the download and not after it.
+    private func recheckStaged(_ model: PinnedModel) async throws {
+        files.pruneStaged(model)
+        let folder = files.stagedFiles(model)
+        let present = model.files.filter { FileState.of(folder.appendingPathComponent($0.path)).kind != .nothing }
+        guard !present.isEmpty else { return }
+        board.set(.verifying, for: model.id)
+        for file in present {
+            let url = folder.appendingPathComponent(file.path)
+            switch try await files.check(file, at: url) {
+            case .good, .missing: break
+            case .wrong: try files.discard(url)
+            case .unreadable: throw SetupFailure.storageProblem
+            }
+        }
+    }
+
+    private func download(_ model: PinnedModel) async throws {
+        let folder = files.stagedFiles(model)
+        let missing = model.files.filter { FileState.of(folder.appendingPathComponent($0.path)).kind == .nothing }
+        guard !missing.isEmpty else { return }
+        try files.createFolder(files.partialFolder(model))
+
+        let board = board
+        let downloader = FileDownloader(
+            configuration: environment.configuration(allowsCellular),
+            policy: environment.policy,
+            allowsCellular: allowsCellular,
+            waitLimit: environment.waitLimit,
+            onWaiting: { board.set(.waiting($0), for: model.id) }
+        )
+        defer { downloader.shutDown() }
+
+        for file in missing {
+            try Task.checkCancellation()
+            try await fetch(file, of: model, with: downloader)
+            let partial = files.partial(file, of: model)
+            switch try await files.check(file, at: partial) {
+            case .good:
+                try files.keep(file, of: model)
+            case .wrong, .missing:
+                try files.discard(partial)
+                throw SetupFailure.verification(file.path)
+            case .unreadable:
+                throw SetupFailure.storageProblem
+            }
+            try environment.checkpoint(.staged(file.path))
+        }
+    }
+
+    /// Fetches one file, trying again after a lost connection. Each attempt goes
+    /// on from what is on disk.
+    private func fetch(_ file: PinnedFile, of model: PinnedModel, with downloader: FileDownloader) async throws {
+        let partial = files.partial(file, of: model)
+        let total = model.totalSizeBytes
+        let others = files.stagedBytes(model) - min(FileState.of(partial).size ?? 0, file.sizeBytes)
+        let board = board
+        let url = try address(of: file, in: model)
+        var delays = environment.retryDelays[...]
+
+        while true {
+            let failure: TransferFailure
+            do {
+                try await downloader.fetch(url, into: partial, size: file.sizeBytes) { received in
+                    board.progress(others + received, of: total, for: model.id)
+                }
+                return
+            } catch {
+                failure = error
+            }
+            switch failure {
+            case .cancelled:
+                throw CancellationError()
+            case .wrongSize:
+                throw SetupFailure.verification(file.path)
+            case .refusedAddress:
+                throw SetupFailure.refusedSource
+            case .storageFull:
+                let needed = Self.neededBytes(total: total, staged: files.stagedBytes(model))
+                throw SetupFailure.storage(needed: needed, free: environment.freeBytes(files.staging) ?? 0)
+            case .write:
+                throw SetupFailure.storageProblem
+            case .other(let reason):
+                throw SetupFailure.download(reason)
+            case .server(let status):
+                guard DownloadRules.isTransient(httpStatus: status), !delays.isEmpty else {
+                    throw SetupFailure.download("the server answered \(status)")
+                }
+            case .startOver:
+                guard !delays.isEmpty else { throw SetupFailure.download("the download could not be continued") }
+            case .stillWaiting(networkIsUsable: false):
+                // No network this download may use. That is not a failed attempt:
+                // wait on, for as long as the user lets it.
+                continue
+            case .stillWaiting:
+                guard !delays.isEmpty else { throw SetupFailure.download("the source could not be reached") }
+            case .connection(let reason):
+                guard !delays.isEmpty else { throw SetupFailure.download(reason) }
+                board.set(.waiting(.waitingForConnection), for: model.id)
+            }
+            try await Task.sleep(for: delays.removeFirst())
+        }
+    }
+
+    private func address(of file: PinnedFile, in model: PinnedModel) throws -> URL {
+        guard let origin = environment.origin ?? URL(string: "https://\(model.host)"),
+              let url = URL(string: model.urlPath(of: file), relativeTo: origin)?.absoluteURL
+        else { throw SetupFailure.refusedSource }
+        return url
+    }
+
+    /// The last steps of an install, also after a crash between the move and the
+    /// receipt: hash every file where it lies, write the receipt, then drop the
+    /// staging folder and older revisions.
+    private func complete(_ model: PinnedModel) async throws {
+        let folder = files.installFolder(model)
+        for file in model.files {
+            let url = folder.appendingPathComponent(file.path)
+            switch try await files.check(file, at: url) {
+            case .good:
+                break
+            case .unreadable:
+                throw SetupFailure.storageProblem
+            case .wrong, .missing:
+                try? files.discard(url)
+                try files.demote(model)
+                throw SetupFailure.verification(file.path)
+            }
+        }
+        try files.writeReceipt(for: model, date: environment.now())
+        try environment.checkpoint(.receiptWritten)
+        removeLeftovers(of: model)
+    }
+
+    /// The model is installed: staging and other revisions are not needed.
+    private func removeLeftovers(of model: PinnedModel) {
+        try? files.discard(files.stagingFolder(model.id))
+        for folder in files.contents(files.modelFolder(model.id)) where folder.lastPathComponent != model.revision {
+            try? files.discard(folder)
+        }
+        for item in files.contents(files.installFolder(model)) where item.lastPathComponent.hasPrefix(".\(SafePath.receiptName).tmp-") {
+            try? files.discard(item)
+        }
+    }
+
+    /// Brings the folder of the current revision into one of two shapes:
+    /// installed, or not there. Returns whether it is the current set.
+    private func settle(_ model: PinnedModel) async -> Bool {
+        let folder = files.installFolder(model)
+        if files.currentSet(model) != nil {
+            removeLeftovers(of: model)
+            return true
+        }
+        // Another set of the same revision that is whole stays until replaced.
+        guard FileState.of(folder).kind != .nothing, files.installedSet(in: folder) == nil else { return false }
+        switch files.receipt(in: folder) {
+        case .unreadable:
+            // Cannot be judged now, for example before the first unlock.
+            return false
+        case .missing where files.hasAllSizes(model.files, in: folder):
+            // Killed after the move: finish it if every hash is right.
+            // `complete` takes the folder back out if one is wrong.
+            return (try? await complete(model)) != nil
+        case .missing, .invalid, .valid:
+            try? files.demote(model)
+            return false
+        }
+    }
+
+    // MARK: Check, remove
+
+    /// Hashes every installed file again. Returns `false` if nothing is
+    /// installed. If a file is damaged the model stops being installed; the good
+    /// files are kept, so installing again fetches only the damaged ones.
+    public func verifyInstalled(_ model: ModelID) async throws(ModelSetupError) -> Bool {
+        guard let pinned = catalogue[model] else { throw .unknownModel(model) }
+        await performHousekeeping()
+        guard operations[model] == nil else { throw .busy }
+        guard let installed = files.usableSet(pinned) else { return false }
+        try await run(model) { try await self.performVerify(installed, of: pinned) }
+        return true
+    }
+
+    private func performVerify(_ installed: InstalledSet, of model: PinnedModel) async throws {
+        board.set(.verifying, for: model.id)
+        for file in installed.receipt.files {
+            let url = installed.folder.appendingPathComponent(file.path)
+            switch try await files.check(file, at: url) {
+            case .good:
+                break
+            case .unreadable:
+                throw SetupFailure.storageProblem
+            case .wrong, .missing:
+                if installed.receipt.manifestDigest == model.manifestDigest {
+                    try? files.discard(url)
+                    try files.demote(model)
+                } else {
+                    try files.discard(installed.folder)
+                }
+                throw SetupFailure.verification(file.path)
+            }
+        }
+    }
+
+    /// Deletes the installed model and anything staged for it. Refused while the
+    /// model is `preparing`; the caller makes sure no transcription is using it.
+    public func remove(_ model: ModelID) async throws(ModelSetupError) {
+        guard catalogue[model] != nil else { throw .unknownModel(model) }
+        await performHousekeeping()
+        try await run(model) { try await self.performRemove(model) }
+    }
+
+    private func performRemove(_ model: ModelID) throws {
+        board.set(.removing, for: model)
+        do {
+            // Staging first: killed in between, the model is still whole.
+            try files.discard(files.stagingFolder(model))
+            try environment.checkpoint(.removedStaging)
+            try files.discard(files.modelFolder(model))
+        } catch let error as SetupFailure {
+            throw error
+        } catch {
+            throw SetupFailure.removal
+        }
+    }
+
+    // MARK: After a crash
+
+    /// Finishes or takes back what an earlier run left half done. It runs once,
+    /// before the first answer about any model; call it at launch to have it out
+    /// of the way. It never downloads: an unfinished download stays where it is
+    /// until the user asks for it again.
+    public func performHousekeeping() async {
+        if housekeeping == nil {
+            housekeeping = Task { await self.tidyUp() }
+        }
+        await housekeeping?.value
+    }
+
+    private func tidyUp() async {
+        // Nothing to tidy on a first launch, so nothing is created either.
+        for root in [files.models, files.staging] where FileState.of(root).kind == .folder {
+            try? files.applyAttributes(to: root)
+        }
+        files.emptyTrash()
+        for folder in files.contents(files.staging) where folder.lastPathComponent != ".trash" {
+            guard let model = catalogue.models.first(where: { $0.id.rawValue == folder.lastPathComponent }) else {
+                try? files.discard(folder)
+                continue
+            }
+            for revision in files.contents(folder) where revision.lastPathComponent != model.revision {
+                try? files.discard(revision)
+            }
+        }
+        for model in catalogue.models {
+            if await settle(model) { continue }
+            for folder in files.contents(files.modelFolder(model.id))
+            where folder.lastPathComponent != model.revision && files.installedSet(in: folder) == nil {
+                if case .unreadable = files.receipt(in: folder) { continue }
+                try? files.discard(folder)
+            }
+        }
+    }
+
+    // MARK: Storage
+
+    /// What is left to download, the same size again as the installed set (Core
+    /// ML writes its own prepared copy at the first load), and a margin.
+    static func neededBytes(total: Int64, staged: Int64) -> Int64 {
+        max(0, total - staged) + total + storageMargin
+    }
+
+    /// `nil` when the system does not say. The download then goes ahead, and a
+    /// full disk is reported when a write fails.
+    static func freeBytes(at url: URL) -> Int64? {
+        let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        // Zero is also what volumes without this figure report.
+        return values?.volumeAvailableCapacityForImportantUsage.flatMap { $0 > 0 ? $0 : nil }
+    }
+}
+
+/// An outcome in its three forms: the thrown error, the stable code and the
+/// sentence for the user.
+struct SetupFailure: Error, Hashable {
+    var error: ModelSetupError
+    var code: String
+    var message: String
+
+    static func verification(_ file: String) -> SetupFailure {
+        SetupFailure(
+            error: .verificationFailed(file: file),
+            code: "MODEL_VERIFICATION_FAILED",
+            message: "A downloaded file was damaged and has been deleted. Nothing was installed from it. Try again to download that file."
+        )
+    }
+
+    static func storage(needed: Int64, free: Int64) -> SetupFailure {
+        SetupFailure(
+            error: .notEnoughStorage(neededBytes: needed, freeBytes: free),
+            code: "MODEL_STORAGE_LOW",
+            message: "There is not enough free storage. \(needed.formatted(.byteCount(style: .file))) is needed and \(free.formatted(.byteCount(style: .file))) is free."
+        )
+    }
+
+    static func download(_ reason: String) -> SetupFailure {
+        SetupFailure(
+            error: .downloadFailed(reason),
+            code: "MODEL_DOWNLOAD_FAILED",
+            message: "The download stopped: \(reason). What has arrived is kept. Try again to continue."
+        )
+    }
+
+    static let refusedSource = SetupFailure(
+        error: .downloadFailed("the source sent the download to an address that is not approved"),
+        code: "MODEL_SOURCE_REFUSED",
+        message: "The download was stopped because the source sent it to an address that is not approved."
+    )
+
+    static let storageProblem = SetupFailure(
+        error: .downloadFailed("a model file could not be read or written"),
+        code: "MODEL_FILE_ERROR",
+        message: "A model file could not be read or written. Try again."
+    )
+
+    static let removal = SetupFailure(
+        error: .downloadFailed("the model could not be removed"),
+        code: "MODEL_REMOVE_FAILED",
+        message: "The model could not be removed. Try again."
+    )
+}
+
+extension SetupFailure {
+    init(_ error: any Error) {
+        switch error {
+        case let failure as SetupFailure: self = failure
+        case is CancellationError:
+            self.init(error: .cancelled, code: "MODEL_CANCELLED", message: "The download was cancelled.")
+        case let error as POSIXError where error.code == .ENOSPC || error.code == .EDQUOT:
+            self = .storage(needed: PinnedModelStore.storageMargin, free: 0)
+        default: self = .storageProblem
+        }
+    }
+}

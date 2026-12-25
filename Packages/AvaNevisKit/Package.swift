@@ -54,7 +54,7 @@ let package = Package(
         .testTarget(name: "AVLibraryTests", dependencies: ["AVLibrary", "AVCore"]),
 
         // Explicit model setup: consent, download, verify, remove.
-        .target(name: "AVModels", dependencies: ["AVCore"]),
+        .target(name: "AVModels", dependencies: ["AVCore"], resources: [.process("Resources")]),
         .testTarget(name: "AVModelsTests", dependencies: ["AVModels", "AVCore"]),
 
         // Engines and the resumable transcription queue.

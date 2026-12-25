@@ -1,0 +1,351 @@
+import AVCore
+import CryptoKit
+import Foundation
+
+/// What is at a path, without following a link.
+struct FileState: Hashable {
+    enum Kind { case nothing, file, folder, other }
+    var kind: Kind
+    /// Only for a regular file.
+    var size: Int64?
+
+    static func of(_ url: URL) -> FileState {
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else { return FileState(kind: .nothing, size: nil) }
+        switch info.st_mode & S_IFMT {
+        case S_IFREG: return FileState(kind: .file, size: Int64(info.st_size))
+        case S_IFDIR: return FileState(kind: .folder, size: nil)
+        default: return FileState(kind: .other, size: nil)
+        }
+    }
+}
+
+/// Written into a model's folder once every file in it has been hashed where it
+/// lies. Without it the folder does not count as installed.
+struct InstallReceipt: Codable, Hashable, Sendable {
+    static let currentSchema = 1
+
+    var schemaVersion: Int
+    var modelID: String
+    var revision: String
+    var variant: String
+    var manifestDigest: String
+    var installedAt: Date
+    /// The set as it was installed. An older revision is checked against this
+    /// after the catalogue has moved on.
+    var files: [PinnedFile]
+}
+
+enum FileCheck: Hashable, Sendable {
+    case good
+    case missing
+    case wrong
+    /// The file is there and could not be read, for example before the first
+    /// unlock after a restart. That says nothing about its contents.
+    case unreadable
+}
+
+enum ReceiptState {
+    case missing
+    case unreadable
+    case invalid
+    case valid(InstallReceipt)
+}
+
+struct InstalledSet: Sendable {
+    var folder: URL
+    var receipt: InstallReceipt
+}
+
+/// The layout on disk and the only code that moves or deletes model files.
+///
+///     models/<model>/<revision>/<files>, installed.json
+///     model-staging/<model>/<revision>/files/<files>      verified, complete
+///     model-staging/<model>/<revision>/partial/<sha256>   still arriving
+///     model-staging/.trash/<uuid>                         being deleted
+///
+/// Deleting starts with a rename into `.trash`, so a model is either whole or
+/// gone, whatever moment the app is killed.
+struct ModelFiles: Sendable {
+    struct OutsideModelFolders: Error {}
+
+    let models: URL
+    let staging: URL
+
+    init(directories: AppDirectories) {
+        models = directories.models
+        staging = directories.modelStaging
+    }
+
+    private var trashFolder: URL { staging.appendingPathComponent(".trash", isDirectory: true) }
+
+    func modelFolder(_ id: ModelID) -> URL { models.appendingPathComponent(id.rawValue, isDirectory: true) }
+    func installFolder(_ model: PinnedModel) -> URL { folder(modelFolder(model.id), model.revision) }
+    func stagingFolder(_ id: ModelID) -> URL { folder(staging, id.rawValue) }
+    func stagingFolder(_ model: PinnedModel) -> URL { folder(stagingFolder(model.id), model.revision) }
+    func stagedFiles(_ model: PinnedModel) -> URL { folder(stagingFolder(model), "files") }
+    func partialFolder(_ model: PinnedModel) -> URL { folder(stagingFolder(model), "partial") }
+    func partial(_ file: PinnedFile, of model: PinnedModel) -> URL {
+        partialFolder(model).appendingPathComponent(file.sha256, isDirectory: false)
+    }
+
+    private func folder(_ parent: URL, _ name: String) -> URL {
+        parent.appendingPathComponent(name, isDirectory: true)
+    }
+
+    // MARK: Reading
+
+    func contents(_ folder: URL) -> [URL] {
+        guard FileState.of(folder).kind == .folder else { return [] }
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        return names.sorted().map { folder.appendingPathComponent($0) }
+    }
+
+    /// Every file is there with its pinned size. Reads no contents.
+    func hasAllSizes(_ files: [PinnedFile], in folder: URL) -> Bool {
+        files.allSatisfy { FileState.of(folder.appendingPathComponent($0.path)).size == $0.sizeBytes }
+    }
+
+    func receipt(in folder: URL) -> ReceiptState {
+        let url = folder.appendingPathComponent(SafePath.receiptName)
+        guard FileState.of(url).kind == .file else { return .missing }
+        guard let data = try? Data(contentsOf: url) else { return .unreadable }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard let receipt = try? decoder.decode(InstallReceipt.self, from: data),
+              receipt.schemaVersion == InstallReceipt.currentSchema,
+              receipt.revision == folder.lastPathComponent,
+              receipt.modelID == folder.deletingLastPathComponent().lastPathComponent,
+              !receipt.files.isEmpty, (try? SafePath.checkSet(receipt.files)) != nil
+        else { return .invalid }
+        return .valid(receipt)
+    }
+
+    /// The set in `folder` if it has a valid receipt and every file is there.
+    func installedSet(in folder: URL) -> InstalledSet? {
+        guard FileState.of(folder).kind == .folder, case .valid(let receipt) = receipt(in: folder),
+              hasAllSizes(receipt.files, in: folder)
+        else { return nil }
+        return InstalledSet(folder: folder, receipt: receipt)
+    }
+
+    /// The set the catalogue asks for.
+    func currentSet(_ model: PinnedModel) -> InstalledSet? {
+        installedSet(in: installFolder(model)).flatMap { $0.receipt.manifestDigest == model.manifestDigest ? $0 : nil }
+    }
+
+    /// The current set, or else the newest other one, which stays usable until
+    /// the current one is installed.
+    func usableSet(_ model: PinnedModel) -> InstalledSet? {
+        currentSet(model)
+            ?? contents(modelFolder(model.id)).compactMap(installedSet(in:)).max {
+                $0.receipt.installedAt < $1.receipt.installedAt
+            }
+    }
+
+    /// Bytes of the pinned set that are already here from an unfinished download.
+    func stagedBytes(_ model: PinnedModel) -> Int64 {
+        model.files.reduce(0) { sum, file in
+            if FileState.of(stagedFiles(model).appendingPathComponent(file.path)).size == file.sizeBytes {
+                return sum + file.sizeBytes
+            }
+            return sum + min(FileState.of(partial(file, of: model)).size ?? 0, file.sizeBytes)
+        }
+    }
+
+    /// Hashes in one-megabyte steps, off the caller's actor.
+    @concurrent
+    func check(_ file: PinnedFile, at url: URL) async throws(CancellationError) -> FileCheck {
+        let state = FileState.of(url)
+        if state.kind == .nothing { return .missing }
+        guard state.size == file.sizeBytes else { return .wrong }
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return .unreadable }
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while true {
+            if Task.isCancelled { throw CancellationError() }
+            let step: Bool? = autoreleasepool {
+                do {
+                    guard let data = try handle.read(upToCount: 1 << 20), !data.isEmpty else { return false }
+                    hasher.update(data: data)
+                    return true
+                } catch {
+                    return nil
+                }
+            }
+            guard let step else { return .unreadable }
+            if !step { break }
+        }
+        return hasher.finalize().hexString == file.sha256 ? .good : .wrong
+    }
+
+    // MARK: Changing
+
+    /// Creates the two roots, keeps them out of device backups and lets the
+    /// files be read while the device is locked, after the first unlock.
+    /// Folders and files made inside inherit the protection class.
+    func prepareRoots() throws {
+        for root in [models, staging] {
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            try applyAttributes(to: root)
+        }
+    }
+
+    /// Leaving a folder out of the backup leaves out everything in it. Apple
+    /// documents that some file operations reset the flag, so it is set again
+    /// after every move.
+    func applyAttributes(to folder: URL) throws {
+        var folder = folder
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try folder.setResourceValues(values)
+        #if os(iOS)
+        try FileManager.default.setAttributes(
+            [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+            ofItemAtPath: folder.path
+        )
+        #endif
+    }
+
+    func createFolder(_ url: URL) throws {
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    }
+
+    /// Moves a verified file from `partial` into the staged set.
+    func keep(_ file: PinnedFile, of model: PinnedModel) throws {
+        let target = stagedFiles(model).appendingPathComponent(file.path)
+        try requireInside(target)
+        try createFolder(target.deletingLastPathComponent())
+        try move(partial(file, of: model), to: target)
+        try DurableFile.syncDirectory(target.deletingLastPathComponent())
+    }
+
+    /// Deletes what is in the staged set and not in the manifest, such as files
+    /// of another variant.
+    func pruneStaged(_ model: PinnedModel) {
+        let root = stagedFiles(model)
+        let wanted = Set(model.files.map(\.path))
+        func visit(_ folder: URL, _ prefix: String) {
+            for item in contents(folder) {
+                let path = prefix + item.lastPathComponent
+                if FileState.of(item).kind == .folder, wanted.contains(where: { $0.hasPrefix(path + "/") }) {
+                    visit(item, path + "/")
+                } else if !wanted.contains(path) {
+                    try? discard(item)
+                }
+            }
+        }
+        if FileState.of(root).kind == .folder { visit(root, "") } else { try? discard(root) }
+        let hashes = Set(model.files.map(\.sha256))
+        for item in contents(partialFolder(model))
+        where !hashes.contains(item.lastPathComponent) || FileState.of(item).kind != .file {
+            try? discard(item)
+        }
+    }
+
+    /// Puts the whole staged set in place with one rename. If a different set of
+    /// the same revision is there, the two trade places and the old one goes.
+    func promote(_ model: PinnedModel) throws {
+        let source = stagedFiles(model)
+        let target = installFolder(model)
+        try requireInside(target)
+        // Every folder's entries must be on disk before the rename is.
+        for folder in Set(model.files.map { source.appendingPathComponent($0.path).deletingLastPathComponent().path }) {
+            var url = URL(fileURLWithPath: folder, isDirectory: true)
+            while url.path.count >= source.path.count {
+                try DurableFile.syncDirectory(url)
+                url.deleteLastPathComponent()
+            }
+        }
+        try createFolder(target.deletingLastPathComponent())
+        if FileState.of(target).kind == .nothing {
+            try move(source, to: target)
+        } else {
+            guard renamex_np(source.path, target.path, UInt32(RENAME_SWAP)) == 0 else { throw Self.posixError(errno) }
+            try discard(source)
+        }
+        try applyAttributes(to: target)
+        try DurableFile.syncDirectory(target.deletingLastPathComponent())
+        try DurableFile.syncDirectory(source.deletingLastPathComponent())
+    }
+
+    func writeReceipt(for model: PinnedModel, date: Date) throws {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let receipt = InstallReceipt(
+            schemaVersion: InstallReceipt.currentSchema,
+            modelID: model.id.rawValue,
+            revision: model.revision,
+            variant: model.variant,
+            manifestDigest: model.manifestDigest,
+            installedAt: date,
+            files: model.files
+        )
+        let url = installFolder(model).appendingPathComponent(SafePath.receiptName)
+        try DurableFile.writeAtomically(try encoder.encode(receipt), to: url)
+        try DurableFile.syncDirectory(models)
+    }
+
+    /// Takes a folder that is not a whole model out of `models`. Its files go
+    /// back to staging, where the next install checks each one and fetches only
+    /// what is missing or wrong.
+    func demote(_ model: PinnedModel) throws {
+        let source = installFolder(model)
+        guard FileState.of(source).kind != .nothing else { return }
+        try requireInside(source)
+        let target = stagedFiles(model)
+        if FileState.of(source).kind == .folder, FileState.of(target).kind == .nothing {
+            try createFolder(target.deletingLastPathComponent())
+            try move(source, to: target)
+            try DurableFile.syncDirectory(source.deletingLastPathComponent())
+        } else {
+            try discard(source)
+        }
+    }
+
+    /// Deletes a file or folder of ours: first out of sight in one step, then for
+    /// good. A failure after the rename is finished at the next launch.
+    func discard(_ url: URL) throws {
+        try requireInside(url)
+        guard FileState.of(url).kind != .nothing else { return }
+        try createFolder(trashFolder)
+        let target = trashFolder.appendingPathComponent(UUID().uuidString)
+        try move(url, to: target)
+        try DurableFile.syncDirectory(url.deletingLastPathComponent())
+        try? FileManager.default.removeItem(at: target)
+    }
+
+    func emptyTrash() {
+        for item in contents(trashFolder) { try? FileManager.default.removeItem(at: item) }
+    }
+
+    private func move(_ source: URL, to target: URL) throws {
+        guard rename(source.path, target.path) == 0 else { throw Self.posixError(errno) }
+    }
+
+    private static func posixError(_ code: Int32) -> any Error {
+        POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+    }
+
+    /// Refuses a path that is not strictly below one of the two model folders,
+    /// also when a link on the way leads elsewhere. The names come from checked
+    /// manifests already; this is the second lock on the same door.
+    func requireInside(_ url: URL) throws {
+        guard !url.pathComponents.contains("..") else { throw OutsideModelFolders() }
+        for root in [models, staging] {
+            // Compared as written: every path here is built from its root, and
+            // resolving would treat a path that does not exist yet differently.
+            let rootPath = root.pathComponents
+            let path = url.pathComponents
+            guard path.count > rootPath.count, Array(path.prefix(rootPath.count)) == rootPath else { continue }
+            var parent = root
+            for name in path[rootPath.count..<(path.count - 1)] {
+                parent.appendPathComponent(name)
+                if FileState.of(parent).kind == .other { throw OutsideModelFolders() }
+            }
+            return
+        }
+        throw OutsideModelFolders()
+    }
+}
