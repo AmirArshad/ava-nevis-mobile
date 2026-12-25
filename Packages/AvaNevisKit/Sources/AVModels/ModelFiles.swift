@@ -61,7 +61,7 @@ struct InstalledSet: Sendable {
 ///
 ///     models/<model>/<revision>/<files>, installed.json
 ///     model-staging/<model>/<revision>/files/<files>      verified, complete
-///     model-staging/<model>/<revision>/partial/<sha256>   still arriving
+///     model-staging/<model>/<revision>/partial/<key>      still arriving
 ///     model-staging/.trash/<uuid>                         being deleted
 ///
 /// Deleting starts with a rename into `.trash`, so a model is either whole or
@@ -86,7 +86,12 @@ struct ModelFiles: Sendable {
     func stagedFiles(_ model: PinnedModel) -> URL { folder(stagingFolder(model), "files") }
     func partialFolder(_ model: PinnedModel) -> URL { folder(stagingFolder(model), "partial") }
     func partial(_ file: PinnedFile, of model: PinnedModel) -> URL {
-        partialFolder(model).appendingPathComponent(file.sha256, isDirectory: false)
+        partialFolder(model).appendingPathComponent(partialName(file), isDirectory: false)
+    }
+    /// From the path, because two files may have the same contents, and from the
+    /// hash, because another variant may have other contents at the same path.
+    private func partialName(_ file: PinnedFile) -> String {
+        SHA256.hash(data: Data("\(file.path)\n\(file.sha256)".utf8)).hexString
     }
 
     private func folder(_ parent: URL, _ name: String) -> URL {
@@ -236,9 +241,9 @@ struct ModelFiles: Sendable {
             }
         }
         if FileState.of(root).kind == .folder { visit(root, "") } else { try? discard(root) }
-        let hashes = Set(model.files.map(\.sha256))
+        let names = Set(model.files.map(partialName))
         for item in contents(partialFolder(model))
-        where !hashes.contains(item.lastPathComponent) || FileState.of(item).kind != .file {
+        where !names.contains(item.lastPathComponent) || FileState.of(item).kind != .file {
             try? discard(item)
         }
     }

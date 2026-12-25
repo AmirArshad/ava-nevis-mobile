@@ -203,7 +203,8 @@ struct ModelManifest: Codable, Hashable, Sendable {
 
 /// The rules for a name that becomes part of a path on disk or in an address.
 enum SafePath {
-    /// The receipt sits beside the model's files, so no model file may use its name.
+    /// The receipt sits beside the model's files, so no model file and no folder
+    /// beside it may use its name.
     static let receiptName = "installed.json"
 
     /// A plain name: ASCII letters, digits, `.`, `_`, `-`, not starting with a
@@ -238,7 +239,7 @@ enum SafePath {
         var paths = Set<String>()
         var total: Int64 = 0
         for file in files {
-            guard isRelativePath(file.path), file.path.lowercased() != receiptName else {
+            guard isRelativePath(file.path), file.path.lowercased().split(separator: "/").first != receiptName[...] else {
                 throw .invalid("path \(file.path)")
             }
             guard file.sizeBytes > 0 else { throw .invalid("size of \(file.path)") }

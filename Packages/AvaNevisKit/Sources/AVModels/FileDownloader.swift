@@ -14,8 +14,13 @@ enum TransferFailure: Error, Hashable, Sendable {
     /// The partial file could not be continued and is gone.
     case startOver
     case wrongSize
+    /// The answer to a request for the rest of a file was about something of
+    /// another size, such as a sign-in page. What had arrived is untouched.
+    case unexpectedAnswer
     /// A redirect to a place that is not allowed.
     case refusedAddress
+    /// Every address was allowed, and there was no end to them.
+    case tooManyRedirects
     case storageFull
     case write(Int32)
     case other(String)
@@ -85,7 +90,7 @@ final class FileDownloader: Sendable {
 }
 
 /// The state of one attempt. Only touched on the session's serial delegate queue.
-private final class Transfer {
+final class Transfer {
     let partial: URL
     let offset: Int64
     let size: Int64
@@ -114,7 +119,7 @@ private final class Transfer {
 
     func append(_ data: Data) -> TransferFailure? {
         // More than the pinned size can never become the right file.
-        guard position + Int64(data.count) <= size else { return .wrongSize }
+        guard Int64(data.count) <= size - position else { return .wrongSize }
         for region in data.regions {
             let problem: TransferFailure? = region.withUnsafeBytes { buffer in
                 var written = 0
@@ -154,7 +159,14 @@ private final class Transfer {
         // The server said it was done, and it was not the whole file.
         if result == nil, position != size { result = .wrongSize }
         if descriptor >= 0 {
-            do { try DurableFile.sync(fileDescriptor: descriptor) } catch { if result == nil { result = .write(EIO) } }
+            do {
+                try DurableFile.sync(fileDescriptor: descriptor)
+            } catch DurableFile.Failure.sync(_, let code) {
+                // A full disk may show only now.
+                if result == nil { result = Self.failure(code) }
+            } catch {
+                if result == nil { result = .write(EIO) }
+            }
             close(descriptor)
             descriptor = -1
         }
@@ -167,7 +179,7 @@ private final class Transfer {
     }
 }
 
-private final class SessionDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+final class SessionDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     let policy: DownloadPolicy
     private let allowsCellular: Bool
     private let waitLimit: Duration
@@ -248,10 +260,13 @@ private final class SessionDelegate: NSObject, URLSessionDataDelegate, @unchecke
         newRequest request: URLRequest,
         completionHandler: @escaping @Sendable (URLRequest?) -> Void
     ) {
-        guard let transfer = transfer(for: task) else { return completionHandler(nil) }
+        // An attempt that has ended keeps its reason: this may have been queued
+        // while the wait limit was reached.
+        guard let transfer = transfer(for: task), transfer.failure == nil else { return completionHandler(nil) }
         transfer.redirects += 1
         guard let url = request.url, policy.allows(url), transfer.redirects <= DownloadRules.maximumRedirects else {
-            transfer.failure = .refusedAddress
+            let isAllowed = request.url.map(policy.allows) ?? false
+            transfer.failure = isAllowed ? .tooManyRedirects : .refusedAddress
             completionHandler(nil)
             task.cancel()
             return
@@ -284,7 +299,7 @@ private final class SessionDelegate: NSObject, URLSessionDataDelegate, @unchecke
         ) {
         case .write(let start): transfer.failure = transfer.open(at: start)
         case .startOver: transfer.failure = .startOver
-        case .wrongSize: transfer.failure = .wrongSize
+        case .wrongSize: transfer.failure = transfer.offset > 0 ? .unexpectedAnswer : .wrongSize
         case .serverError(let status): transfer.failure = .server(status)
         }
         if transfer.failure == nil { transfer.onProgress(transfer.position) }

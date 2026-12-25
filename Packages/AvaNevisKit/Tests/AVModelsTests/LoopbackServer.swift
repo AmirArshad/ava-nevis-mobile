@@ -22,6 +22,8 @@ final class LoopbackServer: @unchecked Sendable {
         case redirect(String)
         /// 206 that starts at the wrong place.
         case wrongRange
+        /// 206 from the right place, of a file with another size.
+        case wrongTotal
     }
 
     struct Request: Sendable, Hashable {
@@ -159,6 +161,11 @@ final class LoopbackServer: @unchecked Sendable {
             send(connection, "206 Partial Content", [
                 "Content-Length": "\(size - 1)", "Content-Range": "bytes 1-\(size - 1)/\(size)",
             ], file!.dropFirst(1), close: true)
+        case .wrongTotal:
+            let size = file!.count + 1
+            send(connection, "206 Partial Content", [
+                "Content-Length": "\(size - (start ?? 0))", "Content-Range": "bytes \(start ?? 0)-\(size - 1)/\(size)",
+            ], file!.dropFirst(start ?? 0) + Data([0]), close: true)
         }
     }
 

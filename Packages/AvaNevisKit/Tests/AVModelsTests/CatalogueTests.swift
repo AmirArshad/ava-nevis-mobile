@@ -60,7 +60,7 @@ import Testing
 
     @Test(arguments: [
         "../x", "a/../../x", "/etc/passwd", "a//b", "a/", "", ".", "..", ".hidden", "a/.trash", "a\\b", "a\0b",
-        "%2e%2e/x", "é", "installed.json", "a?b", "a#b",
+        "%2e%2e/x", "é", "installed.json", "installed.json/weight.bin", "Installed.JSON/a/b", "a?b", "a#b",
     ])
     func hostilePathsAreRefused(path: String) {
         #expect(throws: ModelCatalogueError.self) { try model(files: [file(path)]) }
@@ -129,6 +129,9 @@ import Testing
         ("https://user:pw@huggingface.co/a", false),
         ("https://huggingface.co@example.com/a", false),
         ("file:///etc/passwd", false),
+        ("https://hugging%66ace.co/a", false),
+        ("https://huggingface.co:/a", false),
+        ("https://huggingface.co:", false),
     ])
     func productionPolicy(address: String, allowed: Bool) throws {
         #expect(DownloadPolicy.production.allows(try #require(URL(string: address))) == allowed)
@@ -180,6 +183,8 @@ import Testing
         #expect(plan(206, "bytes 40-199/200", 160, from: 40) == .wrongSize)
         #expect(plan(206, nil, 60, from: 40) == .startOver)
         #expect(plan(206, "bytes 0-99/100", 100, from: 0) == .startOver)
+        // Too large to be a number is not the same as unknown.
+        #expect(plan(206, "bytes 40-99/99999999999999999999", 60, from: 40) == .startOver)
         #expect(plan(416, "bytes */100", 0, from: 40) == .startOver)
         #expect(plan(404, nil, 0, from: 0) == .serverError(404))
     }

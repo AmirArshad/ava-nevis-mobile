@@ -284,6 +284,7 @@ public actor PinnedModelStore: ModelSetupService {
         var delays = environment.retryDelays[...]
 
         while true {
+            try Task.checkCancellation()
             let failure: TransferFailure
             do {
                 try await downloader.fetch(url, into: partial, size: file.sizeBytes) { received in
@@ -300,6 +301,8 @@ public actor PinnedModelStore: ModelSetupService {
                 throw SetupFailure.verification(file.path)
             case .refusedAddress:
                 throw SetupFailure.refusedSource
+            case .tooManyRedirects:
+                throw SetupFailure.download("the source sent the download from address to address without end")
             case .storageFull:
                 let needed = Self.neededBytes(total: total, staged: files.stagedBytes(model))
                 throw SetupFailure.storage(needed: needed, free: environment.freeBytes(files.staging) ?? 0)
@@ -311,6 +314,8 @@ public actor PinnedModelStore: ModelSetupService {
                 guard DownloadRules.isTransient(httpStatus: status), !delays.isEmpty else {
                     throw SetupFailure.download("the server answered \(status)")
                 }
+            case .unexpectedAnswer:
+                guard !delays.isEmpty else { throw SetupFailure.download("the source answered with something other than the file") }
             case .startOver:
                 guard !delays.isEmpty else { throw SetupFailure.download("the download could not be continued") }
             case .stillWaiting(networkIsUsable: false):
@@ -492,7 +497,10 @@ public actor PinnedModelStore: ModelSetupService {
     /// What is left to download, the same size again as the installed set (Core
     /// ML writes its own prepared copy at the first load), and a margin.
     static func neededBytes(total: Int64, staged: Int64) -> Int64 {
-        max(0, total - staged) + total + storageMargin
+        [total, storageMargin].reduce(max(0, total - staged)) { sum, bytes in
+            let (result, overflow) = sum.addingReportingOverflow(bytes)
+            return overflow ? .max : result
+        }
     }
 
     /// `nil` when the system does not say. The download then goes ahead, and a
@@ -560,9 +568,24 @@ extension SetupFailure {
         case let failure as SetupFailure: self = failure
         case is CancellationError:
             self.init(error: .cancelled, code: "MODEL_CANCELLED", message: "The download was cancelled.")
-        case let error as POSIXError where error.code == .ENOSPC || error.code == .EDQUOT:
+        case _ where Self.meansFullStorage(error):
             self = .storage(needed: PinnedModelStore.storageMargin, free: 0)
         default: self = .storageProblem
+        }
+    }
+
+    /// Foundation and `DurableFile` each wrap the system's error in their own way.
+    private static func meansFullStorage(_ error: any Error) -> Bool {
+        switch error {
+        case DurableFile.Failure.open(_, let code), DurableFile.Failure.sync(_, let code),
+             DurableFile.Failure.makeDirectory(_, let code):
+            return code == ENOSPC || code == EDQUOT
+        case CocoaError.fileWriteOutOfSpace:
+            return true
+        default:
+            let error = error as NSError
+            if error.domain == NSPOSIXErrorDomain { return error.code == Int(ENOSPC) || error.code == Int(EDQUOT) }
+            return (error.userInfo[NSUnderlyingErrorKey] as? any Error).map(meansFullStorage) ?? false
         }
     }
 }
