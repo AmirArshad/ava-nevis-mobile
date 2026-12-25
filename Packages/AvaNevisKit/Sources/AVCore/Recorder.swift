@@ -236,6 +236,33 @@ public enum RecorderEvent: Hashable, Sendable {
     case endedEarlyUnsaved(CaptureSessionID, CaptureEndReason)
 }
 
+/// The last levels a recorder sent, for readers that do not follow the stream.
+public struct RecentAudioLevels: Hashable, Sendable {
+    /// How many levels a recorder keeps at least: a little over six seconds.
+    public static let kept = 128
+
+    /// Oldest first. Exactly the levels `levelStream()` sent, in that order.
+    public var levels: [AudioLevel]
+    /// How many levels this recorder has sent since it was made, these included.
+    /// Two readings tell by it how many levels came between them.
+    public var total: Int
+
+    public init(levels: [AudioLevel] = [], total: Int = 0) {
+        self.levels = levels
+        self.total = total
+    }
+}
+
+public extension Recorder {
+    /// Stand-ins for doubles that send no levels worth keeping. `CaptureRecorder`
+    /// implements both itself.
+    func recentLevels() async -> RecentAudioLevels { RecentAudioLevels() }
+
+    func followLevels() async -> (recent: RecentAudioLevels, stream: AsyncStream<AudioLevel>) {
+        (RecentAudioLevels(), await levelStream())
+    }
+}
+
 /// The app builds exactly one recorder per process and keeps it: a capture
 /// belongs to the recorder that has it open.
 public protocol Recorder: Sendable {
@@ -247,6 +274,15 @@ public protocol Recorder: Sendable {
     /// Levels of real incoming audio, about 20 per second while recording.
     /// Nothing is sent while paused, interrupted or when no audio arrives.
     func levelStream() async -> AsyncStream<AudioLevel>
+
+    /// The latest levels, kept by the recorder itself. For a reader that looks
+    /// now and then, such as a Live Activity: it needs no stream.
+    func recentLevels() async -> RecentAudioLevels
+
+    /// The latest levels and a new stream that goes on exactly after them: no
+    /// level is in both or in neither. For a screen that was away and shows the
+    /// last seconds again as if it had listened all along.
+    func followLevels() async -> (recent: RecentAudioLevels, stream: AsyncStream<AudioLevel>)
 
     func eventStream() async -> AsyncStream<RecorderEvent>
 
