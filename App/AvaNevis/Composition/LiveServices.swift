@@ -45,6 +45,7 @@ final class LiveServices {
     /// What the library found when it started (damage, imported recordings).
     private(set) var libraryReport: LibraryStartupReport?
     private let launchSequence: LaunchSequence
+    private let memoryWarnings: MemoryWarnings
 
     private init() throws {
         let directories = try AppDirectories.standard()
@@ -80,6 +81,7 @@ final class LiveServices {
             audioDecoder: decoder,
             directories: directories
         )
+        memoryWarnings = MemoryWarnings(handler: transcription)
 
         let preferences = AppPreferences()
         let launchSequence = LaunchSequence()
