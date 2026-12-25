@@ -66,6 +66,13 @@ import Testing
         #expect(Set(digests).count == 3)
     }
 
+    /// The variant stands on a line of its own in the text of the digest, before
+    /// the files. With line breaks in it, two sets could have the same digest.
+    @Test(arguments: ["v\na\t1\t\(String(repeating: "0", count: 64))", "v ", "../v", ""])
+    func aVariantMustBeAPlainName(variant: String) throws {
+        #expect(throws: ModelCatalogueError.self) { try model(variant: variant, files: [file("b")]) }
+    }
+
     @Test func aSecondVariantFitsTheManifest() throws {
         var manifest = try manifest()
         var second = manifest.model.variants[0]
@@ -137,11 +144,11 @@ import Testing
 
     private func model(
         id: String = "m", host: String = "huggingface.co", repository: String = "a/b",
-        revision: String = Rig.revisionA, files: [PinnedFile]
+        revision: String = Rig.revisionA, variant: String = "v", files: [PinnedFile]
     ) throws -> PinnedModel {
         try PinnedModel(
             id: ModelID(rawValue: id), name: "n", purpose: "p", host: host, repository: repository,
-            revision: revision, license: "l", attribution: "a", variant: "v", files: files
+            revision: revision, license: "l", attribution: "a", variant: variant, files: files
         )
     }
 }

@@ -74,7 +74,9 @@ public struct PinnedModel: Hashable, Sendable {
         guard repositoryParts.count == 2, repositoryParts.allSatisfy(SafePath.isComponent) else {
             throw .invalid("repository")
         }
-        for text in [name, purpose, license, attribution, variant] where text.isEmpty {
+        // A plain name, so that no two sets can have the same text for a digest.
+        guard SafePath.isComponent(variant) else { throw .invalid("variant") }
+        for text in [name, purpose, license, attribution] where text.isEmpty {
             throw .invalid("a description field is empty")
         }
         guard !files.isEmpty else { throw .invalid("no files") }
