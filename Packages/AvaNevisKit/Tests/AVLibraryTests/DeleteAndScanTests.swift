@@ -258,10 +258,25 @@ import Testing
         files.failures.refuse { _ in false }
         _ = try await library.commit(files.capture())
         try await files.open().start()
+        #expect(try files.names { $0.contains(".deleting.") }.count == 7)
+    }
+
+    /// The same with a lost list. Once the names are noted that is settled: the files of
+    /// a later delete are not in doubt, and none of them stays behind.
+    @Test func namesAreNotedOnceAndNotForLaterDeletes() async throws {
+        let files = try await cutBeforeTheSave()
+        try FileManager.default.removeItem(at: files["meetings.json"])
+        files.failures.refuse { $0 == Self.doubt }
+        let library = files.open()
+        try await library.start()
+        files.failures.refuse { _ in false }
+        let new = try await library.commit(files.capture())
+        files.failures.cut(at: .metadataSaved)
+        await #expect(throws: PowerCut.self) { try await library.delete(new) }
+        files.failures.cut(at: nil)
+        try await files.open().start()
         let aside = try files.names { $0.contains(".deleting.") }
-        withKnownIssue("settleLeftovers throws before it sets leftoversAreUnjudged, so the next save does not note the names") {
-            #expect(aside.count == 7)
-        }
+        #expect(aside.count == 7 && aside.allSatisfy { $0.hasPrefix(".meeting_\(id).") })
     }
 
     /// The list is lost, damaged or emptied while the file with the names in doubt, from
@@ -281,10 +296,55 @@ import Testing
         _ = try await library.commit(files.capture())
         chmod(files[Self.doubt].path, 0o644)
         try await files.open().start()
-        let aside = try files.names { $0.contains(".deleting.") }
-        withKnownIssue("rememberLeftoversInDoubt gives up silently when the known names cannot be read") {
-            #expect(aside.count == 7)
+        #expect(try files.names { $0.contains(".deleting.") }.count == 7)
+        // Everything is in the one file again, and that is enough at the next start too.
+        #expect(try files.names { $0.hasPrefix(Self.doubt) } == [Self.doubt])
+        try await files.open().start()
+        #expect(try files.names { $0.contains(".deleting.") }.count == 7)
+    }
+
+    /// The first file stays unreadable. That blocks no recording, makes one further file
+    /// and not one for each loss, and that file goes when the files it names are back.
+    @Test func aFurtherFileOfNamesInDoubtIsUsedAgainAndCleanedUp() async throws {
+        let files = try TestLibrary()
+        try files.seedDesktop()
+        let list = try Data(contentsOf: files["meetings.json"])
+        files.failures.cut(at: .filesSetAside)
+        await #expect(throws: PowerCut.self) { try await files.open().delete(id) }
+        files.failures.cut(at: nil)
+        try files.write("[]", to: Self.doubt)
+        chmod(files[Self.doubt].path, 0)
+        for round in 0..<3 {
+            try FileManager.default.removeItem(at: files["meetings.json"])
+            try files.write("x", to: ".meeting_lost\(round).opus.deleting.1")
+            _ = try await files.open().commit(files.capture("s\(round)"))
+            #expect(try files.names { $0.hasPrefix(Self.doubt) }.count == 2)
         }
+        #expect(try files.names { $0.contains(".deleting.") }.count == 10)
+        try list.write(to: files["meetings.json"])
+        for round in 0..<3 { try FileManager.default.removeItem(at: files[".meeting_lost\(round).opus.deleting.1"]) }
+        try await files.open().start()
+        #expect(files.exists("meeting_\(id).opus"))
+        #expect(try files.names { $0.hasPrefix(Self.doubt) } == [Self.doubt])
+    }
+
+    /// Not even a further file that cannot be read makes the names get lost.
+    @Test func everyUnreadableFileOfNamesInDoubtCounts() async throws {
+        let files = try await cutBeforeTheSave()
+        let further = [Self.doubt, Self.doubt + "-2"]
+        for name in further {
+            try files.write("[]", to: name)
+            chmod(files[name].path, 0)
+        }
+        try FileManager.default.removeItem(at: files["meetings.json"])
+        _ = try await files.open().commit(files.capture())
+        chmod(files[Self.doubt].path, 0o644)
+        try await files.open().start()
+        #expect(try files.names { $0.contains(".deleting.") }.count == 7)
+        chmod(files[further[1]].path, 0o644)
+        for _ in 0..<2 { try await files.open().start() }
+        #expect(try files.names { $0.contains(".deleting.") }.count == 7)
+        #expect(try files.names { $0.hasPrefix(Self.doubt) } == [Self.doubt])
     }
 
     @Test func aFailedSavePutsTheFilesBackAtOnce() async throws {

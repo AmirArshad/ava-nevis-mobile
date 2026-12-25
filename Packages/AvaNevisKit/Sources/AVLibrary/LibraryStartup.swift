@@ -9,18 +9,20 @@ extension FileRecordingLibrary {
         do {
             let isLibraryPresent = folder.exists(LibraryFolder.libraryName)
             let rows = try load()
+            // Before anything can fail. Noting the names in doubt ends it.
+            leftoversAreUnjudged = rows.isEmpty
             for name in try folder.names() where LibraryFolder.isOwnTemporary(name) { try? folder.remove(name) }
             let deleted = isLibraryPresent && damage == nil ? filesOfACompletedDelete() : []
-            if rows.isEmpty {
-                if let deleted { try rememberLeftoversInDoubt(except: deleted) }
-                leftoversAreUnjudged = deleted == nil || leftoversInDoubt() == nil
-            }
+            if rows.isEmpty, let deleted { try rememberLeftoversInDoubt(except: deleted) }
             let canJudge = isLibraryPresent && canJudgeLeftovers(by: rows)
             _ = settleInterruptedDeletes(rows, canRemove: canJudge, deleted: deleted, &report)
             let waiting = settleInterruptedCommits(rows, canRemove: canJudge, &report)
             try importUnlisted(rows, waiting: waiting, &report)
             do { try pruneDeletedCaptures(rows) } catch {
                 report.problems.append("The list of deleted captures could not be tidied up: \(error.localizedDescription)")
+            }
+            do { try tidyUpNamesInDoubt() } catch {
+                report.problems.append("The list of files to keep could not be tidied up: \(error.localizedDescription)")
             }
             // Write the sound rows back, now that the damaged file has its copy.
             if damage?.backupName != nil, report.imported.isEmpty { try save(rows) }
@@ -67,26 +69,89 @@ extension FileRecordingLibrary {
     func judgeLeftoversByEmptyList() throws {
         guard leftoversAreUnjudged else { return }
         try rememberLeftoversInDoubt(except: filesOfACompletedDelete() ?? [])
-        leftoversAreUnjudged = false
     }
 
     /// Names of leftovers that a damaged, empty or lost library could not
-    /// account for. The file and its form are the desktop's. `nil`: unreadable,
-    /// so everything is in doubt.
+    /// account for. `nil`: some of them cannot be read, so everything is in doubt.
     private func leftoversInDoubt() -> Set<String>? {
-        guard folder.exists(LibraryFolder.doubtName) else { return [] }
-        guard folder.info(LibraryFolder.doubtName) != nil,
-              let data = try? Data(contentsOf: folder[LibraryFolder.doubtName]),
-              let names = (try? JSONValue.parse(data))?.value.arrayValue
-        else { return nil }
-        return Set(names.compactMap(\.stringValue))
+        guard let files = try? doubtFiles() else { return nil }
+        var all: Set<String> = []
+        for file in files {
+            guard let names = file.names else { return nil }
+            all.formUnion(names)
+        }
+        return all
     }
 
+    /// The desktop's file and its form, then any further one. `names` is `nil` when that
+    /// file cannot be read.
+    private func doubtFiles() throws -> [(name: String, names: Set<String>?)] {
+        try folder.names().filter(LibraryFolder.isDoubtFile).map { name in
+            let data = try? folder.contents(name)
+            let names = data.flatMap { try? JSONValue.parse($0) }?.value.arrayValue
+            return (name, names.map { Set($0.compactMap(\.stringValue)) })
+        }
+    }
+
+    private func leftovers() throws -> Set<String> {
+        Set(try folder.names().filter { LibraryFolder.originalName(ofTombstone: $0) != nil })
+    }
+
+    private func writeNamesInDoubt(_ names: Set<String>, to file: String) throws {
+        try folder.write(JSONValue.array(names.sorted().map(JSONValue.string)).serialized(), to: file)
+    }
+
+    /// Notes the files set aside before the list that cannot account for them is replaced.
+    ///
+    /// A file of names that cannot be read must not be written over, and must not stop a
+    /// recording from being saved. The names then go into a further file, and into the
+    /// same one the next time.
     func rememberLeftoversInDoubt(except deleted: Set<String> = []) throws {
-        let current = Set(try folder.names().filter { LibraryFolder.originalName(ofTombstone: $0) != nil }).subtracting(deleted)
-        guard !current.isEmpty, let known = leftoversInDoubt(), !current.isSubset(of: known) else { return }
-        let names = JSONValue.array(known.union(current).sorted().map(JSONValue.string))
-        try folder.write(names.serialized(), to: LibraryFolder.doubtName)
+        let present = try leftovers()
+        let current = present.subtracting(deleted)
+        let files = try doubtFiles()
+        let known = files.reduce(into: Set<String>()) { $0.formUnion($1.names ?? []) }
+        if !current.isSubset(of: known) {
+            var target = LibraryFolder.doubtName
+            var names: Set<String> = []
+            if let readable = files.first(where: { $0.names != nil }) {
+                target = readable.name
+                names = readable.names ?? []
+            } else {
+                var number = 2
+                while folder.exists(target) {
+                    target = "\(LibraryFolder.doubtName)-\(number)"
+                    number += 1
+                }
+            }
+            // A name whose file is gone says nothing any more.
+            try writeNamesInDoubt(names.intersection(present).union(current), to: target)
+        }
+        leftoversAreUnjudged = false
+    }
+
+    /// Brings the names back into the first file once that can be read. Until then a
+    /// further file goes when none of the files it names is left.
+    private func tidyUpNamesInDoubt() throws {
+        let files = try doubtFiles()
+        let further = files.filter { $0.name != LibraryFolder.doubtName }
+        guard !further.isEmpty else { return }
+        let present = try leftovers()
+        var first: Set<String>? = []
+        if let file = files.first(where: { $0.name == LibraryFolder.doubtName }) { first = file.names }
+        for file in further {
+            guard let names = file.names?.intersection(present) else { continue }
+            if !names.isEmpty {
+                guard let known = first else { continue }
+                if !names.isSubset(of: known) {
+                    try writeNamesInDoubt(known.union(names), to: LibraryFolder.doubtName)
+                    first = known.union(names)
+                }
+            }
+            // Last, so that a crash leaves the names in both.
+            try folder.remove(file.name)
+        }
+        try folder.sync()
     }
 
     /// - Parameter deleted: files that go even when the list cannot judge. `nil` when

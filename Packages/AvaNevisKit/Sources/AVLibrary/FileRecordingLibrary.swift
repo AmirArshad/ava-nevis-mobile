@@ -46,7 +46,8 @@ public actor FileRecordingLibrary: RecordingLibrary {
     /// The bytes of a damaged library file until a copy of them is on disk.
     private var unsecuredDamage: Data?
     private(set) var damage: LibraryStartupReport.Damage?
-    /// The list is empty, and what tells whether files set aside may go could not be read.
+    /// The list was found empty, and the files set aside that it cannot account for are
+    /// not noted yet. That has to happen before a list with recordings replaces it.
     var leftoversAreUnjudged = false
     private var index: SearchIndex?
     private var includedInBackup: Bool?

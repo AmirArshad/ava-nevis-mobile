@@ -24,6 +24,10 @@ struct LibraryFolder: Sendable {
 
     static let libraryName = "meetings.json"
     static let doubtName = ".library-leftovers-to-keep"
+    private static let doubtFile = TextPattern(#"\.library-leftovers-to-keep(?:-[0-9]+)?"#)
+
+    /// The desktop's file, or a further one of this app: see `rememberLeftoversInDoubt`.
+    static func isDoubtFile(_ name: String) -> Bool { doubtFile.wholeMatch(in: name) != nil }
 
     subscript(_ name: String) -> URL { url.appendingPathComponent(name, isDirectory: false) }
 
