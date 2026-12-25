@@ -1,0 +1,203 @@
+import AVCore
+import AVIntents
+import Foundation
+import Testing
+
+private struct CannotOpen: Error {}
+
+@Suite struct StartTests {
+    @Test func startHandsTheRequestToTheRecordScreen() async {
+        for audioOnly in [nil, true, false] as [Bool?] {
+            let app = ActionsDouble(.idle)
+            #expect(await RecordingCommands(app).start(audioOnly: audioOnly) == .started)
+            #expect(await app.calls == ["requestStart \(audioOnly.map(String.init) ?? "setting")"])
+        }
+    }
+
+    @Test(arguments: allPhases.filter { $0 != .idle })
+    func anOpenRecordingIsLeftAlone(_ phase: RecorderPhase) async {
+        let app = ActionsDouble(phase)
+        #expect(await RecordingCommands(app).start(audioOnly: true) == .alreadyOpen(phase))
+        #expect(await app.calls.isEmpty)
+    }
+
+    /// Only arriving audio may be called recording.
+    @Test(arguments: [
+        (RecordingStartOutcome.recording, RecordingReply.started),
+        (.openWithoutAudio, .startedWithoutAudio),
+        (.waitingInApp, .startWaitsInApp),
+        (.notShown, .startNotShown),
+        (.alreadyOpen(.paused), .alreadyOpen(.paused)),
+    ])
+    func theAnswerSaysWhatReallyHappened(_ outcome: RecordingStartOutcome, _ reply: RecordingReply) async {
+        let app = ActionsDouble(.idle)
+        await app.set(start: outcome)
+        #expect(await RecordingCommands(app).start(audioOnly: nil) == reply)
+    }
+}
+
+@Suite struct StopTests {
+    @Test(arguments: openPhases + [.stopping])
+    func stopSavesThroughTheSharedActionOnce(_ phase: RecorderPhase) async throws {
+        let app = ActionsDouble(phase)
+        let reply = try await RecordingCommands(app).stop()
+        #expect(reply == .saved(65))
+        #expect(reply.savedDuration == 65)
+        #expect(await app.calls == ["stop"])
+    }
+
+    @Test func nothingRecordingIsSaidAndNothingIsCalled() async throws {
+        let app = ActionsDouble(.idle)
+        let reply = try await RecordingCommands(app).stop()
+        #expect(reply == .nothingRecording)
+        #expect(reply.savedDuration == nil)
+        #expect(await app.calls.isEmpty)
+    }
+
+    @Test func aDiscardThatIsRunningIsNotDisturbed() async throws {
+        let app = ActionsDouble(.cancelling)
+        #expect(try await RecordingCommands(app).stop() == .busy(.cancelling))
+        #expect(await app.calls.isEmpty)
+    }
+
+    @Test func aRecordingThatEndedByItselfIsNotReportedAsAnOrdinaryStop() async throws {
+        let app = ActionsDouble(.stopping)
+        await app.set(stop: .success(.init(recordingID: RecordingID("a"), duration: 5, endReason: .storageFull)))
+        #expect(try await RecordingCommands(app).stop() == .savedEndedEarly(5))
+    }
+
+    @Test func aFailedSaveIsAnErrorThatSaysTheAudioIsKept() async {
+        let app = ActionsDouble(.recording)
+        await app.set(stop: .failure(.saveFailed("disk")))
+        await #expect(throws: RecordingIntentError.notSaved) { try await RecordingCommands(app).stop() }
+        #expect(String(localized: RecordingIntentError.notSaved.localizedStringResource).contains("kept"))
+    }
+
+    @Test(arguments: [
+        (RecorderError.noAudio, RecordingReply.nothingToSave),
+        (.invalidState(.idle), .nothingRecording),
+        (.superseded, .busy(.cancelling)),
+    ])
+    func losingARaceIsAnAnswerAndNeverSaved(_ error: RecorderError, _ reply: RecordingReply) async throws {
+        let app = ActionsDouble(.recording)
+        await app.set(stop: .failure(error))
+        #expect(try await RecordingCommands(app).stop() == reply)
+        #expect(reply.savedDuration == nil)
+    }
+}
+
+@Suite struct PauseResumeMarkTests {
+    @Test(arguments: [
+        (RecorderPhase.idle, RecordingReply.nothingRecording, [String]()),
+        (.starting, .busy(.starting), []),
+        (.recording, .paused, ["pause"]),
+        (.paused, .alreadyPaused, []),
+        (.interrupted, .paused, ["pause"]),
+        (.stopping, .busy(.stopping), []),
+        (.cancelling, .busy(.cancelling), []),
+    ])
+    func pause(_ phase: RecorderPhase, _ reply: RecordingReply, _ calls: [String]) async throws {
+        let app = ActionsDouble(phase)
+        #expect(try await RecordingCommands(app).pause() == reply)
+        #expect(await app.calls == calls)
+    }
+
+    @Test(arguments: [
+        (RecorderPhase.idle, RecordingReply.nothingRecording, [String]()),
+        (.starting, .busy(.starting), []),
+        (.recording, .alreadyOpen(.recording), []),
+        (.paused, .resumed, ["resume"]),
+        (.interrupted, .resumed, ["resume"]),
+        (.stopping, .busy(.stopping), []),
+        (.cancelling, .busy(.cancelling), []),
+    ])
+    func resumeInTheBackground(_ phase: RecorderPhase, _ reply: RecordingReply, _ calls: [String]) async throws {
+        let app = ActionsDouble(phase)
+        #expect(try await RecordingCommands(app).resume { await app.note("open") } == reply)
+        #expect(await app.calls == calls)
+    }
+
+    @Test func resumeOpensTheAppWhenTheMicrophoneIsRefusedInTheBackground() async throws {
+        let app = ActionsDouble(.paused)
+        await app.set(resume: [.startFailed("background")])
+        #expect(try await RecordingCommands(app).resume { await app.note("open") } == .resumed)
+        #expect(await app.calls == ["resume", "open", "resume"])
+    }
+
+    @Test func resumeDoesNotAskTwiceWhenOpeningTheAppAlreadyResumed() async throws {
+        let app = ActionsDouble(.interrupted)
+        await app.set(resume: [.startFailed("background")])
+        #expect(try await RecordingCommands(app).resume { await app.set(phase: .recording) } == .resumed)
+        #expect(await app.calls == ["resume"])
+    }
+
+    @Test func aResumeThatFailsInTheForegroundTooIsAnError() async {
+        let app = ActionsDouble(.paused)
+        await app.set(resume: [.startFailed("a"), .startFailed("b")])
+        await #expect(throws: RecordingIntentError.notResumed) { try await RecordingCommands(app).resume {} }
+    }
+
+    @Test func aResumeWithoutPermissionSaysSoAndDoesNotOpenTheApp() async {
+        let app = ActionsDouble(.paused)
+        await app.set(resume: [.microphoneDenied])
+        await #expect(throws: RecordingIntentError.microphoneOff) {
+            try await RecordingCommands(app).resume { await app.note("open") }
+        }
+        #expect(await app.calls == ["resume"])
+    }
+
+    @Test(arguments: [
+        (RecorderPhase.idle, RecordingReply.nothingRecording, [String]()),
+        (.starting, .busy(.starting), []),
+        (.recording, .marked(12), ["mark"]),
+        (.paused, .notMarkedWhile(.paused), []),
+        (.interrupted, .notMarkedWhile(.interrupted), []),
+        (.stopping, .busy(.stopping), []),
+        (.cancelling, .busy(.cancelling), []),
+    ])
+    func mark(_ phase: RecorderPhase, _ reply: RecordingReply, _ calls: [String]) async {
+        let app = ActionsDouble(phase)
+        #expect(await RecordingCommands(app).mark() == reply)
+        #expect(await app.calls == calls)
+    }
+
+    @Test func aMarkTheRecorderDidNotKeepIsNotConfirmed() async {
+        let app = ActionsDouble(.recording)
+        await app.set(mark: nil)
+        #expect(await RecordingCommands(app).mark() == .nothingRecording)
+    }
+}
+
+@Suite struct ToggleTests {
+    @Test func idleOpensTheAppBeforeItAsksForAStart() async throws {
+        let app = ActionsDouble(.idle)
+        #expect(try await RecordingCommands(app).toggle { await app.note("open") } == .started)
+        #expect(await app.calls == ["open", "requestStart setting"])
+    }
+
+    @Test func nothingStartsWhenTheAppCannotComeToTheForeground() async {
+        let app = ActionsDouble(.idle)
+        await #expect(throws: CannotOpen.self) { try await RecordingCommands(app).toggle { throw CannotOpen() } }
+        #expect(await app.calls.isEmpty)
+    }
+
+    @Test(arguments: openPhases)
+    func anOpenRecordingIsStoppedInTheBackground(_ phase: RecorderPhase) async throws {
+        let app = ActionsDouble(phase)
+        #expect(try await RecordingCommands(app).toggle { await app.note("open") } == .saved(65))
+        #expect(await app.calls == ["stop"])
+    }
+
+    @Test(arguments: [RecorderPhase.starting, .stopping, .cancelling])
+    func aSecondPressDoesNotUndoTheFirst(_ phase: RecorderPhase) async throws {
+        let app = ActionsDouble(phase)
+        #expect(try await RecordingCommands(app).toggle { await app.note("open") } == .busy(phase))
+        #expect(await app.calls.isEmpty)
+    }
+
+    @Test func aRecordingThatOpensMeanwhileIsNotStartedAgain() async throws {
+        let app = ActionsDouble(.idle)
+        #expect(try await RecordingCommands(app).toggle { await app.set(phase: .recording) } == .alreadyOpen(.recording))
+        #expect(await app.calls.isEmpty)
+    }
+}

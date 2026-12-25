@@ -1,0 +1,107 @@
+import AVCore
+import Foundation
+@testable import AvaNevis
+
+/// A recorder that is moved by the test and writes down what it was asked.
+actor SystemRecorderDouble: Recorder {
+    private var current = RecorderStatus.idle
+    private var statuses: [AsyncStream<RecorderStatus>.Continuation] = []
+    private var events: [AsyncStream<RecorderEvent>.Continuation] = []
+    private var levels: [AsyncStream<AudioLevel>.Continuation] = []
+    private var recoverable: [RecoverableCapture] = []
+    private(set) var calls: [String] = []
+    var stopResult = Result<StoppedRecording, RecorderError>.success(
+        StoppedRecording(recordingID: RecordingID("20260102_030405"), duration: 65, endReason: .stopped)
+    )
+
+    /// True once the controller listens to everything.
+    var isWatched: Bool { !statuses.isEmpty && !events.isEmpty && !levels.isEmpty }
+
+    func send(_ status: RecorderStatus) {
+        current = status
+        statuses.forEach { $0.yield(status) }
+    }
+    func send(_ event: RecorderEvent) { events.forEach { $0.yield(event) } }
+    func send(_ level: AudioLevel) { levels.forEach { $0.yield(level) } }
+    func keep(_ id: CaptureSessionID) {
+        recoverable.append(RecoverableCapture(id: id, startedAt: .now, recoverableDuration: 5, audioOnly: false))
+    }
+    func set(stop: Result<StoppedRecording, RecorderError>) { stopResult = stop }
+
+    func status() -> RecorderStatus { current }
+    func statusStream() -> AsyncStream<RecorderStatus> {
+        let (stream, continuation) = AsyncStream.makeStream(of: RecorderStatus.self)
+        continuation.yield(current)
+        statuses.append(continuation)
+        return stream
+    }
+    func levelStream() -> AsyncStream<AudioLevel> {
+        let (stream, continuation) = AsyncStream.makeStream(of: AudioLevel.self)
+        levels.append(continuation)
+        return stream
+    }
+    func eventStream() -> AsyncStream<RecorderEvent> {
+        let (stream, continuation) = AsyncStream.makeStream(of: RecorderEvent.self)
+        events.append(continuation)
+        return stream
+    }
+    func start(_ options: RecordingOptions) throws(RecorderError) -> CaptureSessionID {
+        calls.append("start")
+        throw .startFailed("scripted")
+    }
+    func pause() throws(RecorderError) { calls.append("pause") }
+    func resume() throws(RecorderError) { calls.append("resume") }
+    func addMarker() {
+        calls.append("mark")
+        if current.phase == .recording { current.markers.append(current.capturedDuration) }
+    }
+    func stop() throws(RecorderError) -> StoppedRecording {
+        calls.append("stop")
+        return try stopResult.get()
+    }
+    func discard() throws(RecorderError) { calls.append("discard") }
+    func recoverableCaptures() -> [RecoverableCapture] { recoverable }
+    func recover(_ id: CaptureSessionID) throws(RecorderError) -> StoppedRecording { throw .noAudio }
+    func discardRecoverable(_ id: CaptureSessionID) throws(RecorderError) { calls.append("discardRecoverable") }
+}
+
+@MainActor
+final class SinkDouble: RecordingActivitySink {
+    struct Refused: Error {}
+    struct End: Equatable {
+        var id: String
+        var outcome: RecordingActivityState.Outcome?
+        var duration: TimeInterval?
+        var dismissal: RecordingActivityDismissal
+    }
+
+    var isEnabled = true
+    var refuses = false
+    var open: [String] = []
+    private(set) var attempts = 0
+    private(set) var requested: [RecordingActivityState] = []
+    private(set) var updates: [RecordingActivityState] = []
+    private(set) var ends: [End] = []
+
+    func openActivities() -> [String] { open }
+    func request(sessionID: CaptureSessionID, startedAt: Date, state: RecordingActivityState) throws -> String {
+        attempts += 1
+        if refuses { throw Refused() }
+        requested.append(state)
+        return "activity-\(requested.count)"
+    }
+    func update(_ id: String, to state: RecordingActivityState) { updates.append(state) }
+    func end(_ id: String, with state: RecordingActivityState?, dismissal: RecordingActivityDismissal) {
+        ends.append(End(id: id, outcome: state?.outcome, duration: state?.capturedDuration, dismissal: dismissal))
+    }
+}
+
+/// Waits until `condition` holds, for work that runs in other tasks.
+@MainActor
+func becomesTrue(_ condition: () async -> Bool) async -> Bool {
+    for _ in 0..<400 {
+        if await condition() { return true }
+        try? await Task.sleep(for: .milliseconds(5))
+    }
+    return false
+}

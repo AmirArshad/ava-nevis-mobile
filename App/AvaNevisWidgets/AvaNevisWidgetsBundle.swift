@@ -5,5 +5,6 @@ import WidgetKit
 struct AvaNevisWidgetsBundle: WidgetBundle {
     var body: some Widget {
         RecordingLiveActivity()
+        RecordingControl()
     }
 }

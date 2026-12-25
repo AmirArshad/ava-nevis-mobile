@@ -1,0 +1,52 @@
+import AVCore
+import AVIntents
+import Foundation
+
+/// A scripted app: answers with what it was given and writes down what it was asked.
+actor ActionsDouble: RecordingActions {
+    private var current: RecorderStatus
+    private(set) var calls: [String] = []
+    var startOutcome = RecordingStartOutcome.recording
+    var stopResult = Result<StoppedRecording, RecorderError>.success(
+        StoppedRecording(recordingID: RecordingID("20260102_030405"), duration: 65, endReason: .stopped)
+    )
+    var pauseError: RecorderError?
+    /// One entry per `resume()`; empty means success.
+    var resumeErrors: [RecorderError] = []
+    var markPosition: TimeInterval? = 12
+
+    init(_ phase: RecorderPhase) { current = RecorderStatus(phase: phase) }
+
+    func set(phase: RecorderPhase) { current.phase = phase }
+    func set(start: RecordingStartOutcome) { startOutcome = start }
+    func set(stop: Result<StoppedRecording, RecorderError>) { stopResult = stop }
+    func set(pause: RecorderError?) { pauseError = pause }
+    func set(resume: [RecorderError]) { resumeErrors = resume }
+    func set(mark: TimeInterval?) { markPosition = mark }
+    func note(_ call: String) { calls.append(call) }
+
+    func status() -> RecorderStatus { current }
+    func requestStart(audioOnly: Bool?) -> RecordingStartOutcome {
+        calls.append("requestStart \(audioOnly.map(String.init) ?? "setting")")
+        return startOutcome
+    }
+    func stop() throws(RecorderError) -> StoppedRecording {
+        calls.append("stop")
+        return try stopResult.get()
+    }
+    func pause() throws(RecorderError) {
+        calls.append("pause")
+        if let pauseError { throw pauseError }
+    }
+    func resume() throws(RecorderError) {
+        calls.append("resume")
+        if !resumeErrors.isEmpty { throw resumeErrors.removeFirst() }
+    }
+    func mark() -> TimeInterval? {
+        calls.append("mark")
+        return markPosition
+    }
+}
+
+let allPhases: [RecorderPhase] = [.idle, .starting, .recording, .paused, .interrupted, .stopping, .cancelling]
+let openPhases: [RecorderPhase] = [.recording, .paused, .interrupted]
