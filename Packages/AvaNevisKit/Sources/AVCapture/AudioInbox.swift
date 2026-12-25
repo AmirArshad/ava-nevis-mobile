@@ -8,12 +8,16 @@ final class AudioInbox: @unchecked Sendable {
         var event: AudioSourceEvent
         /// When the event was delivered, not when the recorder got to it.
         var arrival: TimeInterval
+        /// Samples dropped for lack of room right before this item.
+        var dropped = 0
     }
 
     private let lock = NSLock()
     private var items: [Item] = []
     private var head = 0
     private var bufferedSamples = 0
+    /// Samples dropped after the newest item.
+    private var dropped = 0
     private var isClosed = false
     private let sampleLimit: Int
     private let clock: any CaptureClock
@@ -22,7 +26,7 @@ final class AudioInbox: @unchecked Sendable {
     let signals: AsyncStream<Void>
 
     /// `sampleLimit` bounds memory when the disk hangs. Audio beyond it is dropped;
-    /// the recorder then sees the jump between arrival times and marks a gap.
+    /// how much it was is counted, and the recorder marks it as a gap.
     init(clock: any CaptureClock, sampleLimit: Int = 60 * PCMFormat.capture.sampleRate) {
         self.clock = clock
         self.sampleLimit = sampleLimit
@@ -35,10 +39,15 @@ final class AudioInbox: @unchecked Sendable {
         defer { lock.unlock() }
         guard !isClosed else { return }
         if case .audio(let samples) = event {
-            guard !samples.isEmpty, bufferedSamples + samples.count <= sampleLimit else { return }
+            guard !samples.isEmpty else { return }
+            guard bufferedSamples + samples.count <= sampleLimit else {
+                dropped += samples.count
+                return
+            }
             bufferedSamples += samples.count
         }
-        items.append(Item(event: event, arrival: arrival))
+        items.append(Item(event: event, arrival: arrival, dropped: dropped))
+        dropped = 0
         wake.yield()
     }
 
@@ -57,6 +66,15 @@ final class AudioInbox: @unchecked Sendable {
         }
         if case .audio(let samples) = item.event { bufferedSamples -= samples.count }
         return item
+    }
+
+    /// What was dropped after the last item. Only when `next` has nothing more.
+    func takeTrailingDrop() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        guard items.isEmpty else { return 0 }
+        defer { dropped = 0 }
+        return dropped
     }
 
     /// Drops what is left and ignores everything from now on.

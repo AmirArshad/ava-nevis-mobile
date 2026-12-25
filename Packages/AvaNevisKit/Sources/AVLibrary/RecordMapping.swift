@@ -30,7 +30,7 @@ import Foundation
 /// | `mobileCapture.startedAt` | the exact start in UTC |
 /// | `mobileCapture.audioOnly` | "Record audio only" was chosen at start |
 /// | `mobileCapture.endReason` | a `CaptureEndReason` |
-/// | `mobileCapture.gaps` | list of `{position, duration, reason}`, in seconds |
+/// | `mobileCapture.gaps` | list of `{position, duration, reason}`, in seconds; a duration of 0 means that the length is not known |
 /// | `mobileCapture.markers` | list of positions in seconds |
 /// | `mobileCapture.inputName`, `.inputPortType` | the microphone |
 /// | `mobileTranscriptionRequest` | `{engine, language}`: asked for and not yet run |

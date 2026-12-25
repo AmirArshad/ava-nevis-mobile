@@ -92,6 +92,44 @@ import Testing
         #expect(entry.capture.endReason == .stopped)
     }
 
+    /// The microphone delivers its last audio while it closes. When the new phase is
+    /// announced, that is on disk: the app may be suspended right after.
+    @Test(arguments: [true, false]) func theLastAudioIsOnDiskBeforeThePhaseIsAnnounced(pause: Bool) async throws {
+        let bench = Bench()
+        let source = ClosingSource(bench.source)
+        let recorder = bench.recorder(source: source)
+        let id = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1.5)
+        source.whileClosing = { bench.clock.advance(0.3); bench.source.deliver(seconds: 0.3) }
+        let phase: RecorderPhase = pause ? .paused : .interrupted
+        let stream = await recorder.statusStream()
+        let onDisk = Task { () -> TimeInterval? in
+            for await status in stream where status.phase == phase { return status.capturedDuration }
+            return nil
+        }
+        if pause { try await recorder.pause() } else { bench.source.send(.interruptionBegan) }
+        await recorder.settle()
+        #expect(near(await onDisk.value, 1.8))
+        #expect(try near(bench.manifest(id).duration, 1.8))
+        #expect(await recorder.status().phase == phase)
+    }
+
+    /// A microphone that hangs while closing must not hide the interruption.
+    @Test func anInterruptionIsAnnouncedWhenTheMicrophoneDoesNotClose() async throws {
+        let bench = Bench()
+        let source = HangingSource(hangsOnOpen: false)
+        let recorder = bench.recorder(source: source)
+        var events = await recorder.eventStream().makeAsyncIterator()
+        _ = try await recorder.start(RecordingOptions())
+        source.inner.deliver(seconds: 1)
+        source.inner.send(.interruptionBegan)
+        while await recorder.status().phase != .interrupted { await recorder.tick() }
+        #expect(await recorder.status().audioArriving == false)
+        bench.clock.advance(1)
+        await recorder.tick()
+        #expect(await events.next() == .interrupted)
+    }
+
     @Test func aRefusedReopeningIsTriedAgain() async throws {
         let bench = Bench()
         let recorder = bench.recorder()
@@ -361,6 +399,23 @@ private final class EagerSource: AudioSource, @unchecked Sendable {
         return input
     }
     func close() async { await inner.close() }
+    func shutDown() async { await inner.shutDown() }
+}
+
+/// Does something in the middle of `close`, before the source is closed.
+private final class ClosingSource: AudioSource, @unchecked Sendable {
+    let inner: SyntheticAudioSource
+    var whileClosing: () -> Void = {}
+    init(_ inner: SyntheticAudioSource) { self.inner = inner }
+
+    func open(deliver: @escaping @Sendable (AudioSourceEvent) -> Void) async throws(AudioSourceError) -> AudioInputDescriptor? {
+        try await inner.open(deliver: deliver)
+    }
+    func close() async {
+        whileClosing()
+        whileClosing = {}
+        await inner.close()
+    }
     func shutDown() async { await inner.shutDown() }
 }
 

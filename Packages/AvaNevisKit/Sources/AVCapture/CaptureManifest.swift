@@ -85,6 +85,7 @@ struct CaptureManifest: Codable, Hashable, Sendable {
     }
 
     /// Removes a stretch of lost audio at `position` and moves everything after it.
+    /// A length of 0 marks a loss whose length is not known.
     mutating func removeStretch(at position: TimeInterval, lasting length: TimeInterval) {
         func moved(_ value: TimeInterval) -> TimeInterval {
             value <= position ? value : max(position, value - length)

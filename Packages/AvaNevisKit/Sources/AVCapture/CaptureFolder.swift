@@ -41,7 +41,7 @@ func underlyingErrno(_ error: any Error) -> Int32? {
     if let error = error as? POSIXError { return error.code.rawValue }
     if let error = error as? DurableFile.Failure {
         switch error {
-        case .open(_, let code), .sync(_, let code): return code
+        case .open(_, let code), .sync(_, let code), .makeDirectory(_, let code): return code
         }
     }
     let error = error as NSError
@@ -80,11 +80,29 @@ struct CaptureFolder: Sendable {
     var manifestURL: URL { url.appendingPathComponent(Self.manifestName) }
     func pieceURL(_ index: Int) -> URL { url.appendingPathComponent(CaptureManifest.Piece.fileName(index)) }
 
+    /// Makes the folder that holds all captures, forces it to disk, and keeps it out
+    /// of device backups whatever the user chose for recordings: raw captures are
+    /// large and gone soon, and one restored on another device would be offered there
+    /// again.
+    ///
+    /// Apple ("Optimizing Your App's Data for iCloud Backup", and `isExcludedFromBackup`)
+    /// names a directory with this flag as the way to leave a group of files out, calls
+    /// the flag guidance and not a guarantee, and warns that some file operations reset
+    /// it. So it is set again at every start of the recorder and of a recording. A
+    /// failure is no reason not to record.
+    static func prepare(_ captures: URL) throws {
+        try DurableFile.createDirectory(captures)
+        allowWritingWhileLocked(captures)
+        var url = URL(fileURLWithPath: captures.path, isDirectory: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? url.setResourceValues(values)
+    }
+
     /// Makes the folder and forces it to disk.
     func create() throws {
         let captures = url.deletingLastPathComponent()
-        try FileManager.default.createDirectory(at: captures, withIntermediateDirectories: true)
-        Self.allowWritingWhileLocked(captures)
+        try Self.prepare(captures)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
         Self.allowWritingWhileLocked(url)
         try DurableFile.syncDirectory(captures)
@@ -98,10 +116,10 @@ struct CaptureFolder: Sendable {
 
     /// Deletes the folder so that a crash halfway never leaves audio without its
     /// manifest: such a folder would look like a recoverable capture. Audio goes
-    /// first and is forced out, the manifest goes last.
+    /// first and is forced out, the manifest goes last, together with the lock file.
     func delete() throws {
         let names = try FileManager.default.contentsOfDirectory(atPath: url.path)
-        for name in names where name != Self.manifestName {
+        for name in names where name != Self.manifestName && name != CaptureLocks.captureFileName {
             try files.remove(url.appendingPathComponent(name))
         }
         try DurableFile.syncDirectory(url)
@@ -221,7 +239,8 @@ final class CaptureWriter {
         } else {
             close(fd)
             fd = -1
-            unlink(folder.pieceURL(index).path)
+            // The number is used again: a hole in the numbering means lost audio.
+            if unlink(folder.pieceURL(index).path) == 0 { nextIndex = index }
         }
     }
 }

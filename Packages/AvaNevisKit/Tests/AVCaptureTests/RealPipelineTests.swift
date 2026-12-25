@@ -16,6 +16,7 @@ private final class RealBench: Sendable {
     let root: URL
     let clock = ManualClock()
     let source = SyntheticAudioSource()
+    let launches = Launches()
 
     init(copyOf other: URL? = nil) throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("real-pipeline-\(UUID().uuidString)")
@@ -38,7 +39,7 @@ private final class RealBench: Sendable {
 
     func recorder(
         _ library: any FinishedCaptureSink, source: (any AudioSource)? = nil, files: CaptureFileOperations = .live,
-        clock: (any CaptureClock)? = nil, configure: (inout CaptureConfiguration) -> Void = { _ in },
+        clock: (any CaptureClock)? = nil, whileOthersLive: Bool = false, configure: (inout CaptureConfiguration) -> Void = { _ in },
         hook: (@Sendable (CaptureStep) async -> Void)? = nil
     ) -> CaptureRecorder {
         var configuration = CaptureConfiguration()
@@ -46,10 +47,12 @@ private final class RealBench: Sendable {
         configuration.pieceDuration = 1
         configure(&configuration)
         let source = source ?? self.source
-        return CaptureRecorder(
-            directories: directories, encoders: OpusFileEncoderFactory(), library: library, makeSource: { source },
-            clock: clock ?? self.clock, storage: TestStorage(), configuration: configuration, files: files, hook: hook
-        )
+        return launches.add(whileOthersLive: whileOthersLive) {
+            CaptureRecorder(
+                directories: directories, encoders: OpusFileEncoderFactory(), library: library, makeSource: { source },
+                clock: clock ?? self.clock, storage: TestStorage(), configuration: configuration, files: files, hook: hook
+            )
+        }
     }
 
     func record(_ recorder: CaptureRecorder, seconds: TimeInterval) async {
@@ -75,7 +78,15 @@ private final class RealBench: Sendable {
     func folder(_ id: CaptureSessionID) -> URL { directories.captures.appendingPathComponent("\(id).capture") }
     func exists(_ id: CaptureSessionID) -> Bool { FileManager.default.fileExists(atPath: folder(id).path) }
     func manifestURL(_ id: CaptureSessionID) -> URL { folder(id).appendingPathComponent("manifest.json") }
-    func captures() -> [String] { (try? FileManager.default.contentsOfDirectory(atPath: directories.captures.path)) ?? [] }
+    /// Everything but the recorder's own lock file, which stays.
+    func captures() -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: directories.captures.path)) ?? []).filter { $0 != "recorder.lock" }
+    }
+    /// Every file below the app's folders that could hold sound, wherever it is.
+    func soundFiles() -> [String] {
+        let names = FileManager.default.enumerator(atPath: root.path)?.compactMap { $0 as? String } ?? []
+        return names.filter { name in [".pcm", ".opus", ".wav", ".copying"].contains(where: name.contains) }
+    }
     func libraryFiles() -> [String] {
         ((try? FileManager.default.contentsOfDirectory(atPath: directories.recordings.path)) ?? []).sorted()
     }
@@ -255,6 +266,8 @@ private final class Snapshots: @unchecked Sendable {
             "libraryCommitted", "markedSaved",
         ])
 
+        // From here on the library has it, and nothing is offered.
+        let savedAlready = ["library.metadataSaved", "libraryCommitted", "markedSaved"]
         for (name, snapshot) in snapshots.all {
             for libraryFirst in [true, false] {
                 let crashed = try RealBench(copyOf: snapshot.root)
@@ -264,7 +277,8 @@ private final class Snapshots: @unchecked Sendable {
                 if libraryFirst { try await library.start() }
                 await recorder.housekeeping()
                 let found = await recorder.recoverableCaptures()
-                #expect(found.map(\.id) == (name == "markedSaved" ? [] : [session]), what)
+                #expect(found.map(\.id) == (savedAlready.contains(name) ? [] : [session]), what)
+                if savedAlready.contains(name) { #expect(crashed.captures().isEmpty, what) }
                 for capture in found { _ = try await recorder.recover(capture.id) }
                 try await library.start()
 
@@ -458,75 +472,182 @@ private final class Snapshots: @unchecked Sendable {
         for id in ids { try await expectAudio(library, id, seconds: 0.3) }
     }
 
-    // MARK: Decisions and limits that are not settled
+    // MARK: Captures that the library knows
 
-    /// Stop had saved the recording, but the recorder died before it knew. The
-    /// capture is offered, the user discards it, and the recording stays.
-    @Test func discardingACaptureThatTheLibraryAlreadyHas() async throws {
+    private func crashed(_ step: String, others: Bool = false) async throws -> (RealBench, CaptureSessionID, RecordingID) {
         let bench = try RealBench()
+        if others { try await bench.addEarlierRecording() }
         let snapshots = Snapshots(of: bench.root)
-        let recorder = bench.recorder(bench.library(), hook: { if $0 == .libraryCommitted { snapshots.take("committed") } })
+        let library = bench.library(LibraryHooks(cut: { if "library.\($0)" == step { snapshots.take(step) } }))
+        let recorder = bench.recorder(library, hook: { if "\($0)" == step { snapshots.take(step) } })
         let session = try await recorder.start(RecordingOptions())
         await bench.record(recorder, seconds: 1)
-        _ = try await recorder.stop()
-        let crashed = snapshots.all[0].bench
+        let id = try await recorder.stop().recordingID
+        return (try #require(snapshots.all.first).bench, session, id)
+    }
+
+    /// Stop had saved the recording, but the recorder died before it knew. It is a
+    /// saved recording like any other: the capture goes, and nothing the recorder does
+    /// with it reaches the recording. Only the library deletes that.
+    @Test(arguments: [true, false]) func discardingACaptureThatTheLibraryAlreadyHas(libraryFirst: Bool) async throws {
+        let (crashed, session, id) = try await crashed("libraryCommitted")
+        #expect(crashed.exists(session))
         let library = crashed.library()
-        try await crashed.recorder(library).discardRecoverable(session)
-        await withKnownIssue("The recorder cannot tell the library about a discard") {
-            let left = try await library.recordings()
-            #expect(left.isEmpty)
-        }
+        if libraryFirst { try await library.start() }
+        let recorder = crashed.recorder(library)
+        #expect(await recorder.recoverableCaptures().isEmpty)
+        #expect(!crashed.exists(session))
+        try await recorder.discardRecoverable(session)
+        #expect(try await library.recordings().map(\.id) == [id])
+        try await expectAudio(library, id, seconds: 1)
     }
 
     /// The same crash, but the user first deletes the recording in the library.
-    @Test func aDeletedRecordingIsNotOfferedAgain() async throws {
-        let bench = try RealBench()
-        let snapshots = Snapshots(of: bench.root)
-        let recorder = bench.recorder(bench.library(), hook: { if $0 == .libraryCommitted { snapshots.take("committed") } })
-        _ = try await recorder.start(RecordingOptions())
-        await bench.record(recorder, seconds: 1)
-        let id = try await recorder.stop().recordingID
-        let crashed = snapshots.all[0].bench
-        let library = crashed.library()
+    @Test(arguments: [true, false]) func aDeletedRecordingIsNotOfferedAgain(relaunch: Bool) async throws {
+        let (crashed, session, id) = try await crashed("libraryCommitted", others: true)
+        var library = crashed.library()
         try await library.delete(id)
-        await withKnownIssue("The library does not remember deleted captures, and the recorder does not ask") {
-            #expect(await crashed.recorder(library).recoverableCaptures().isEmpty)
+        #expect(crashed.exists(session))
+        #expect(try await library.recordingID(forCapture: session) == .deleted)
+        if relaunch {
+            library = crashed.library()
+            try await library.start()
         }
+        let recorder = crashed.recorder(library)
+        #expect(await failure { () async throws(RecorderError) in try await recorder.recover(session) } == .noAudio)
+        #expect(await recorder.recoverableCaptures().isEmpty)
+        #expect(await recorder.damagedCaptures().isEmpty)
+        #expect(!crashed.exists(session))
+
+        let next = crashed.library()
+        #expect(try await next.start().imported.isEmpty)
+        #expect(try await next.recordings().count == 1)
+        #expect(crashed.soundFiles().count == 1)
+        // The note about the deletion has done its work.
+        #expect(crashed.libraryFiles().allSatisfy { !$0.hasPrefix(".") })
     }
 
-    /// Discarding after a commit that stopped half way leaves the copy, unlisted,
-    /// until a later launch.
-    @Test func aDiscardAlsoRemovesTheUnfinishedCopy() async throws {
-        let bench = try RealBench()
-        let snapshots = Snapshots(of: bench.root)
-        let recorder = bench.recorder(bench.library(LibraryHooks(cut: { if $0 == .audioInPlace { snapshots.take("copied") } })))
-        let session = try await recorder.start(RecordingOptions())
-        await bench.record(recorder, seconds: 1)
-        _ = try await recorder.stop()
-        let crashed = snapshots.all[0].bench
-        try await crashed.recorder(crashed.library()).discardRecoverable(session)
-        try await crashed.library().start()
-        withKnownIssue("With an otherwise empty library the discarded audio stays on disk") {
-            #expect(crashed.audioCopies.isEmpty)
-        }
+    /// The recording is listed, but its audio is gone. The capture has the only copy
+    /// and must not be cleaned up.
+    @Test func aCaptureStaysWhenTheSavedAudioIsMissing() async throws {
+        let (crashed, session, id) = try await crashed("libraryCommitted")
+        for name in crashed.audioCopies { try FileManager.default.removeItem(at: crashed.directories.recordings.appendingPathComponent(name)) }
+        let library = crashed.library()
+        let recorder = crashed.recorder(library)
+        #expect(await recorder.recoverableCaptures().map(\.id) == [session])
+        #expect(try await recorder.recover(session).recordingID == id)
+        try await expectAudio(library, id, seconds: 1)
     }
+
+    /// Discarding after a commit that stopped half way.
+    @Test(arguments: ["library.commitStarted", "library.audioCopied", "library.audioInPlace", "library.noteWritten"], [true, false])
+    func aDiscardAlsoRemovesTheUnfinishedCopy(_ step: String, others: Bool) async throws {
+        let (crashed, session, _) = try await crashed(step, others: others)
+        let library = crashed.library()
+        try await crashed.recorder(library).discardRecoverable(session)
+        #expect(crashed.audioCopies.count == (others ? 1 : 0))
+        #expect(crashed.soundFiles().count == (others ? 1 : 0))
+        #expect(crashed.captures().isEmpty)
+        let names = crashed.libraryFiles().filter { $0 != "meetings.json" }
+        #expect(names.count == (others ? 2 : 0), "\(names)")
+        #expect(try await crashed.library().start().imported.isEmpty)
+        #expect(try await crashed.library().recordings().count == (others ? 1 : 0))
+    }
+
+    /// The marker is on disk, then the app dies. In both orders the library must not
+    /// take the copy for a recording.
+    @Test(arguments: [true, false]) func aDiscardCutShortNeverBecomesARecording(libraryFirst: Bool) async throws {
+        let (crashed, session, _) = try await crashed("library.audioInPlace")
+        let snapshots = Snapshots(of: crashed.root)
+        try await crashed.recorder(crashed.library(), hook: { if $0 == .markedDiscarded { snapshots.take("marked") } }).discardRecoverable(session)
+        let again = try #require(snapshots.all.first).bench
+        #expect(again.exists(session) && again.audioCopies.count == 1)
+        let library = again.library()
+        if libraryFirst { #expect(try await library.start().imported.isEmpty) }
+        await again.recorder(library).housekeeping()
+        #expect(try await library.recordings().isEmpty)
+        #expect(again.soundFiles().isEmpty)
+        #expect(again.captures().isEmpty)
+    }
+
+    @Test func aLiveDiscardLeavesNoSoundAnywhere() async throws {
+        let bench = try RealBench()
+        let recorder = bench.recorder(bench.library())
+        _ = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 2)
+        #expect(!bench.soundFiles().isEmpty)
+        try await recorder.discard()
+        #expect(bench.soundFiles().isEmpty)
+    }
+
+    // MARK: One recorder
 
     @Test func aSecondRecorderLeavesARunningCaptureAlone() async throws {
         let bench = try RealBench()
         let library = bench.library()
         let running = bench.recorder(library)
-        _ = try await running.start(RecordingOptions())
+        let session = try await running.start(RecordingOptions())
         await bench.record(running, seconds: 2)
-        let second = bench.recorder(library)
+        let second = bench.recorder(library, whileOthersLive: true)
         let offered = await second.recoverableCaptures()
         for capture in offered { _ = try? await second.recover(capture.id) }
+        #expect(await second.damagedCaptures().isEmpty)
+        await second.housekeeping()
+        #expect(await failure { () async throws(RecorderError) in try await second.recover(session) } == .superseded)
+        #expect(await failure { () async throws(RecorderError) in try await second.discardRecoverable(session) } == .superseded)
+        guard case .startFailed = await failure({ () async throws(RecorderError) in try await second.start(RecordingOptions()) })
+        else { Issue.record("started?"); return }
+        #expect(bench.captures() == ["\(session).capture"])
         await bench.record(running, seconds: 2)
         let stopped = try? await running.stop()
-        await withKnownIssue("Nothing marks a capture as in use by a living recorder") {
-            #expect(offered.isEmpty)
-            let id = try #require(stopped).recordingID
-            let duration = try await library.recording(id)?.duration
-            #expect(near(duration, 4))
+        #expect(offered.isEmpty)
+        let id = try #require(stopped).recordingID
+        let duration = try await library.recording(id)?.duration
+        #expect(near(duration, 4))
+
+        // The first is gone: the second one may work now.
+        running.simulateProcessDeath()
+        _ = try await second.start(RecordingOptions())
+        try await second.discard()
+    }
+
+    /// Also when the lock on the whole folder does not help, the capture's own does.
+    @Test func aCaptureThatIsOpenElsewhereIsSkippedUntilItsProcessDies() async throws {
+        let bench = try RealBench()
+        let library = bench.library()
+        let first = bench.recorder(library)
+        let session = try await first.start(RecordingOptions())
+        await bench.record(first, seconds: 2)
+        first.simulateProcessDeath()
+
+        let other = CaptureLocks()
+        guard case .held = other.take(CaptureFolder(captures: bench.directories.captures, id: session, files: .live))
+        else { Issue.record("not locked"); return }
+        let recorder = bench.recorder(library)
+        #expect(await recorder.recoverableCaptures().isEmpty)
+        #expect(await recorder.damagedCaptures().isEmpty)
+        #expect(await failure { () async throws(RecorderError) in try await recorder.recover(session) } == .superseded)
+        #expect(await failure { () async throws(RecorderError) in try await recorder.discardRecoverable(session) } == .superseded)
+        #expect(bench.exists(session))
+
+        other.die()
+        #expect(await recorder.recoverableCaptures().map(\.id) == [session])
+        _ = try await recorder.recover(session)
+        #expect(bench.captures().isEmpty)
+    }
+
+    @Test func capturesAreLeftOutOfBackups() async throws {
+        let bench = try RealBench()
+        let library = bench.library()
+        try await library.setIncludedInDeviceBackup(true)
+        func isExcluded() throws -> Bool? {
+            try URL(fileURLWithPath: bench.directories.captures.path).resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup
         }
+        let recorder = bench.recorder(library)
+        #expect(try isExcluded() == true)
+        try FileManager.default.removeItem(at: bench.directories.captures)
+        _ = try await recorder.start(RecordingOptions())
+        #expect(try isExcluded() == true)
+        try await recorder.discard()
     }
 }
