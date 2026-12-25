@@ -29,7 +29,7 @@ struct CaptureManifest: Codable, Hashable, Sendable {
 
         var index: Int
         /// Frames known to be on disk. An open piece may hold more: the manifest is not
-        /// written again for its count alone.
+        /// written again for its count alone. See `CommittedCount`.
         var frames: Int64
         var state: State
 

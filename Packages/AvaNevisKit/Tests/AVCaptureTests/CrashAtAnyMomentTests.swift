@@ -337,11 +337,10 @@ import Testing
     /// Audio that was forced to disk is gone from the piece being written. No crash and no
     /// power cut does that, only a damaged file system or a drive that lies.
     ///
-    /// The piece is the first one. It was committed ten times, a tenth of a second each. The
-    /// manifest knows of the first commit only, so the rest of the loss is not reported.
+    /// The piece is the first one. It was committed ten times, a tenth of a second each.
     @Test(arguments: [
         // Kept seconds, then the gap that recovery reports.
-        (kept: 0.5, missing: 0), (kept: 0.05, missing: 0.05),
+        (kept: 0.5, missing: 0.5), (kept: 0.05, missing: 0.95),
     ]) func committedAudioThatIsGoneFromTheOpenPiece(kept: TimeInterval, missing: TimeInterval) async throws {
         let bench = Bench()
         let recorder = bench.recorder(configure: { $0.commitInterval = 0 })
@@ -356,7 +355,7 @@ import Testing
         let recorder = bench.recorder(configure: { $0.pieceDuration = 1; $0.commitInterval = 0 })
         let id = try await recorder.start(RecordingOptions())
         await bench.record(recorder, seconds: 1.5)
-        try await expectGone(bench, id, piece: 2, kept: nil, from: 1, missing: 0.1)
+        try await expectGone(bench, id, piece: 2, kept: nil, from: 1, missing: 0.5)
     }
 
     /// While paused or interrupted, nothing more is written, and the count is exact.
@@ -450,12 +449,24 @@ import Testing
 
     private func history(_ pictures: [Bench]) async throws -> String {
         var lines: [(facts: String, frames: [Int])] = []
-        for picture in pictures {
-            let (facts, frames) = try await recovered(picture)
+        for (facts, frames) in try await recovered(pictures) {
             if lines.last?.facts != facts { lines.append((facts, [])) }
             if let frames, lines[lines.count - 1].frames.last != frames { lines[lines.count - 1].frames.append(frames) }
         }
         return lines.map { ([$0.facts + ":"] + $0.frames.map(String.init)).joined(separator: " ") }.joined(separator: "\n")
+    }
+
+    /// In the order of the pictures, a few at a time.
+    private func recovered(_ pictures: [Bench]) async throws -> [(facts: String, frames: Int?)] {
+        try await withThrowingTaskGroup(of: (Int, (facts: String, frames: Int?)).self) { group in
+            var results = [(facts: String, frames: Int?)?](repeating: nil, count: pictures.count)
+            for (index, picture) in pictures.enumerated() {
+                if index >= 6, let (done, result) = try await group.next() { results[done] = result }
+                group.addTask { (index, try await recovered(picture)) }
+            }
+            for try await (done, result) in group { results[done] = result }
+            return results.compactMap { $0 }
+        }
     }
 
     private func recovered(_ picture: Bench) async throws -> (facts: String, frames: Int?) {
@@ -489,7 +500,8 @@ import Testing
 ///
 /// A power cut takes everything that was not forced out: the end of a piece since its last
 /// flush, a new piece whose folder entry was not flushed, and a manifest between its rename
-/// and the flush of the folder.
+/// and the flush of the folder. The committed count is never forced out, so a power cut may
+/// leave any version of it so far, a half-written one, or none: a picture of each.
 private final class PhotographedDisk: @unchecked Sendable {
     private let inner: CaptureFileOperations
     private let lock = NSRecursiveLock()
@@ -501,6 +513,9 @@ private final class PhotographedDisk: @unchecked Sendable {
     private var manifest: Data?
     private var deaths: [Bench] = [], powerCuts: [Bench] = []
     private var lastDeath = "", lastPowerCut = ""
+    /// Every content the committed count has had, and those pictured with the last power cut.
+    private var counts: [Data?] = [nil]
+    private var countsPictured = 0
 
     init(_ inner: CaptureFileOperations) { self.inner = inner }
 
@@ -527,7 +542,7 @@ private final class PhotographedDisk: @unchecked Sendable {
             sizes.sorted { $0.key < $1.key }.map { "\(isTemporary($0.key) ? "temporary" : $0.key) \($0.value)" }.joined(separator: "\n")
                 + (manifest.map { String(decoding: $0, as: UTF8.self) } ?? "none")
         }
-        func picture(_ sizes: [String: Int64], _ manifest: Data?) -> Bench {
+        func picture(_ sizes: [String: Int64], _ manifest: Data?, count: Data?) -> Bench {
             let bench = Bench()
             let copy = bench.directories.captures.appendingPathComponent(folder.lastPathComponent)
             do {
@@ -538,18 +553,22 @@ private final class PhotographedDisk: @unchecked Sendable {
                     guard truncate(file.path, size) == 0 else { throw TestFailure() }
                 }
                 try manifest?.write(to: copy.appendingPathComponent(CaptureFolder.manifestName))
+                try count?.write(to: copy.appendingPathComponent(CommittedCount.fileName))
             } catch {
                 Issue.record("No picture: \(error)")
             }
             return bench
         }
 
-        let others = names.filter { $0 != CaptureFolder.manifestName }
+        let others = names.filter { $0 != CaptureFolder.manifestName && $0 != CommittedCount.fileName }
+        let count = try? Data(contentsOf: folder.appendingPathComponent(CommittedCount.fileName))
+        if let count, counts.last != count { counts.append(count) }
         let all = Dictionary(uniqueKeysWithValues: others.map { ($0, size($0)) })
         let seen = try? Data(contentsOf: folder.appendingPathComponent(CaptureFolder.manifestName))
-        if description(all, seen) != lastDeath {
-            lastDeath = description(all, seen)
-            deaths.append(picture(all, seen))
+        let death = description(all, seen) + (count.map { "\($0 as NSData)" } ?? "no count")
+        if death != lastDeath {
+            lastDeath = death
+            deaths.append(picture(all, seen, count: count))
         }
         var left = all
         for name in others where CaptureManifest.Piece.index(ofFile: name) != nil {
@@ -557,8 +576,10 @@ private final class PhotographedDisk: @unchecked Sendable {
         }
         if description(left, manifest) != lastPowerCut {
             lastPowerCut = description(left, manifest)
-            powerCuts.append(picture(left, manifest))
+            countsPictured = 0
         }
+        for count in counts[countsPictured...] { powerCuts.append(picture(left, manifest, count: count)) }
+        countsPictured = counts.count
     }
 
     private static func name(_ fd: Int32) -> String {
@@ -601,6 +622,15 @@ private final class PhotographedDisk: @unchecked Sendable {
                 defer { photograph() }
                 try inner.remove(url)
                 forced[url.lastPathComponent] = nil
+            }
+        }
+        files.overwrite = { [self] fd, bytes in
+            try lock.withLock {
+                photograph()
+                try inner.overwrite(fd, UnsafeRawBufferPointer(rebasing: bytes.prefix(20)))
+                photograph()
+                try inner.overwrite(fd, bytes)
+                photograph()
             }
         }
         files.writeManifest = { [self] data, url in

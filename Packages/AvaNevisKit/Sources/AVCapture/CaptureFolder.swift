@@ -10,6 +10,8 @@ struct CaptureFileOperations: Sendable {
     /// Cuts the file to this many bytes, like `ftruncate(2)`.
     var truncate: @Sendable (_ fd: Int32, _ length: Int64) throws -> Void
     var writeManifest: @Sendable (_ data: Data, _ url: URL) throws -> Void
+    /// Replaces the start of the file, like `pwrite(2)` at offset 0. For `CommittedCount`.
+    var overwrite: @Sendable (_ fd: Int32, _ bytes: UnsafeRawBufferPointer) throws -> Void
     var read: @Sendable (_ fd: Int32, _ bytes: UnsafeMutableRawBufferPointer) throws -> Int
     var remove: @Sendable (_ url: URL) throws -> Void
 
@@ -28,6 +30,11 @@ struct CaptureFileOperations: Sendable {
             }
         },
         writeManifest: { data, url in try DurableFile.writeAtomically(data, to: url) },
+        overwrite: { fd, bytes in
+            while pwrite(fd, bytes.baseAddress, bytes.count, 0) < 0 {
+                if errno != EINTR { throw posixError() }
+            }
+        },
         read: { fd, bytes in
             while true {
                 let count = Darwin.read(fd, bytes.baseAddress, bytes.count)
@@ -140,10 +147,11 @@ struct CaptureFolder: Sendable {
 
     /// Deletes the folder so that a crash halfway never leaves audio without its
     /// manifest: such a folder would look like a recoverable capture. Audio goes
-    /// first and is forced out, the manifest goes last, together with the lock file.
+    /// first and is forced out, the manifest goes last, together with the lock file and
+    /// the committed count, which belongs to the manifest's counts.
     func delete() throws {
         let names = try FileManager.default.contentsOfDirectory(atPath: url.path)
-        for name in names where name != Self.manifestName && name != CaptureLocks.captureFileName {
+        for name in names where ![Self.manifestName, CaptureLocks.captureFileName, CommittedCount.fileName].contains(name) {
             try files.remove(url.appendingPathComponent(name))
         }
         try DurableFile.syncDirectory(url)
@@ -187,6 +195,8 @@ final class CaptureWriter {
     private let framesPerPiece: Int64
     private var fd: Int32 = -1
     private var nextIndex = 1
+    /// The file of the committed count, once it is open.
+    private var countFD: Int32 = -1
 
     init(folder: CaptureFolder, manifest: CaptureManifest, pieceDuration: TimeInterval) {
         self.folder = folder
@@ -194,7 +204,10 @@ final class CaptureWriter {
         framesPerPiece = max(1, manifest.format.frames(in: pieceDuration))
     }
 
-    deinit { if fd >= 0 { close(fd) } }
+    deinit {
+        if fd >= 0 { close(fd) }
+        if countFD >= 0 { close(countFD) }
+    }
 
     /// Writes, forces to disk, then counts. When it throws, nothing was counted and
     /// the piece is closed for good; the next call starts a new one.
@@ -231,6 +244,21 @@ final class CaptureWriter {
             uncutPiece = nil
             folder.noteRepeatedEnd(of: piece)
         }
+        noteCommittedCount()
+    }
+
+    /// See `CommittedCount`. Not forced to disk. A failure is no error: the note is then
+    /// older or missing, and the next commit tries again.
+    private func noteCommittedCount() {
+        guard let last = manifest.pieces.last else { return }
+        if countFD < 0 {
+            countFD = open(folder.committedCountURL.path, O_WRONLY | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0o644)
+            guard countFD >= 0 else { return }
+            CaptureFolder.allowWritingWhileLocked(folder.committedCountURL)
+        }
+        try? CommittedCount(piece: last.index, frames: last.frames).record.withUnsafeBytes {
+            try folder.files.overwrite(countFD, $0)
+        }
     }
 
     func writeManifest() throws {
@@ -243,7 +271,8 @@ final class CaptureWriter {
     /// Writes the manifest after a commit, unless the one on disk differs only in the
     /// count of the piece being written, and that piece goes on. Recovery does not need
     /// that count: it takes every whole frame an open piece holds. Replacing the manifest
-    /// costs two more flushes, so it is not done every second for the count alone.
+    /// costs two more flushes, so it is not done every second for the count alone;
+    /// `CommittedCount` keeps that.
     ///
     /// It compares everything, so that no fact can be forgotten here: a new piece, a
     /// marker, a gap, another input, the start.

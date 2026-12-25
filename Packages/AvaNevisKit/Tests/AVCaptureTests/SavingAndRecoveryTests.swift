@@ -297,8 +297,7 @@ import Testing
         _ = try await next.recover(id)
         let entry = try #require(bench.library.saved.first)
         #expect(isPattern(entry.samples, seconds: 3.1))
-        // The manifest was last written when this piece began, with exactly these frames.
-        #expect(entry.capture.gaps.isEmpty)
+        #expect(entry.capture.gaps.count == 1 && near(entry.capture.gaps.first?.duration, 0.4))
     }
 
     @Test func wholeFramesBeyondTheManifestAreUsed() async throws {

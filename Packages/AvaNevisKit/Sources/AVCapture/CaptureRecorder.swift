@@ -14,6 +14,8 @@ import os
 ///     piece-000001.counts-<frames>
 ///                         only after a failed write: the piece's later frames are
 ///                         also in the next piece, see `CaptureFolder.noteRepeatedEnd`
+///     committed.count     the committed frames of the piece being written, never forced
+///                         to disk, see `CommittedCount`
 ///     recording.<ext>     the encoded file, worthless until the state is `encoded`
 ///     capture.lock        locked while a recorder has the capture open
 ///
