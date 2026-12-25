@@ -234,6 +234,59 @@ import Testing
         #expect(try files.names { $0.contains(".deleting.") }.count == 7)
     }
 
+    private static let doubt = ".library-leftovers-to-keep"
+
+    /// A delete that was cut off before its save, so its recording was never deleted.
+    /// Then the list is replaced by an empty one, by something else than a delete.
+    private func cutBeforeTheSave() async throws -> TestLibrary {
+        let files = try TestLibrary()
+        try files.seedDesktop()
+        files.failures.cut(at: .filesSetAside)
+        await #expect(throws: PowerCut.self) { try await files.open().delete(id) }
+        files.failures.cut(at: nil)
+        return files
+    }
+
+    /// The names in doubt cannot be written at the start, on a full disk for example.
+    /// There is room again before the next save.
+    @Test func namesInDoubtThatCouldNotBeWrittenAtTheStartAreWrittenLater() async throws {
+        let files = try await cutBeforeTheSave()
+        try files.write("[ ]", to: "meetings.json")
+        files.failures.refuse { $0 == Self.doubt }
+        let library = files.open()
+        #expect(try await library.start().problems.count == 1)
+        files.failures.refuse { _ in false }
+        _ = try await library.commit(files.capture())
+        try await files.open().start()
+        let aside = try files.names { $0.contains(".deleting.") }
+        withKnownIssue("settleLeftovers throws before it sets leftoversAreUnjudged, so the next save does not note the names") {
+            #expect(aside.count == 7)
+        }
+    }
+
+    /// The list is lost, damaged or emptied while the file with the names in doubt, from
+    /// an earlier loss, cannot be read. Later it can be read again.
+    @Test(arguments: ["missing", "damaged", "empty"])
+    func aLostListCostsNoFilesWhileTheNamesInDoubtCannotBeRead(_ list: String) async throws {
+        let files = try await cutBeforeTheSave()
+        try files.write("[\".meeting_older.opus.deleting.1\"]", to: Self.doubt)
+        chmod(files[Self.doubt].path, 0)
+        switch list {
+        case "missing": try FileManager.default.removeItem(at: files["meetings.json"])
+        case "damaged": try files.write("[1", to: "meetings.json")
+        default: try files.write("[ ]", to: "meetings.json")
+        }
+        let library = files.open()
+        try await library.start()
+        _ = try await library.commit(files.capture())
+        chmod(files[Self.doubt].path, 0o644)
+        try await files.open().start()
+        let aside = try files.names { $0.contains(".deleting.") }
+        withKnownIssue("rememberLeftoversInDoubt gives up silently when the known names cannot be read") {
+            #expect(aside.count == 7)
+        }
+    }
+
     @Test func aFailedSavePutsTheFilesBackAtOnce() async throws {
         let files = try seeded()
         let names = try files.names()
