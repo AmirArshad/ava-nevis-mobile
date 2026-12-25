@@ -1,0 +1,213 @@
+import Foundation
+import SQLite3
+
+/// A line of a recording that can be found: the title (`position` is `nil`) or
+/// a transcript line.
+struct SearchableLine: Hashable, Sendable {
+    var position: TimeInterval?
+    var text: String
+}
+
+enum SearchText {
+    /// Text and queries in the form they are compared in: lower case, without
+    /// diacritics, vowel marks or invisible joiners, with Arabic and Persian
+    /// letter forms and all decimal digits brought together.
+    static func folded(_ text: String) -> String {
+        var out = String.UnicodeScalarView()
+        for scalar in text.lowercased().decomposedStringWithCompatibilityMapping.unicodeScalars {
+            switch scalar.value {
+            case 0x0300...0x036F, 0x0591...0x05C7, 0x0610...0x061A, 0x064B...0x065F, 0x0670, 0x06D6...0x06ED, 0x0640: continue
+            case 0x064A, 0x0649, 0x06D0: out.append("ی")
+            case 0x0643: out.append("ک")
+            case 0x0629: out.append("ه")
+            case 0x00DF: out.append(contentsOf: "ss".unicodeScalars)
+            case 0x0131: out.append("i")
+            case 0x00F8: out.append("o")
+            case 0x0142: out.append("l")
+            case 0x0111: out.append("d")
+            default:
+                let properties = scalar.properties
+                if TextRules.isSpace(scalar) {
+                    out.append(" ")
+                } else if properties.generalCategory == .format || properties.generalCategory == .control {
+                    continue
+                } else if properties.numericType == .decimal, let digit = properties.numericValue {
+                    out.append(contentsOf: String(Int(digit)).unicodeScalars)
+                } else {
+                    out.append(scalar)
+                }
+            }
+        }
+        // Composed again, so that a Korean syllable is one character and not a run of letters.
+        return String(out).precomposedStringWithCanonicalMapping
+    }
+
+    /// The words of a query. Every one of them must be in a line.
+    static func words(_ query: String) -> [String] {
+        Array(Set(folded(query).unicodeScalars.split(separator: " ").map { String($0) })).sorted()
+    }
+
+    /// The slow way, without an index.
+    static func matches(_ line: String, words: [String]) -> Bool {
+        let text = Array(folded(line).utf8)
+        return words.allSatisfy { text.contains(Array($0.utf8)) }
+    }
+}
+
+/// The disposable full-text index: SQLite FTS5 with the `trigram` tokenizer, so
+/// that parts of words are found in every script, also in those without spaces.
+/// The library's files are the truth; any error here means "delete and rebuild".
+///
+/// Used from inside the library actor only.
+final class SearchIndex {
+    struct Failure: Error { var message: String }
+
+    /// Raise when the tables or what goes into them change.
+    private static let version = 1
+    private static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+
+    private var database: OpaquePointer?
+
+    init(url: URL) throws {
+        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX
+        guard sqlite3_open_v2(url.path, &database, flags, nil) == SQLITE_OK else {
+            let failure = error()
+            sqlite3_close_v2(database)
+            throw failure
+        }
+        do {
+            try prepareTables()
+        } catch {
+            sqlite3_close_v2(database)
+            database = nil
+            throw error
+        }
+    }
+
+    deinit { sqlite3_close_v2(database) }
+
+    private func error() -> Failure {
+        Failure(message: database.map { String(cString: sqlite3_errmsg($0)) } ?? "no database")
+    }
+
+    private func execute(_ sql: String) throws {
+        guard sqlite3_exec(database, sql, nil, nil, nil) == SQLITE_OK else { throw error() }
+    }
+
+    private func query(_ sql: String, _ values: [Any?] = [], row: (OpaquePointer) -> Void = { _ in }) throws {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK, let statement else { throw error() }
+        defer { sqlite3_finalize(statement) }
+        for (offset, value) in values.enumerated() {
+            let index = Int32(offset + 1)
+            let status = switch value {
+            case let text as String: sqlite3_bind_text(statement, index, text, Int32(text.utf8.count), Self.transient)
+            case let number as Double: sqlite3_bind_double(statement, index, number)
+            default: sqlite3_bind_null(statement, index)
+            }
+            guard status == SQLITE_OK else { throw error() }
+        }
+        while true {
+            switch sqlite3_step(statement) {
+            case SQLITE_ROW: row(statement)
+            case SQLITE_DONE: return
+            default: throw error()
+            }
+        }
+    }
+
+    private static func text(_ statement: OpaquePointer, _ column: Int32) -> String {
+        sqlite3_column_text(statement, column).map { String(cString: $0) } ?? ""
+    }
+
+    private func prepareTables() throws {
+        // No write-ahead log: one file is easier to throw away.
+        try execute("PRAGMA journal_mode=DELETE; PRAGMA synchronous=NORMAL; PRAGMA secure_delete=ON;")
+        var version = 0
+        try query("PRAGMA user_version") { version = Int(sqlite3_column_int64($0, 0)) }
+        guard version != Self.version else { return }
+        guard version == 0 else { throw Failure(message: "another index version") }
+        try execute("""
+            BEGIN;
+            CREATE TABLE recordings(id TEXT PRIMARY KEY, signature TEXT NOT NULL);
+            CREATE TABLE lines(line INTEGER PRIMARY KEY, recording TEXT NOT NULL, position REAL, text TEXT NOT NULL, folded TEXT NOT NULL);
+            CREATE INDEX lines_by_recording ON lines(recording);
+            CREATE VIRTUAL TABLE lines_text USING fts5(folded, content='lines', content_rowid='line', tokenize='trigram case_sensitive 1');
+            CREATE TRIGGER line_added AFTER INSERT ON lines BEGIN
+                INSERT INTO lines_text(rowid, folded) VALUES (new.line, new.folded);
+            END;
+            CREATE TRIGGER line_removed AFTER DELETE ON lines BEGIN
+                INSERT INTO lines_text(lines_text, rowid, folded) VALUES ('delete', old.line, old.folded);
+            END;
+            PRAGMA user_version=\(Self.version);
+            COMMIT;
+            """)
+    }
+
+    private func transaction(_ body: () throws -> Void) throws {
+        try execute("BEGIN IMMEDIATE")
+        do {
+            try body()
+            try execute("COMMIT")
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
+        }
+    }
+
+    /// Brings the index in line with the library: `signatures` by recording ID.
+    /// `lines` is asked only for recordings that changed.
+    func update(signatures: [String: String], lines: (String) -> [SearchableLine]) throws {
+        var known: [String: String] = [:]
+        try query("SELECT id, signature FROM recordings") { known[Self.text($0, 0)] = Self.text($0, 1) }
+        let gone = known.keys.filter { signatures[$0] == nil }
+        let changed = signatures.filter { known[$0.key] != $0.value }
+        guard !gone.isEmpty || !changed.isEmpty else { return }
+        try transaction {
+            for id in gone { try removeRows(id) }
+            for (id, signature) in changed {
+                try removeRows(id)
+                for line in lines(id) {
+                    try query("INSERT INTO lines(recording, position, text, folded) VALUES (?, ?, ?, ?)",
+                              [id, line.position, line.text, SearchText.folded(line.text)])
+                }
+                try query("INSERT INTO recordings(id, signature) VALUES (?, ?)", [id, signature])
+            }
+        }
+    }
+
+    func remove(_ id: String) throws {
+        try transaction { try removeRows(id) }
+    }
+
+    private func removeRows(_ id: String) throws {
+        try query("DELETE FROM lines WHERE recording = ?", [id])
+        try query("DELETE FROM recordings WHERE id = ?", [id])
+    }
+
+    /// Lines with every word, the title first and then by position.
+    func search(_ words: [String]) throws -> [String: [SearchableLine]] {
+        // Three characters are the shortest piece the trigram index knows.
+        let indexed = words.filter { $0.unicodeScalars.count >= 3 }
+        let short = words.filter { $0.unicodeScalars.count < 3 }
+        var conditions: [String] = []
+        var values: [Any?] = []
+        if !indexed.isEmpty {
+            conditions.append("line IN (SELECT rowid FROM lines_text WHERE lines_text MATCH ?)")
+            values.append(indexed.map { "\"" + $0.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }.joined(separator: " AND "))
+        }
+        for word in short {
+            conditions.append("instr(folded, ?) > 0")
+            values.append(word)
+        }
+        var hits: [String: [SearchableLine]] = [:]
+        try query(
+            "SELECT recording, position, text FROM lines WHERE \(conditions.joined(separator: " AND ")) ORDER BY position IS NOT NULL, position, line",
+            values
+        ) { row in
+            let position = sqlite3_column_type(row, 1) == SQLITE_NULL ? nil : sqlite3_column_double(row, 1)
+            hits[Self.text(row, 0), default: []].append(SearchableLine(position: position, text: Self.text(row, 2)))
+        }
+        return hits
+    }
+}

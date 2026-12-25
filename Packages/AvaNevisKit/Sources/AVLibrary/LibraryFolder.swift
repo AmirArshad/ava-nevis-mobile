@@ -1,0 +1,131 @@
+import AVCore
+import Foundation
+
+/// Points at which a test can cut the work off, as a crash would. Nothing in
+/// the library tidies up after a cut.
+enum LibraryStep: Hashable, Sendable {
+    case commitStarted, audioCopied, audioInPlace, noteWritten, metadataSaved
+    case filesSetAside
+    case transcriptWritten
+}
+
+struct LibraryHooks: Sendable {
+    var cut: @Sendable (LibraryStep) throws -> Void = { _ in }
+    /// Called before a file is written, to make that write fail.
+    var willWrite: @Sendable (_ fileName: String) throws -> Void = { _ in }
+}
+
+/// The files of the recordings folder. All names are single components: nothing
+/// here can reach outside the folder.
+struct LibraryFolder: Sendable {
+    var url: URL
+    var hooks = LibraryHooks()
+
+    static let libraryName = "meetings.json"
+    static let doubtName = ".library-leftovers-to-keep"
+
+    subscript(_ name: String) -> URL { url.appendingPathComponent(name, isDirectory: false) }
+
+    struct Info: Hashable {
+        var size: Int64
+        var modified: Int64
+        var inode: UInt64
+    }
+
+    /// A regular file, or `nil`. Links are not followed.
+    func info(_ name: String) -> Info? {
+        var value = stat()
+        guard lstat(self[name].path, &value) == 0, value.st_mode & S_IFMT == S_IFREG else { return nil }
+        return Info(
+            size: Int64(value.st_size),
+            modified: Int64(value.st_mtimespec.tv_sec) * 1_000_000_000 + Int64(value.st_mtimespec.tv_nsec),
+            inode: UInt64(value.st_ino)
+        )
+    }
+
+    /// Anything under this name, also a link or a folder.
+    func exists(_ name: String) -> Bool {
+        var value = stat()
+        return lstat(self[name].path, &value) == 0
+    }
+
+    func names() throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: url.path).sorted()
+    }
+
+    func text(_ name: String) -> String? {
+        guard info(name) != nil, let data = try? Data(contentsOf: self[name]) else { return nil }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    func write(_ data: Data, to name: String) throws {
+        try hooks.willWrite(name)
+        try DurableFile.writeAtomically(data, to: self[name])
+        Self.protect(self[name])
+    }
+
+    /// Renames, never over an existing file unless `replacing` says so.
+    func rename(_ old: String, to new: String, replacing: Bool = false) throws {
+        guard renamex_np(self[old].path, self[new].path, replacing ? 0 : UInt32(RENAME_EXCL)) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+    }
+
+    func remove(_ name: String) throws {
+        guard unlink(self[name].path) == 0 || errno == ENOENT else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+    }
+
+    func sync() throws { try DurableFile.syncDirectory(url) }
+
+    /// Readable after the first unlock since boot and from then on also behind
+    /// the lock screen, where transcription and playback go on. This is iOS's
+    /// default; it is set so that an app-wide stricter default cannot break
+    /// that. The Mac has no such classes.
+    static func protect(_ url: URL) {
+        #if os(iOS)
+        try? FileManager.default.setAttributes(
+            [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: url.path
+        )
+        #endif
+    }
+
+    // MARK: Names of files that are not part of the library
+
+    private static let tombstone = TextPattern(#"\.(.+)\.deleting\.[0-9]+(?:\.[0-9]+)?"#)
+    /// The names `DurableFile.writeAtomically` and the audio copy use before the final rename.
+    private static let ownTemporary = TextPattern(
+        #"\..+\.tmp-[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}|\.meeting_[^/]*\.copying"#
+    )
+
+    /// The original name of a file that a delete has set aside.
+    static func originalName(ofTombstone name: String) -> String? { tombstone.wholeMatch(in: name)?[1] }
+
+    static func isOwnTemporary(_ name: String) -> Bool { ownTemporary.wholeMatch(in: name) != nil }
+
+    func tombstoneName(for name: String) -> String {
+        let base = ".\(name).deleting.\(getpid())"
+        var candidate = base
+        var counter = 1
+        while exists(candidate) {
+            candidate = "\(base).\(counter)"
+            counter += 1
+        }
+        return candidate
+    }
+}
+
+/// Written before a capture's audio is copied in, removed after the metadata is
+/// saved. It ties a copy that no recording lists to its capture.
+struct CommitIntent: Codable, Hashable {
+    var sessionID: String
+    var recordingID: String
+    var audioName: String
+
+    static let prefix = ".meeting-commit-"
+
+    static func fileName(sessionID: String) -> String {
+        prefix + TextRules.sha256Hex(Data(sessionID.utf8)).prefix(32) + ".json"
+    }
+}
