@@ -19,23 +19,17 @@ struct ModelSetupScreen: View {
 
 /// A scrolling column of cards with a readable width.
 struct SetupPage<Content: View>: View {
+    var spacing = AvaTheme.section
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: AvaTheme.section) { content() }
+            VStack(alignment: .leading, spacing: spacing) { content() }
                 .frame(maxWidth: 540, alignment: .leading)
                 .padding()
                 .frame(maxWidth: .infinity)
         }
         .background(AvaTheme.background)
-    }
-}
-
-extension View {
-    /// Buttons inside a card.
-    func cardButton() -> some View {
-        contentButton(.secondary)
     }
 }
 
@@ -47,7 +41,7 @@ struct ParakeetSetupScreen: View {
     @Environment(AppPreferences.self) private var preferences
 
     var body: some View {
-        SetupPage {
+        SetupPage(spacing: AvaTheme.inset) {
             ParakeetSetup(model: ModelSetupModel(services: services, dependencies: dependencies, preferences: preferences))
         }
         .navigationTitle("Parakeet v3")
@@ -74,9 +68,10 @@ struct ParakeetSetup: View {
         Group {
             if let presentation = model.presentation, model.hasLoaded {
                 if presentation.row != nil || presentation.title != nil { stateCard(presentation) }
-                if presentation.showsFacts { consentCard(presentation) }
                 if let notice = model.notice { StatusLine(text: notice) }
                 if model.state == .ready { EngineUse(engine: .parakeetV3) }
+                if presentation.showsFacts { consentCard(presentation) }
+                maintenance(presentation.actions.filter(\.isMaintenance))
             } else {
                 ProgressView("Checking what is installed").frame(maxWidth: .infinity)
             }
@@ -109,8 +104,19 @@ struct ParakeetSetup: View {
                 Text($0).font(.footnote.monospacedDigit()).foregroundStyle(AvaTheme.secondary)
             }
             if presentation.showsMobileData, !presentation.showsFacts { mobileDataToggle }
-            ForEach(presentation.actions.filter { !$0.startsDownload }, id: \.self) { action in
-                Button(action.title) { tapped(action) }.cardButton()
+            ForEach(presentation.actions.filter { !$0.startsDownload && !$0.isMaintenance }, id: \.self) { action in
+                Button(action.title) { tapped(action) }.contentButton(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder private func maintenance(_ actions: [ModelSetupPresentation.Action]) -> some View {
+        if !actions.isEmpty {
+            VStack(alignment: .leading, spacing: AvaTheme.gap) {
+                ForEach(actions, id: \.self) { action in
+                    Button(action.title, role: action.isDestructive ? .destructive : nil) { tapped(action) }
+                        .contentButton(action.isDestructive ? .destructive : .secondary)
+                }
             }
         }
     }
@@ -141,7 +147,7 @@ struct ParakeetSetup: View {
                 text: String(localized: "Not enough free storage. \(ModelSetupPresentation.bytes(needed - free)) more is needed."),
                 tone: .warning
             )
-            Button("Check storage again") { Task { await model.refresh() } }.cardButton()
+            Button("Check storage again") { Task { await model.refresh() } }.contentButton(.secondary)
         }
     }
 
@@ -237,7 +243,7 @@ struct EngineUse: View {
                 StatusLine(text: String(localized: "Chosen for new recordings"), tone: .success)
             } else {
                 Text("Installed, but not chosen for new recordings.").foregroundStyle(AvaTheme.secondary)
-                Button("Use for new recordings") { Task { await choose() } }.cardButton()
+                Button("Use for new recordings") { Task { await choose() } }.contentButton(.secondary)
             }
             if let problem { StatusLine(text: problem, tone: .warning) }
         }

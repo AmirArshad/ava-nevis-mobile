@@ -10,7 +10,7 @@ struct SpeechSetupScreen: View {
 
     var body: some View {
         let device = SettingsDependencies.deviceName
-        SetupPage {
+        SetupPage(spacing: AvaTheme.inset) {
             SpeechSetup(model: SpeechLanguageModel(speech: dependencies.speech, deviceName: device)) {
                 if choosesEngine { preferences.transcriptionEngine = .appleSpeech }
             }
@@ -44,18 +44,30 @@ struct SpeechSetup: View {
             } else {
                 languageCard
                 if let presentation = model.presentation, let descriptor = model.descriptor {
-                    if let row = presentation.row { stateCard(presentation, row: row, descriptor: descriptor) }
-                    if let action = presentation.actions.first(where: \.startsDownload) {
-                        ConsentCard(model: descriptor, buttonTitle: action.title, download: { onAgree(); run(action) }) {
+                    let action = presentation.actions.first(where: \.startsDownload)
+                    if action == nil, let row = presentation.row { stateCard(presentation, row: row, descriptor: descriptor) }
+                    notice
+                    if model.state == .ready { EngineUse(engine: .appleSpeech) }
+                    if let action {
+                        // After a failure the same card says what happened, instead of two that name the pack.
+                        ConsentCard(
+                            model: descriptor, buttonTitle: action.title, status: presentation.row,
+                            download: { onAgree(); run(action) }
+                        ) {
                             Text("The language pack stays on this \(model.deviceName) and transcribes only here.")
                                 .font(.footnote).foregroundStyle(AvaTheme.secondary)
                         }
                     }
-                } else if !model.hasLoaded || model.descriptor != nil {
-                    ProgressView("Checking what is installed").frame(maxWidth: .infinity)
+                    if presentation.actions.contains(.release) {
+                        Button(SpeechLanguagePresentation.Action.release.title, role: .destructive) { confirming = true }
+                            .contentButton(.destructive)
+                    }
+                } else {
+                    if !model.hasLoaded || model.descriptor != nil {
+                        ProgressView("Checking what is installed").frame(maxWidth: .infinity)
+                    }
+                    notice
                 }
-                if let notice = model.notice { StatusLine(text: notice) }
-                if model.state == .ready { EngineUse(engine: .appleSpeech) }
             }
         }
         .task(id: language) { await model.observe(language) }
@@ -66,6 +78,10 @@ struct SpeechSetup: View {
         }
     }
 
+    @ViewBuilder private var notice: some View {
+        if let notice = model.notice { StatusLine(text: notice) }
+    }
+
     private var languageCard: some View {
         InfoCard(
             title: String(localized: "Language"),
@@ -73,8 +89,9 @@ struct SpeechSetup: View {
         ) {
             NavigationLink { LanguageScreen(engine: .appleSpeech) } label: {
                 Label(language.map(LanguageNames.name) ?? String(localized: "Choose a language"), systemImage: "globe")
+                    .contentLinkLabel()
             }
-            .cardButton()
+            .contentLink()
             if model.isUnsupported, let language {
                 StatusLine(
                     text: String(localized: "Apple Speech doesn’t support \(LanguageNames.name(language)). Your recordings are kept. The AvaNevis desktop app can transcribe more languages, but moving recordings between devices isn’t available yet."),
@@ -92,10 +109,8 @@ struct SpeechSetup: View {
             ForEach(presentation.notes, id: \.self) {
                 Text($0).font(.footnote).foregroundStyle(AvaTheme.secondary)
             }
-            ForEach(presentation.actions.filter { !$0.startsDownload }, id: \.self) { action in
-                Button(action.title) {
-                    if action == .release { confirming = true } else { run(action) }
-                }.cardButton()
+            if presentation.actions.contains(.cancel) {
+                Button(SpeechLanguagePresentation.Action.cancel.title) { run(.cancel) }.contentButton(.secondary)
             }
         }
     }

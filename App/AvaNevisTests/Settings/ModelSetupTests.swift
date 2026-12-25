@@ -56,6 +56,20 @@ private let total: Int64 = 632_169_729
         ModelSetupPresentation(state: state, details: details(staged: staged), deviceName: "iPhone")
     }
 
+    /// What deletes stands last and in red, and never between the user and Cancel or a download.
+    @Test func whatDeletesIsKeptApartFromTheRest() {
+        #expect(show(.ready).actions.filter(\.isMaintenance) == [.checkFiles, .remove])
+        #expect(show(.notInstalled, staged: 5).actions.filter(\.isMaintenance) == [.deletePartial])
+        #expect(show(.updateRequired).actions.filter(\.isMaintenance) == [.remove])
+        #expect(show(.waiting(.waitingForWiFi)).actions.filter(\.isMaintenance).isEmpty)
+        let failed = ModelSetupState.failed(code: ModelSetupPresentation.removeFailedCode, message: "")
+        #expect(show(failed).actions.filter(\.isMaintenance) == [.tryRemovingAgain])
+        for action in [ModelSetupPresentation.Action.remove, .deletePartial, .tryRemovingAgain] { #expect(action.isDestructive) }
+        for action in [ModelSetupPresentation.Action.checkFiles, .cancel, .download, .continueDownload, .tryAgain, .update] {
+            #expect(!action.isDestructive)
+        }
+    }
+
     @Test func everyStateOffersItsActions() {
         #expect(show(.notInstalled).actions == [.download])
         #expect(show(.notInstalled, staged: 5).actions == [.continueDownload, .deletePartial])

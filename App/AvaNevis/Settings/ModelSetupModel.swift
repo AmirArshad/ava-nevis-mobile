@@ -40,6 +40,17 @@ struct ModelSetupPresentation: Hashable {
             }
         }
 
+        /// Looks after files that are already here, so it stands last, away from what
+        /// the user most likely came for.
+        var isMaintenance: Bool {
+            switch self {
+            case .checkFiles, .remove, .deletePartial, .tryRemovingAgain: true
+            case .download, .continueDownload, .tryAgain, .update, .cancel: false
+            }
+        }
+
+        var isDestructive: Bool { isMaintenance && self != .checkFiles }
+
         var title: String {
             switch self {
             case .download: String(localized: "Download")
