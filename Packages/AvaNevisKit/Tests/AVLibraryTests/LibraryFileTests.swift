@@ -41,9 +41,14 @@ import Testing
         try await library.saveTranscript(transcript([(0, 5, "New words.")]), for: id)
         let after = try files.rows()[0]
         for key in ["id", "title", "date", "duration", "durationSeconds", "audioPath", "tag", "transcriptionRequest",
-                    "speakerNames", "tags", "ai", "futureField"] {
+                    "speakerNames", "tags", "futureField"] {
             #expect(after[key] == before[key] && after[key] != nil, "\(key)")
         }
+        // The summary says itself which transcript it was made from. Speaker count, names
+        // and segment file belong to the old transcript, whether the new one has labels or not.
+        let ai = try #require(after["ai"]?.objectValue)
+        #expect(ai["summary"] != nil && ai["summary"] == before["ai"]?.objectValue?["summary"])
+        #expect(ai["diarization"] == nil)
         // The desktop's device of the old run is not true for the new one.
         #expect(after["transcriptionDevice"] == nil && after["transcriptionComputeType"] == nil)
         #expect(after["transcriptionResult"] == RecordMapping.unknownResult)

@@ -293,8 +293,9 @@ struct RecordMapping {
                     "transcriptionAttemptGuard", Key.request, Key.failure] {
             row[key] = nil
         }
-        // Names belong to the speaker labels of one transcript. New labels would get the wrong names.
-        if transcript.segments.contains(where: { $0.speaker != nil }), var ai = row["ai"]?.objectValue {
+        // Speaker count, names and segment file describe one transcript only. The desktop
+        // clears them with every new one too, whether that has speaker labels or not.
+        if var ai = row["ai"]?.objectValue {
             ai["diarization"] = nil
             row["ai"] = .object(ai)
         }
