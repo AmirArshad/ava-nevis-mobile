@@ -154,6 +154,23 @@ public enum RawAudioExportError: Error, Hashable, Sendable {
 
 // MARK: - The library's own findings (answered by the library)
 
+/// One entry of Recently Deleted whose record cannot be read, so that the app
+/// cannot tell which recording it holds.
+public struct UnreadableDeletedEntry: Hashable, Identifiable, Sendable {
+    public var id: DeletedRecordingID
+    /// Everything in the entry's own folder. `nil` when it could not be measured.
+    public var byteCount: Int64?
+    /// When the entry's folder was last changed. `nil` when not known. It is not
+    /// the date of a recording.
+    public var lastChanged: Date?
+
+    public init(id: DeletedRecordingID, byteCount: Int64? = nil, lastChanged: Date? = nil) {
+        self.id = id
+        self.byteCount = byteCount
+        self.lastChanged = lastChanged
+    }
+}
+
 public enum LibraryAttentionItem: Hashable, Identifiable, Sendable {
     /// The library cannot be read at all right now. No recording is listed, and
     /// nothing is removed while this lasts.
@@ -168,9 +185,10 @@ public enum LibraryAttentionItem: Hashable, Identifiable, Sendable {
     /// Files that were set aside and that no list of recordings can account for
     /// (the list was damaged, empty or lost when they were judged). They are kept.
     case filesKeptInDoubt(count: Int, byteCount: Int64)
-    /// Entries of Recently Deleted that cannot be read. They are kept and are never
-    /// removed by time or by the user.
-    case unreadableDeletedRecordings(count: Int, byteCount: Int64?)
+    /// Entries of Recently Deleted that cannot be read. They are kept and never
+    /// removed by time. The user can remove one with
+    /// `RecordingLibrary.removeUnreadableDeleted`, after a blunt warning.
+    case unreadableDeletedRecordings([UnreadableDeletedEntry])
     /// Work from an earlier run that could not be finished and is tried again at the
     /// next start. Each text names one thing; the texts are technical.
     case unfinishedWork([String])
@@ -234,4 +252,8 @@ extension Recorder {
 
 extension RecordingLibrary {
     public func attention() async -> LibraryAttention { LibraryAttention() }
+    public func unreadableRecentlyDeleted() async throws -> [UnreadableDeletedEntry] { [] }
+    public func removeUnreadableDeleted(_ id: DeletedRecordingID) async throws {
+        throw LibraryError.notInRecentlyDeleted(id)
+    }
 }
