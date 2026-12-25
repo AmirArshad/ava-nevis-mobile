@@ -78,7 +78,7 @@ public struct RecordingCommands: Sendable {
     /// the app in the foreground.
     ///
     /// - Parameter openApp: brings the app to the foreground, or throws.
-    public func resume(openApp: () async throws -> Void) async throws -> RecordingReply {
+    public func resume(openApp: @Sendable () async throws -> Void) async throws -> RecordingReply {
         switch await actions.status().phase {
         case .idle: return .nothingRecording
         case .recording: return .alreadyOpen(.recording)
@@ -129,7 +129,7 @@ public struct RecordingCommands: Sendable {
     ///
     /// - Parameter openApp: brings the app to the foreground, or throws. Called
     ///   before every start, because the microphone cannot be opened from the background.
-    public func toggle(openApp: () async throws -> Void) async throws -> RecordingReply {
+    public func toggle(openApp: @Sendable () async throws -> Void) async throws -> RecordingReply {
         let phase = await actions.status().phase
         switch phase {
         case .idle:

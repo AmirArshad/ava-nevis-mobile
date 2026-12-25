@@ -3,7 +3,7 @@ import Foundation
 @testable import AvaNevis
 
 /// A recorder that is moved by the test and writes down what it was asked.
-actor ScriptedRecorder: Recorder {
+actor SystemRecorderDouble: Recorder {
     private var current = RecorderStatus.idle
     private var statuses: [AsyncStream<RecorderStatus>.Continuation] = []
     private var events: [AsyncStream<RecorderEvent>.Continuation] = []
@@ -98,7 +98,7 @@ final class SinkDouble: RecordingActivitySink {
 
 /// Waits until `condition` holds, for work that runs in other tasks.
 @MainActor
-func eventually(_ condition: () async -> Bool) async -> Bool {
+func becomesTrue(_ condition: () async -> Bool) async -> Bool {
     for _ in 0..<400 {
         if await condition() { return true }
         try? await Task.sleep(for: .milliseconds(5))

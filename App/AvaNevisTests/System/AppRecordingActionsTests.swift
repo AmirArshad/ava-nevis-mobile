@@ -12,7 +12,7 @@ import Testing
         func add(_ recording: StoppedRecording) { ids.append(recording.recordingID) }
     }
 
-    private let recorder = ScriptedRecorder()
+    private let recorder = SystemRecorderDouble()
     private let requests = RecordingStartRequests()
     private let queue = Queue()
 
@@ -30,7 +30,7 @@ import Testing
 
     @Test func aStartGoesToTheRecordScreenAndNeverToTheRecorder() async {
         async let outcome = actions.requestStart(audioOnly: true)
-        #expect(await eventually { requests.pending != nil })
+        #expect(await becomesTrue { requests.pending != nil })
         #expect(requests.take()?.audioOnly == true)
         await recorder.send(recording(audio: true))
         #expect(await outcome == .recording)
@@ -45,13 +45,13 @@ import Testing
 
     @Test func theReminderOrThePermissionIsNotCalledRecording() async {
         async let outcome = actions.requestStart(audioOnly: nil)
-        #expect(await eventually { requests.take() != nil })
+        #expect(await becomesTrue { requests.take() != nil })
         #expect(await outcome == .waitingInApp)
     }
 
     @Test func anOpenMicrophoneWithoutAudioIsNotCalledRecording() async {
         async let outcome = actions.requestStart(audioOnly: nil)
-        #expect(await eventually { requests.take() != nil })
+        #expect(await becomesTrue { requests.take() != nil })
         await recorder.send(recording(audio: false))
         #expect(await outcome == .openWithoutAudio)
     }
