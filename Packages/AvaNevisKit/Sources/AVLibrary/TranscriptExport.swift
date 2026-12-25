@@ -127,10 +127,14 @@ enum TranscriptExport {
         }.joined(separator: "\n\n") + "\n"
     }
 
+    /// The mark between two times, with all dashes before it: taking out only `-->`
+    /// would make a new one of `--->`.
+    private static let arrow = TextPattern("--+>")
+
     private static func subtitleCues(_ cues: [CaptionCue], _ names: SpeakerNames) -> [CaptionCue] {
         CaptionCueBuilder.monotonic(cues.compactMap { cue in
             var clean = cue
-            clean.text = TextRules.collapsed(cue.text.replacingOccurrences(of: "-->", with: "->"))
+            clean.text = TextRules.collapsed(arrow.replacing(in: cue.text) { _ in "->" })
             clean.speaker = names.display(cue.speaker).map(TextRules.collapsed).flatMap { $0.isEmpty ? nil : $0 }
             return clean.text.isEmpty ? nil : clean
         })

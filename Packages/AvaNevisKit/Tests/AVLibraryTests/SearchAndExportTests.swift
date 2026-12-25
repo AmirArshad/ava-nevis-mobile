@@ -140,6 +140,38 @@ import Testing
             == "WEBVTT\n\n00:00:00.000 --> 00:00:01.250\nHello -> there.\n\n00:00:01.500 --> 00:01:05.000\nBye.\n")
     }
 
+    /// `-->` is not allowed anywhere in the words of a cue.
+    @Test(arguments: ["a ---> b", "a -----> b", "a --> b ---> c", "a --->\u{338} b"])
+    func noArrowIsLeftInACue(_ words: String) throws {
+        let cues = [CaptionCue(startMs: 0, endMs: 1000, text: words, speaker: "Speaker 1")]
+        let names = SpeakerNames(record: JSONObject([]))
+        for text in [TranscriptExport.srt(cues, names: names), TranscriptExport.vtt(cues, names: names)] {
+            // By code units, as a parser reads it: a mark after the arrow does not hide it.
+            let arrows = text.utf8.split(separator: 0x0A).filter { Data($0).range(of: Data("-->".utf8)) != nil }
+            #expect(arrows.map { String(decoding: $0, as: UTF8.self).prefix(2) } == ["00"])
+            #expect(Data(text.utf8).range(of: Data("Speaker 1: a ->".utf8)) != nil)
+        }
+    }
+
+    /// The timing file names the engine that ran, and reading it back asks for no particular one.
+    @Test func appleSpeechTranscriptsExportInEveryFormat() async throws {
+        let files = try TestLibrary()
+        let library = files.open()
+        let id = try await library.commit(files.capture())
+        var spoken = transcript([(0, 1.25, "Hello there.")])
+        spoken.engineRun.engine = .appleSpeech
+        spoken.engineRun.engineLabel = "Apple Speech"
+        try await library.saveTranscript(spoken, for: id)
+        let name = try #require(RecordMapping.fileName(files.rows()[0], "captionsPath"))
+        #expect(try JSONValue.parse(Data(contentsOf: files[name])).value.objectValue?["engine"] == .string("apple-speech"))
+        let next = files.open()
+        #expect(try text(await next.exportTranscript(id, as: .srt)) == "1\n00:00:00,000 --> 00:00:01,250\nHello there.\n")
+        #expect(try text(await next.exportTranscript(id, as: .vtt)) == "WEBVTT\n\n00:00:00.000 --> 00:00:01.250\nHello there.\n")
+        #expect(try text(await next.exportTranscript(id, as: .markdown)).contains("**Transcribed with:** Apple Speech\n"))
+        #expect(try text(await next.exportTranscript(id, as: .plainText)).contains("[00:00 - 00:01]"))
+        #expect(try await next.transcript(for: id)?.engineRun.engine == .appleSpeech)
+    }
+
     @Test func subtitlesNeedRealTimings() async throws {
         let files = try TestLibrary()
         try files.seedDesktop()
