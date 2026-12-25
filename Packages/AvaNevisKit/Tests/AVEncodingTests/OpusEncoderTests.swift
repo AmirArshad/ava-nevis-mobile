@@ -181,7 +181,29 @@ import Testing
 }
 
 @Suite struct LongRecordingTests {
+    #if os(macOS)
+    /// In a process of its own: the footprint is that of the whole process, and
+    /// the other tests allocate at the same time.
+    @Test func longRecordingStaysWithinBoundedMemory() async {
+        let result = await #expect(processExitsWith: .success, observing: [\.standardOutputContent]) {
+            let growth = try LongRecordingTests.memoryGrowthOfALongRecording()
+            #expect(growth < 10)
+        }
+        // The speeds, which the other process would keep to itself.
+        for line in String(decoding: result?.standardOutputContent ?? [], as: UTF8.self).split(separator: "\n")
+        where line.hasPrefix("Long recording:") { print(line) }
+    }
+    #else
+    /// iOS cannot start a process for a test, so the tests that run at the same
+    /// time count too (about 50 MB).
     @Test func longRecordingStaysWithinBoundedMemory() throws {
+        let growth = try Self.memoryGrowthOfALongRecording()
+        #expect(growth < 110)
+    }
+    #endif
+
+    /// Encodes and decodes half an hour. Returns the growth in megabytes.
+    private static func memoryGrowthOfALongRecording() throws -> Double {
         let folder = try TemporaryFolder()
         let url = folder.file("long.opus")
         let minutes = 30
@@ -190,12 +212,12 @@ import Testing
         let second = zip(Signal.sweep(frames: 48_000), Signal.noise(frames: 48_000)).map { $0 / 2 + $1 / 4 }
         let levels = (0..<5).map { shift in second.map { $0 >> shift } }
         let encoder = try OpusFileEncoderFactory().makeEncoder(at: url, format: .capture)
-        let before = Self.memoryFootprint()
+        let before = try memoryFootprint()
         var peak = before
         var clock = ContinuousClock().now
         for index in 0..<minutes * 60 {
             try levels[index % levels.count].withUnsafeBufferPointer { try encoder.append($0) }
-            if index.isMultiple(of: 30) { peak = max(peak, Self.memoryFootprint()) }
+            if index.isMultiple(of: 30) { peak = max(peak, try memoryFootprint()) }
         }
         let file = try encoder.finish()
         let encoding = ContinuousClock().now - clock
@@ -206,7 +228,7 @@ import Testing
         var frames = 0
         while case let samples = try reader.read(maxFrames: 48_000), !samples.isEmpty {
             frames += samples.count
-            if frames.isMultiple(of: 30 * 48_000) { peak = max(peak, Self.memoryFootprint()) }
+            if frames.isMultiple(of: 30 * 48_000) { peak = max(peak, try memoryFootprint()) }
         }
         let decoding = ContinuousClock().now - clock
         #expect(Int64(frames) == file.frameCount)
@@ -214,13 +236,11 @@ import Testing
         let growth = Double(peak - before) / 1_048_576
         let seconds = Double(minutes * 60)
         print("Long recording: \(minutes) min, \(file.byteCount) bytes, encode \(Int(seconds / (encoding / .seconds(1))))x real time, decode \(Int(seconds / (decoding / .seconds(1))))x, memory +\(growth) MB")
-        // Other tests run at the same time and count too (about 50 MB). Run
-        // alone, this one grows by less than 1 MB.
-        #expect(growth < 110)
         #expect(encoding < .seconds(120))
+        return growth
     }
 
-    private static func memoryFootprint() -> Int64 {
+    private static func memoryFootprint() throws -> Int64 {
         var info = task_vm_info_data_t()
         var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
         let status = withUnsafeMutablePointer(to: &info) {
@@ -228,6 +248,8 @@ import Testing
                 task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
             }
         }
-        return status == KERN_SUCCESS ? Int64(info.phys_footprint) : 0
+        // Zero would pass for "no growth".
+        try #require(status == KERN_SUCCESS)
+        return Int64(info.phys_footprint)
     }
 }
