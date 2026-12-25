@@ -345,11 +345,7 @@ import Testing
             makeSource: { SyntheticAudioSource.continuous() }
         )
         let controller = RecordingActivityController(sink: sink)
-        controller.start(recorder: recorder) { session in
-            guard case .saved(let id)? = try? await library.recordingID(forCapture: session),
-                  let found = try? await library.recording(id) else { return nil }
-            return .init(duration: found.duration, endReason: found.endReason)
-        }
+        controller.start(recorder: recorder, library: library)
 
         _ = try await recorder.start(RecordingOptions())
         #expect(await becomesTrue { sink.updates.contains { $0.isLive } || sink.requested.contains { $0.isLive } })
