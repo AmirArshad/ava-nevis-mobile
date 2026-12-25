@@ -179,7 +179,7 @@ private struct ShareRecordingContent: View {
                 if !audioOnly, recording.engineRun != nil {
                     Section {
                         ForEach(ShareFormat.transcripts) { row($0) }
-                    } header: { Text("Transcript") } footer: { Text("The copy is also kept in the Exports folder in the Files app.") }
+                    } header: { Text("Transcript") } footer: { Text("The copy is also kept in the Exports folder in the Files app. The app lock doesn’t cover it, and it follows this \(HistoryText.device)’s own backup.") }
                 }
                 Section {
                     ForEach(ShareFormat.audio) { row($0) }

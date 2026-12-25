@@ -15,7 +15,8 @@ struct SettingsScreen: View {
                 engines: EngineChoiceModel(transcription: services.transcription, preferences: preferences, deviceName: device),
                 parakeet: ModelSetupModel(services: services, dependencies: dependencies, preferences: preferences),
                 speech: SpeechLanguageModel(speech: dependencies.speech, deviceName: device),
-                backup: BackupChoiceModel(backup: dependencies.backup, preferences: preferences)
+                backup: BackupChoiceModel(backup: dependencies.backup, preferences: preferences),
+                exports: ExportsModel(storage: dependencies.storage)
             )
             .navigationTitle("Settings")
             .centredTitleWhenWide()
@@ -58,6 +59,7 @@ private struct SettingsForm: View {
     @State var parakeet: ModelSetupModel
     @State var speech: SpeechLanguageModel
     @State var backup: BackupChoiceModel
+    @State var exports: ExportsModel
     @State private var usage: StorageUsage?
     @State private var exportsProblem = false
     @Environment(SettingsDependencies.self) private var dependencies
@@ -84,6 +86,7 @@ private struct SettingsForm: View {
         .onChange(of: speech.state?.isBusy) { refresh() }
         .task {
             do { try await dependencies.storage.prepareExports() } catch { exportsProblem = true }
+            await exports.load()
             usage = await dependencies.storage.usage()
         }
     }
@@ -184,10 +187,25 @@ private struct SettingsForm: View {
                 Text("Find your exports")
                 Text("Open the Files app, then On My \(device), AvaNevis, Exports.")
                     .font(.subheadline).foregroundStyle(AvaTheme.secondary)
+                Text("Anyone who can use this \(device) can open them there. The app lock doesn’t cover them, and they follow this \(device)’s own backup, not the choice above.")
+                    .font(.subheadline).foregroundStyle(AvaTheme.secondary)
                 if exportsProblem {
                     StatusLine(text: String(localized: "The Exports folder could not be made. It appears with your first export."), tone: .warning)
                 }
             }
+            if exports.canDelete {
+                Button("Delete exported files", role: .destructive) { Task { await exports.ask() } }
+                    .foregroundStyle(AvaTheme.recording)
+                    .confirmationDialog("Delete exported files?", isPresented: $exports.isAsking, titleVisibility: .visible) {
+                        Button("Delete exported files", role: .destructive) {
+                            Task {
+                                await exports.delete()
+                                usage = await dependencies.storage.usage()
+                            }
+                        }
+                    } message: { Text(exports.question) }
+            }
+            if let problem = exports.problem { StatusLine(text: problem, tone: .error) }
         } header: { Text("Recordings and storage").foregroundStyle(AvaTheme.secondary) } footer: {
             VStack(alignment: .leading, spacing: AvaTheme.gap) {
                 Text(backup.isAnswered ? BackupWording.short(included: backup.isIncluded, device: device) : BackupWording.unanswered)
