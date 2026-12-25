@@ -187,7 +187,7 @@ private struct LanguageList: View {
 
     private func message(_ code: String) -> String {
         model.unsupportedLanguageMessage
-            ?? String(localized: "This engine doesn’t have \(LanguageNames.name(code)). Choose another engine or language.")
+            ?? String(localized: "This engine doesn’t support \(LanguageNames.name(code)). Choose another engine or language.")
     }
 
     private func row(_ name: String, isChosen: Bool, action: @escaping () async -> Void) -> some View {

@@ -77,7 +77,7 @@ struct ModelSetupPresentation: Hashable {
             title = String(localized: "Partly downloaded")
             notes = [
                 Self.staged(details, deviceName: deviceName),
-                String(localized: "It goes on only when you tap Continue download."),
+                String(localized: "It continues only when you tap Continue download."),
             ]
             actions = [.continueDownload, .deletePartial]
             showsMobileData = true

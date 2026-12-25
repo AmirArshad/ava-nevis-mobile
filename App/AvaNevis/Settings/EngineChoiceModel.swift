@@ -42,8 +42,8 @@ struct AvailabilityWording: Hashable {
             tone = .neutral
             symbol = "arrow.down.circle"
         case .unsupportedLanguage:
-            text = language.map { String(localized: "Doesn’t have \(LanguageNames.name($0))") }
-                ?? String(localized: "Doesn’t have this language")
+            text = language.map { String(localized: "Doesn’t support \(LanguageNames.name($0))") }
+                ?? String(localized: "Doesn’t support this language")
             tone = .warning
         case .unsupportedDevice(let reason):
             text = reason
@@ -125,7 +125,7 @@ final class EngineChoiceModel {
 
     var unsupportedLanguageMessage: String? {
         unsupportedLanguage.map {
-            String(localized: "\(LanguageNames.name($0)) can’t be transcribed on this \(deviceName) yet. Your recordings are kept, and you can transcribe them later on a computer.")
+            String(localized: "\(LanguageNames.name($0)) isn’t supported on this \(deviceName) yet. Your recordings are kept. The AvaNevis desktop app can transcribe it, but moving recordings between devices isn’t available yet.")
         }
     }
 
