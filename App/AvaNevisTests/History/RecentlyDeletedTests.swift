@@ -140,6 +140,18 @@ import Testing
         #expect(await jobs.resumes == 1)
     }
 
+    /// Another entry could not be read before, and still cannot.
+    @Test func anUnreadableEntryDoesNotMakeARestoreInDoubtFailed() async {
+        await library.set(unreadable: 1)
+        let model = await loaded()
+        await library.set(doubt: .writeFailed("Full"))
+        await model.restore(first)
+        #expect(model.question == nil)
+        #expect(model.entries == [second])
+        #expect(model.unreadableCount == 1)
+        #expect(await jobs.resumes == 1)
+    }
+
     @Test func aDeleteInDoubtThatHappenedIsNotCalledFailed() async {
         await library.set(items: [sample("x")])
         await library.set(doubt: .writeFailed("Full"))

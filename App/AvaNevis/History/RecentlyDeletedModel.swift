@@ -74,13 +74,16 @@ final class RecentlyDeletedModel {
 
     func restore(_ entry: DeletedRecording) async {
         guard busy.insert(entry.id).inserted else { return }
+        // Read now: the number on screen can be old. Unknown counts as none.
+        let unreadable = (try? await library.recentlyDeletedUnreadableCount()) ?? 0
         do {
             try await library.restore(entry.id)
         } catch {
             busy.remove(entry.id)
             await load()
             // The list was changed, and only making sure of it failed: then it is restored.
-            guard case LibraryError.writeFailed = error, phase == .ready, unreadableCount == 0,
+            // One more that cannot be read may be this one. Those from before are not.
+            guard case LibraryError.writeFailed = error, phase == .ready, unreadableCount <= unreadable,
                   !entries.contains(where: { $0.id == entry.id })
             else { return report(String(localized: "The recording was not restored"), error) }
             return await transcription.resumePending()
