@@ -165,6 +165,26 @@ import Testing
         #expect(await world.library.saves.map(\.engineRun.engine) == [.parakeetV3])
     }
 
+    @Test func setupIsNoticedAlsoAfterTheSignalsEndedOnce() async throws {
+        let world = try World(seconds: 10)
+        try await world.add()
+        let queue = await world.launch { $0.available = .needsSetup }
+        try await queue.enqueue(World.id, request: World.request)
+        try await queue.wait(for: .waiting(.needsModelSetup))
+        try await eventually("the queue listens") { await queue.setupObserverCount == 1 }
+        // The queue may not have reached the stream yet, so end it until it is seen.
+        try await eventually("the listener is gone") {
+            await world.engine.endSignals()
+            return await queue.setupObserverCount == 0
+        }
+        // The queue looks at the job again, and has to listen again.
+        await queue.setAppActive(false)
+        await queue.setAppActive(true)
+        try await eventually("the queue listens again") { await queue.setupObserverCount == 1 }
+        await world.engine.becomeReady()
+        try await queue.wait(for: .completed)
+    }
+
     @Test func aJobWithoutAModelDoesNotHoldUpTheNext() async throws {
         let world = try World(seconds: 10)
         let second = RecordingID("20260101_130000")
@@ -264,6 +284,73 @@ import Testing
         #expect(world.log.events.prefix(4).map { $0.prefix(6) } == ["prepar", "window", "unload", "prepar"])
     }
 
+    @Test(arguments: [true, false]) func leavingTheAppDuringThePreparationsLoadsNothing(early: Bool) async throws {
+        let world = try World(seconds: 10)
+        try await world.add()
+        let queue = await world.launch()
+        let leave: @Sendable () async -> Void = { await queue.setAppActive(false) }
+        await world.engine.configure { if early { $0.beforeIdentity = leave } else { $0.beforeLoadKey = leave } }
+        try await queue.enqueue(World.id, request: World.request)
+        try await eventually("the job was looked at") { await queue.jobState(for: World.id) != .waiting(.queued) }
+        try await queue.wait(for: .waiting(.appNotActive))
+        try await eventually("the gate is free") { await world.gate.holder == nil }
+        #expect(world.log.events.isEmpty)
+
+        await world.engine.configure { $0.beforeIdentity = nil; $0.beforeLoadKey = nil }
+        await queue.setAppActive(true)
+        try await queue.wait(for: .completed)
+    }
+
+    @Test func aMemoryWarningDuringALoadCountsAfterTheFirstWindow() async throws {
+        let world = try World()
+        world.time.isRunning = true
+        try await world.add()
+        let queue = await world.launch()
+        await world.engine.configure { engine in
+            engine.duringPrepare = { [log = engine.log] in if log.count("prepare") == 1 { await queue.handleMemoryPressure() } }
+        }
+        try await queue.enqueue(World.id, request: World.request)
+        try await queue.wait(for: .completed)
+        #expect(world.log.events.prefix(4).map { $0.prefix(6) } == ["prepar", "window", "unload", "prepar"])
+        #expect(await world.engine.offsets.count == 3)
+    }
+
+    @Test func aMemoryWarningBeforeALoadDoesNotCostASecondLoad() async throws {
+        let world = try World()
+        world.time.isRunning = true
+        try await world.add()
+        let queue = await world.launch()
+        await world.engine.configure { $0.beforeIdentity = { await queue.handleMemoryPressure() } }
+        try await queue.enqueue(World.id, request: World.request)
+        try await queue.wait(for: .completed)
+        #expect(world.log.count("prepare") == 1)
+    }
+
+    @Test func aMemoryWarningInTheLastWindowFreesTheModelBeforeTheNextJob() async throws {
+        let world = try World(seconds: 10)
+        world.time.isRunning = true
+        let second = RecordingID("20260101_130000")
+        try await world.add()
+        try await world.add(second)
+        let queue = await world.launch(active: false)
+        await world.engine.configure { $0.beforeWindow = { if $0 == 0 { await queue.handleMemoryPressure() } } }
+        try await queue.enqueue(World.id, request: World.request)
+        try await queue.enqueue(second, request: World.request)
+        await queue.setAppActive(true)
+        try await queue.wait(for: .completed, second)
+        #expect(world.log.events.prefix(4).map { $0.prefix(6) } == ["prepar", "window", "unload", "prepar"])
+    }
+
+    @Test func aMemoryWarningWithoutAModelDoesNothing() async throws {
+        let world = try World(seconds: 10)
+        try await world.add()
+        let queue = await world.launch()
+        await queue.handleMemoryPressure()
+        try await queue.enqueue(World.id, request: World.request)
+        try await queue.wait(for: .completed)
+        #expect(world.log.count("prepare") == 1)
+    }
+
     // MARK: Failures
 
     @Test func aPassingWindowErrorIsTriedAgain() async throws {
@@ -336,21 +423,75 @@ import Testing
         #expect(world.jobFolders.isEmpty)
     }
 
-    @Test(arguments: [true, false]) func aHungEngineDoesNotBlockTheQueue(whileLoading: Bool) async throws {
+    enum HungCall: CaseIterable, Sendable { case load, window, unload }
+
+    /// Its model may still be in memory, so nothing else may load. The jobs behind
+    /// it say that they wait, and go on when the call comes back.
+    @Test(arguments: HungCall.allCases) func nothingLoadsBesideAHungEngine(call: HungCall) async throws {
         let world = try World(seconds: 10)
-        let second = RecordingID("20260101_130000")
-        try await world.add()
-        try await world.add(second)
+        let second = RecordingID("20260101_130000"), third = RecordingID("20260101_140000")
+        for id in [World.id, second, third] { try await world.add(id) }
         let queue = await world.launch {
-            if whileLoading { $0.prepareHangs = true } else { $0.behaviours = [0: .hangIgnoringCancel] }
+            switch call {
+            case .load: $0.prepareHangs = true
+            case .window: $0.behaviours = [0: .hangIgnoringCancel]
+            case .unload: $0.unloadHangs = true
+            }
         }
         try await queue.enqueue(World.id, request: World.request)
         try await queue.enqueue(second, request: TranscriptionRequest(engine: .appleSpeech))
-        try await eventually("the engine is called") { world.log.count(whileLoading ? "prepare parakeet" : "window parakeet") == 1 }
+        try await eventually("the engine is called") {
+            world.log.count(["load": "prepare", "window": "window", "unload": "unload"]["\(call)"]! + " parakeet") == 1
+        }
         world.time.isRunning = true
-        try await queue.waitForFailure(whileLoading ? TranscriptionFailureCode.modelLoadFailed : TranscriptionFailureCode.timeLimit)
+        switch call {
+        case .load: try await queue.waitForFailure(TranscriptionFailureCode.modelLoadFailed)
+        case .window: try await queue.waitForFailure(TranscriptionFailureCode.timeLimit)
+        case .unload: try await queue.wait(for: .completed)
+        }
+        try await queue.wait(for: .waiting(.deviceBusy), second)
+        // Also not the same engine again.
+        try await queue.enqueue(third, request: World.request)
+        try await queue.wait(for: .waiting(.deviceBusy), third)
+        #expect(world.log.count("prepare") == 1)
+        #expect(await world.gate.holder == "transcription")
+        #expect(await world.library.status(second) == .pending)
+
+        await world.engine.endHangs()
         try await queue.wait(for: .completed, second)
+        try await queue.wait(for: .completed, third)
         try await eventually("the gate is free") { await world.gate.holder == nil }
+        let events = world.log.events.map { $0.split(separator: " ").prefix(2).joined(separator: " ") }
+        let unloaded = try #require(events.firstIndex(of: "unload parakeet-v3"))
+        #expect(unloaded < (try #require(events.firstIndex(of: "prepare apple-speech"))))
+    }
+
+    @Test func aJobBehindAHungEngineCanBeCancelledAndSurvivesARelaunch() async throws {
+        let world = try World(seconds: 10)
+        let second = RecordingID("20260101_130000"), third = RecordingID("20260101_140000")
+        for id in [World.id, second, third] { try await world.add(id) }
+        let queue = await world.launch { $0.prepareHangs = true }
+        for id in [World.id, second, third] { try await queue.enqueue(id, request: World.request) }
+        try await eventually("the engine is called") { world.log.count("prepare") == 1 }
+        world.time.isRunning = true
+        try await queue.wait(for: .waiting(.deviceBusy), second)
+        await queue.cancel(second)
+        try await queue.waitForFailure(TranscriptionFailureCode.cancelled, second)
+
+        let next = await world.launch()
+        await next.resumePending()
+        try await next.wait(for: .completed, third)
+        #expect(await next.jobState(for: second) == nil)
+    }
+
+    @Test func aCallWithoutTimeLeftNeverStarts() async throws {
+        let log = EventLog()
+        await #expect(throws: TimeLimitExceeded.self) {
+            try await BoundedCall(limit: 0).run(sleep: { _ in }) { log.add("started") }
+        }
+        // Long enough for a task that was started by mistake.
+        for _ in 0..<200 { await Task.yield() }
+        #expect(log.events.isEmpty)
     }
 
     @Test func timeLimitsGrowWithTheAudio() {
@@ -411,5 +552,26 @@ import Testing
         #expect(await world.library.saves.map(\.engineRun.engine) == [.appleSpeech])
         #expect(await world.other.offsets.count == 3)
         #expect(world.jobFolders.isEmpty)
+    }
+
+    @Test func anotherEngineIsReportedAlsoWhileTheJobOnlyWaits() async throws {
+        let world = try World(seconds: 10)
+        let second = RecordingID("20260101_130000")
+        try await world.add()
+        try await world.add(second)
+        let queue = await world.launch { $0.behaviours = [0: .hangIgnoringCancel] }
+        let updates = await queue.jobUpdates()
+        try await queue.enqueue(World.id, request: World.request)
+        try await eventually("the first job runs") { await world.engine.offsets.count == 1 }
+        try await queue.enqueue(second, request: World.request)
+        try await queue.enqueue(second, request: TranscriptionRequest(engine: .appleSpeech))
+        await world.engine.endHangs()
+        try await queue.wait(for: .completed, second)
+        var queued: [EngineID] = []
+        for await update in updates where update.recordingID == second {
+            if update.state == .waiting(.queued) { queued.append(update.engine) }
+            if update.state == .completed { break }
+        }
+        #expect(queued == [.parakeetV3, .appleSpeech])
     }
 }

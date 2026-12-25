@@ -15,6 +15,7 @@ actor FakeLibrary: RecordingLibrary {
     /// Calls, also those that never came to an end.
     private(set) var saveCalls = 0
     private var behaviour = SaveBehaviour.normal
+    private var refusesFailures = false
     private let folder: URL
 
     init(folder: URL) { self.folder = folder }
@@ -27,6 +28,8 @@ actor FakeLibrary: RecordingLibrary {
     }
 
     func setSaveBehaviour(_ behaviour: SaveBehaviour) { self.behaviour = behaviour }
+    /// `markTranscriptionFailed` throws, as on a full disk.
+    func setRefusesFailures(_ refuses: Bool) { refusesFailures = refuses }
     func remove(_ id: RecordingID) { records[id] = nil }
     func status(_ id: RecordingID) -> TranscriptionStatus? { records[id]?.transcription }
 
@@ -62,6 +65,7 @@ actor FakeLibrary: RecordingLibrary {
 
     func markTranscriptionFailed(_ id: RecordingID, code: String, message: String?) async throws {
         guard records[id] != nil else { throw LibraryError.notFound(id) }
+        if refusesFailures { throw LibraryError.writeFailed("full") }
         records[id]?.transcription = .failed(code: code, message: message)
     }
 
@@ -163,6 +167,10 @@ actor ScriptedEngine: TranscriptionEngine {
     var compute = EngineCompute(requested: "cpuAndNeuralEngine", actual: nil)
     var prepareError: EngineFailure?
     var prepareHangs = false
+    var unloadHangs = false
+    var beforeIdentity: (@Sendable () async -> Void)?
+    var beforeLoadKey: (@Sendable () async -> Void)?
+    var duringPrepare: (@Sendable () async -> Void)?
     /// Keyed by the number of the `transcribe` call, from 0.
     var behaviours: [Int: WindowBehaviour] = [:]
     var failsAlways = false
@@ -170,6 +178,7 @@ actor ScriptedEngine: TranscriptionEngine {
     private(set) var offsets: [Double] = []
     private var calls = 0
     private let ready = Broadcaster<Void>()
+    private var hung: [UnsafeContinuation<Void, Never>] = []
 
     init(_ id: EngineID = .parakeetV3, words: [SpokenWord] = [], log: EventLog = EventLog(), gate: HeavyWorkGate) {
         self.id = id
@@ -180,6 +189,20 @@ actor ScriptedEngine: TranscriptionEngine {
     }
 
     func configure(_ change: @Sendable (isolated ScriptedEngine) -> Void) { change(self) }
+
+    private func hang() async { await withUnsafeContinuation { hung.append($0) } }
+
+    /// The calls that hung come back after all, and no later one hangs.
+    func endHangs() {
+        prepareHangs = false
+        unloadHangs = false
+        behaviours = [:]
+        for call in hung { call.resume() }
+        hung = []
+    }
+
+    /// The streams of `readySignals` end, as when the source of the signals goes away.
+    func endSignals() { ready.finish() }
 
     func becomeReady() {
         available = .ready
@@ -192,13 +215,23 @@ actor ScriptedEngine: TranscriptionEngine {
 
     func availability(language: String?) -> EngineAvailability { available }
     func readySignals(language: String?) -> AsyncStream<Void> { ready.stream(initial: available == .ready ? () : nil) }
-    func identity(language: String?) -> EngineModelIdentity { EngineModelIdentity(model: "model-\(id)", revision: revision) }
-    func loadKey(language: String?) -> String { "one" }
+    func identity(language: String?) async -> EngineModelIdentity {
+        await beforeIdentity?()
+        return EngineModelIdentity(model: "model-\(id)", revision: revision)
+    }
+    func loadKey(language: String?) async -> String {
+        await beforeLoadKey?()
+        return "one"
+    }
 
     func prepare(language: String?) async throws -> EngineCompute {
         log.add("prepare \(id) gate:\(await gate.holder ?? "free")")
-        if prepareHangs { await hangForever() }
-        if let prepareError { throw prepareError }
+        await duringPrepare?()
+        if prepareHangs { await hang() }
+        if let prepareError {
+            if prepareError == .modelNotInstalled { available = .needsSetup }
+            throw prepareError
+        }
         return compute
     }
 
@@ -211,7 +244,7 @@ actor ScriptedEngine: TranscriptionEngine {
         switch failsAlways ? .fail : behaviours[call] {
         case .fail: throw EngineFailure.windowFailed("scripted")
         case .hang: try await Task.sleep(for: .seconds(3600))
-        case .hangIgnoringCancel: await hangForever()
+        case .hangIgnoringCancel: await hang()
         case .invalidTime: return EngineOutput(pieces: [TimedPiece(start: .nan, end: 1, text: "x")])
         case .modelGone:
             available = .needsSetup
@@ -224,7 +257,10 @@ actor ScriptedEngine: TranscriptionEngine {
         return EngineOutput(pieces: pieces)
     }
 
-    func unload() async { log.add("unload \(id) gate:\(await gate.holder ?? "free")") }
+    func unload() async {
+        log.add("unload \(id) gate:\(await gate.holder ?? "free")")
+        if unloadHangs { await hang() }
+    }
 }
 
 // MARK: - Time
