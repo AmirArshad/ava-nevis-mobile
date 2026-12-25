@@ -239,6 +239,24 @@ import Testing
         }
     }
 
+    /// Only the manifest says that the end of the failed piece does not count. Without it
+    /// every whole frame on disk is taken, and the audio that was written again comes twice.
+    @Test func audioWrittenAgainIsNotFoundTwiceWithoutTheManifest() async throws {
+        let bench = Bench()
+        let recorder = bench.recorder(configure: { $0.commitInterval = 0 })
+        let id = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        bench.disk.failTruncates(true)
+        bench.disk.failWrites([EIO])
+        await bench.record(recorder, seconds: 1)
+        try FileManager.default.removeItem(at: bench.folder(id).appendingPathComponent("manifest.json"))
+        _ = try await bench.recorder().recover(id)
+        let samples = try #require(bench.library.saved.first?.samples)
+        withKnownIssue("A manifest rebuilt from the files counts what could not be cut off a failed piece") {
+            #expect(samples == SyntheticAudioSource.samples(0..<96_000))
+        }
+    }
+
     /// The same for the first write of a new piece, whose file cannot be removed.
     @Test(arguments: [true, false]) func aFailedNewPieceThatStaysIsNotCounted(truncateWorks: Bool) async throws {
         let bench = Bench()
