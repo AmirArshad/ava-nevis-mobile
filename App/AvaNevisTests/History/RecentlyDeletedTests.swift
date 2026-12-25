@@ -50,6 +50,25 @@ import Testing
         #expect(model.entries.count == 2)
     }
 
+    @Test func theScreenIsReadInOneLook() async {
+        await library.set(unreadableEntries: [UnreadableDeletedEntry(id: DeletedRecordingID("bad"))])
+        await library.set(extraBytes: 500)
+        let model = await loaded()
+        #expect(model.entries == [first, second])
+        #expect(model.unreadableCount == 1)
+        #expect(model.unreadable.map(\.id.rawValue) == ["bad"])
+        #expect(model.byteCount == 5_500, "the library's own figure")
+        #expect(await library.deletedReads == 1)
+    }
+
+    @Test func withoutTheLibrarysFigureTheEntriesAreAddedUp() async {
+        await library.set(extraBytes: 500)
+        await library.set(byteCountFailure: .writeFailed("No access"))
+        let model = await loaded()
+        #expect(model.phase == .ready)
+        #expect(model.byteCount == 5_000)
+    }
+
     @Test func restoreBringsItBackThenWakesTheQueue() async {
         let log = CallLog()
         await library.set(log: log)

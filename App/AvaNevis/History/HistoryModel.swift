@@ -107,13 +107,18 @@ final class HistoryModel {
     func reload(askingAgain: Bool = false) async {
         do {
             let loaded = try await library.recordings()
-            for recording in loaded where askingAgain || jobs[recording.id] == nil {
-                let state = await transcription.jobState(for: recording.id)
+            if loaded.contains(where: { askingAgain || jobs[$0.id] == nil }) {
+                let states = await transcription.jobStates()
+                var known = jobs
                 // An update that arrived while asking is newer than the answer.
-                if askingAgain || jobs[recording.id] == nil { jobs[recording.id] = state }
+                for recording in loaded where askingAgain || jobs[recording.id] == nil {
+                    known[recording.id] = states[recording.id]
+                }
+                jobs = known
             }
             recordings = loaded
-            jobs = jobs.filter { id, _ in loaded.contains { $0.id == id } }
+            let listed = Set(loaded.map(\.id))
+            jobs = jobs.filter { listed.contains($0.key) }
             phase = .ready
         } catch {
             phase = .failed(HistoryText.message(for: error))
@@ -149,7 +154,7 @@ final class HistoryModel {
 
     private func countDeleted() async {
         do {
-            deletedCount = try await library.recentlyDeleted().count + library.recentlyDeletedUnreadableCount()
+            deletedCount = try await library.recentlyDeletedSummary().count
         } catch {
             deletedCount = nil
         }

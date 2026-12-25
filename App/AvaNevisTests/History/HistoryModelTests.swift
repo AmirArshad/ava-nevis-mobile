@@ -94,6 +94,64 @@ import Testing
         }
     }
 
+    @Test func eachRowOfAMixedListGetsItsOwnJob() async {
+        let library = LibraryDouble([
+            sample("live"), sample("none"), sample("failed"), sample("done", status: .completed),
+            sample("stored", status: .failed(code: "X", message: "Stored")), sample("late", status: .completed),
+        ])
+        let jobs = TranscriptionDouble()
+        await jobs.set(.running(fraction: 0.4), for: RecordingID("live"))
+        await jobs.set(.failed(code: "Y", message: "Live"), for: RecordingID("failed"))
+        await jobs.set(.completed, for: RecordingID("done"))
+        await jobs.set(.failed(code: "X", message: "Stored"), for: RecordingID("stored"))
+        await jobs.set(.waiting(.queued), for: RecordingID("late"))
+        await jobs.set(.preparing, for: RecordingID("not listed"))
+        await running(library, jobs) { model in
+            #expect(model.rows.map(\.job) == [
+                .running(fraction: 0.4), nil, .failed(code: "Y", message: "Live"), nil, nil, .waiting(.queued),
+            ])
+            // Listed later: the queue is asked again, and what it said about it before is not kept.
+            await library.set(items: [sample("not listed"), sample("live")])
+            await model.reload()
+            #expect(model.rows.map(\.job) == [.preparing, .running(fraction: 0.4)])
+        }
+    }
+
+    @Test func anUpdateThatComesWhileTheJobsAreReadIsKept() async {
+        let library = LibraryDouble([sample("a")])
+        let jobs = TranscriptionDouble()
+        await running(library, jobs) { model in
+            #expect(await eventually { await library.purges == 1 })
+            await library.set(items: [sample("b"), sample("a")])
+            await jobs.holdStates()
+            let reload = Task { await model.reload() }
+            #expect(await eventually { await jobs.isHolding })
+            await jobs.set(.running(fraction: 0.7), for: RecordingID("b"))
+            // Seen by the list before the old answer, which knows no job for it.
+            model.apply(TranscriptionJobUpdate(recordingID: RecordingID("b"), engine: .parakeetV3, state: .running(fraction: 0.7)))
+            await jobs.releaseStates()
+            await reload.value
+            #expect(model.rows.map(\.job) == [.running(fraction: 0.7), nil])
+        }
+    }
+
+    @Test func openingHistoryAsksEverythingOnce() async {
+        let library = LibraryDouble((0..<500).map { sample("r\($0)") })
+        await library.set(entries: [deletedSample("x")])
+        let jobs = TranscriptionDouble()
+        await running(library, jobs) { model in
+            #expect(await eventually { model.deletedCount == 1 })
+            #expect(await eventually { await library.purges == 1 })
+            #expect(await library.listReads == 1)
+            #expect(await jobs.stateReads == 1)
+            #expect(await library.deletedReads == 1)
+            await model.apply(.reloaded)
+            #expect(await library.listReads == 2)
+            #expect(await jobs.stateReads == 2)
+            #expect(await library.deletedReads == 2)
+        }
+    }
+
     @Test func aLibraryThatCannotBeReadSaysWhyAndRecovers() async {
         let library = LibraryDouble([sample("a")])
         await library.set(failure: .writeFailed("No access"))

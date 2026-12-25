@@ -56,15 +56,12 @@ final class RecentlyDeletedModel {
 
     func load() async {
         do {
-            let loaded = try await library.recentlyDeleted()
-            let unreadable = try await library.recentlyDeletedUnreadableCount()
-            let unreadableEntries = try await library.unreadableRecentlyDeleted()
+            let found = try await library.recentlyDeletedSummary()
+            entries = found.entries
+            unreadableCount = found.unreadable.count
+            unreadable = found.unreadable
             // The library's own figure, so that Settings says the same.
-            let size = try? await library.recentlyDeletedByteCount()
-            entries = loaded
-            unreadableCount = unreadable
-            self.unreadable = unreadableEntries
-            byteCount = size ?? loaded.reduce(0) { $0 + $1.byteCount }
+            byteCount = found.byteCount ?? found.entries.reduce(0) { $0 + $1.byteCount }
             readAt = now()
             phase = .ready
         } catch {
