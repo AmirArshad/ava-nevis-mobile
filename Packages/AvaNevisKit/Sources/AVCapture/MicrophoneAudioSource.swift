@@ -97,6 +97,9 @@ public final class MicrophoneAudioSource: AudioSource, @unchecked Sendable {
             // With calls shown as a banner, only an answered call interrupts, not
             // the ringing. Apple names recording apps as candidates for this.
             try? session.setPrefersNoInterruptionsFromSystemAlerts(true)
+            // Without this the system mutes haptics while the microphone is open,
+            // and "mark this moment" could not be felt.
+            try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
             try session.setActive(true)
             sessionIsActive = true
 

@@ -1,19 +1,23 @@
 import AVCore
 import Foundation
 
-/// The locks one recorder holds. They tell every other recorder, in this process or
-/// another, what is in use.
+/// The claims one recorder holds. They tell every other recorder in this process
+/// what is in use.
 ///
-/// - `<captures>/recorder.lock`, for as long as the recorder lives: only its holder
+/// - The captures folder, for as long as the recorder lives: only its holder
 ///   starts, recovers, discards or cleans up captures.
-/// - `<capture folder>/capture.lock`, for as long as a capture is open: from its
-///   start, or from the beginning of its recovery or discard, to its end.
+/// - A capture folder, for as long as the capture is open: from its start, or
+///   from the beginning of its recovery or discard, to its end.
 ///
-/// The locks are advisory `flock` locks. They belong to the open file, so a second
-/// `open` conflicts even inside one process, and the kernel drops them when the
-/// process dies (flock(2)). A lock file without a lock means nothing: a crashed
-/// capture is unlocked by itself, and the files are never a reason to keep one.
+/// The claims live in memory, not in file locks. An iOS app is one process, so
+/// memory covers every recorder there can be, and a crash clears it by itself.
+/// File locks were the first design and were taken out before any device test:
+/// Apple documents that iOS terminates a suspended app that still holds a file
+/// lock (exception code 0xdead10cc), and a recorder holds its claim for its whole
+/// life, also while a recording is paused and the app is suspended.
 final class CaptureLocks: @unchecked Sendable {
+    /// Names of the lock files of the first design. Nothing creates them now;
+    /// recovery still ignores them in folders made by an earlier build.
     static let recorderFileName = "recorder.lock"
     static let captureFileName = "capture.lock"
 
@@ -26,25 +30,30 @@ final class CaptureLocks: @unchecked Sendable {
         case failed(any Error)
     }
 
+    /// Every claim in the process: the claimed path and who holds it.
+    private static let registryLock = NSLock()
+    nonisolated(unsafe) private static var registry: [String: ObjectIdentifier] = [:]
+
     private let lock = NSLock()
-    private var recorder: Int32?
-    private var captures: [CaptureSessionID: Int32] = [:]
+    private var recorder: String?
+    private var captures: [CaptureSessionID: String] = [:]
     private var isDead = false
 
-    deinit { closeAll() }
+    deinit { releaseAll() }
 
     /// True also when this recorder has it already.
     func takeRecorder(in directory: URL) -> Answer {
         lock.withLock {
             guard !isDead else { return .inUse }
-            let url = directory.appendingPathComponent(Self.recorderFileName)
-            if let fd = recorder {
-                if Self.isStill(fd, at: url) { return .held }
-                // The whole folder was replaced under us; the lock guards nothing now.
-                close(fd)
+            let key = Self.key(directory)
+            if recorder == key { return .held }
+            if let old = recorder {
+                Self.unclaim(old, by: self)
                 recorder = nil
             }
-            return Self.open(url) { recorder = $0 }
+            let answer = Self.claim(key, at: directory, by: self)
+            if case .held = answer { recorder = key }
+            return answer
         }
     }
 
@@ -52,54 +61,54 @@ final class CaptureLocks: @unchecked Sendable {
         lock.withLock {
             guard !isDead else { return .inUse }
             guard captures[folder.id] == nil else { return .inUse }
-            return Self.open(folder.url.appendingPathComponent(Self.captureFileName)) { captures[folder.id] = $0 }
+            let key = Self.key(folder.url)
+            let answer = Self.claim(key, at: folder.url, by: self)
+            if case .held = answer { captures[folder.id] = key }
+            return answer
         }
     }
 
     func release(_ id: CaptureSessionID) {
-        lock.withLock { if let fd = captures.removeValue(forKey: id) { close(fd) } }
+        lock.withLock {
+            if let key = captures.removeValue(forKey: id) { Self.unclaim(key, by: self) }
+        }
     }
 
-    /// What the kernel does when the process dies: every lock goes, nothing else
+    /// What happens when the process dies: every claim goes, nothing else
     /// happens. This object takes none again. For tests, through the recorder.
     func die() {
         lock.withLock {
             isDead = true
-            closeAll()
+            releaseAll()
         }
     }
 
-    private func closeAll() {
-        if let recorder { close(recorder) }
+    private func releaseAll() {
+        if let recorder { Self.unclaim(recorder, by: self) }
         recorder = nil
-        captures.values.forEach { close($0) }
+        captures.values.forEach { Self.unclaim($0, by: self) }
         captures = [:]
     }
 
-    private static func open(_ url: URL, _ keep: (Int32) -> Void) -> Answer {
-        let fd = Darwin.open(url.path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0o644)
-        guard fd >= 0 else {
-            return errno == ENOENT ? .gone : .failed(CaptureFileOperations.posixError())
-        }
-        while flock(fd, LOCK_EX | LOCK_NB) != 0 {
-            let code = errno
-            if code == EINTR { continue }
-            close(fd)
-            return code == EWOULDBLOCK ? .inUse : .failed(CaptureFileOperations.posixError(code))
-        }
-        // The holder before us may have deleted the folder between `open` and `flock`.
-        guard isStill(fd, at: url) else {
-            close(fd)
-            return .gone
-        }
-        CaptureFolder.allowWritingWhileLocked(url)
-        keep(fd)
-        return .held
+    private static func key(_ url: URL) -> String {
+        url.standardizedFileURL.resolvingSymlinksInPath().path
     }
 
-    private static func isStill(_ fd: Int32, at url: URL) -> Bool {
-        var mine = stat(), there = stat()
-        return fstat(fd, &mine) == 0 && lstat(url.path, &there) == 0
-            && mine.st_ino == there.st_ino && mine.st_dev == there.st_dev
+    private static func claim(_ key: String, at url: URL, by owner: CaptureLocks) -> Answer {
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+            return .gone
+        }
+        return registryLock.withLock {
+            guard registry[key] == nil else { return .inUse }
+            registry[key] = ObjectIdentifier(owner)
+            return .held
+        }
+    }
+
+    private static func unclaim(_ key: String, by owner: CaptureLocks) {
+        registryLock.withLock {
+            if registry[key] == ObjectIdentifier(owner) { registry[key] = nil }
+        }
     }
 }

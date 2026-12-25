@@ -951,7 +951,7 @@ private final class LateFailures: FinishedCaptureSink, @unchecked Sendable {
             await recorder.settle()
             _ = try await recorder.stop()
             await recorder.settle()
-            #expect(openFiles(below: bench.root) == ["recorder.lock"])
+            #expect(openFiles(below: bench.root) == [])
         }
         // A save that fails, a recovery that fails, then one that works.
         let library = bench.directories.recordings
@@ -964,11 +964,11 @@ private final class LateFailures: FinishedCaptureSink, @unchecked Sendable {
                 if isStop { _ = try await recorder.stop() } else { _ = try await recorder.recover(session) }
             }
             guard case .saveFailed = error else { Issue.record("\(String(describing: error))"); break }
-            #expect(openFiles(below: bench.root) == ["recorder.lock"])
+            #expect(openFiles(below: bench.root) == [])
         }
         chmod(library.path, 0o755)
         _ = try await recorder.recover(session)
-        #expect(openFiles(below: bench.root) == ["recorder.lock"])
+        #expect(openFiles(below: bench.root) == [])
         #expect(bench.captures().isEmpty)
     }
 
@@ -987,24 +987,5 @@ private final class LateFailures: FinishedCaptureSink, @unchecked Sendable {
         #expect(old == nil)
         _ = try await second.start(RecordingOptions())
         try await second.discard()
-    }
-
-    /// A capture whose lock file is gone or cannot be opened.
-    @Test func aCaptureWithoutAUsableLockFile() async throws {
-        let bench = try RealBench()
-        let first = bench.recorder(bench.library())
-        let session = try await first.start(RecordingOptions())
-        await bench.record(first, seconds: 1)
-        first.simulateProcessDeath()
-        let lock = bench.folder(session).appendingPathComponent("capture.lock")
-        chmod(lock.path, 0)
-        let recorder = bench.recorder(bench.library())
-        #expect(await recorder.recoverableCaptures().isEmpty)
-        #expect(await recorder.damagedCaptures() == [DamagedCapture(id: session, reason: .unreadable)])
-        #expect(bench.exists(session))
-        try FileManager.default.removeItem(at: lock)
-        #expect(await recorder.recoverableCaptures().map(\.id) == [session])
-        _ = try await recorder.recover(session)
-        #expect(bench.captures().isEmpty)
     }
 }
