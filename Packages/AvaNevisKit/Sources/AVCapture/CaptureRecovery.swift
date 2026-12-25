@@ -1,0 +1,273 @@
+import AVCore
+import Foundation
+
+/// A capture that holds something but cannot be offered for recovery. It is
+/// never deleted by itself: only the user can discard it.
+public struct DamagedCapture: Hashable, Identifiable, Sendable {
+    public enum Reason: String, Hashable, Sendable {
+        /// The folder or a file in it cannot be read now, for example before the
+        /// device was unlocked for the first time after a restart.
+        case unreadable
+        /// The manifest is damaged and there is no raw audio to rebuild it from.
+        case noAudioFound
+        /// Written by a newer version of the app.
+        case newerVersion
+    }
+
+    public var id: CaptureSessionID
+    public var reason: Reason
+
+    public init(id: CaptureSessionID, reason: Reason) {
+        self.id = id
+        self.reason = reason
+    }
+}
+
+/// What a capture folder on disk turned out to be.
+enum CaptureFinding {
+    /// Saved or discarded: only to be deleted.
+    case finished
+    /// No audio was ever committed: only to be deleted.
+    case empty
+    /// Holds audio. The manifest is corrected to what is really there. With
+    /// `encodedFile` the finished file is complete and needs no new encoding.
+    case recoverable(CaptureManifest, encodedFile: EncodedAudioFile?)
+    case damaged(DamagedCapture.Reason)
+}
+
+extension CaptureFolder {
+    static let temporaryManifestPrefix = ".\(manifestName).tmp-"
+
+    /// All capture folders, whatever state they are in.
+    static func all(in captures: URL, files: CaptureFileOperations) -> [CaptureFolder] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: captures.path)) ?? []
+        return names.sorted().compactMap { name in
+            let url = captures.appendingPathComponent(name, isDirectory: true)
+            var isDirectory: ObjCBool = false
+            guard url.pathExtension == pathExtension,
+                  FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue
+            else { return nil }
+            return CaptureFolder(url: url, files: files)
+        }
+    }
+
+    func removeTemporaryFiles() {
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []
+        where name.hasPrefix(Self.temporaryManifestPrefix) {
+            try? files.remove(url.appendingPathComponent(name))
+        }
+    }
+
+    /// Looks at the folder and changes nothing.
+    func inspect() -> CaptureFinding {
+        let names: [String]
+        var framesOnDisk: [Int: Int64] = [:]
+        do {
+            names = try FileManager.default.contentsOfDirectory(atPath: url.path)
+            for name in names {
+                guard let index = CaptureManifest.Piece.index(ofFile: name) else { continue }
+                framesOnDisk[index] = try size(of: name) / Int64(PCMFormat.capture.bytesPerFrame)
+            }
+        } catch {
+            return .damaged(.unreadable)
+        }
+
+        guard names.contains(Self.manifestName) else {
+            // The app died before the first manifest was written, or it was lost.
+            guard framesOnDisk.values.contains(where: { $0 > 0 }) else {
+                let known = names.allSatisfy {
+                    $0.hasPrefix(Self.temporaryManifestPrefix) || CaptureManifest.Piece.index(ofFile: $0) != nil
+                }
+                return known ? .empty : .damaged(.noAudioFound)
+            }
+            return .recoverable(rebuild(from: framesOnDisk, remains: .init()), encodedFile: nil)
+        }
+
+        // A file that cannot be read is not the same as a file with bad content:
+        // the content may be fine once the device is unlocked.
+        guard let data = try? Data(contentsOf: manifestURL) else { return .damaged(.unreadable) }
+
+        switch ManifestReading(data) {
+        case .newer:
+            return .damaged(.newerVersion)
+        case .damaged(let remains):
+            if remains.state == .discarded || remains.state == .saved { return .finished }
+            guard framesOnDisk.values.contains(where: { $0 > 0 }) else { return .damaged(.noAudioFound) }
+            return .recoverable(rebuild(from: framesOnDisk, remains: remains), encodedFile: nil)
+        case .valid(let manifest):
+            if manifest.state == .discarded || manifest.state == .saved { return .finished }
+            if let file = completeEncodedFile(of: manifest) { return .recoverable(manifest, encodedFile: file) }
+            let corrected = correct(manifest, framesOnDisk: framesOnDisk)
+            if corrected.frames > 0 { return .recoverable(corrected, encodedFile: nil) }
+            return manifest.frames == 0 ? .empty : .damaged(.noAudioFound)
+        }
+    }
+
+    /// The encoded file, when the manifest vouches for it and it is unchanged.
+    private func completeEncodedFile(of manifest: CaptureManifest) -> EncodedAudioFile? {
+        guard manifest.state == .encoded, let encoded = manifest.encoded, encoded.bytes > 0,
+              !encoded.fileName.contains("/"),
+              (try? size(of: encoded.fileName)) == encoded.bytes
+        else { return nil }
+        return EncodedAudioFile(
+            url: url.appendingPathComponent(encoded.fileName),
+            frameCount: encoded.frames,
+            duration: manifest.format.duration(ofFrames: encoded.frames),
+            byteCount: encoded.bytes
+        )
+    }
+
+    /// Brings the manifest in line with the files.
+    ///
+    /// - The last piece, while open, counts with every whole frame it holds, also
+    ///   beyond the committed count. The file is only ever appended to by one
+    ///   writer, so those bytes are audio in the right order, and when only the
+    ///   app died they are all good. After a power cut the last second may be
+    ///   incomplete, which is better than leaving it out.
+    /// - Every other piece counts with the committed frames only. More bytes there
+    ///   come from a failed write whose audio went into the next piece.
+    /// - Audio that was committed and is gone becomes a gap at its place.
+    private func correct(_ manifest: CaptureManifest, framesOnDisk: [Int: Int64]) -> CaptureManifest {
+        var result = manifest
+        result.state = .recording
+        result.encoded = nil
+        result.pieces = []
+        let recorded = Dictionary(uniqueKeysWithValues: manifest.pieces.map { ($0.index, $0) })
+        let indices = Set(recorded.keys).union(framesOnDisk.keys).sorted()
+        var position: Int64 = 0
+        for index in indices {
+            let onDisk = framesOnDisk[index] ?? 0
+            let expected = recorded[index]?.frames ?? onDisk
+            let mayHoldMore = index == indices.last && recorded[index]?.state != .closed
+            let used = mayHoldMore ? onDisk : min(expected, onDisk)
+            if used > 0 { result.pieces.append(.init(index: index, frames: used, state: .closed)) }
+            position += used
+            if expected > used {
+                result.removeStretch(
+                    at: result.format.duration(ofFrames: position),
+                    lasting: result.format.duration(ofFrames: expected - used)
+                )
+            }
+        }
+        result.clampPositions()
+        return result
+    }
+
+    private func rebuild(from framesOnDisk: [Int: Int64], remains: ManifestReading.Remains) -> CaptureManifest {
+        let created = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.creationDate] as? Date
+        var manifest = CaptureManifest(
+            sessionID: id,
+            startedAt: remains.startedAt ?? created ?? Date(timeIntervalSince1970: 0),
+            audioOnly: remains.audioOnly ?? false
+        )
+        for (index, frames) in framesOnDisk.sorted(by: { $0.key < $1.key }) where frames > 0 {
+            manifest.pieces.append(.init(index: index, frames: frames, state: .closed))
+        }
+        return manifest
+    }
+
+    private func size(of name: String) throws -> Int64 {
+        var info = stat()
+        guard stat(url.appendingPathComponent(name).path, &info) == 0 else { throw CaptureFileOperations.posixError() }
+        return Int64(info.st_size)
+    }
+
+    // MARK: Encoding from the raw pieces
+
+    func encodedURL(_ factory: any AudioEncoderFactory) -> URL {
+        url.appendingPathComponent("recording.\(factory.fileExtension)")
+    }
+
+    /// Encodes the whole capture from its raw pieces into a new file and returns it
+    /// with the manifest of what went in. A piece the device cannot read any more
+    /// is left out and becomes a gap, so it does not cost the rest.
+    func encode(
+        _ manifest: CaptureManifest, with factory: any AudioEncoderFactory
+    ) throws -> (EncodedAudioFile, CaptureManifest) {
+        let target = encodedURL(factory)
+        if FileManager.default.fileExists(atPath: target.path) { try files.remove(target) }
+        let encoder = try factory.makeEncoder(at: target, format: manifest.format)
+        do {
+            Self.allowWritingWhileLocked(target)
+            var result = manifest
+            result.pieces = []
+            var position: Int64 = 0
+            for var piece in manifest.pieces {
+                let expected = piece.frames
+                piece.frames = try feed(piece, format: manifest.format, to: encoder)
+                position += piece.frames
+                if piece.frames > 0 { result.pieces.append(piece) }
+                if piece.frames < expected {
+                    result.removeStretch(
+                        at: manifest.format.duration(ofFrames: position),
+                        lasting: manifest.format.duration(ofFrames: expected - piece.frames)
+                    )
+                }
+            }
+            guard position > 0 else { throw EncodingProblem.noReadableAudio }
+            result.clampPositions()
+            return (try Self.finish(encoder, expecting: position), result)
+        } catch {
+            encoder.abandon()
+            throw error
+        }
+    }
+
+    /// Closes the encoder and checks its answer before the raw audio may go.
+    static func finish(_ encoder: any IncrementalAudioEncoder, expecting frames: Int64) throws -> EncodedAudioFile {
+        let file = try encoder.finish()
+        let bytes = (try FileManager.default.attributesOfItem(atPath: file.url.path)[.size] as? NSNumber)?.int64Value ?? 0
+        guard file.frameCount >= frames, bytes > 0 else {
+            throw EncodingProblem.incomplete(expected: frames, encoded: file.frameCount)
+        }
+        var checked = file
+        checked.byteCount = bytes
+        return checked
+    }
+
+    enum EncodingProblem: Error {
+        case noReadableAudio
+        case incomplete(expected: Int64, encoded: Int64)
+    }
+
+    /// Returns how many frames could be read.
+    private func feed(
+        _ piece: CaptureManifest.Piece, format: PCMFormat, to encoder: any IncrementalAudioEncoder
+    ) throws -> Int64 {
+        let fd = open(pieceURL(piece.index).path, O_RDONLY | O_CLOEXEC)
+        guard fd >= 0 else {
+            // Gone or defective costs this piece. Anything else (the device is still
+            // locked, too many open files) may pass, so the capture has to stay.
+            if errno == ENOENT || errno == EIO { return 0 }
+            throw CaptureFileOperations.posixError()
+        }
+        defer { close(fd) }
+        var block = [Int16](repeating: 0, count: format.sampleRate * format.channels)
+        var done: Int64 = 0
+        while done < piece.frames {
+            let wanted = min(block.count / format.channels, Int(piece.frames - done)) * format.bytesPerFrame
+            var filled = 0
+            try block.withUnsafeMutableBytes { bytes in
+                while filled < wanted {
+                    let count: Int
+                    do {
+                        count = try files.read(fd, UnsafeMutableRawBufferPointer(rebasing: bytes[filled..<wanted]))
+                    } catch where underlyingErrno(error) == EIO {
+                        break
+                    }
+                    if count == 0 { break }
+                    filled += count
+                }
+            }
+            let frames = filled / format.bytesPerFrame
+            if frames > 0 {
+                try block.withUnsafeBufferPointer { samples in
+                    try encoder.append(UnsafeBufferPointer(rebasing: samples[..<(frames * format.channels)]))
+                }
+                done += Int64(frames)
+            }
+            if filled < wanted { break }
+        }
+        return done
+    }
+}

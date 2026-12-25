@@ -1,0 +1,489 @@
+import AVCore
+import Foundation
+import Testing
+@testable import AVCapture
+
+@Suite struct InterruptionTests {
+    @Test func aPauseStopsTheTimerAndMarksAGap() async throws {
+        let bench = Bench()
+        let recorder = bench.recorder()
+        _ = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1.5)
+        try await recorder.pause()
+        #expect(!bench.source.isDelivering)
+        var status = await recorder.status()
+        #expect(status.phase == .paused && !status.audioArriving && near(status.capturedDuration, 1.5))
+        await bench.pass(recorder, seconds: 60)
+        status = await recorder.status()
+        #expect(near(status.capturedDuration, 1.5))
+        #expect(status.warnings.isEmpty)
+        #expect(await failure { () async throws(RecorderError) in try await recorder.pause() } == .invalidState(.paused))
+        try await recorder.resume()
+        #expect(await failure { () async throws(RecorderError) in try await recorder.resume() } == .invalidState(.recording))
+        await bench.record(recorder, seconds: 1)
+        try await recorder.pause()
+        await bench.pass(recorder, seconds: 5)
+        try await recorder.resume()
+        await bench.record(recorder, seconds: 1)
+        _ = try await recorder.stop()
+
+        let entry = try #require(bench.library.saved.first)
+        #expect(isPattern(entry.samples, seconds: 3.5))
+        let gaps = entry.capture.gaps
+        #expect(gaps.map(\.reason) == [.userPause, .userPause])
+        #expect(near(gaps.first?.position, 1.5) && near(gaps.first?.duration, 60))
+        #expect(near(gaps.last?.position, 2.5) && near(gaps.last?.duration, 5))
+    }
+
+    @Test func stopWhilePausedSavesWithoutATrailingGap() async throws {
+        let bench = Bench()
+        let recorder = bench.recorder()
+        _ = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        try await recorder.pause()
+        await bench.pass(recorder, seconds: 9)
+        #expect(try await recorder.stop().endReason == .stopped)
+        #expect(bench.library.saved.first?.capture.gaps == [])
+    }
+
+    @Test func aResumeThatFailsStaysPausedAndCanBeRepeated() async throws {
+        let bench = Bench()
+        let recorder = bench.recorder()
+        _ = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        try await recorder.pause()
+        bench.source.failNextOpens([.unavailable("busy")])
+        #expect(await failure { () async throws(RecorderError) in try await recorder.resume() } == .startFailed("busy"))
+        #expect(await recorder.status().phase == .paused)
+        try await recorder.resume()
+        await bench.record(recorder, seconds: 1)
+        _ = try await recorder.stop()
+        #expect(isPattern(bench.library.saved.first?.samples, seconds: 2))
+    }
+
+    @Test func anInterruptionPausesTellsAndResumes() async throws {
+        let bench = Bench()
+        let recorder = bench.recorder()
+        var events = await recorder.eventStream().makeAsyncIterator()
+        let id = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1.5)
+        bench.source.send(.interruptionBegan)
+        await recorder.settle()
+        #expect(await events.next() == .interrupted)
+        let status = await recorder.status()
+        #expect(status.phase == .interrupted && !status.audioArriving)
+        // Everything heard so far is on disk at once: the app may be suspended now.
+        #expect(try near(bench.manifest(id).duration, 1.5))
+
+        await bench.pass(recorder, seconds: 90)
+        #expect(await recorder.status().phase == .interrupted)
+        bench.source.send(.interruptionEnded(shouldResume: true))
+        await recorder.settle()
+        #expect(await recorder.status().phase == .recording)
+        #expect(await recorder.status().audioArriving == false)
+        await bench.record(recorder, seconds: 1)
+        guard case .resumedAfterInterruption(let gap) = await events.next() else { Issue.record("not told"); return }
+        #expect(near(gap, 90))
+        _ = try await recorder.stop()
+        let entry = try #require(bench.library.saved.first)
+        #expect(isPattern(entry.samples, seconds: 2.5))
+        #expect(entry.capture.gaps.count == 1 && entry.capture.gaps.first?.reason == .interruption)
+        #expect(near(entry.capture.gaps.first?.position, 1.5) && near(entry.capture.gaps.first?.duration, 90))
+        #expect(entry.capture.endReason == .stopped)
+    }
+
+    @Test func aRefusedReopeningIsTriedAgain() async throws {
+        let bench = Bench()
+        let recorder = bench.recorder()
+        _ = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        bench.source.send(.interruptionBegan)
+        bench.source.failNextOpens([.unavailable("in background"), .unavailable("in background")])
+        bench.source.send(.interruptionEnded(shouldResume: true))
+        await recorder.settle()
+        #expect(await recorder.status().phase == .interrupted)
+        await bench.pass(recorder, seconds: 5)
+        #expect(await recorder.status().phase == .interrupted)
+        await bench.pass(recorder, seconds: 5)
+        #expect(await recorder.status().phase == .recording)
+        await bench.record(recorder, seconds: 1)
+        _ = try await recorder.stop()
+        #expect(isPattern(bench.library.saved.first?.samples, seconds: 2))
+    }
+
+    @Test func withoutTheSystemsAdviceItWaitsForTheUser() async throws {
+        let bench = Bench()
+        let recorder = bench.recorder()
+        _ = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        bench.source.send(.interruptionBegan)
+        bench.source.send(.interruptionEnded(shouldResume: false))
+        await bench.pass(recorder, seconds: 30)
+        #expect(await recorder.status().phase == .interrupted)
+        #expect(bench.source.openCount == 1)
+        await recorder.applicationDidBecomeActive()
+        await recorder.settle()
+        #expect(await recorder.status().phase == .recording)
+    }
+
+    @Test(arguments: [true, false]) func anInterruptionThatNeverEndsSavesAndEndsEarly(saveWorks: Bool) async throws {
+        let bench = Bench()
+        if !saveWorks { bench.library.failNext() }
+        let recorder = bench.recorder()
+        var events = await recorder.eventStream().makeAsyncIterator()
+        let id = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1.5)
+        bench.source.send(.interruptionBegan)
+        await bench.pass(recorder, seconds: 29 * 60)
+        #expect(await recorder.status().phase == .interrupted)
+        await bench.pass(recorder, seconds: 61)
+        #expect(await events.next() == .interrupted)
+        let end = await events.next()
+        if saveWorks {
+            let entry = try #require(bench.library.saved.first)
+            #expect(end == .endedEarly(StoppedRecording(recordingID: entry.id, duration: 1.5, endReason: .interruptionNotResumed)))
+            #expect(isPattern(entry.samples, seconds: 1.5))
+            #expect(entry.capture.endReason == .interruptionNotResumed)
+            #expect(entry.capture.gaps.isEmpty)
+        } else {
+            #expect(end == .endedEarlyUnsaved(id, .interruptionNotResumed))
+            #expect(await recorder.recoverableCaptures().map(\.id) == [id])
+            #expect(try await recorder.recover(id).endReason == .interruptionNotResumed)
+        }
+        #expect(await recorder.status() == .idle)
+    }
+
+    /// The app was suspended for hours and gets everything at once.
+    @Test func anEndReportedMuchTooLateDoesNotStartTheMicrophoneAgain() async throws {
+        let bench = Bench()
+        let recorder = bench.recorder()
+        var events = await recorder.eventStream().makeAsyncIterator()
+        _ = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        bench.source.send(.interruptionBegan)
+        await recorder.settle()
+        bench.clock.advance(3 * 3600)
+        bench.source.send(.interruptionEnded(shouldResume: true))
+        await recorder.settle()
+        #expect(await events.next() == .interrupted)
+        guard case .endedEarly = await events.next() else { Issue.record("not ended"); return }
+        #expect(bench.source.openCount == 1)
+    }
+
+    @Test func aRouteChangeKeepsRecordingOnTheNewInput() async throws {
+        let bench = Bench()
+        let recorder = bench.recorder()
+        var events = await recorder.eventStream().makeAsyncIterator()
+        _ = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        let headset = AudioInputDescriptor(name: "Headset", portType: "HeadsetMicrophone")
+        bench.source.send(.inputChanged(headset, needsReopen: false))
+        await bench.record(recorder, seconds: 1)
+        #expect(await recorder.status().input == headset)
+        #expect(await recorder.status().gaps.isEmpty)
+        #expect(bench.source.openCount == 1)
+
+        // Rebuilt without a real loss: no gap.
+        bench.source.send(.inputChanged(headset, needsReopen: true))
+        await recorder.settle()
+        #expect(bench.source.openCount == 2)
+        await bench.record(recorder, seconds: 1)
+        #expect(await recorder.status().gaps.isEmpty)
+
+        // Rebuilt with 0.8 s missing.
+        bench.source.send(.inputChanged(headset, needsReopen: true))
+        await recorder.settle()
+        bench.clock.advance(0.8)
+        await bench.record(recorder, seconds: 1)
+        _ = try await recorder.stop()
+        let entry = try #require(bench.library.saved.first)
+        #expect(isPattern(entry.samples, seconds: 4))
+        #expect(entry.capture.input == headset)
+        #expect(entry.capture.gaps.map(\.reason) == [.routeChange])
+        #expect(near(entry.capture.gaps.first?.position, 3) && near(entry.capture.gaps.first?.duration, 0.8))
+        // A route change is nothing the user has to be told about.
+        bench.source.send(.interruptionBegan)
+        let last = Task { await events.next() }
+        last.cancel()
+        #expect(await last.value == nil)
+    }
+
+    /// The real microphone delivers its first buffers before `open` has returned,
+    /// and the rest of the old engine's audio while it is being replaced.
+    @Test func audioThatArrivesWhileOpeningIsPlacedCorrectly() async throws {
+        let bench = Bench()
+        let source = EagerSource(bench.source)
+        let recorder = bench.recorder(source: source)
+        var events = await recorder.eventStream().makeAsyncIterator()
+        _ = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+
+        source.whileOpening = { bench.clock.advance(0.1); bench.source.deliver(seconds: 0.1) }
+        bench.source.send(.interruptionBegan)
+        await bench.pass(recorder, seconds: 60)
+        bench.source.send(.interruptionEnded(shouldResume: true))
+        await recorder.settle()
+        #expect(await events.next() == .interrupted)
+        guard case .resumedAfterInterruption(let gap) = await events.next() else { Issue.record("not told"); return }
+        #expect(near(gap, 60))
+
+        // The tail of the old engine, then half a second without sound.
+        source.whileOpening = { bench.clock.advance(0.1); bench.source.deliver(seconds: 0.1); bench.clock.advance(0.5) }
+        bench.source.send(.inputChanged(nil, needsReopen: true))
+        await recorder.settle()
+        await bench.record(recorder, seconds: 1)
+
+        // Interrupted again before it was even open.
+        try await recorder.pause()
+        source.whileOpening = { bench.source.send(.interruptionBegan) }
+        try await recorder.resume()
+        await recorder.settle()
+        #expect(await recorder.status().phase == .interrupted)
+        #expect(!bench.source.isDelivering)
+
+        _ = try await recorder.stop()
+        let entry = try #require(bench.library.saved.first)
+        #expect(isPattern(entry.samples, seconds: 2.2))
+        #expect(entry.capture.gaps.map(\.reason) == [.interruption, .routeChange])
+        #expect(near(entry.capture.gaps.last?.position, 1.2) && near(entry.capture.gaps.last?.duration, 0.5))
+    }
+
+    @Test func aMediaServicesResetRebuildsAndContinues() async throws {
+        let bench = Bench()
+        let recorder = bench.recorder()
+        _ = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        bench.source.send(.mediaServicesReset)
+        await recorder.settle()
+        #expect(bench.source.openCount == 2)
+        bench.clock.advance(0.2)
+        await bench.record(recorder, seconds: 1)
+        _ = try await recorder.stop()
+        let entry = try #require(bench.library.saved.first)
+        #expect(isPattern(entry.samples, seconds: 2))
+        #expect(entry.capture.gaps.count == 1 && near(entry.capture.gaps.first?.duration, 0.2))
+    }
+
+    @Test func aLostMicrophoneIsReopenedOrTheRecordingEnds() async throws {
+        let bench = Bench()
+        let recorder = bench.recorder()
+        var events = await recorder.eventStream().makeAsyncIterator()
+        _ = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        bench.source.send(.failed("gone"))
+        await recorder.settle()
+        #expect(await recorder.status().phase == .recording)
+        await bench.record(recorder, seconds: 1)
+
+        bench.source.failNextOpens(Array(repeating: .unavailable("gone"), count: 100))
+        bench.source.send(.failed("gone"))
+        await recorder.settle()
+        #expect(await recorder.status().phase == .interrupted)
+        for _ in 0..<5 { await bench.pass(recorder, seconds: 5) }
+        #expect(await events.next() == .interrupted)
+        guard case .resumedAfterInterruption = await events.next() else { Issue.record("not resumed"); return }
+        #expect(await events.next() == .interrupted)
+        guard case .endedEarly(let recording) = await events.next() else { Issue.record("not ended"); return }
+        #expect(recording.endReason == .inputLost)
+        #expect(isPattern(bench.library.saved.first?.samples, seconds: 2))
+    }
+
+    @Test func aStalledMicrophoneWarnsAndTheRecordingGoesOn() async throws {
+        let bench = Bench()
+        let recorder = bench.recorder()
+        _ = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        await bench.pass(recorder, seconds: 1.5)
+        #expect(await recorder.status().audioArriving)
+        await bench.pass(recorder, seconds: 1)
+        var status = await recorder.status()
+        #expect(status.phase == .recording && !status.audioArriving && status.warnings == [.noAudioArriving])
+        await bench.pass(recorder, seconds: 7.5)
+        await bench.record(recorder, seconds: 1)
+        status = await recorder.status()
+        #expect(status.audioArriving && status.warnings.isEmpty)
+        #expect(status.gaps.map(\.reason) == [.unknown])
+        #expect(near(status.gaps.first?.duration, 10))
+    }
+
+    @Test func aMicrophoneThatDeliversNothingFromTheStartWarns() async throws {
+        let bench = Bench()
+        let recorder = bench.recorder()
+        _ = try await recorder.start(RecordingOptions())
+        #expect(await recorder.status().audioArriving == false)
+        await bench.pass(recorder, seconds: 2)
+        #expect(await recorder.status().warnings == [.noAudioArriving])
+    }
+
+    @Test func pausingDuringAnInterruptionLeavesTheResumeToTheUser() async throws {
+        let bench = Bench()
+        let recorder = bench.recorder()
+        _ = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        bench.source.send(.interruptionBegan)
+        await recorder.settle()
+        try await recorder.pause()
+        bench.source.send(.interruptionEnded(shouldResume: true))
+        await bench.pass(recorder, seconds: 3600)
+        #expect(await recorder.status().phase == .paused)
+        try await recorder.resume()
+        await bench.record(recorder, seconds: 1)
+        let gaps = await recorder.status().gaps
+        #expect(gaps.map(\.reason) == [.interruption] && near(gaps.first?.duration, 3600))
+    }
+
+    /// Audio is dropped only when the disk hangs for a minute, and then it shows.
+    @Test func theQueueIsBoundedAndKeepsTheOrder() {
+        let clock = ManualClock()
+        let inbox = AudioInbox(clock: clock, sampleLimit: 10)
+        for value in 0..<4 { inbox.deliver(.audio([Int16](repeating: Int16(value), count: 4))) }
+        inbox.deliver(.interruptionBegan)
+        var heard: [Int16] = []
+        var interruptions = 0
+        while let item = inbox.next() {
+            if case .audio(let samples) = item.event { heard += samples } else { interruptions += 1 }
+        }
+        #expect(heard == [0, 0, 0, 0, 1, 1, 1, 1])
+        #expect(interruptions == 1)
+    }
+}
+
+/// Does something in the middle of `open`, after the source is open.
+private final class EagerSource: AudioSource, @unchecked Sendable {
+    let inner: SyntheticAudioSource
+    var whileOpening: () -> Void = {}
+    init(_ inner: SyntheticAudioSource) { self.inner = inner }
+
+    func open(deliver: @escaping @Sendable (AudioSourceEvent) -> Void) async throws(AudioSourceError) -> AudioInputDescriptor? {
+        let input = try await inner.open(deliver: deliver)
+        whileOpening()
+        whileOpening = {}
+        return input
+    }
+    func close() async { await inner.close() }
+    func shutDown() async { await inner.shutDown() }
+}
+
+@Suite struct StorageTests {
+    @Test func aFullDeviceRefusesTheStart() async throws {
+        let bench = Bench()
+        bench.storage.set(200_000_000)
+        let recorder = bench.recorder()
+        #expect(await failure { () async throws(RecorderError) in try await recorder.start(RecordingOptions()) } == .storageFull)
+        #expect(await recorder.status() == .idle)
+        #expect(bench.source.openCount == 0)
+        // Not knowing is no reason to refuse.
+        bench.storage.set(nil)
+        _ = try await recorder.start(RecordingOptions())
+        #expect(await recorder.status().storage == nil)
+    }
+
+    @Test func storageIsEstimatedAndWarnedAboutButNeverEndsARecording() async throws {
+        let bench = Bench()
+        let recorder = bench.recorder()
+        _ = try await recorder.start(RecordingOptions())
+        #expect(await recorder.status().warnings.isEmpty)
+        // 112,000 bytes per second: 96,000 raw and 16,000 encoded.
+        bench.storage.set(200_000_000 + 112_000 * 3600)
+        await bench.record(recorder, seconds: 10.1)
+        var status = await recorder.status()
+        #expect(near(status.storage?.remainingRecordingTime, 3600))
+        #expect(status.warnings == [.storageLow])
+        bench.storage.set(200_000_000 + 112_000 * 600)
+        await bench.record(recorder, seconds: 10.1)
+        #expect(await recorder.status().warnings == [.storageCritical])
+        bench.storage.set(0)
+        await bench.record(recorder, seconds: 10.1)
+        status = await recorder.status()
+        #expect(status.phase == .recording && status.storage?.remainingRecordingTime == 0)
+        bench.storage.set(100_000_000_000)
+        await bench.record(recorder, seconds: 10.1)
+        #expect(await recorder.status().warnings.isEmpty)
+    }
+
+    @Test func aFullDiskEndsTheRecordingAndSavesWhatWasCommitted() async throws {
+        let bench = Bench()
+        let recorder = bench.recorder()
+        var events = await recorder.eventStream().makeAsyncIterator()
+        let id = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 3)
+        let committed = try bench.manifest(id).duration
+        let attempts = bench.disk.writeAttempts
+        bench.disk.failAllWrites(ENOSPC)
+        await bench.record(recorder, seconds: 3)
+        guard case .endedEarly(let recording) = await events.next() else { Issue.record("not ended"); return }
+        #expect(recording.endReason == .storageFull)
+        #expect(near(recording.duration, committed))
+        #expect(isPattern(bench.library.saved.first?.samples, seconds: committed))
+        // One failed write, no second try.
+        #expect(bench.disk.writeAttempts == attempts + 1)
+        #expect(await recorder.status() == .idle)
+    }
+
+    @Test func aFullDiskAtTheManifestAlsoEndsTheRecording() async throws {
+        let bench = Bench()
+        let recorder = bench.recorder()
+        var events = await recorder.eventStream().makeAsyncIterator()
+        _ = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        bench.disk.failManifests([ENOSPC])
+        await bench.record(recorder, seconds: 2)
+        guard case .endedEarly(let recording) = await events.next() else { Issue.record("not ended"); return }
+        #expect(recording.endReason == .storageFull)
+        // The audio of that commit was on disk already and counts.
+        #expect(isPattern(bench.library.saved.first?.samples, seconds: recording.duration))
+        #expect(recording.duration > 1)
+    }
+
+    @Test func aFailedWriteClosesThePieceAndLosesNothing() async throws {
+        let bench = Bench()
+        let recorder = bench.recorder()
+        let id = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 2)
+        bench.disk.failWrites([EIO])
+        await bench.record(recorder, seconds: 2)
+        let status = await recorder.status()
+        #expect(status.phase == .recording && status.warnings == [.writeFailed])
+        #expect(try bench.manifest(id).pieces.map(\.state) == [.closed, .open])
+
+        // The same is true for a crash at this point.
+        let copy = Bench()
+        try FileManager.default.createDirectory(at: copy.root, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: bench.directories.captures, to: copy.directories.captures)
+        let committed = try bench.manifest(id).duration
+        _ = try await copy.recorder().recover(id)
+        #expect(isPattern(copy.library.saved.first?.samples, seconds: committed))
+
+        _ = try await recorder.stop()
+        #expect(isPattern(bench.library.saved.first?.samples, seconds: 4))
+    }
+
+    @Test func aDiskThatKeepsFailingEndsTheRecordingWithoutALoop() async throws {
+        let bench = Bench()
+        let recorder = bench.recorder()
+        var events = await recorder.eventStream().makeAsyncIterator()
+        let id = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 2)
+        let committed = try bench.manifest(id).duration
+        let attempts = bench.disk.writeAttempts
+        bench.disk.failAllWrites(EIO)
+        await bench.record(recorder, seconds: 5)
+        guard case .endedEarly(let recording) = await events.next() else { Issue.record("not ended"); return }
+        #expect(near(recording.duration, committed))
+        #expect(bench.disk.writeAttempts == attempts + 2)
+        #expect(isPattern(bench.library.saved.first?.samples, seconds: committed))
+    }
+
+    @Test func aFailedManifestIsWrittenWithTheNextCommit() async throws {
+        let bench = Bench()
+        let recorder = bench.recorder(configure: { $0.pieceDuration = 1 })
+        let id = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        bench.disk.failManifests([EIO])
+        await bench.record(recorder, seconds: 4)
+        #expect(await recorder.status().warnings == [.writeFailed])
+        #expect(try near(bench.manifest(id).duration, await recorder.status().capturedDuration))
+        _ = try await recorder.stop()
+        #expect(isPattern(bench.library.saved.first?.samples, seconds: 5))
+    }
+}
