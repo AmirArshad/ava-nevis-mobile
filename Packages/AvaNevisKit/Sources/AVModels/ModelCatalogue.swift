@@ -1,0 +1,265 @@
+import AVCore
+import CryptoKit
+import Foundation
+
+/// One file of a pinned model, exactly as it must arrive.
+public struct PinnedFile: Hashable, Codable, Sendable {
+    /// Relative to the model's folder, with `/` between components.
+    public var path: String
+    public var sizeBytes: Int64
+    /// Lower-case hexadecimal.
+    public var sha256: String
+
+    public init(path: String, sizeBytes: Int64, sha256: String) {
+        self.path = path
+        self.sizeBytes = sizeBytes
+        self.sha256 = sha256
+    }
+}
+
+public enum ModelCatalogueError: Error, Hashable, Sendable {
+    case missingManifest(String)
+    case unsupportedSchema(Int)
+    case invalid(String)
+}
+
+/// A model set pinned by source, revision, size and SHA-256. A value of this
+/// type has passed every check in `init`, so its paths are safe to join to a
+/// folder and its addresses always name the pinned commit.
+public struct PinnedModel: Hashable, Sendable {
+    public let id: ModelID
+    public let name: String
+    public let purpose: String
+    public let host: String
+    public let repository: String
+    /// A full commit hash, never a branch or tag.
+    public let revision: String
+    public let license: String
+    public let attribution: String
+    /// Which variant of the model this is, for example `int8`.
+    public let variant: String
+    public let files: [PinnedFile]
+
+    public init(
+        id: ModelID,
+        name: String,
+        purpose: String,
+        host: String,
+        repository: String,
+        revision: String,
+        license: String,
+        attribution: String,
+        variant: String,
+        files: [PinnedFile]
+    ) throws(ModelCatalogueError) {
+        guard SafePath.isComponent(id.rawValue) else { throw .invalid("model ID") }
+        guard SafePath.isHex(revision, count: 40) else { throw .invalid("revision") }
+        guard DownloadPolicy.production.hosts.contains(host) else { throw .invalid("host \(host)") }
+        let repositoryParts = repository.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        guard repositoryParts.count == 2, repositoryParts.allSatisfy(SafePath.isComponent) else {
+            throw .invalid("repository")
+        }
+        for text in [name, purpose, license, attribution, variant] where text.isEmpty {
+            throw .invalid("a description field is empty")
+        }
+        guard !files.isEmpty else { throw .invalid("no files") }
+        try SafePath.checkSet(files)
+
+        self.id = id
+        self.name = name
+        self.purpose = purpose
+        self.host = host
+        self.repository = repository
+        self.revision = revision
+        self.license = license
+        self.attribution = attribution
+        self.variant = variant
+        self.files = files
+    }
+
+    /// Always summed from the files, never typed by hand.
+    public var totalSizeBytes: Int64 { files.reduce(0) { $0 + $1.sizeBytes } }
+
+    public var descriptor: ModelDescriptor {
+        ModelDescriptor(
+            id: id,
+            name: name,
+            purpose: purpose,
+            kind: .pinnedDownload,
+            downloadSize: totalSizeBytes,
+            source: "\(host)/\(repository)",
+            revision: revision,
+            license: license,
+            attribution: attribution
+        )
+    }
+
+    /// Identifies the exact set of files. It covers what is downloaded and from
+    /// where, not the wording, so a corrected description needs no new download.
+    public var manifestDigest: String {
+        var lines = [id.rawValue, host, repository, revision, variant]
+        lines += files.sorted { $0.path < $1.path }.map { "\($0.path)\t\($0.sizeBytes)\t\($0.sha256)" }
+        return SHA256.hash(data: Data(lines.joined(separator: "\n").utf8)).hexString
+    }
+
+    /// The path of a file's address: `/<repository>/resolve/<revision>/<path>`.
+    func urlPath(of file: PinnedFile) -> String {
+        "/\(repository)/resolve/\(revision)/\(file.path)"
+    }
+}
+
+/// The models the app can set up. Each comes from a manifest checked in with
+/// the app; nothing about a model is looked up at run time.
+public struct ModelCatalogue: Sendable {
+    public let models: [PinnedModel]
+
+    public init(models: [PinnedModel]) throws(ModelCatalogueError) {
+        guard Set(models.map { $0.id.rawValue.lowercased() }).count == models.count else {
+            throw .invalid("a model is listed twice")
+        }
+        self.models = models
+    }
+
+    public subscript(id: ModelID) -> PinnedModel? { models.first { $0.id == id } }
+
+    /// Parakeet v3 through Core ML.
+    public static let parakeetV3 = ModelID(rawValue: "parakeet-tdt-0.6b-v3-coreml")
+
+    static let manifestNames = ["parakeet-tdt-0.6b-v3-coreml.lock"]
+
+    /// The catalogue shipped with the app.
+    public static func bundled() throws -> ModelCatalogue {
+        try ModelCatalogue(models: manifestNames.map { name in
+            try ModelManifest.decode(Data(contentsOf: manifestURL(name))).pinnedModel()
+        })
+    }
+
+    static func manifestURL(_ name: String) throws(ModelCatalogueError) -> URL {
+        guard let url = Bundle.module.url(forResource: name, withExtension: "json") else { throw .missingManifest(name) }
+        return url
+    }
+}
+
+/// The checked-in JSON. Field names follow the desktop's lock files; `variants`
+/// leaves room for a second encoder without a new format.
+struct ModelManifest: Codable, Hashable, Sendable {
+    struct Model: Codable, Hashable, Sendable {
+        var id: String
+        var name: String
+        var purpose: String
+        var host: String
+        var repository: String
+        var revision: String
+        var license: String
+        var attribution: String
+        var defaultVariant: String
+        var variants: [Variant]
+    }
+
+    struct Variant: Codable, Hashable, Sendable {
+        var id: String
+        var precision: String
+        var totalSizeBytes: Int64
+        var files: [PinnedFile]
+    }
+
+    static let supportedSchema = 1
+
+    var schemaVersion: Int
+    var model: Model
+
+    static func decode(_ data: Data) throws -> ModelManifest {
+        try JSONDecoder().decode(ModelManifest.self, from: data)
+    }
+
+    /// The default variant, or a named one, after every check.
+    func pinnedModel(variant name: String? = nil) throws(ModelCatalogueError) -> PinnedModel {
+        guard schemaVersion == Self.supportedSchema else { throw .unsupportedSchema(schemaVersion) }
+        guard Set(model.variants.map(\.id)).count == model.variants.count else {
+            throw .invalid("a variant is listed twice")
+        }
+        let wanted = name ?? model.defaultVariant
+        guard let variant = model.variants.first(where: { $0.id == wanted }) else {
+            throw .invalid("no variant \(wanted)")
+        }
+        let pinned = try PinnedModel(
+            id: ModelID(rawValue: model.id),
+            name: model.name,
+            purpose: model.purpose,
+            host: model.host,
+            repository: model.repository,
+            revision: model.revision,
+            license: model.license,
+            attribution: model.attribution,
+            variant: variant.id,
+            files: variant.files
+        )
+        guard pinned.totalSizeBytes == variant.totalSizeBytes else {
+            throw .invalid("totalSizeBytes does not match the files")
+        }
+        return pinned
+    }
+}
+
+/// The rules for a name that becomes part of a path on disk or in an address.
+enum SafePath {
+    /// The receipt sits beside the model's files, so no model file may use its name.
+    static let receiptName = "installed.json"
+
+    /// A plain name: ASCII letters, digits, `.`, `_`, `-`, not starting with a
+    /// dot. That rules out `..`, hidden files, separators and escapes.
+    static func isComponent(_ text: String) -> Bool {
+        guard !text.isEmpty, text.utf8.count <= 128, !text.hasPrefix(".") else { return false }
+        return text.utf8.allSatisfy { byte in
+            switch byte {
+            case UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "A")...UInt8(ascii: "Z"),
+                 UInt8(ascii: "0")...UInt8(ascii: "9"),
+                 UInt8(ascii: "."), UInt8(ascii: "_"), UInt8(ascii: "-"):
+                true
+            default:
+                false
+            }
+        }
+    }
+
+    static func isRelativePath(_ path: String) -> Bool {
+        path.split(separator: "/", omittingEmptySubsequences: false).allSatisfy { isComponent(String($0)) }
+    }
+
+    static func isHex(_ text: String, count: Int) -> Bool {
+        text.utf8.count == count && text.utf8.allSatisfy {
+            (UInt8(ascii: "0")...UInt8(ascii: "9")).contains($0) || (UInt8(ascii: "a")...UInt8(ascii: "f")).contains($0)
+        }
+    }
+
+    /// Checks a whole set: safe paths, sane sizes and hashes, no file listed
+    /// twice (also on a volume that ignores case) and none used as a folder.
+    static func checkSet(_ files: [PinnedFile]) throws(ModelCatalogueError) {
+        var paths = Set<String>()
+        var total: Int64 = 0
+        for file in files {
+            guard isRelativePath(file.path), file.path.lowercased() != receiptName else {
+                throw .invalid("path \(file.path)")
+            }
+            guard file.sizeBytes > 0 else { throw .invalid("size of \(file.path)") }
+            let (sum, overflow) = total.addingReportingOverflow(file.sizeBytes)
+            guard !overflow else { throw .invalid("total size") }
+            total = sum
+            guard isHex(file.sha256, count: 64) else { throw .invalid("sha256 of \(file.path)") }
+            guard paths.insert(file.path.lowercased()).inserted else { throw .invalid("\(file.path) is listed twice") }
+        }
+        for path in paths {
+            var parent = path
+            while let slash = parent.lastIndex(of: "/") {
+                parent = String(parent[..<slash])
+                if paths.contains(parent) { throw .invalid("\(parent) is both a file and a folder") }
+            }
+        }
+    }
+}
+
+extension Sequence where Element == UInt8 {
+    var hexString: String {
+        reduce(into: "") { $0 += String($1 >> 4, radix: 16) + String($1 & 15, radix: 16) }
+    }
+}
