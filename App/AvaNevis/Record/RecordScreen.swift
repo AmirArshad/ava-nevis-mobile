@@ -9,6 +9,8 @@ import SwiftUI
 struct RecordScreen: View {
     @Environment(AppServices.self) private var services
     @Environment(AppPreferences.self) private var preferences
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.horizontalSizeClass) private var width
     @State private var ownModel: RecordModel?
     /// Starts asked for from outside the app. Absent in previews.
     @Environment(RecordingStartRequests.self) private var startRequests: RecordingStartRequests?
@@ -41,6 +43,7 @@ struct RecordScreen: View {
             }
             .background(AvaTheme.background)
             .navigationTitle("Record")
+            .navigationBarTitleDisplayMode(width == .regular || typeSize.isAccessibilitySize ? .inline : .automatic)
         }
         .onAppear {
             if sharedModel == nil, ownModel == nil {
@@ -58,6 +61,7 @@ private struct RecordContent: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.damagedCaptures) private var damagedCaptures
     @State private var isConfirmingDiscard = false
     @State private var isShowingRecovery = false
@@ -72,7 +76,7 @@ private struct RecordContent: View {
     var body: some View {
         let display = model.display
         ScrollView {
-            VStack(spacing: typeSize.isAccessibilitySize ? 12 : AvaTheme.section) {
+            VStack(spacing: typeSize.isAccessibilitySize ? AvaTheme.gap : AvaTheme.section) {
                 if let notice = model.notice {
                     RecordNoticeCard(model: model, notice: notice) { isShowingRecovery = true }
                 }
@@ -82,13 +86,15 @@ private struct RecordContent: View {
                         Task { await model.continueAfterInterruption() }
                     }
                     .buttonStyle(.bordered)
+                    .font(typeSize.isAccessibilitySize ? .subheadline : .body)
+                    .buttonBorderShape(.roundedRectangle(radius: AvaTheme.radius))
                     .controlSize(.large)
                     .foregroundStyle(AvaTheme.ink)
                     .disabled(model.isChangingPause)
                 }
                 // A result to read takes the place of the empty timer and waveform.
                 if display.controls != .start || model.notice == nil {
-                    RecordingTimer(seconds: model.shownStatus.capturedDuration)
+                    RecordingTimer(seconds: model.shownStatus.capturedDuration, expanded: width == .regular && !typeSize.isAccessibilitySize)
                     RecordWaveform(model: model, state: display.waveform)
                         .frame(height: waveformHeight(display))
                 }
@@ -98,10 +104,16 @@ private struct RecordContent: View {
             }
             .multilineTextAlignment(.center)
             .frame(maxWidth: 720)
-            .padding(.horizontal, AvaTheme.section)
+            .padding(.horizontal, typeSize.isAccessibilitySize ? AvaTheme.inset : AvaTheme.section)
             .frame(maxWidth: .infinity)
         }
         .scrollPosition($scroll)
+        // A centred block can grow beyond the viewport when text is enlarged.
+        // Keep the warning at its start in view after the change.
+        .onChange(of: typeSize) { scroll.scrollTo(edge: .top) }
+        .onChange(of: display.concern) { _, concern in
+            if typeSize.isAccessibilitySize, concern != nil { scroll.scrollTo(edge: .top) }
+        }
         .defaultScrollAnchor(.center, for: .alignment)
         .scrollBounceBehavior(.basedOnSize)
         .safeAreaInset(edge: .bottom) { controls(display) }
@@ -131,7 +143,11 @@ private struct RecordContent: View {
 
     private func waveformHeight(_ display: RecordDisplay) -> CGFloat {
         // Without sound there is only a line, and more words need the room.
-        if typeSize.isAccessibilitySize || display.waveform == .interrupted { return 100 }
+        if typeSize.isAccessibilitySize {
+            if width == .regular { return 144 }
+            return display.waveform == .live ? 84 : 60
+        }
+        if display.waveform == .interrupted { return 100 }
         return width == .regular ? 260 : 180
     }
 
@@ -155,7 +171,8 @@ private struct RecordContent: View {
                 }
             }
             .font(AvaTheme.metadata)
-            .animation(.easeOut(duration: 0.2), value: model.markedPosition)
+            .animation(typeSize.isAccessibilitySize || reduceMotion ? nil : .easeOut(duration: 0.2),
+                       value: model.markedPosition)
         }
     }
 
@@ -179,7 +196,7 @@ private struct RecordContent: View {
                     .foregroundStyle(AvaTheme.secondary)
             }
         }
-        .font(AvaTheme.metadata)
+        .font(width == .regular ? .body.monospacedDigit() : AvaTheme.metadata)
     }
 
     @ViewBuilder private var idleChoices: some View {
@@ -274,6 +291,7 @@ private struct RecordWaveform: View {
 
 /// The one status line, with a sentence below it when the state needs one.
 private struct RecordStatusBlock: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let line: RecordDisplay.Line
 
     var body: some View {
@@ -283,7 +301,7 @@ private struct RecordStatusBlock: View {
                 .multilineTextAlignment(.leading)
             if let detail = line.detail {
                 Text(detail)
-                    .font(.subheadline)
+                    .font(typeSize.isAccessibilitySize ? .footnote : .subheadline)
                     .foregroundStyle(AvaTheme.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }

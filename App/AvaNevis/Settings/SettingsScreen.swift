@@ -101,14 +101,19 @@ private struct SettingsForm: View {
         @Bindable var preferences = preferences
         return Section {
             NavigationLink { EngineChoiceScreen() } label: {
-                LabeledContent("Engine", value: engines.chosen?.name ?? preferences.transcriptionEngine?.rawValue ?? String(localized: "Not chosen"))
+                LabeledContent("Engine") {
+                    Text(engines.chosen?.name ?? preferences.transcriptionEngine?.rawValue ?? String(localized: "Not chosen"))
+                        .foregroundStyle(AvaTheme.secondary)
+                }
             }
             NavigationLink { LanguageScreen(engine: preferences.transcriptionEngine) } label: {
-                LabeledContent("Language", value: languageValue)
+                LabeledContent("Language") { Text(languageValue).foregroundStyle(AvaTheme.secondary) }
             }
             if let message = engines.unsupportedLanguageMessage { StatusLine(text: message, tone: .warning) }
             Toggle("Record audio only", isOn: $preferences.recordAudioOnly).tint(AvaTheme.deep)
-        } header: { Text("Transcription") } footer: { Text(engines.summary) }
+        } header: { Text("Transcription").foregroundStyle(AvaTheme.secondary) } footer: {
+            Text(engines.summary).foregroundStyle(AvaTheme.secondary)
+        }
     }
 
     private var languageValue: String {
@@ -131,7 +136,9 @@ private struct SettingsForm: View {
                     statusRow(String(localized: "Parakeet v3"), String(localized: "Checking"), symbol: "hourglass")
                 }
             }
-        } header: { Text("Models") } footer: { Text("Nothing is downloaded until you agree to it.") }
+        } header: { Text("Models").foregroundStyle(AvaTheme.secondary) } footer: {
+            Text("Nothing is downloaded until you agree to it.").foregroundStyle(AvaTheme.secondary)
+        }
     }
 
     @ViewBuilder private var speechRow: some View {
@@ -181,18 +188,19 @@ private struct SettingsForm: View {
                     StatusLine(text: String(localized: "The Exports folder could not be made. It appears with your first export."), tone: .warning)
                 }
             }
-        } header: { Text("Recordings and storage") } footer: {
+        } header: { Text("Recordings and storage").foregroundStyle(AvaTheme.secondary) } footer: {
             VStack(alignment: .leading, spacing: AvaTheme.gap) {
                 Text(backup.isAnswered ? BackupWording.short(included: backup.isIncluded, device: device) : BackupWording.unanswered)
                 Text(BackupWording.neverIncluded)
                 Text("iOS stores Apple Speech language packs. They are not counted here.")
             }
+            .foregroundStyle(AvaTheme.secondary)
         }
     }
 
     private func size(_ label: LocalizedStringKey, _ bytes: Int64?) -> some View {
         LabeledContent(label) {
-            if let bytes { Text(bytes, format: .byteCount(style: .file)).monospacedDigit() }
+            if let bytes { Text(bytes, format: .byteCount(style: .file)).monospacedDigit().foregroundStyle(AvaTheme.secondary) }
             else { ProgressView().accessibilityLabel("Measuring") }
         }
     }
@@ -209,17 +217,19 @@ private struct SettingsForm: View {
             }
             .padding(.vertical, AvaTheme.small)
             AppLockSetting(lock: dependencies.appLock)
-        } header: { Text("Privacy") } footer: {
+        } header: { Text("Privacy").foregroundStyle(AvaTheme.secondary) } footer: {
             Text("When the lock is on, AvaNevis asks again after \(Int(AppLockController.gracePeriod.components.seconds)) seconds away. A recording continues while the app is locked.")
+                .foregroundStyle(AvaTheme.secondary)
         }
     }
 
     private var about: some View {
         Section {
-            LabeledContent("Version", value: AppVersion.text)
+            LabeledContent("Version") { Text(AppVersion.text).foregroundStyle(AvaTheme.secondary) }
             NavigationLink("Licences and credits") { LicencesScreen() }
-        } header: { Text("About") } footer: {
+        } header: { Text("About").foregroundStyle(AvaTheme.secondary) } footer: {
             Text("This is a proof of concept, not a release. Keep a copy of recordings you can’t lose.")
+                .foregroundStyle(AvaTheme.secondary)
         }
     }
 }

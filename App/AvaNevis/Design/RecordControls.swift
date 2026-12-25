@@ -25,10 +25,16 @@ struct RecordControls: View {
     let stop: () -> Void
     let mark: () -> Void
     let requestDiscard: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.horizontalSizeClass) private var width
+
+    private var inlineMenu: Bool { typeSize.isAccessibilitySize && width == .compact }
 
     var body: some View {
         VStack(spacing: AvaTheme.inset) {
-            HStack(spacing: AvaTheme.section) {
+            HStack(spacing: inlineMenu ? AvaTheme.gap : AvaTheme.section) {
+                // Balance the menu so Stop stays in the centre at every size.
+                if inlineMenu { Color.clear.frame(width: AvaTheme.target, height: AvaTheme.target) }
                 if state != .interrupted {
                     Button(action: togglePause) {
                         Label(state == .paused ? "Resume" : "Pause",
@@ -55,6 +61,7 @@ struct RecordControls: View {
                 } else if state != .interrupted {
                     Color.clear.frame(width: 54, height: 54)
                 }
+                if inlineMenu { more }
             }
             .font(.title2)
             // The circles have a fixed size; a larger symbol would cover them.
@@ -63,14 +70,18 @@ struct RecordControls: View {
             .foregroundStyle(AvaTheme.ink)
             .buttonStyle(.plain)
 
-            Menu {
-                Button("Discard recording…", systemImage: "trash", role: .destructive, action: requestDiscard)
-            } label: {
-                Label("More", systemImage: "ellipsis.circle")
-                    .frame(minWidth: AvaTheme.target, minHeight: AvaTheme.target)
-            }
-            .foregroundStyle(AvaTheme.secondary)
-            .accessibilityLabel("More recording actions")
+            if !inlineMenu { more }
         }
+    }
+
+    private var more: some View {
+        Menu {
+            Button("Discard recording…", systemImage: "trash", role: .destructive, action: requestDiscard)
+        } label: {
+            Label("More", systemImage: "ellipsis.circle")
+                .frame(minWidth: AvaTheme.target, minHeight: AvaTheme.target)
+        }
+        .foregroundStyle(AvaTheme.secondary)
+        .accessibilityLabel("More recording actions")
     }
 }

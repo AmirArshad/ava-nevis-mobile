@@ -375,6 +375,7 @@ private extension String {
 /// The stored facts about what made a transcript.
 struct EngineInfoSheet: View {
     let run: EngineRun
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -383,19 +384,24 @@ struct EngineInfoSheet: View {
                 Section {
                     ForEach(EngineFact.all(for: run)) { fact in
                         LabeledContent {
-                            Text(verbatim: fact.value).textSelection(.enabled)
+                            Text(verbatim: fact.value)
+                                .foregroundStyle(AvaTheme.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
                         } label: {
-                            Text(verbatim: fact.label)
+                            Text(verbatim: fact.label).foregroundStyle(AvaTheme.ink)
                         }
                     }
                 } footer: {
-                    Text("Saved with the transcript when it was made.")
+                    Text("Saved with the transcript when it was made.").foregroundStyle(AvaTheme.secondary)
                 }
+                .listRowBackground(AvaTheme.surface)
             }
+            .settingsForm()
             .navigationTitle("Transcript details")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
     }
 }

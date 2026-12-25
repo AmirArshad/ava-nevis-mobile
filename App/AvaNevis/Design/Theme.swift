@@ -21,6 +21,7 @@ enum AvaTheme {
     static let companion = Color(.companion)
 
     static let timer = Font.largeTitle.scaled(by: 1.5).weight(.medium).monospacedDigit()
+    static let expandedTimer = Font.largeTitle.scaled(by: 2).weight(.medium).monospacedDigit()
     static let timestamp = Font.subheadline.monospaced().weight(.medium)
     static let transcript = Font.body
     static let metadata = Font.subheadline.monospacedDigit()
@@ -59,10 +60,11 @@ struct DurationText: View {
 
 struct RecordingTimer: View {
     let seconds: TimeInterval
+    var expanded = false
 
     var body: some View {
         DurationText(seconds: seconds)
-            .font(AvaTheme.timer)
+            .font(expanded ? AvaTheme.expandedTimer : AvaTheme.timer)
             .foregroundStyle(AvaTheme.ink)
             .accessibilityLabel("Elapsed time")
             .accessibilityValue(DurationText.spoken(seconds))

@@ -23,6 +23,9 @@ struct RecordingRow: View {
                 EngineBadge(name: run.engineLabel)
             }
         }
+        // The sidebar otherwise limits dates to one line, even in a stacked row.
+        .lineLimit(nil)
+        .fixedSize(horizontal: false, vertical: true)
         .font(AvaTheme.metadata)
         .padding(.vertical, AvaTheme.gap)
         .accessibilityElement(children: .combine)
