@@ -190,6 +190,57 @@ private extension TestLibrary {
         }
     }
 
+    /// The delete took everything and never became real. The capture still had the audio, and
+    /// saving it again put that in place. The entry has the only timings, and the audio in
+    /// both places does not say that the entry is about another recording.
+    @Test(arguments: [true, false]) func theOnlyTimingsStayWhenTheAudioCameBack(_ sameBytes: Bool) async throws {
+        let files = try TestLibrary()
+        let library = files.open()
+        let capture = try files.capture()
+        let id = try await library.commit(capture)
+        let recording = try #require(try await library.recording(id))
+        let audio = try await library.audioURL(for: recording.id).lastPathComponent
+        let extra = (audio as NSString).deletingPathExtension + ".captions.json"
+        try files.write("{\"timings\": 1}", to: extra)
+        files.failures.cut(at: .fileMoved(3))
+        await #expect(throws: PowerCut.self) { try await files.open().delete(id) }
+        files.failures.cut(at: nil)
+        let token = try files.entryNames()[0]
+        #expect(!files.exists(audio) && !files.exists(extra))
+        try Data("[1".utf8).write(to: files.record(token))
+
+        let next = files.open()
+        #expect(try await next.recordingID(forCapture: capture.sessionID) == .notSaved)
+        if !sameBytes { try (Data(contentsOf: capture.audioFile) + Data([1, 2])).write(to: capture.audioFile) }
+        #expect(try await next.commit(capture) == id)
+        #expect(files.exists(audio) && !files.exists(extra))
+        await #expect(throws: LibraryError.self) { try await next.removeUnreadableDeleted(DeletedRecordingID(token)) }
+        #expect(FileManager.default.fileExists(atPath: files.deletedURL.appendingPathComponent("\(token)/\(extra)").path))
+    }
+
+    /// `attention` no longer keeps a copy of a damaged list. Whatever changes the list must.
+    @Test(arguments: ["commit", "rename", "delete", "remove"]) func theDamagedListIsCopiedBeforeAnyChange(_ action: String) async throws {
+        let files = try TestLibrary()
+        try files.seedDesktop()
+        let library = files.open()
+        let new = try await library.commit(files.capture())
+        try await library.delete(new)
+        let token = try files.entryNames()[0]
+        try Data("[1".utf8).write(to: files.record(token))
+        let damaged = "[1, \(desktopRecord())]"
+        try files.write(damaged, to: "meetings.json")
+        _ = await library.attention()
+        #expect(try files.text("meetings.json") == damaged)
+        switch action {
+        case "commit": _ = try await library.commit(files.capture("session-2"))
+        case "rename": try await library.rename(RecordingID(first), to: "Other")
+        case "delete": try await library.delete(RecordingID(first))
+        default: try await library.removeUnreadableDeleted(DeletedRecordingID(token))
+        }
+        let copies = try files.names().filter { $0 != "meetings.json" }.compactMap { try? files.text($0) }
+        #expect(try copies.contains(damaged) || files.text("meetings.json") == damaged)
+    }
+
     // MARK: Findings
 
     @Test func aDesktopLibraryWithFilesThisAppDoesNotKnow() async throws {

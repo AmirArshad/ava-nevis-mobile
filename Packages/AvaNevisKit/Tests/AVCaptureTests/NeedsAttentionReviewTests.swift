@@ -244,6 +244,33 @@ private struct Dice: RandomNumberGenerator {
         #expect(!bench.exists(id))
     }
 
+    /// Marked saved, without saying as what, and the library does not have it. It stays listed.
+    /// Recover and Delete then meet, and only one of them may happen, once.
+    @Test func aBareSavedMarkIsSettledOnce() async throws {
+        let bench = Bench()
+        let id = try await bench.saveFailed()
+        chmod(bench.manifestURL(id).path, 0)
+        let recorder = bench.recorder()
+        #expect(await recorder.keptCaptures().captures.map(\.id) == [id])
+        chmod(bench.manifestURL(id).path, 0o644)
+        try Data("{\"schemaVersion\": 1, \"state\": \"saved\"}".utf8).write(to: bench.manifestURL(id))
+        let kept = await recorder.keptCaptures().captures
+        #expect(kept.map(\.id) == [id])
+        #expect(kept.first?.canRecover == true)
+        async let one = try? recorder.recover(id)
+        async let two = try? recorder.recover(id)
+        async let gone: Void? = try? recorder.discardRecoverable(id)
+        let saved = await [one, two].compactMap { $0?.recordingID }
+        let deleted = await gone != nil
+        #expect(saved.isEmpty == deleted, "\(saved) \(deleted)")
+        #expect(Set(saved).count <= 1)
+        let after = await recorder.keptCaptures()
+        #expect(after.captures.isEmpty && !bench.exists(id))
+        #expect(after.settled.map(\.outcome) == [saved.first.map { .saved($0) } ?? .discarded])
+        // A late Delete does not call the saved one deleted.
+        if !deleted { #expect(await failure { () async throws(RecorderError) in try await recorder.discardRecoverable(id) } == .superseded) }
+    }
+
     // MARK: Delete
 
     @Test func anIDIsNeverAPath() async throws {
