@@ -54,7 +54,7 @@ struct DesignGallery: View {
     static var device: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone" }
     static let levels: WaveformBuffer = {
         var buffer = WaveformBuffer()
-        for i in 0..<100 {
+        for i in 0..<200 {
             let t = Double(i)
             let envelope = pow(sin(t * 0.12 + sin(t * 0.14)), 4) * (0.7 + 0.3 * cos(t * 0.21))
             let peak = Float(envelope * (0.45 + 0.4 * sin(t * 2.3)) + 0.002)

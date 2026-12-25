@@ -207,8 +207,10 @@ final class RecordModel {
         guard me == follower, !Task.isCancelled else { return }
 
         // The last seconds, as if it had been looked at all along.
-        var refilled = WaveformBuffer()
-        for level in recent.levels.suffix(max(0, recent.total - begin)) { refilled.append(level) }
+        let sent = max(0, recent.total - begin)
+        let kept = recent.levels.suffix(sent)
+        var refilled = WaveformBuffer(skipped: sent - kept.count)
+        for level in kept { refilled.append(level) }
         waveform = refilled
         var count = recent.total
         levelsDrawn = count
