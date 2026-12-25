@@ -67,6 +67,12 @@ private func line(_ start: Double, _ end: Double, _ text: String = "x", speaker:
         #expect(facts["Device"] == "iPhone18,2")
     }
 
+    @Test func theStoredModelNameKeepsItsVariant() {
+        var corrected = run
+        corrected.model = "parakeet-tdt-0.6b-v3-coreml (int8-v2)"
+        #expect(EngineFact.all(for: corrected).first { $0.label == "Model" }?.value == "parakeet-tdt-0.6b-v3-coreml (int8-v2)")
+    }
+
     @Test func theReaderSaysWhyThereIsNoText() {
         let text = Transcript(segments: [line(0, 1)], language: nil, duration: 1, engineRun: run)
         func state(_ status: TranscriptionStatus, job: TranscriptionJobState? = nil, audioOnly: Bool = false, _ transcript: Transcript? = nil) -> TranscriptState {

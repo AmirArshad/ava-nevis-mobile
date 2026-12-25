@@ -90,7 +90,7 @@ struct DesignGallery: View {
                         name: system ? "Apple Speech · English" : "Parakeet v3",
                         purpose: system ? "Transcribe English on this \(device)." : "Detect the language and transcribe audio on this \(device).",
                         kind: system ? .systemAsset : .pinnedDownload,
-                        downloadSize: system ? nil : 483_000_000, source: system ? "Apple" : "Hugging Face",
+                        downloadSize: system ? nil : 632_169_729, source: system ? "Apple" : "Hugging Face",
                         revision: nil, license: nil, attribution: nil)
     }
 }
@@ -142,7 +142,7 @@ struct ComponentsPreview: View {
 
     private var downloadStates: [ModelSetupState] {
         [.waiting(.waitingForWiFi), .downloading(receivedBytes: 120, totalBytes: 400, fraction: 0.3),
-         .verifying, .preparing, .ready, .failed(code: "verification", message: "Download verification failed")]
+         .verifying, .preparing, .ready, .updateRequired, .failed(code: "verification", message: "Download verification failed")]
     }
 }
 

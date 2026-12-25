@@ -155,7 +155,7 @@ struct HistoryFixture {
     }
 
     static let run = EngineRun(
-        engine: .parakeetV3, engineLabel: "Parakeet v3 on this iPhone", model: "parakeet-tdt-0.6b-v3-coreml", modelRevision: "preview",
+        engine: .parakeetV3, engineLabel: "Parakeet v3 on this iPhone", model: "parakeet-tdt-0.6b-v3-coreml (int8-v2)", modelRevision: "preview",
         requestedCompute: "cpuAndNeuralEngine", actualCompute: nil, deviceModel: "Simulator", osVersion: "27.3", appVersion: "0.1.0",
         completedAt: .now
     )

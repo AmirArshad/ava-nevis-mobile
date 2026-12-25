@@ -92,6 +92,7 @@ struct ProgressRow: View {
             case .verifying: StatusLine(text: "Verifying download", symbol: "checkmark.shield")
             case .preparing: StatusLine(text: "Preparing model", symbol: "hourglass")
             case .ready: StatusLine(text: "Ready", tone: .success)
+            case .updateRequired: StatusLine(text: String(localized: "Update required"), tone: .warning)
             case .removing: StatusLine(text: "Removing model", symbol: "trash")
             case .failed(_, let message): StatusLine(text: message, tone: .error)
             }

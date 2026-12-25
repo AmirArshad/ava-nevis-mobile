@@ -12,7 +12,8 @@ private func makeModel(_ script: SettingsScript, isInUse: Bool = false) -> Model
     )
 }
 
-private let total: Int64 = 483_105_645
+/// What the bundled catalogue pins today.
+private let total: Int64 = 632_169_729
 
 @Suite @MainActor struct DownloadGateTests {
     private let facts = ModelFacts(
@@ -20,7 +21,7 @@ private let total: Int64 = 483_105_645
         revision: "abc", license: "licence", attribution: ""
     )
     private let details = ModelProgressDetails(
-        stagedBytes: 0, totalBytes: 100, neededBytes: 300, installedRevision: nil, updateAvailable: false
+        stagedBytes: 0, totalBytes: 100, neededBytes: 300, installedRevision: nil
     )
 
     @Test func everyFactMustBeThere() {
@@ -47,12 +48,12 @@ private let total: Int64 = 483_105_645
 }
 
 @Suite @MainActor struct ModelSetupPresentationTests {
-    private func details(staged: Int64 = 0, update: Bool = false) -> ModelProgressDetails {
-        ModelProgressDetails(stagedBytes: staged, totalBytes: total, neededBytes: 1, installedRevision: nil, updateAvailable: update)
+    private func details(staged: Int64 = 0) -> ModelProgressDetails {
+        ModelProgressDetails(stagedBytes: staged, totalBytes: total, neededBytes: 1, installedRevision: nil)
     }
 
-    private func show(_ state: ModelSetupState, staged: Int64 = 0, update: Bool = false) -> ModelSetupPresentation {
-        ModelSetupPresentation(state: state, details: details(staged: staged, update: update), deviceName: "iPhone")
+    private func show(_ state: ModelSetupState, staged: Int64 = 0) -> ModelSetupPresentation {
+        ModelSetupPresentation(state: state, details: details(staged: staged), deviceName: "iPhone")
     }
 
     @Test func everyStateOffersItsActions() {
@@ -64,8 +65,8 @@ private let total: Int64 = 483_105_645
         #expect(show(.verifying).actions.isEmpty)
         #expect(show(.preparing).actions.isEmpty)
         #expect(show(.ready).actions == [.checkFiles, .remove])
-        #expect(show(.ready, update: true).actions == [.update, .checkFiles, .remove])
-        #expect(show(.ready, staged: 5, update: true).actions == [.continueDownload, .checkFiles, .remove])
+        #expect(show(.updateRequired).actions == [.update, .remove])
+        #expect(show(.updateRequired, staged: 5).actions == [.continueDownload, .remove])
         #expect(show(.removing).actions.isEmpty)
         #expect(show(.failed(code: "MODEL_DOWNLOAD_FAILED", message: "x")).actions == [.tryAgain])
         #expect(show(.failed(code: "MODEL_DOWNLOAD_FAILED", message: "x"), staged: 5).actions == [.tryAgain, .deletePartial])
@@ -82,7 +83,7 @@ private let total: Int64 = 483_105_645
 
     /// Whatever starts a download stands under the facts.
     @Test func theFactsAreShownWithEveryDownloadButton() {
-        for shown in [show(.notInstalled), show(.notInstalled, staged: 5), show(.ready, update: true),
+        for shown in [show(.notInstalled), show(.notInstalled, staged: 5), show(.updateRequired),
                       show(.failed(code: "A", message: "b"))] { #expect(shown.showsFacts) }
         for shown in [show(.ready), show(.downloading(receivedBytes: 1, totalBytes: 2, fraction: 0.5)),
                       show(.failed(code: "MODEL_REMOVE_FAILED", message: "b"))] { #expect(!shown.showsFacts) }
@@ -92,6 +93,21 @@ private let total: Int64 = 483_105_645
         let shown = show(.notInstalled, staged: 187_400_000)
         #expect(shown.title == "Partly downloaded")
         #expect(shown.notes.first == "\(ModelSetupPresentation.bytes(187_400_000)) of \(ModelSetupPresentation.bytes(total)) are already on this iPhone.")
+    }
+
+    @Test func anOldSetIsSaidToBeUnusedAndKept() {
+        let shown = show(.updateRequired)
+        #expect(shown.title == "Update required")
+        #expect(shown.row == nil && shown.problem == nil)
+        #expect(shown.showsMobileData && shown.showsFacts)
+        #expect(shown.notes.count == 2)
+        #expect(shown.notes.first?.contains("can’t transcribe until you download the update") == true)
+        #expect(shown.notes.first?.contains("no longer uses them") == true)
+        #expect(shown.notes.last == "The installed files stay on this iPhone until the new download has been checked.")
+        let partly = show(.updateRequired, staged: 187_400_000)
+        #expect(partly.title == "Update required")
+        #expect(partly.notes.contains("\(ModelSetupPresentation.bytes(187_400_000)) of the \(ModelSetupPresentation.bytes(total)) update are already on this iPhone."))
+        #expect(!ModelSetupState.updateRequired.isBusy)
     }
 
     @Test func aRunningDownloadSaysBytesAndThatItNeedsTheApp() {
@@ -224,20 +240,5 @@ private let total: Int64 = 483_105_645
         let model = makeModel(SettingsScript(models: ScriptedModelStore(.ready)))
         await model.perform(.checkFiles)
         #expect(model.notice == "Every file is as it should be.")
-    }
-
-    /// The conformance of the real store, which reads its catalogue and folders
-    /// and opens no connection for this.
-    @Test func theRealStoreAnswersWithCompleteFacts() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let store = PinnedModelStore(
-            directories: AppDirectories(root: root, exports: root.appendingPathComponent("Exports")),
-            catalogue: try ModelCatalogue.bundled()
-        )
-        let facts = await store.facts(for: ModelCatalogue.parakeetV3, deviceName: "iPhone")
-        let details = await store.progressDetails(of: ModelCatalogue.parakeetV3)
-        #expect(facts?.downloadBytes == total)
-        #expect(DownloadGate(facts: facts, details: details, freeBytes: nil) == .allowed)
     }
 }

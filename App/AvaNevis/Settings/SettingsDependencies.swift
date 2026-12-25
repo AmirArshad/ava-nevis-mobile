@@ -27,7 +27,6 @@ struct ModelProgressDetails: Hashable, Sendable {
     /// Free space the install asks for right now.
     var neededBytes: Int64
     var installedRevision: String?
-    var updateAvailable: Bool
 }
 
 protocol ModelSetupDetailsProviding: Sendable {
@@ -96,7 +95,7 @@ extension PinnedModelStore: ModelSetupDetailsProviding {
         guard let details = await details(of: model) else { return nil }
         return ModelProgressDetails(
             stagedBytes: details.stagedBytes, totalBytes: details.totalBytes, neededBytes: details.neededBytes,
-            installedRevision: details.installedRevision, updateAvailable: details.updateAvailable
+            installedRevision: details.installedRevision
         )
     }
 
@@ -216,6 +215,7 @@ final class SettingsDependencies {
     let storage: any StorageReporting
     /// One for the whole app, shared by all its windows.
     let appLock: AppLockController
+    let downloadProblems = ModelDownloadProblems()
 
     init(
         modelDetails: any ModelSetupDetailsProviding,
