@@ -240,11 +240,20 @@ public actor TranscriptionQueue: TranscriptionService {
     /// The recording ends as failed with the code `CANCELLED`. Its audio and any
     /// earlier transcript stay. A recording without an unfinished job is left alone,
     /// also when its transcript is being saved at this moment: then it completes.
+    /// When the library no longer lists the recording, its job just goes: nothing
+    /// failed, and after a restore `resumePending` finds the recording as it was.
     public func cancel(_ id: RecordingID) async {
         await lockLedger()
         defer { unlockLedger() }
         await restoreJobs()
-        guard let job = jobs.first(where: { $0.recordingID == id }) else { return }
+        guard let job = jobs.first(where: { $0.recordingID == id }) else {
+            if let old = untold[id], await isGone(id) {
+                untold[id] = nil
+                states[id] = nil
+                store.remove(old.id)
+            }
+            return
+        }
         await end(job, code: TranscriptionFailureCode.cancelled, message: "Transcription was cancelled.")
     }
 
@@ -252,7 +261,13 @@ public actor TranscriptionQueue: TranscriptionService {
         await lockLedger()
         await restoreJobs()
         for record in untold.values { await tellLibrary(record) }
-        let recordings = (try? await library.recordings()) ?? []
+        let listed = try? await library.recordings()
+        if let listed {
+            // Deleted while their jobs waited.
+            let ids = Set(listed.map(\.id))
+            for job in jobs where !ids.contains(job.recordingID) { dropNow(job) }
+        }
+        let recordings = listed ?? []
         for recording in recordings.sorted(by: { $0.date < $1.date }) {
             guard recording.transcription == .pending, !recording.audioOnly,
                   let request = recording.transcriptionRequest,
@@ -624,6 +639,7 @@ public actor TranscriptionQueue: TranscriptionService {
         if lease != nil { return true }
         lease = await gate.tryAcquire(owner: "transcription")
         if lease != nil { return isLive(job) }
+        guard isLive(job) else { return false }
         setState(.waiting(.deviceBusy), for: job)
         lease = try? await gate.acquire(owner: "transcription")
         return false
@@ -721,7 +737,8 @@ public actor TranscriptionQueue: TranscriptionService {
         notePause(job)
         await unloadModel()
         await releaseGate()
-        setState(.waiting(.deviceBusy), for: job)
+        // A state set for a job that has gone would stay for ever.
+        if isLive(job) { setState(.waiting(.deviceBusy), for: job) }
         try? await sleep(tuning.memoryPressureRest)
     }
 
@@ -778,14 +795,15 @@ public actor TranscriptionQueue: TranscriptionService {
         guard isLive(job) else { return }
         do {
             guard let recording = try await library.recording(job.recordingID) else {
-                forget(job)
-                states[job.recordingID] = nil
-                return
+                return dropNow(job)
             }
             // Saved just before a crash: only the job file was left.
             if recording.transcription != .completed || recording.engineRun != transcript.engineRun {
                 try await library.saveTranscript(transcript, for: job.recordingID)
             }
+        } catch LibraryError.notFound {
+            // Deleted since the question above.
+            return dropNow(job)
         } catch {
             await end(job, code: TranscriptionFailureCode.saveFailed, message: "The transcript could not be saved. Check your free storage.")
             return
@@ -809,18 +827,35 @@ public actor TranscriptionQueue: TranscriptionService {
         await lockLedger()
         defer { unlockLedger() }
         guard isLive(job) else { return }
+        dropNow(job)
+    }
+
+    /// The recording left the library: no failure is reported or stored. Needs the ledger lock.
+    private func dropNow(_ job: JobRecord) {
         forget(job)
         states[job.recordingID] = nil
     }
 
+    /// The library was read, and it does not list the recording.
+    private func isGone(_ id: RecordingID) async -> Bool {
+        do { return try await library.recording(id) == nil } catch { return false }
+    }
+
     /// Ends a job as failed. Needs the ledger lock.
     private func end(_ job: JobRecord, code: String, message: String) async {
+        // Before anything is stored: a stored failure would be told to a restored recording.
+        if await isGone(job.recordingID) { return dropNow(job) }
         var record = job
         record.outcome = .failed(code: code, message: message)
         let kept = (try? store.save(record)) != nil
         // The job leaves the queue first, so the pump cannot go on with it.
         withdraw(job)
         let told = await tellLibrary(record)
+        // Deleted in this moment. The job file has gone with it.
+        if told, await isGone(job.recordingID) {
+            states[job.recordingID] = nil
+            return
+        }
         // Neither place took it. This launch knows, the next one cannot.
         let warning = kept || told ? "" : " This could not be saved. Check your free storage, or it may start again when the app is next opened."
         setState(.failed(code: code, message: message + warning), for: job)

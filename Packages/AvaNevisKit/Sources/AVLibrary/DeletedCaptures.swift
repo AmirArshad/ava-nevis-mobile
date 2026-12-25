@@ -1,8 +1,8 @@
 import AVCore
 import Foundation
 
-/// The captures whose recording the user deleted while the capture folder was
-/// still there: `.deleted-captures.json` in the recordings folder, a list of
+/// The captures whose recording the user deleted, to Recently Deleted or for good,
+/// while the capture folder was still there: `.deleted-captures.json` in the recordings folder, a list of
 /// session IDs, oldest first.
 ///
 /// Usually the recorder removes the folder right after the save, and then nothing
@@ -30,6 +30,14 @@ extension FileRecordingLibrary {
         } catch {}
         try setDeletedCapturesAside()
         return []
+    }
+
+    /// The user deleted the recording of this capture, and the capture is still there.
+    /// Recently Deleted is asked too, so that a lost note cannot bring back beside it
+    /// what can still be restored.
+    func isDeletedCapture(_ session: String) throws -> Bool {
+        if try deletedCaptures().contains(session) { return true }
+        return captureMayExist(session) && storedEntries().contains { RecordMapping.sessionID($0.row) == session }
     }
 
     /// The process or the system is short of something.

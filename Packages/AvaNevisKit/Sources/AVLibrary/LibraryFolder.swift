@@ -6,13 +6,18 @@ import Foundation
 enum LibraryStep: Hashable, Sendable {
     case commitStarted, audioCopied, audioInPlace, noteWritten, metadataSaved
     case copyForgotten
-    case deletionNoted, filesSetAside
+    /// The move to Recently Deleted. Files are counted from 1.
+    case deletionNoted, entryWritten, fileMoved(Int), filesSetAside
+    case restorePlanned, fileRestored(Int), filesRestored
+    /// `removalNoted`: a purge has written down that an entry is past its time.
+    case removalNoted, removalDecided, fileRemoved(Int)
     case transcriptWritten
 }
 
 struct LibraryHooks: Sendable {
     var cut: @Sendable (LibraryStep) throws -> Void = { _ in }
-    /// Called before a file is written, to make that write fail.
+    /// Called before a file is written, to make that write fail. Before a move into a
+    /// folder it gets `<folder>/<file>`, and before that folder is synced `<folder>/`.
     var willWrite: @Sendable (_ fileName: String) throws -> Void = { _ in }
 }
 
@@ -95,13 +100,24 @@ struct LibraryFolder: Sendable {
         }
     }
 
+    /// Moves a file into another folder of the same volume, never over an existing file.
+    func move(_ name: String, to other: LibraryFolder, as newName: String) throws {
+        try hooks.willWrite("\(other.url.lastPathComponent)/\(newName)")
+        guard renamex_np(self[name].path, other[newName].path, UInt32(RENAME_EXCL)) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+    }
+
     func remove(_ name: String) throws {
         guard unlink(self[name].path) == 0 || errno == ENOENT else {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
     }
 
-    func sync() throws { try DurableFile.syncDirectory(url) }
+    func sync() throws {
+        try hooks.willWrite("\(url.lastPathComponent)/")
+        try DurableFile.syncDirectory(url)
+    }
 
     /// Readable after the first unlock since boot and from then on also behind
     /// the lock screen, where transcription and playback go on. This is iOS's
@@ -127,22 +143,13 @@ struct LibraryFolder: Sendable {
     static func originalName(ofTombstone name: String) -> String? { tombstone.wholeMatch(in: name)?[1] }
 
     static func isOwnTemporary(_ name: String) -> Bool { ownTemporary.wholeMatch(in: name) != nil }
-
-    func tombstoneName(for name: String) -> String {
-        let base = ".\(name).deleting.\(getpid())"
-        var candidate = base
-        var counter = 1
-        while exists(candidate) {
-            candidate = "\(base).\(counter)"
-            counter += 1
-        }
-        return candidate
-    }
 }
 
-/// Written after a delete has set its files aside and before it saves the list,
-/// removed when the files are gone. It proves that the delete became real, also
-/// when it was the last recording: an empty list alone could be a lost one.
+/// Written by an earlier version of the app, which removed files for good: after a
+/// delete had set them aside and before it saved the list. It goes when the files are
+/// gone. It proves that the delete became real, also when it was the last recording: an
+/// empty list alone could be a lost one. This version writes it again only when a move
+/// to Recently Deleted changes the list while such files are still there.
 struct DeletionNote: Codable, Hashable {
     static let name = ".delete-in-progress.json"
 

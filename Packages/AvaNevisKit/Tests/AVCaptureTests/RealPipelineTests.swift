@@ -528,6 +528,7 @@ private final class Snapshots: @unchecked Sendable {
         let next = crashed.library()
         #expect(try await next.start().imported.isEmpty)
         #expect(try await next.recordings().count == 1)
+        try await next.deleteAllRecentlyDeleted()
         #expect(crashed.soundFiles().count == 1)
         // The note about the deletion has done its work.
         #expect(crashed.libraryFiles().allSatisfy { !$0.hasPrefix(".") })
@@ -818,7 +819,9 @@ private final class LateFailures: FinishedCaptureSink, @unchecked Sendable {
         let start = try #require(saved.all.first).bench
         let snapshots = Snapshots(of: start.root)
         try await start.library(LibraryHooks(cut: { snapshots.take("\($0)") })).delete(id)
-        #expect(snapshots.all.map(\.name) == ["deletionNoted", "filesSetAside", "metadataSaved"])
+        #expect(snapshots.all.map(\.name) == [
+            "deletionNoted", "entryWritten", "fileMoved(1)", "fileMoved(2)", "filesSetAside", "metadataSaved",
+        ])
         for (name, snapshot) in snapshots.all {
             for libraryFirst in [true, false] {
                 let crashed = try RealBench(copyOf: snapshot.root)
@@ -838,7 +841,10 @@ private final class LateFailures: FinishedCaptureSink, @unchecked Sendable {
                     if !isDeleted { try await expectAudio(next, id, seconds: 1) }
                 }
                 #expect(!FileManager.default.fileExists(atPath: crashed.directories.recordings.appendingPathComponent(".deleted-captures.json").path), what)
-                // Wherever it is and whatever it is called: no sound of a deleted recording is left.
+                // Wherever it is and whatever it is called: there is one sound of it, and none
+                // once Recently Deleted is empty.
+                #expect(crashed.soundFiles().count == (others ? 1 : 0) + 1, what)
+                try await crashed.library().deleteAllRecentlyDeleted()
                 #expect(crashed.soundFiles().count == (others ? 1 : 0) + (isDeleted ? 0 : 1), what)
                 _ = session
             }

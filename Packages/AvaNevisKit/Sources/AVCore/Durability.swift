@@ -192,6 +192,14 @@ public struct AppDirectories: Hashable, Sendable {
 
     /// `meetings.json` and `meeting_<id>.*`, as on desktop.
     public var recordings: URL { root.appendingPathComponent("recordings", isDirectory: true) }
+    /// Recordings the user deleted, kept for `RecentlyDeleted.keepingTime`, one folder each.
+    ///
+    /// Beside the recordings folder and never inside it. Both are on one volume, so a
+    /// move between them is a rename. And the recordings folder stays exactly a desktop
+    /// library: should it ever be exchanged with the desktop, that sees whole recordings
+    /// only. It would import the audio of a deleted one as a new recording, and judge its
+    /// files as leftovers by its own rules.
+    public var recentlyDeleted: URL { root.appendingPathComponent("recently-deleted", isDirectory: true) }
     /// One `<session>.capture` folder per unfinished capture.
     public var captures: URL { root.appendingPathComponent("captures", isDirectory: true) }
     /// Verified, installed models. Always left out of device backups.

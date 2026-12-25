@@ -11,13 +11,19 @@ extension FileRecordingLibrary {
             let rows = try load()
             // Before anything can fail. Noting the names in doubt ends it.
             leftoversAreUnjudged = rows.isEmpty
+            // First of all: what a move or a restore left half way is in this folder for the
+            // moment, and would be imported or taken for a discarded copy.
+            let held = settleRecentlyDeletedAtStart(rows, &report)
             for name in try folder.names() where LibraryFolder.isOwnTemporary(name) { try? folder.remove(name) }
             let deleted = isLibraryPresent && damage == nil ? filesOfACompletedDelete() : []
             if rows.isEmpty, let deleted { try rememberLeftoversInDoubt(except: deleted) }
             let canJudge = isLibraryPresent && canJudgeLeftovers(by: rows)
             _ = settleInterruptedDeletes(rows, canRemove: canJudge, deleted: deleted, &report)
-            let waiting = settleInterruptedCommits(rows, canRemove: canJudge, &report)
-            try importUnlisted(rows, waiting: waiting, &report)
+            // `nil`: which files belong to Recently Deleted is not known now.
+            if let held {
+                let waiting = settleInterruptedCommits(rows, canRemove: canJudge, held: held, &report)
+                try importUnlisted(rows, waiting: waiting.union(held), &report)
+            }
             do { try pruneDeletedCaptures(rows) } catch {
                 report.problems.append("The list of deleted captures could not be tidied up: \(error.localizedDescription)")
             }
@@ -32,7 +38,10 @@ extension FileRecordingLibrary {
         }
     }
 
-    // MARK: Interrupted deletes
+    // MARK: Interrupted deletes of an earlier version
+    //
+    // It removed files for good. Such leftovers can still be on disk, and a desktop
+    // library can have them too.
 
     /// An empty list can be a lost one: the file does not tell which.
     private func canJudgeLeftovers(by rows: [JSONObject]) -> Bool {
@@ -56,9 +65,9 @@ extension FileRecordingLibrary {
         return Set(note.files)
     }
 
-    /// Before a new delete, whose note replaces any earlier one. Returns the files of
-    /// earlier deletes that could not be removed, for the new note. `rows` still has the
-    /// recording to delete, so the usual rule can judge, for the last time perhaps.
+    /// Before a recording leaves the list, which ends what an earlier note proves. Returns
+    /// the files of earlier deletes that could not be removed, for a new note. `rows` still
+    /// has the recording, so the usual rule can judge, for the last time perhaps.
     func settleEarlierDeletes(_ rows: [JSONObject]) -> Set<String> {
         var report = LibraryStartupReport()
         return settleInterruptedDeletes(rows, canRemove: canJudgeLeftovers(by: rows), deleted: filesOfACompletedDelete(), &report)
@@ -214,7 +223,9 @@ extension FileRecordingLibrary {
     /// recorder, the recorder saves or discards it. When the capture is gone and
     /// was never listed, it was discarded, and a discarded recording must not
     /// come back through its copy.
-    private func settleInterruptedCommits(_ rows: [JSONObject], canRemove: Bool, _ report: inout LibraryStartupReport) -> Set<String> {
+    private func settleInterruptedCommits(
+        _ rows: [JSONObject], canRemove: Bool, held: Set<String>, _ report: inout LibraryStartupReport
+    ) -> Set<String> {
         let sessions = Set(rows.compactMap(RecordMapping.sessionID))
         let references = FileReferences(rows)
         var waiting: Set<String> = []
@@ -227,7 +238,7 @@ extension FileRecordingLibrary {
             let capture = directories.captures.appendingPathComponent("\(intent.sessionID).capture")
             let captureIsGone = FileManager.default.fileExists(atPath: directories.captures.path)
                 && !FileManager.default.fileExists(atPath: capture.path)
-            if canRemove, captureIsGone {
+            if canRemove, captureIsGone, !held.contains(intent.audioName) {
                 do {
                     try folder.remove(intent.audioName)
                     try folder.remove("\(DesktopNaming.stem(intent.audioName)).md")
