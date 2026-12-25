@@ -85,6 +85,15 @@ final class LiveServices {
         #endif
     }
 
+    /// Captures that are kept on disk but cannot be recovered.
+    static let damagedCaptureCount: @Sendable () async -> Int = {
+        guard case .success(let live) = await shared else { return 0 }
+        return await live.recorder.damagedCaptures().count
+    }
+
+    /// Follows the recorder whatever screen is open. Kept for the life of the app.
+    private var alerts: RecordingAlerts?
+
     /// Start-up work, in the order that keeps recordings safe: the library
     /// first, so the recorder can ask it which captures it already holds.
     /// Nothing here opens a network connection.
@@ -96,6 +105,9 @@ final class LiveServices {
             try? await library.setIncludedInDeviceBackup(include)
         }
         await recorder.housekeeping()
+        let alerts = RecordingAlerts(services: services, preferences: preferences)
+        alerts.start()
+        self.alerts = alerts
         await models.performHousekeeping()
         await transcription.resumePending()
     }

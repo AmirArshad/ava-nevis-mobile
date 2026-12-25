@@ -9,6 +9,9 @@ import Foundation
 /// until the recording ends, so they must never hide what is happening now.
 enum RecordConcern: Int, CaseIterable, Comparable {
     case interrupted
+    /// The storage is not taking audio. It comes before "no audio": the
+    /// microphone is fine, so the advice must not be to check it.
+    case storageSlow
     case noAudio
     case writeFailed
     case storageCritical
@@ -22,6 +25,9 @@ enum RecordConcern: Int, CaseIterable, Comparable {
         switch status.phase {
         case .interrupted:
             return .interrupted
+        case .recording where status.warnings.contains(.storageSlow),
+             .paused where status.warnings.contains(.storageSlow):
+            return .storageSlow
         case .recording where !status.audioArriving || status.warnings.contains(.noAudioArriving):
             return .noAudio
         case .recording, .paused:
@@ -31,7 +37,7 @@ enum RecordConcern: Int, CaseIterable, Comparable {
                 case .storageCritical: .storageCritical
                 case .storageLow: .storageLow
                 case .liveEncodingFailed: .liveEncodingFailed
-                case .noAudioArriving: nil
+                case .noAudioArriving, .storageSlow: nil
                 }
             }.min()
         case .idle, .starting, .stopping, .cancelling:
@@ -116,6 +122,12 @@ struct RecordDisplay: Equatable {
             return Line(
                 text: String(localized: "No audio arriving"),
                 detail: String(localized: "The recording is still open, but nothing is being recorded. Check the microphone."),
+                tone: .warning
+            )
+        case .storageSlow:
+            return Line(
+                text: String(localized: "Storage is not keeping up"),
+                detail: String(localized: "This \(device) is not writing audio fast enough. Audio is being held in memory and some may be lost. Any lost part is marked as a gap."),
                 tone: .warning
             )
         case .writeFailed:

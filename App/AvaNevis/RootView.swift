@@ -13,6 +13,11 @@ struct RootView: View {
     @Environment(AppPreferences.self) private var preferences
     @State private var tab = AppTab.record
     @State private var historyHost: HistoryHost?
+    /// A recording Record asked History to open, and a token that makes History
+    /// start again on it.
+    @State private var historyOpening: HistorySelection?
+    @State private var historyToken = 0
+    @Environment(AppServices.self) private var services
 
     var body: some View {
         #if DEBUG
@@ -20,6 +25,8 @@ struct RootView: View {
             DesignGallery()
         } else if HistoryDebugHost.isRequested {
             HistoryDebugHost()
+        } else if let host = RecordDebugHost.requested {
+            host
         } else {
             tabs
         }
@@ -31,10 +38,11 @@ struct RootView: View {
     private var tabs: some View {
         TabView(selection: $tab) {
             Tab("Record", systemImage: "waveform", value: AppTab.record) {
-                NotBuiltYetView(name: "Record")
+                RecordScreen()
             }
             Tab("History", systemImage: "clock", value: AppTab.history) {
-                HistoryScreen()
+                HistoryScreen(selection: historyOpening)
+                    .id(historyToken)
                     .environment(historyHost)
             }
             Tab("Settings", systemImage: "gearshape", value: AppTab.settings) {
@@ -44,7 +52,18 @@ struct RootView: View {
         .onAppear {
             if historyHost == nil { historyHost = makeHistoryHost() }
         }
+        .recoveryOffer(when: preferences.firstLaunchDone || !firstLaunchExists)
+        .onOpenRecording { id in
+            historyOpening = HistorySelection(id)
+            historyToken += 1
+            tab = .history
+        }
+        .damagedCaptureCount { [damaged = LiveServices.damagedCaptureCount] in await damaged() }
     }
+
+    /// The first-launch flow is not built yet, so nothing can collide with the
+    /// recovery offer.
+    private var firstLaunchExists: Bool { false }
 
     /// What History asks the rest of the app for.
     private func makeHistoryHost() -> HistoryHost {
