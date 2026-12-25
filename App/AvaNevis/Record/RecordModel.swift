@@ -422,7 +422,7 @@ final class RecordModel {
         do {
             try await recorder.discard()
             options = nil
-            announce(String(localized: "Recording deleted"))
+            announce(String(localized: "Recording discarded"))
         } catch {
             report(error, during: .discard)
         }

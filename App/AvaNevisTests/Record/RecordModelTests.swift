@@ -238,7 +238,7 @@ import Testing
         let bench = await RecordBench.recording()
         await bench.recorder.fail(commands: .saveFailed("Disk."))
         await bench.model.discard()
-        #expect(bench.problem?.title == "Recording not deleted")
+        #expect(bench.problem?.title == "Recording not discarded")
     }
 
     @Test func pauseAndResume() async {

@@ -97,7 +97,7 @@ struct RecordDisplay: Equatable {
             )
         case .cancelling:
             controls = .finishing
-            line = Line(text: String(localized: "Deleting the recording"), tone: .neutral, symbol: "trash")
+            line = Line(text: String(localized: "Discarding recording"), tone: .neutral, symbol: "trash")
         }
     }
 

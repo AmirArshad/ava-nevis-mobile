@@ -79,7 +79,7 @@ private let everyStatus: [RecorderStatus] = phases.flatMap { phase in
         }
         #expect(display(RecorderStatus(phase: .starting)).line.text == "Starting")
         #expect(display(RecorderStatus(phase: .stopping)).line.text == "Saving")
-        #expect(display(RecorderStatus(phase: .cancelling)).line.text == "Deleting the recording")
+        #expect(display(RecorderStatus(phase: .cancelling)).line.text == "Discarding recording")
     }
 }
 
@@ -107,7 +107,7 @@ private let everyStatus: [RecorderStatus] = phases.flatMap { phase in
         #expect(message.detail.contains("safe on this iPhone"))
         #expect(message.detail.contains("offered for recovery"))
         let discard = try #require(RecordWording.message(for: .saveFailed("Disk."), during: .discard, device: "iPhone"))
-        #expect(discard.title == "Recording not deleted")
+        #expect(discard.title == "Recording not discarded")
     }
 
     @Test func theReasonOfAFailedStartIsShown() throws {

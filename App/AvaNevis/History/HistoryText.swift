@@ -41,7 +41,7 @@ enum HistoryText {
         switch availability {
         case .ready: String(localized: "Ready")
         case .needsSetup: String(localized: "Needs setup")
-        case .unsupportedLanguage: String(localized: "This engine does not have the language of this recording.")
+        case .unsupportedLanguage: String(localized: "This engine does not support the language of this recording.")
         case .unsupportedDevice(let reason): reason
         }
     }

@@ -99,7 +99,7 @@ enum RecordWording {
             switch action {
             case .discard, .discardRecovered:
                 return Message(
-                    title: String(localized: "Recording not deleted"),
+                    title: String(localized: "Recording not discarded"),
                     detail: String(localized: "The audio is still on this \(device) and may be offered for recovery. \(reason)")
                 )
             case .recover:
@@ -141,13 +141,13 @@ enum AfterStopPlan: Equatable, Sendable {
         case .audioOnly:
             String(localized: "After you stop, the audio is saved on this \(device). It is not transcribed.")
         case .noEngine:
-            String(localized: "After you stop, the recording is saved on this \(device) and not transcribed yet. Choose a transcription engine in Settings.")
+            String(localized: "After you stop, the recording is saved on this \(device). Choose a transcription engine in Settings to transcribe it.")
         case .transcribe(let engine):
             String(localized: "After you stop, the recording is saved, then transcribed on this \(device) with \(engine).")
         case .needsSetup(let engine):
             String(localized: "After you stop, the recording is saved and waits. Set up \(engine) in Settings to transcribe it on this \(device).")
         case .unsupportedLanguage(let engine):
-            String(localized: "After you stop, the recording is saved but not transcribed. \(engine) does not have the chosen language.")
+            String(localized: "After you stop, the recording is saved but not transcribed. \(engine) does not support the chosen language.")
         case .unsupportedDevice(let engine, let reason):
             String(localized: "After you stop, the recording is saved but not transcribed. \(engine) cannot run on this \(device): \(reason)")
         }
@@ -182,7 +182,11 @@ enum TranscriptionOutcome: Equatable, Sendable {
             case .completed:
                 String(localized: "Transcribed on this \(device) with \(engine).")
             case .failed(_, let message):
-                String(localized: "Transcription failed. \(message ?? "")")
+                if let message, !message.isEmpty {
+                    String(localized: "Transcription failed. \(message)")
+                } else {
+                    String(localized: "Transcription failed.")
+                }
             }
         }
     }

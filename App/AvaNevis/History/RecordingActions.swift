@@ -200,7 +200,7 @@ private struct RecordingActionsPresenter: ViewModifier {
     @ViewBuilder private func message(_ question: RecordingActions.Question) -> some View {
         switch question {
         case .rename: EmptyView()
-        case .delete: Text("The audio and transcript are removed from this \(HistoryText.device). This cannot be undone.")
+        case .delete: Text("The audio and transcript are deleted from this \(HistoryText.device). This cannot be undone.")
         case .transcribe(let recording, _):
             if recording.audioOnly {
                 Text("You saved this recording as audio only. Its audio is transcribed on this \(HistoryText.device) and stays here.")

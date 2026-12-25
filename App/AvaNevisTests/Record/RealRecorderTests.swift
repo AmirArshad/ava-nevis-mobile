@@ -158,6 +158,6 @@ func abandonedCapture(in directories: AppDirectories, request: TranscriptionRequ
         await bench.recorder.fail(commands: .saveFailed("Disk."))
         await model.discard(capture.id)
         guard case .failed(let message) = model.items.first?.state else { Issue.record("no failure shown"); return }
-        #expect(message.title == "Recording not deleted")
+        #expect(message.title == "Recording not discarded")
     }
 }
