@@ -563,6 +563,7 @@ extension FileRecordingLibrary {
                 token: token, clock: .init(deletedAt: isBehind ? latest : now, wasBehind: isBehind), row: row,
                 files: files(names), sharedFiles: files(shared)
             )
+            guard canBeReadBack(entry) else { throw LibraryError.writeFailed("The recording could not be deleted: its record could not be read back.") }
             try makeFolder(directories.recentlyDeleted)
             repeatBackupChoice(directories.recentlyDeleted)
             try writeMoveNote(token, names)
@@ -608,6 +609,21 @@ extension FileRecordingLibrary {
         broadcaster.send(.recentlyDeletedChanged)
     }
 
+    /// Whether the record of a new entry says the same after it was written and read.
+    private func canBeReadBack(_ entry: DeletedEntry) -> Bool {
+        guard canBeStored(entry.clock.deletedAt),
+              let read = DeletedEntry(token: entry.token, data: entry.serialized(naming), naming: naming)
+        else { return false }
+        return read.row == entry.row && read.files == entry.files && read.sharedFiles == entry.sharedFiles
+    }
+
+    /// Whether a record can hold this date. It has four digits for the year.
+    private func canBeStored(_ date: Date) -> Bool {
+        // Far outside of the calendar, also not finite: such a number cannot even be written.
+        guard abs(date.timeIntervalSince1970) < 1e12, let read = naming.parse(naming.isoUTC(date)) else { return false }
+        return abs(read.timeIntervalSince(date)) < 1
+    }
+
     /// A save failed after its rename. Screens read again what is true.
     private func announceDoubt() {
         broadcaster.send(.reloaded)
@@ -626,11 +642,13 @@ extension FileRecordingLibrary {
     }
 
     /// Notes one look at the clock and returns the latest time seen. A file that cannot be
-    /// read or written costs nothing but this knowledge.
+    /// read or written costs nothing but this knowledge, and so does a time in it that no
+    /// record can hold.
     @discardableResult
     func noteTime(_ now: Date) -> Date {
         let (folder, name) = clockFile
-        let stored = latestTime ?? (try? folder.contents(name)).flatMap { try? JSONDecoder().decode(TimeMark.self, from: $0) }
+        let known = latestTime ?? (try? folder.contents(name)).flatMap { try? JSONDecoder().decode(TimeMark.self, from: $0) }
+        let stored = known.flatMap { canBeStored($0.value) && $0.earlierSince.map(canBeStored) ?? true ? $0 : nil }
         var mark = stored ?? TimeMark(value: now)
         mark.look(now)
         mark.value = max(mark.value, now)
