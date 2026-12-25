@@ -270,7 +270,7 @@ public actor FileRecordingLibrary: RecordingLibrary {
     func recording(_ row: JSONObject, in folder: LibraryFolder) -> Recording {
         let size = RecordMapping.fileName(row, "audioPath").flatMap { folder.info($0)?.size }
         // A new attempt that waits or failed leaves the earlier transcript in place.
-        let hasTranscript = RecordMapping.status(row) == .completed || transcriptText(row, in: folder) != nil
+        let hasTranscript = RecordMapping.status(row) == .completed || hasTranscriptText(row, in: folder)
         return mapping.recording(row, hasTranscript: hasTranscript, audioByteCount: size)
     }
 
@@ -284,13 +284,23 @@ public actor FileRecordingLibrary: RecordingLibrary {
         return folder[name]
     }
 
+    private func transcriptName(_ row: JSONObject) -> String? {
+        RecordMapping.fileName(row, "transcriptPath").flatMap { $0.lowercased().hasSuffix(".md") ? $0 : nil }
+    }
+
     /// The saved Markdown, or `nil` when there is only the note.
     func transcriptText(_ row: JSONObject, in place: LibraryFolder? = nil) -> String? {
         let folder = place ?? self.folder
-        guard let name = RecordMapping.fileName(row, "transcriptPath"), name.lowercased().hasSuffix(".md"),
-              let text = folder.text(name), !TextRules.trimmed(text).isEmpty, TranscriptMarkdown.note(in: text) == nil
+        guard let name = transcriptName(row), let text = folder.text(name),
+              !TextRules.trimmed(text).isEmpty, TranscriptMarkdown.note(in: text) == nil
         else { return nil }
         return text
+    }
+
+    /// Whether `transcriptText` finds one. The first bytes of nearly every transcript tell.
+    private func hasTranscriptText(_ row: JSONObject, in place: LibraryFolder) -> Bool {
+        guard let name = transcriptName(row), let bytes = place.start(of: name, count: TranscriptMarkdown.noteStart.count) else { return false }
+        return TranscriptMarkdown.isTranscript(startingWith: bytes) || transcriptText(row, in: place) != nil
     }
 
     func captionsName(_ row: JSONObject) -> String? {

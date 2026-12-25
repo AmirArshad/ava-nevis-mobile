@@ -48,6 +48,15 @@ private let request = TranscriptionRequest(engine: .appleSpeech, language: "en")
         #expect(try await library.recentlyDeleted().map(\.recording) == [expected])
     }
 
+    /// The list looks only at the beginning of a file. A note with another one would be taken
+    /// for a transcript.
+    @Test func everyNoteBeginsAsNotesDo() {
+        for text in [note(), note(true)] {
+            #expect(TranscriptMarkdown.note(in: text) != nil)
+            #expect(text.utf8.starts(with: TranscriptMarkdown.noteStart))
+        }
+    }
+
     /// Whatever the file holds, however long it is.
     @Test func everyContentOfTheFile() async throws {
         let long = String(repeating: "The roadmap ships on Friday. ", count: 5_000)

@@ -246,6 +246,16 @@ enum TranscriptMarkdown {
         return recoveredNote.wholeMatch(in: text) != nil ? .waiting : nil
     }
 
+    /// What every note begins with: both patterns above, and what `note(audioFileName:…)` writes.
+    static let noteStart = Array("# Recording ".utf8)
+
+    /// Whether a text that begins with these bytes is a transcript, however it goes on: it is
+    /// not empty, and it cannot be a note. `false` says nothing: then the whole text decides.
+    static func isTranscript(startingWith bytes: [UInt8]) -> Bool {
+        guard let first = bytes.first, (0x21...0x7E).contains(first) else { return false }
+        return !bytes.starts(with: noteStart)
+    }
+
     private static let durationLine = TextPattern(#"\*\*Duration:\*\*\s*([0-9]+(?::[0-9]+){1,2})"#)
 
     static func duration(in text: String) -> TimeInterval? {

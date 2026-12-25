@@ -92,6 +92,18 @@ struct LibraryFolder: Sendable {
         }
     }
 
+    /// The first bytes of a regular file, `nil` when it cannot be read. Links are not followed.
+    func start(of name: String, count: Int) -> [UInt8]? {
+        let descriptor = open(self[name].path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        guard descriptor >= 0 else { return nil }
+        defer { close(descriptor) }
+        var value = stat()
+        guard fstat(descriptor, &value) == 0, value.st_mode & S_IFMT == S_IFREG else { return nil }
+        var bytes = [UInt8](repeating: 0, count: count)
+        let found = pread(descriptor, &bytes, count, 0)
+        return found < 0 ? nil : Array(bytes.prefix(found))
+    }
+
     func write(_ data: Data, to name: String) throws {
         try hooks.willWrite(name)
         try DurableFile.writeAtomically(data, to: self[name])
