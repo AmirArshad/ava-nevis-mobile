@@ -7,6 +7,8 @@ enum TransferFailure: Error, Hashable, Sendable {
     case cancelled
     /// Worth another attempt. What has arrived stays on disk.
     case connection(String)
+    /// No connection to the host could be made. Worth another attempt.
+    case unreachable
     case server(Int)
     /// The system held the request for the whole wait limit. With a usable
     /// network that means the server cannot be reached.
@@ -58,10 +60,14 @@ final class FileDownloader: Sendable {
 
     /// One attempt. Returns once `partial` holds `size` bytes; the caller still
     /// has to check the hash.
+    ///
+    /// - Parameter onFirstBytes: Called before the first byte of this attempt is
+    ///   written, with the place in the file it goes to. A failure ends the attempt.
     func fetch(
         _ url: URL,
         into partial: URL,
         size: Int64,
+        onFirstBytes: @escaping @Sendable (Int64) -> TransferFailure? = { _ in nil },
         onProgress: @escaping @Sendable (Int64) -> Void
     ) async throws(TransferFailure) {
         guard delegate.policy.allows(url) else { throw .refusedAddress }
@@ -75,7 +81,9 @@ final class FileDownloader: Sendable {
         var request = URLRequest(url: url)
         if offset > 0 { request.setValue("bytes=\(offset)-", forHTTPHeaderField: "Range") }
         let task = session.dataTask(with: request)
-        let transfer = Transfer(partial: partial, offset: offset, size: size, onProgress: onProgress)
+        let transfer = Transfer(
+            partial: partial, offset: offset, size: size, onFirstBytes: onFirstBytes, onProgress: onProgress
+        )
 
         let failure: TransferFailure? = await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
@@ -94,16 +102,23 @@ final class Transfer {
     let partial: URL
     let offset: Int64
     let size: Int64
+    let onFirstBytes: @Sendable (Int64) -> TransferFailure?
     let onProgress: @Sendable (Int64) -> Void
+    var hasBytes = false
     var descriptor: Int32 = -1
     var position: Int64 = 0
     var redirects = 0
     var failure: TransferFailure?
 
-    init(partial: URL, offset: Int64, size: Int64, onProgress: @escaping @Sendable (Int64) -> Void) {
+    init(
+        partial: URL, offset: Int64, size: Int64,
+        onFirstBytes: @escaping @Sendable (Int64) -> TransferFailure? = { _ in nil },
+        onProgress: @escaping @Sendable (Int64) -> Void
+    ) {
         self.partial = partial
         self.offset = offset
         self.size = size
+        self.onFirstBytes = onFirstBytes
         self.onProgress = onProgress
     }
 
@@ -120,6 +135,10 @@ final class Transfer {
     func append(_ data: Data) -> TransferFailure? {
         // More than the pinned size can never become the right file.
         guard Int64(data.count) <= size - position else { return .wrongSize }
+        if !hasBytes, !data.isEmpty {
+            if let problem = onFirstBytes(position) { return problem }
+            hasBytes = true
+        }
         for region in data.regions {
             let problem: TransferFailure? = region.withUnsafeBytes { buffer in
                 var written = 0
@@ -147,6 +166,8 @@ final class Transfer {
             if let error = error as? URLError {
                 if error.code == .cancelled {
                     result = .cancelled
+                } else if DownloadRules.meansUnreachable(error.code) {
+                    result = .unreachable
                 } else if DownloadRules.isTransient(error.code) {
                     result = .connection("the connection was lost")
                 } else {

@@ -169,7 +169,7 @@ struct ParakeetSetup: View {
     private func descriptor(_ facts: ModelFacts) -> ModelDescriptor {
         ModelDescriptor(
             id: model.model, name: facts.name, purpose: facts.purpose, kind: .pinnedDownload,
-            downloadSize: facts.downloadBytes, source: "\(facts.sourceHost)/\(facts.repository)",
+            downloadSize: facts.downloadBytes, source: facts.source,
             revision: facts.revision, license: facts.license, attribution: facts.attribution
         )
     }

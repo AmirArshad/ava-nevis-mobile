@@ -10,9 +10,9 @@ public struct ModelConsentFacts: Hashable, Sendable {
     public var downloadBytes: Int64
     /// The rounded size and the exact one: `632.2 MB (632,169,729 bytes)`.
     public var downloadSize: String
-    public var sourceHost: String
-    public var repository: String
-    /// The first characters of the pinned revision.
+    /// Every place the files may come from, in words.
+    public var source: String
+    /// The first characters of the original's pinned revision.
     public var revision: String
     public var license: String
     public var attribution: String
@@ -32,8 +32,7 @@ extension PinnedModel {
             purpose: purpose,
             downloadBytes: bytes,
             downloadSize: "\(rounded) (\(exact) bytes)",
-            sourceHost: host,
-            repository: repository,
+            source: sourceDescription,
             revision: String(revision.prefix(7)),
             license: license,
             attribution: attribution,

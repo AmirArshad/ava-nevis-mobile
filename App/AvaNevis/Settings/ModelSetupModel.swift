@@ -12,7 +12,7 @@ enum DownloadGate: Hashable {
 
     init(facts: ModelFacts?, details: ModelProgressDetails?, freeBytes: Int64?) {
         guard let facts, let details, let bytes = facts.downloadBytes, bytes > 0, details.neededBytes > 0,
-              [facts.name, facts.purpose, facts.sourceHost, facts.repository, facts.revision, facts.license]
+              [facts.name, facts.purpose, facts.source, facts.revision, facts.license]
                   .allSatisfy({ !$0.isEmpty })
         else { self = .factsMissing; return }
         if let freeBytes, freeBytes < details.neededBytes {

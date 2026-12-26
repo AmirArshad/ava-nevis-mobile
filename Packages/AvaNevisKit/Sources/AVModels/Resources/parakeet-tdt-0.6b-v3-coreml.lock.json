@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "comment": "Pinned model files. Read from the source's file listing at the pinned revision. sha256Source says where each SHA-256 came from: 'metadata' is the one the source publishes for a large file (its LFS object ID; the file itself was not fetched), 'computed' is a hash of the small file fetched at the pinned revision. gitBlobSHA1 is an extra record and is never checked: the git blob ID in the source's metadata, which is SHA-1 over 'blob <size>', a zero byte and the contents. The file whose SHA-256 was computed for 'int8-v2' had that ID. The app installs 'defaultVariant'. For 'int8-v2' the hashes of the encoder were read from metadata, but for its model.mil, the only one of its files that was fetched; the other entries are those of 'int8'. 'int8' is kept as the record of what earlier installs hold; its encoder is really 6-bit palettized and can corrupt words.",
+  "comment": "Pinned model files. Read from the source's file listing at the pinned revision. sha256Source says where each SHA-256 came from: 'metadata' is the one the source publishes for a large file (its LFS object ID; the file itself was not fetched), 'computed' is a hash of the small file fetched at the pinned revision. gitBlobSHA1 is an extra record and is never checked: the git blob ID in the source's metadata, which is SHA-1 over 'blob <size>', a zero byte and the contents. The file whose SHA-256 was computed for 'int8-v2' had that ID. The app installs 'defaultVariant'. For 'int8-v2' the hashes of the encoder were read from metadata, but for its model.mil, the only one of its files that was fetched; the other entries are those of 'int8'. 'int8' is kept as the record of what earlier installs hold; its encoder is really 6-bit palettized and can corrupt words. 'host', 'repository' and 'revision' name the original, which stays the identity of the set. 'mirror' is AvaNevis's own unmodified copy of the files of 'int8-v2', tagged avanevis-r1, and is asked first; both must match the same sizes and hashes.",
   "model": {
     "id": "parakeet-tdt-0.6b-v3-coreml",
     "name": "Parakeet v3",
@@ -8,8 +8,13 @@
     "host": "huggingface.co",
     "repository": "FluidInference/parakeet-tdt-0.6b-v3-coreml",
     "revision": "7dd20fe6b1797d35f5e3307e8b1732d9a178edfe",
+    "mirror": {
+      "host": "huggingface.co",
+      "repository": "avanevis/parakeet-tdt-0.6b-v3-coreml",
+      "revision": "a2829cfd68370ad49e6cf83b3340cef96d303a36"
+    },
     "license": "CC-BY-4.0",
-    "attribution": "Parakeet TDT 0.6B v3 by NVIDIA (https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), converted to Core ML by FluidInference (https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-coreml). Licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).",
+    "attribution": "Parakeet TDT 0.6B v3 by NVIDIA (https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), converted to Core ML by FluidInference (https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-coreml). Licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). AvaNevis downloads an unmodified copy that it hosts (https://huggingface.co/avanevis/parakeet-tdt-0.6b-v3-coreml), or the original if that copy is not available.",
     "defaultVariant": "int8-v2",
     "variants": [
       {

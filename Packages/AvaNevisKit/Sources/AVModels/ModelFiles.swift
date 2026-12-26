@@ -34,6 +34,11 @@ struct InstallReceipt: Codable, Hashable, Sendable {
     /// The set as it was installed. It tells whether an older set is whole
     /// after the catalogue has moved on.
     var files: [PinnedFile]
+    /// Which source each file came from, by its path. More than one when a file
+    /// was begun from one and finished from another. A file is left out when it is
+    /// not known, such as one that arrived before this was recorded. It is a
+    /// record and decides nothing.
+    var sources: [String: [ModelSource]]?
 }
 
 enum FileCheck: Hashable, Sendable {
@@ -62,6 +67,7 @@ struct InstalledSet: Sendable {
 ///     models/<model>/<revision>/<files>, installed.json
 ///     model-staging/<model>/<revision>/files/<files>      verified, complete
 ///     model-staging/<model>/<revision>/partial/<key>      still arriving
+///     model-staging/<model>/<revision>/sources.json       where those came from
 ///     model-staging/<model>/<revision>/replaced/          the variant that was
 ///         installed, kept until the one that takes its place has a receipt.
 ///         Never used meanwhile, only put back if the new one fails
@@ -193,6 +199,51 @@ struct ModelFiles: Sendable {
         return hasher.finalize().hexString == file.sha256 ? .good : .wrong
     }
 
+    // MARK: Where files came from
+
+    private func sourcesRecord(_ model: PinnedModel) -> URL {
+        stagingFolder(model).appendingPathComponent("sources.json", isDirectory: false)
+    }
+
+    /// By `partialName`. Empty when there is no record, or none that can be read.
+    private func recordedSources(_ model: PinnedModel) -> [String: [ModelSource]] {
+        let url = sourcesRecord(model)
+        guard FileState.of(url).kind == .file, let data = try? Data(contentsOf: url) else { return [:] }
+        return (try? JSONDecoder().decode([String: [ModelSource]].self, from: data)) ?? [:]
+    }
+
+    private func recordSources(_ sources: [String: [ModelSource]], of model: PinnedModel) throws {
+        let url = sourcesRecord(model)
+        try requireInside(url)
+        try DurableFile.writeAtomically(try JSONEncoder().encode(sources), to: url)
+    }
+
+    /// Call before bytes from `source` are written at `start` of the file's
+    /// partial. The record is then never behind what is on disk.
+    func note(_ source: ModelSource, for file: PinnedFile, of model: PinnedModel, from start: Int64) throws {
+        var all = recordedSources(model)
+        let name = partialName(file)
+        if start == 0 {
+            all[name] = [source]
+        } else {
+            // Bytes of unknown origin stay unknown.
+            guard let known = all[name], !known.contains(source) else { return }
+            all[name] = known + [source]
+        }
+        try recordSources(all, of: model)
+    }
+
+    /// An installed set that goes back to staging takes along what its receipt
+    /// says about the files that are still in it.
+    private func keepSources(from folder: URL, of model: PinnedModel) throws {
+        guard case .valid(let receipt) = receipt(in: folder), receipt.manifestDigest == model.manifestDigest else { return }
+        var all = recordedSources(model)
+        for file in model.files where FileState.of(folder.appendingPathComponent(file.path)).kind == .file {
+            all[partialName(file)] = receipt.sources?[file.path]
+        }
+        try recordSources(all, of: model)
+    }
+
     // MARK: Changing
 
     /// Creates the two roots, keeps them out of device backups and lets the
@@ -301,6 +352,10 @@ struct ModelFiles: Sendable {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let recorded = recordedSources(model)
+        let sources = Dictionary(uniqueKeysWithValues: model.files.compactMap { file in
+            recorded[partialName(file)].map { (file.path, $0) }
+        })
         let receipt = InstallReceipt(
             schemaVersion: InstallReceipt.currentSchema,
             modelID: model.id.rawValue,
@@ -308,7 +363,8 @@ struct ModelFiles: Sendable {
             variant: model.variant,
             manifestDigest: model.manifestDigest,
             installedAt: date,
-            files: model.files
+            files: model.files,
+            sources: sources.isEmpty ? nil : sources
         )
         let url = installFolder(model).appendingPathComponent(SafePath.receiptName)
         try DurableFile.writeAtomically(try encoder.encode(receipt), to: url)
@@ -362,6 +418,8 @@ struct ModelFiles: Sendable {
         let target = stagedFiles(model)
         if FileState.of(source).kind == .folder, FileState.of(target).kind == .nothing {
             try createFolder(target.deletingLastPathComponent())
+            // Only a record: it must not keep a damaged set in place.
+            try? keepSources(from: source, of: model)
             try move(source, to: target)
             try DurableFile.syncDirectory(source.deletingLastPathComponent())
         } else {

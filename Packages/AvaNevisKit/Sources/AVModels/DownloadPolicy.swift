@@ -12,7 +12,7 @@ struct DownloadPolicy: Sendable {
 
     /// `huggingface.co` serves small files itself and sends large ones to
     /// `us.aws.cdn.hf.co`. Those are the hosts seen in the redirects of the
-    /// pinned files when the manifest was made. If the source moves to another
+    /// pinned files, of the mirror and of the original, when each was pinned. If the source moves to another
     /// delivery host, downloads fail with a clear message until it is added.
     static let production = DownloadPolicy(
         scheme: "https",
@@ -76,6 +76,18 @@ enum DownloadRules {
 
     static func isTransient(httpStatus: Int) -> Bool {
         [408, 429, 500, 502, 503, 504].contains(httpStatus)
+    }
+
+    /// Whether an answer means that this source does not have the file or cannot
+    /// serve it, so that another source may be asked. The same answers as on the
+    /// desktop; the host says 401 for a repository that is gone. The last group
+    /// counts once the attempts at it are used up.
+    static func meansUnavailable(httpStatus: Int) -> Bool {
+        [401, 403, 404, 410].contains(httpStatus) || (500..<600).contains(httpStatus)
+    }
+
+    static func meansUnreachable(_ code: URLError.Code) -> Bool {
+        [.cannotConnectToHost, .cannotFindHost, .dnsLookupFailed].contains(code)
     }
 
     /// A foreground session that keeps nothing: no cookies, cache or credentials.
