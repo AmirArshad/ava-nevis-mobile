@@ -78,6 +78,7 @@ final class ShareReceiveModel {
         onProgress: @escaping @Sendable (Double) -> Void
     ) async -> Result<SharedFile, ShareFailure> {
         let activeTask = Mutex<Task<Result<SharedFile, ShareFailure>, Never>?>(nil)
+        let isCancelled = Mutex(false)
 
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
@@ -95,8 +96,8 @@ final class ShareReceiveModel {
                 // copy off. If time expires, cancel the work so incoming remains are cleaned up.
                 ProcessInfo.processInfo.performExpiringActivity(withReason: "Copy shared file to AvaNevis") { expired in
                     if expired {
-                        activeTask.withLock { $0?.cancel() }
-                        finish(.failure(.notCopied))
+                        // A copy that goes on answers itself: it may be finished already.
+                        if let work = activeTask.withLock({ $0 }) { work.cancel() } else { finish(.failure(.notCopied)) }
                         return
                     }
                     let doneSemaphore = DispatchSemaphore(value: 0)
@@ -113,11 +114,13 @@ final class ShareReceiveModel {
                         return result
                     }
                     activeTask.withLock { $0 = work }
-                    if Task.isCancelled { work.cancel() }
+                    // Cancelled before there was anything to cancel.
+                    if isCancelled.withLock({ $0 }) { work.cancel() }
                     doneSemaphore.wait()
                 }
             }
         } onCancel: {
+            isCancelled.withLock { $0 = true }
             activeTask.withLock { $0?.cancel() }
         }
     }
@@ -198,7 +201,10 @@ final class ShareReceiveModel {
                     defer { if accessed { url.stopAccessingSecurityScopedResource() } }
 
                     let copyAt: @Sendable (URL) -> Result<SharedFile, ShareFailure> = { readableURL in
-                        let name = Self.resolvedName(suggestedName: suggestedName, url: readableURL)
+                        let name = SafeFileName.name(
+                            suggested: suggestedName, source: readableURL,
+                            usualEnding: UTType(typeIdentifier)?.preferredFilenameExtension
+                        )
                         let semaphore = DispatchSemaphore(value: 0)
                         let box = Mutex<Result<SharedFile, ShareFailure>>(.failure(.notCopied))
                         let copyTask = Task {
@@ -293,17 +299,6 @@ final class ShareReceiveModel {
             return id
         }
         return ids.first
-    }
-
-    private nonisolated static func resolvedName(suggestedName: String?, url: URL) -> String {
-        let urlName = url.lastPathComponent
-        guard let suggested = suggestedName, !suggested.isEmpty else { return urlName }
-        // Preserve extension from the URL if suggestedName omits it.
-        if (suggested as NSString).pathExtension.isEmpty {
-            let ext = url.pathExtension
-            return ext.isEmpty ? suggested : "\(suggested).\(ext)"
-        }
-        return suggested
     }
 
     private nonisolated static func mapReceiveError(_ error: SharedFileReceiveError) -> ShareFailure {
