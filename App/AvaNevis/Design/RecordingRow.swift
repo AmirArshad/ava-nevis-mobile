@@ -9,8 +9,10 @@ struct RecordingRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: AvaTheme.gap) {
-            Text(recording.title).font(.headline).foregroundStyle(AvaTheme.ink)
-            RecordingFacts(recording: recording)
+            VStack(alignment: .leading, spacing: AvaTheme.small) {
+                Text(recording.title).font(.headline).foregroundStyle(AvaTheme.ink)
+                RecordingFacts(recording: recording)
+            }
             if let reason = recording.endReason?.earlyEndText {
                 StatusLine(text: reason, tone: .warning)
             }
@@ -24,6 +26,7 @@ struct RecordingRow: View {
         .fixedSize(horizontal: false, vertical: true)
         .font(AvaTheme.metadata)
         .padding(.vertical, AvaTheme.gap)
+        .separatorFromEdge()
         .accessibilityElement(children: .combine)
     }
 
@@ -59,6 +62,11 @@ struct RecordingRow: View {
         case .failed(let code, let message): .failed(code: code, message: message)
         }
     }
+}
+
+extension View {
+    /// The line below a row starts at its edge. By itself it starts at the words of a label.
+    func separatorFromEdge() -> some View { alignmentGuide(.listRowSeparatorLeading) { $0[.leading] } }
 }
 
 /// Date and length, the same in every list of recordings.

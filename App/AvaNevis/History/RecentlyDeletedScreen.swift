@@ -118,8 +118,10 @@ private struct DeletedRecordingRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: AvaTheme.gap) {
-            Text(verbatim: entry.recording.title).font(.headline).foregroundStyle(AvaTheme.ink)
-            RecordingFacts(recording: entry.recording)
+            VStack(alignment: .leading, spacing: AvaTheme.small) {
+                Text(verbatim: entry.recording.title).font(.headline).foregroundStyle(AvaTheme.ink)
+                RecordingFacts(recording: entry.recording)
+            }
             ViewThatFits(in: .horizontal) {
                 HStack { status; Spacer(minLength: 4); size }
                 VStack(alignment: .leading, spacing: AvaTheme.gap) { status; size }
@@ -129,6 +131,7 @@ private struct DeletedRecordingRow: View {
         .fixedSize(horizontal: false, vertical: true)
         .font(AvaTheme.metadata)
         .padding(.vertical, AvaTheme.gap)
+        .separatorFromEdge()
         .accessibilityElement(children: .combine)
     }
 

@@ -78,9 +78,9 @@ struct TranscriptLine: View {
                 .frame(maxWidth: .infinity, alignment: edge)
                 .accessibilityAddTraits(state == .active ? .isSelected : [])
         }
-        .padding(.horizontal, AvaTheme.inset).padding(.vertical, AvaTheme.gap)
-        .frame(maxWidth: 640, alignment: .leading)
-        .background(state == .active ? AvaTheme.surface : Color.clear, in: .rect(cornerRadius: AvaTheme.radius))
+        .padding(AvaTheme.gap)
+        .frame(maxWidth: AvaTheme.readingWidth, alignment: .leading)
+        .background(state == .active ? AvaTheme.surface : Color.clear, in: .rect(cornerRadius: AvaTheme.contentRadius))
     }
 
     @ViewBuilder private var metadata: some View {
@@ -96,6 +96,7 @@ struct EngineBadge: View {
     let name: String
     var body: some View {
         Label(name, systemImage: "text.bubble")
+            .labelStyle(RowLabelStyle())
             .font(.subheadline).foregroundStyle(AvaTheme.companion)
             .accessibilityLabel("Transcribed by \(name)")
     }
@@ -112,7 +113,7 @@ struct GapMarker: View {
                 .accessibilityLabel(gap.spokenText)
             Hairline()
         }
-        .padding(.horizontal, AvaTheme.inset)
+        .padding(.horizontal, AvaTheme.gap)
     }
 }
 

@@ -46,12 +46,13 @@ private struct CentredTitle: ViewModifier {
 
 private struct ReadableForm: ViewModifier {
     @State private var width: CGFloat = 0
-    private static let readable: CGFloat = 720
+    private static let readable = AvaTheme.columnWidth
 
     func body(content: Content) -> some View {
         content
             .contentMargins(.horizontal, width > Self.readable + 40 ? (width - Self.readable) / 2 : nil, for: .scrollContent)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .listSectionSpacing(AvaTheme.section)
             .scrollContentBackground(.hidden)
             .background(AvaTheme.background)
     }

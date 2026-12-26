@@ -35,7 +35,7 @@ struct TranscriptReader<Header: View>: View {
                         }
                     }
                 }
-                .frame(maxWidth: 640)
+                .frame(maxWidth: AvaTheme.readingWidth)
                 .padding(.horizontal, AvaTheme.gap)
                 .padding(.bottom, AvaTheme.section)
                 .frame(maxWidth: .infinity)
@@ -118,7 +118,8 @@ struct MomentMarker: View {
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, AvaTheme.inset)
+        .labelStyle(RowLabelStyle())
+        .padding(.horizontal, AvaTheme.gap)
         .accessibilityLabel("Jump to marked moment at \(DurationText.spoken(position))")
     }
 }

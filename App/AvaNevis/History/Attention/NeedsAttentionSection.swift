@@ -65,12 +65,12 @@ struct NeedsAttentionSection: View {
             AttentionProgressOrFailure(state: state)
             if !state.isBusy, !entry.actions.isEmpty {
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: AvaTheme.gap) { buttons(entry.actions, capture).lineLimit(1) }
-                    VStack(alignment: .leading, spacing: AvaTheme.gap) {
-                        HStack(spacing: AvaTheme.gap) { buttons(entry.actions.dropLast(), capture).lineLimit(1) }
+                    HStack(spacing: AvaTheme.groupGap) { buttons(entry.actions, capture).lineLimit(1) }
+                    VStack(alignment: .leading, spacing: AvaTheme.groupGap) {
+                        HStack(spacing: AvaTheme.groupGap) { buttons(entry.actions.dropLast(), capture).lineLimit(1) }
                         buttons(entry.actions.suffix(1), capture)
                     }
-                    VStack(alignment: .leading, spacing: AvaTheme.gap) { buttons(entry.actions, capture) }
+                    VStack(alignment: .leading, spacing: AvaTheme.groupGap) { buttons(entry.actions, capture) }
                 }
                 if entry.actions.contains(.checkAgain), let checkedAt = model.checkedAt, !model.isChecking {
                     Text("Last checked at \(checkedAt, format: .dateTime.hour().minute().second()).")
@@ -79,6 +79,7 @@ struct NeedsAttentionSection: View {
             }
         }
         .padding(.vertical, AvaTheme.gap)
+        .separatorFromEdge()
     }
 
     private func buttons(_ actions: some Sequence<AttentionAction>, _ capture: KeptCapture?) -> some View {
@@ -113,6 +114,7 @@ struct NeedsAttentionSection: View {
             Spacer(minLength: 0)
             DismissButton { model.dismissImported() }
         }
+        .separatorFromEdge()
     }
 }
 
@@ -133,6 +135,7 @@ struct UnreadableEntryRow: View {
             }
         }
         .padding(.vertical, AvaTheme.gap)
+        .separatorFromEdge()
     }
 }
 
@@ -149,7 +152,7 @@ struct AttentionText: View {
     var body: some View {
         VStack(alignment: .leading, spacing: AvaTheme.small) {
             HStack(alignment: .firstTextBaseline, spacing: AvaTheme.gap) {
-                Image(systemName: entry.tone.symbol).fontWeight(.regular).foregroundStyle(entry.tone.color).accessibilityHidden(true)
+                RowSymbol(name: entry.tone.symbol).foregroundStyle(entry.tone.color)
                 Text(verbatim: entry.title).foregroundStyle(entry.tone == .neutral ? AvaTheme.secondary : AvaTheme.ink)
             }
             .font(entry.tone == .neutral ? .subheadline.bold() : .headline)
@@ -227,6 +230,7 @@ struct AttentionNoticeRow: View {
             Spacer(minLength: 0)
             if let dismiss { DismissButton(action: dismiss) }
         }
+        .separatorFromEdge()
     }
 }
 

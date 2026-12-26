@@ -230,7 +230,7 @@ private struct RecordingHeader: View {
                 .onChange(of: editing.wrappedValue) { if !editing.wrappedValue { commit() } }
                 // A page that goes away does not report that the field lost the focus.
                 .onDisappear { commit() }
-            VStack(alignment: .leading, spacing: AvaTheme.gap) {
+            VStack(alignment: .leading, spacing: AvaTheme.small) {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: AvaTheme.inset) { date; length }
                     VStack(alignment: .leading, spacing: AvaTheme.gap) { date; length }
@@ -258,8 +258,9 @@ private struct RecordingHeader: View {
                 .accessibilityHint("Shows what made this transcript")
             }
         }
+        .labelStyle(RowLabelStyle())
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, AvaTheme.inset)
+        .padding(.horizontal, AvaTheme.gap)
     }
 
     private var date: some View {
@@ -296,16 +297,17 @@ private struct TranscriptStatus: View {
                 }
                 if state == .needsSetup {
                     if let host {
-                        Button("Set up model", systemImage: "arrow.down.circle") { host.openModelSetup() }.contentButton(.secondary)
+                        Button("Set up model", systemImage: "arrow.down.circle") { host.openModelSetup() }.contentButton(.secondary, maxWidth: .infinity)
                     } else {
                         Text("Set up the model in Settings.").foregroundStyle(AvaTheme.secondary)
                     }
                 }
-                TranscriptionButton(row: row, actions: actions, host: host).contentButton(.secondary)
+                TranscriptionButton(row: row, actions: actions, host: host).contentButton(.secondary, maxWidth: .infinity)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(AvaTheme.inset)
             .background(AvaTheme.surface, in: .rect(cornerRadius: AvaTheme.contentRadius))
+            .padding(.horizontal, AvaTheme.gap)
         }
     }
 

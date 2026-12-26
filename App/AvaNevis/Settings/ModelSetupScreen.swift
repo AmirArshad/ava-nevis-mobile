@@ -19,13 +19,12 @@ struct ModelSetupScreen: View {
 
 /// A scrolling column of cards with a readable width.
 struct SetupPage<Content: View>: View {
-    var spacing = AvaTheme.section
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: spacing) { content() }
-                .frame(maxWidth: 540, alignment: .leading)
+            VStack(alignment: .leading, spacing: AvaTheme.section) { content() }
+                .frame(maxWidth: AvaTheme.columnWidth, alignment: .leading)
                 .padding()
                 .frame(maxWidth: .infinity)
         }
@@ -41,7 +40,7 @@ struct ParakeetSetupScreen: View {
     @Environment(AppPreferences.self) private var preferences
 
     var body: some View {
-        SetupPage(spacing: AvaTheme.inset) {
+        SetupPage {
             ParakeetSetup(model: ModelSetupModel(services: services, dependencies: dependencies, preferences: preferences))
         }
         .navigationTitle("Parakeet v3")
@@ -105,17 +104,17 @@ struct ParakeetSetup: View {
             }
             if presentation.showsMobileData, !presentation.showsFacts { mobileDataToggle }
             ForEach(presentation.actions.filter { !$0.startsDownload && !$0.isMaintenance }, id: \.self) { action in
-                Button(action.title) { tapped(action) }.contentButton(.secondary)
+                Button(action.title) { tapped(action) }.contentButton(.secondary, maxWidth: .infinity)
             }
         }
     }
 
     @ViewBuilder private func maintenance(_ actions: [ModelSetupPresentation.Action]) -> some View {
         if !actions.isEmpty {
-            VStack(alignment: .leading, spacing: AvaTheme.gap) {
+            VStack(spacing: AvaTheme.groupGap) {
                 ForEach(actions, id: \.self) { action in
                     Button(action.title, role: action.isDestructive ? .destructive : nil) { tapped(action) }
-                        .contentButton(action.isDestructive ? .destructive : .secondary)
+                        .contentButton(action.isDestructive ? .destructive : .secondary, maxWidth: .infinity)
                 }
             }
         }
@@ -147,7 +146,7 @@ struct ParakeetSetup: View {
                 text: String(localized: "Not enough free storage. \(ModelSetupPresentation.bytes(needed - free)) more is needed."),
                 tone: .warning
             )
-            Button("Check storage again") { Task { await model.refresh() } }.contentButton(.secondary)
+            Button("Check storage again") { Task { await model.refresh() } }.contentButton(.secondary, maxWidth: .infinity)
         }
     }
 
@@ -224,7 +223,7 @@ private struct DownloadFacts: View {
     private func fact(_ label: LocalizedStringKey, _ value: String) -> some View {
         ViewThatFits(in: .horizontal) {
             HStack { Text(label); Spacer(); Text(value).foregroundStyle(AvaTheme.ink) }
-            VStack(alignment: .leading) { Text(label); Text(value).foregroundStyle(AvaTheme.ink) }
+            VStack(alignment: .leading, spacing: 0) { Text(label); Text(value).foregroundStyle(AvaTheme.ink) }
         }
         .accessibilityElement(children: .combine)
     }
@@ -238,12 +237,12 @@ struct EngineUse: View {
     @Environment(AppPreferences.self) private var preferences
 
     var body: some View {
-        VStack(alignment: .leading, spacing: AvaTheme.gap) {
+        VStack(alignment: .leading, spacing: AvaTheme.groupGap) {
             if preferences.transcriptionEngine == engine {
                 StatusLine(text: String(localized: "Chosen for new recordings"), tone: .success)
             } else {
                 Text("Installed, but not chosen for new recordings.").foregroundStyle(AvaTheme.secondary)
-                Button("Use for new recordings") { Task { await choose() } }.contentButton(.secondary)
+                Button("Use for new recordings") { Task { await choose() } }.contentButton(.secondary, maxWidth: .infinity)
             }
             if let problem { StatusLine(text: problem, tone: .warning) }
         }

@@ -116,12 +116,13 @@ struct RecoverySheet: View {
             AttentionProgressOrFailure(state: item.state)
             if !item.state.isBusy {
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: AvaTheme.gap) { buttonPair(item) }
-                    VStack(alignment: .leading, spacing: AvaTheme.gap) { buttonPair(item) }
+                    HStack(spacing: AvaTheme.groupGap) { buttonPair(item) }
+                    VStack(alignment: .leading, spacing: AvaTheme.groupGap) { buttonPair(item) }
                 }
             }
         }
         .padding(.vertical, AvaTheme.gap)
+        .separatorFromEdge()
     }
 
     @ViewBuilder private func buttonPair(_ item: KeptCaptureItem) -> some View {

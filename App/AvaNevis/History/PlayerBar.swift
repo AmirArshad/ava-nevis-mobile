@@ -26,9 +26,10 @@ struct PlayerBar: View {
                 scrubber
                 controls
             }
+            // As wide as the words above.
+            .frame(maxWidth: AvaTheme.readingWidth - 2 * AvaTheme.gap)
             .padding(.horizontal, AvaTheme.inset)
             .padding(.vertical, AvaTheme.gap)
-            .frame(maxWidth: 640)
         }
         .frame(maxWidth: .infinity)
         .background(AvaTheme.surface)

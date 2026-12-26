@@ -18,7 +18,8 @@ struct OlderTranscriptsButton: View {
             .padding(.horizontal, AvaTheme.inset)
             .padding(.vertical, AvaTheme.gap)
             .frame(maxWidth: .infinity, minHeight: AvaTheme.target)
-            .background(AvaTheme.surface, in: .rect(cornerRadius: AvaTheme.radius))
+            .background(AvaTheme.surface, in: .rect(cornerRadius: AvaTheme.contentRadius))
+            .padding(.horizontal, AvaTheme.gap)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -256,7 +257,7 @@ private struct OlderTranscriptReader: View {
                 header
                 if timeline.lines.isEmpty {
                     StatusLine(text: String(localized: "No speech transcribed"), symbol: "text.bubble")
-                        .padding(.horizontal, AvaTheme.inset)
+                        .padding(.horizontal, AvaTheme.gap)
                 }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) { PlayerBar(player: player, markers: timeline.markers) }
@@ -284,6 +285,7 @@ private struct OlderTranscriptReader: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(AvaTheme.inset)
             .background(AvaTheme.surface, in: .rect(cornerRadius: AvaTheme.contentRadius))
+            .padding(.horizontal, AvaTheme.gap)
         }
 
         private func load() async {

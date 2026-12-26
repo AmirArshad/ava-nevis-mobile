@@ -10,7 +10,7 @@ struct RecordStartSheet: View {
         NavigationStack {
             ScrollView {
                 content
-                    .frame(maxWidth: 540)
+                    .frame(maxWidth: AvaTheme.columnWidth)
                     .padding()
                     .frame(maxWidth: .infinity)
             }

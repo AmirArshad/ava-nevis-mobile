@@ -156,18 +156,20 @@ struct AppLockCover: View {
     var body: some View {
         ScrollView {
             VStack(spacing: AvaTheme.section) {
-                Image(systemName: "lock.fill")
-                    .font(.largeTitle).foregroundStyle(AvaTheme.accent)
-                    .accessibilityHidden(true)
-                Text(lock.isLocked ? "AvaNevis is locked" : "AvaNevis")
-                    .font(AvaTheme.coverHeading).tracking(em: -0.02, of: .title2)
-                    .foregroundStyle(AvaTheme.ink)
-                    .accessibilityAddTraits(.isHeader)
+                VStack(spacing: AvaTheme.inset) {
+                    Image(systemName: "lock.fill")
+                        .font(.largeTitle).foregroundStyle(AvaTheme.accent)
+                        .accessibilityHidden(true)
+                    Text(lock.isLocked ? "AvaNevis is locked" : "AvaNevis")
+                        .font(AvaTheme.coverHeading).tracking(em: -0.02, of: .title2)
+                        .foregroundStyle(AvaTheme.ink)
+                        .accessibilityAddTraits(.isHeader)
+                }
                 if let recording = CoverRecordingStatus(lock.recorderStatus) {
                     VStack(spacing: AvaTheme.gap) {
                         StatusLine(text: recording.text, tone: recording.tone, symbol: recording.symbol).font(.headline)
                         RecordingTimer(seconds: recording.elapsed)
-                        if lock.isLocked, recording.canStop { stopButton }
+                        if lock.isLocked, recording.canStop { stopButton.padding(.top, AvaTheme.inset) }
                     }
                 } else if let result = lock.stopResult {
                     StatusLine(text: result.text, tone: result.isSaved ? .success : .warning)
@@ -177,12 +179,12 @@ struct AppLockCover: View {
                     Button { Task { await lock.unlock() } } label: {
                         Label("Unlock", systemImage: "lock.open")
                     }
-                    .contentButton(.primary, maxWidth: 280)
+                    .contentButton(.primary, minSize: RecordControls.soleSize, maxWidth: 280)
                     .disabled(lock.isAuthenticating)
                 }
             }
             .multilineTextAlignment(.center)
-            .frame(maxWidth: 540).padding()
+            .frame(maxWidth: AvaTheme.columnWidth).padding()
             .frame(maxWidth: .infinity)
         }
         .defaultScrollAnchor(.center, for: .alignment)
@@ -194,7 +196,7 @@ struct AppLockCover: View {
         Button { Task { await lock.stopRecording(with: commands) } } label: {
             Label("Stop and save", systemImage: "stop.fill")
         }
-        .contentButton(.recordingStop, maxWidth: 280)
+        .contentButton(.recordingStop, minSize: RecordControls.soleSize, maxWidth: 280)
         .disabled(lock.isStoppingRecording)
     }
 }

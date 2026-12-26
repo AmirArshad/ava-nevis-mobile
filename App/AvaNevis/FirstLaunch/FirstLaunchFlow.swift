@@ -82,7 +82,8 @@ private extension View {
     func stepButton(_ title: LocalizedStringKey, isMain: Bool = true, action: @escaping () -> Void) -> some View {
         safeAreaInset(edge: .bottom) {
             Button(title, action: action)
-                .contentButton(isMain ? .primary : .secondary, maxWidth: 508)
+                .contentButton(isMain ? .primary : .secondary, minSize: RecordControls.soleSize, maxWidth: .infinity)
+                .frame(maxWidth: AvaTheme.columnWidth)
                 .padding()
                 .frame(maxWidth: .infinity)
                 .background(AvaTheme.background)
@@ -151,14 +152,19 @@ private struct BackupStep: View {
                 purpose: String(localized: "Include them, and a backup can bring them back if this \(device) is lost. With iCloud Backup on, they are uploaded to your iCloud.")
             ) {
                 Text("Keep them out, and they exist only on this \(device). If it is lost, they are lost too.").foregroundStyle(AvaTheme.secondary)
-                Button("Include recordings") { choose(true) }.contentButton(.secondary)
-                Button("Keep out of backups") { choose(false) }.contentButton(.secondary)
+                VStack(spacing: AvaTheme.groupGap) {
+                    Button("Include recordings") { choose(true) }.contentButton(.secondary, maxWidth: .infinity)
+                    Button("Keep out of backups") { choose(false) }.contentButton(.secondary, maxWidth: .infinity)
+                }
                 if let problem = backup.problem { StatusLine(text: problem, tone: .error) }
             }
             .disabled(backup.isApplying)
-            Text(BackupWording.neverIncluded).foregroundStyle(AvaTheme.secondary)
-            Text("You can change this in Settings. If you skip it, iOS includes recordings in the backup.")
-                .foregroundStyle(AvaTheme.secondary)
+            VStack(alignment: .leading, spacing: AvaTheme.gap) {
+                Text(BackupWording.neverIncluded)
+                Text("You can change this in Settings. If you skip it, iOS includes recordings in the backup.")
+            }
+            .font(.subheadline)
+            .foregroundStyle(AvaTheme.secondary)
             Button("Decide later") { model.next() }.contentButton(.quiet)
         }
         .navigationTitle("Device backup")

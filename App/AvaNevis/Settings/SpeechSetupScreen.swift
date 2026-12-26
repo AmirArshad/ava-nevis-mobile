@@ -10,7 +10,7 @@ struct SpeechSetupScreen: View {
 
     var body: some View {
         let device = SettingsDependencies.deviceName
-        SetupPage(spacing: AvaTheme.inset) {
+        SetupPage {
             SpeechSetup(model: SpeechLanguageModel(speech: dependencies.speech, deviceName: device)) {
                 if choosesEngine { preferences.transcriptionEngine = .appleSpeech }
             }
@@ -60,7 +60,7 @@ struct SpeechSetup: View {
                     }
                     if presentation.actions.contains(.release) {
                         Button(SpeechLanguagePresentation.Action.release.title, role: .destructive) { confirming = true }
-                            .contentButton(.destructive)
+                            .contentButton(.destructive, maxWidth: .infinity)
                     }
                 } else {
                     if !model.hasLoaded || model.descriptor != nil {
@@ -89,7 +89,7 @@ struct SpeechSetup: View {
         ) {
             NavigationLink { LanguageScreen(engine: .appleSpeech) } label: {
                 Label(language.map(LanguageNames.name) ?? String(localized: "Choose a language"), systemImage: "globe")
-                    .contentLinkLabel()
+                    .contentLinkLabel(maxWidth: .infinity)
             }
             .contentLink()
             if model.isUnsupported, let language {
@@ -110,7 +110,7 @@ struct SpeechSetup: View {
                 Text($0).font(.footnote).foregroundStyle(AvaTheme.secondary)
             }
             if presentation.actions.contains(.cancel) {
-                Button(SpeechLanguagePresentation.Action.cancel.title) { run(.cancel) }.contentButton(.secondary)
+                Button(SpeechLanguagePresentation.Action.cancel.title) { run(.cancel) }.contentButton(.secondary, maxWidth: .infinity)
             }
         }
     }

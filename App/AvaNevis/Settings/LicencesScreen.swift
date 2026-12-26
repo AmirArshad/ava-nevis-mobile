@@ -88,7 +88,7 @@ private struct LicenceDetail: View {
                 if let text = entry.text { Text(verbatim: text).font(.footnote) }
             }
             .textSelection(.enabled)
-            .frame(maxWidth: 640, alignment: .leading)
+            .frame(maxWidth: AvaTheme.readingWidth, alignment: .leading)
             .padding()
             .frame(maxWidth: .infinity)
         }
