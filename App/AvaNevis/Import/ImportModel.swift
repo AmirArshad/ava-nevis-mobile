@@ -10,6 +10,9 @@ import SwiftUI
 @Observable
 final class ImportModel {
     private(set) var state = ImportState()
+    /// The `SharedFile.id` currently being checked, confirmed or imported, or `nil` when idle or
+    /// not a shared file.
+    private(set) var currentSharedID: ImportID?
     /// Engine and language for the chosen file, or as in Settings before there is one.
     private(set) var choice: ImportChoice
     private(set) var plan: AfterStopPlan?
@@ -20,6 +23,9 @@ final class ImportModel {
 
     /// The Import tab can be seen, and moves the focus of VoiceOver to a result itself.
     @ObservationIgnored var isOnScreen = false
+    /// Called once a shared file's recording has been saved to the library, so its waiting copy
+    /// can be removed. Never called on refusal, cancel, replacement or quit.
+    @ObservationIgnored var onSavedSharedFile: (@MainActor (ImportID) async -> Void)?
 
     let device: String
     @ObservationIgnored private let importer: any MediaImporter
@@ -93,7 +99,13 @@ final class ImportModel {
     }
 
     /// Clears up after an earlier run of the app and says what it did not finish.
-    func settleLeftovers() async { unfinished = await importer.removeLeftovers().map(\.title) }
+    /// Any unfinished import whose waiting copy is still in the list is omitted: the person
+    /// does not need to choose it again.
+    func settleLeftovers(waiting: Set<ImportID> = []) async {
+        unfinished = await importer.removeLeftovers()
+            .filter { !waiting.contains($0.id) }
+            .map(\.title)
+    }
 
     /// The system takes the time in the background back when it is used up.
     func appBecameActive() async {
@@ -119,7 +131,8 @@ final class ImportModel {
     /// The one way in for a file, wherever it comes from.
     func choose(_ url: URL, from origin: ImportOrigin) {
         // Taken over before anything is decided, so that a refused copy goes too.
-        let file = ChosenFile(inbox: origin.temporaryFolder)
+        let sharedID: ImportID? = if case .shared(let id) = origin { id } else { nil }
+        let file = ChosenFile(inbox: origin.temporaryFolder, sharedID: sharedID)
         guard admit(file) else { return }
         if origin.opensAccess, system.openAccess(url) { file.access = url }
         begin(with: file, stage: .checking, name: Self.name(of: url)) { [self] isCurrent in
@@ -188,6 +201,7 @@ final class ImportModel {
         unfinished = []
         jobWatch?.cancel()
         self.file = file
+        currentSharedID = file.sharedID
         choice = ImportChoice(settings: preferences)
         change { $0 = ImportState(stage: stage, name: name, recorderIsBusy: $0.recorderIsBusy) }
         run { [self] isCurrent in
@@ -201,7 +215,7 @@ final class ImportModel {
 
     /// Everything that happens to a file until the user decides, the same for every origin.
     private func look(at url: URL, from origin: ImportOrigin, _ isCurrent: () -> Bool) async throws {
-        if origin.temporaryFolder == nil {
+        if origin.needsFetch {
             let source = await system.source(url)
             if let source, isCurrent() { change { $0.stage = .fetching(source, fraction: nil) } }
             do {
@@ -232,6 +246,8 @@ final class ImportModel {
     func start() {
         guard state.stage == .confirming, !state.recorderIsBusy, let candidate = state.candidate, candidate.fits else { return }
         let options = choice.options
+        let importID = file?.sharedID ?? ImportID()
+        let savedSharedID = file?.sharedID
         change {
             $0.stage = .importing(.converting(seconds: 0, total: candidate.duration))
             $0.fraction = ImportDisplay.fraction(0, of: candidate.duration)
@@ -243,7 +259,7 @@ final class ImportModel {
             let reading = Task { for await progress in updates { receive(progress) } }
             let result: Result<ImportedRecording, ImportError>
             do throws(ImportError) {
-                result = .success(try await importer.run(candidate, as: ImportID(), options: options) { sink.yield($0) })
+                result = .success(try await importer.run(candidate, as: importID, options: options) { sink.yield($0) })
             } catch {
                 result = .failure(error)
             }
@@ -252,6 +268,7 @@ final class ImportModel {
             switch result {
             case .success(let recording):
                 await end(.saved(.init(recording: recording)))
+                if let savedSharedID { await onSavedSharedFile?(savedSharedID) }
                 await handOver(recording.recordingID, options: options)
             case .failure(let error):
                 await end(.refused(error))
@@ -308,12 +325,16 @@ final class ImportModel {
         await letGo(file)
     }
 
-    private func reset() { change { $0 = ImportState(recorderIsBusy: $0.recorderIsBusy) } }
+    private func reset() {
+        currentSharedID = nil
+        change { $0 = ImportState(recorderIsBusy: $0.recorderIsBusy) }
+    }
 
     /// Gives up the file and whatever is done with it.
     private func abandon() {
         guard let file else { return }
         self.file = nil
+        currentSharedID = nil
         work?.cancel()
         run { [self] _ in await letGo(file) }
     }
@@ -397,8 +418,13 @@ private final class ChosenFile {
     var access: URL?
     /// The folder with a copy that was made for the import.
     var inbox: URL?
+    /// Set when the file came from the waiting list.
+    var sharedID: ImportID?
 
-    init(inbox: URL? = nil) { self.inbox = inbox }
+    init(inbox: URL? = nil, sharedID: ImportID? = nil) {
+        self.inbox = inbox
+        self.sharedID = sharedID
+    }
 }
 
 #if DEBUG

@@ -8,7 +8,7 @@ actor ScriptedImporter: MediaImporter {
     private var candidate: Result<ImportCandidate, ImportError>
     private var steps: [ImportProgress]
     private var result: Result<ImportedRecording, ImportError>
-    private var leftovers: [String]
+    private var leftovers: [UnfinishedImport]
     private var inboxError: ImportError?
     /// `inspect` or `run` waits for `release()` or for a cancel, after what it had to report.
     private var holdsInspect: Bool
@@ -25,12 +25,12 @@ actor ScriptedImporter: MediaImporter {
     init(
         _ candidate: Result<ImportCandidate, ImportError>, steps: [ImportProgress] = [],
         result: Result<ImportedRecording, ImportError> = .success(sampleRecording),
-        leftovers: [String] = [], inboxError: ImportError? = nil, holdsInspect: Bool = false, holdsRun: Bool = false
+        leftovers: [String] = [], leftoverImports: [UnfinishedImport] = [], inboxError: ImportError? = nil, holdsInspect: Bool = false, holdsRun: Bool = false
     ) {
         self.candidate = candidate
         self.steps = steps
         self.result = result
-        self.leftovers = leftovers
+        self.leftovers = leftoverImports + leftovers.map { UnfinishedImport(id: ImportID(), title: $0) }
         self.inboxError = inboxError
         self.holdsInspect = holdsInspect
         self.holdsRun = holdsRun
@@ -60,7 +60,7 @@ actor ScriptedImporter: MediaImporter {
     }
     var isHolding: Bool { held != nil }
 
-    func removeLeftovers() -> [UnfinishedImport] { leftovers.map { UnfinishedImport(id: ImportID(), title: $0) } }
+    func removeLeftovers() -> [UnfinishedImport] { leftovers }
 
     func inspect(_ file: URL) async throws(ImportError) -> ImportCandidate {
         inspected.append(file)

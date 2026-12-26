@@ -1,6 +1,7 @@
 import AVCore
 import AVLibrary
 import AVModels
+import AVSharedFiles
 import AVTranscription
 import SwiftUI
 
@@ -112,12 +113,19 @@ extension AppleSpeechAssets: SpeechLanguageSetup {}
 extension FileRecordingLibrary: BackupSettingApplying {}
 
 /// The backup choice on the real folders. The library covers the recordings.
-/// Three more folders hold the user's words and are never backed up: unfinished
-/// captures, the transcription jobs with their pieces of text, and files that
-/// are being imported.
+/// Four more folders hold temporary copies of the user's words and are never backed up:
+/// unfinished captures, the transcription jobs with their pieces of text, files that are
+/// being imported, and waiting copies shared from other apps.
 struct DeviceBackupSetting: BackupSettingApplying {
     let library: any BackupSettingApplying
     let directories: AppDirectories
+    let sharedFiles: SharedFileFolder?
+
+    init(library: any BackupSettingApplying, directories: AppDirectories, sharedFiles: SharedFileFolder? = nil) {
+        self.library = library
+        self.directories = directories
+        self.sharedFiles = sharedFiles
+    }
 
     func setIncludedInDeviceBackup(_ included: Bool) async throws {
         try excludeWorkingFolders()
@@ -138,6 +146,7 @@ struct DeviceBackupSetting: BackupSettingApplying {
             values.isExcludedFromBackup = true
             try url.setResourceValues(values)
         }
+        try? sharedFiles?.ensureProtectedAndExcluded()
     }
 }
 
@@ -145,10 +154,20 @@ struct DeviceBackupSetting: BackupSettingApplying {
 struct DeviceStorage: StorageReporting {
     let directories: AppDirectories
     let library: any RecordingLibrary
+    let sharedFiles: SharedFileFolder?
+
+    init(directories: AppDirectories, library: any RecordingLibrary, sharedFiles: SharedFileFolder? = nil) {
+        self.directories = directories
+        self.library = library
+        self.sharedFiles = sharedFiles
+    }
 
     @concurrent func usage() async -> StorageUsage {
         StorageUsage(
-            recordings: Self.size(of: directories.recordings) + Self.size(of: directories.captures) + Self.size(of: directories.importStaging),
+            recordings: Self.size(of: directories.recordings)
+                + Self.size(of: directories.captures)
+                + Self.size(of: directories.importStaging)
+                + (sharedFiles?.byteCount() ?? 0),
             // It lies beside the recordings folder, so nothing is counted twice.
             recentlyDeleted: try? await library.recentlyDeletedByteCount(),
             models: Self.size(of: directories.models) + Self.size(of: directories.modelStaging),

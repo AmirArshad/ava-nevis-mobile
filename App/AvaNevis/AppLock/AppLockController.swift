@@ -37,6 +37,8 @@ final class AppLockController {
     private(set) var stopResult: StopResult?
     /// The last window left the screen.
     @ObservationIgnored var onLeavingApp: (@MainActor () -> Void)?
+    /// The user unlocked the app.
+    @ObservationIgnored var onUnlock: (@MainActor () -> Void)?
 
     @ObservationIgnored private var windowsOnScreen: Set<ObjectIdentifier> = []
     @ObservationIgnored private var leftAt: ContinuousClock.Instant?
@@ -82,6 +84,7 @@ final class AppLockController {
         guard isLocked, await authenticate(reason: String(localized: "Open AvaNevis")) else { return }
         isLocked = false
         stopResult = nil
+        onUnlock?()
     }
 
     /// Called when a window becomes active.

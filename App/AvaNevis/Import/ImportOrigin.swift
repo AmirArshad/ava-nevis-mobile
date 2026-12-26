@@ -14,6 +14,8 @@ enum ImportOrigin: Equatable, Sendable {
     case shared(ImportID)
 
     var opensAccess: Bool { self == .files }
+    /// Only a file from another app's document picker may still need to be fetched to the device.
+    var needsFetch: Bool { self == .files }
 
     var temporaryFolder: URL? {
         switch self {

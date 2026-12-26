@@ -5,8 +5,10 @@ import AVImport
 import AVIntents
 import AVLibrary
 import AVModels
+import AVSharedFiles
 import AVTranscription
 import Foundation
+import SwiftUI
 
 /// The one place that builds the real services, once per process.
 ///
@@ -50,6 +52,10 @@ final class LiveServices {
     let needsAttention: NeedsAttentionModel
     /// The import that may be going on. One for the whole app.
     let imports: ImportModel
+    /// Files shared from other apps that wait to be imported. One for the whole app.
+    let waitingFiles: WaitingFilesModel
+    private let sharedFolder: SharedFileFolder?
+    private let importsSettled = ReadinessBox()
     private let launchSequence: LaunchSequence
     private let launchedAt = Date()
     private let memoryWarnings: MemoryWarnings
@@ -77,12 +83,18 @@ final class LiveServices {
             directories: directories,
             parakeetEncoder: parakeetEncoder
         )
+        let sharedFolder: SharedFileFolder? = (Bundle.main.object(forInfoDictionaryKey: "AvaNevisAppGroup") as? String)
+            .flatMap { $0.isEmpty ? nil : SharedFileFolder.containerURL(forAppGroup: $0) }
+            .map { SharedFileFolder(root: $0) }
+        self.sharedFolder = sharedFolder
+        let shelf: any SharedFileShelf = sharedFolder ?? UnavailableSharedFileShelf()
+
         self.recorder = recorder
         self.library = library
         self.transcription = transcription
         self.models = models
         self.speechAssets = speechAssets
-        backup = DeviceBackupSetting(library: library, directories: directories)
+        backup = DeviceBackupSetting(library: library, directories: directories, sharedFiles: sharedFolder)
         services = AppServices(
             recorder: recorder,
             library: library,
@@ -108,7 +120,33 @@ final class LiveServices {
         let importer = FileImporter(
             directories: directories, encoders: OpusFileEncoderFactory(), decoder: decoder, library: library, recorder: recorder
         )
-        imports = ImportModel(importer: importer, services: services, preferences: preferences)
+        let imports = ImportModel(
+            importer: importer,
+            services: services,
+            preferences: preferences,
+            announce: {
+                guard !appLock.isLocked else { return }
+                AccessibilityNotification.Announcement($0).post()
+            }
+        )
+        let importsSettled = self.importsSettled
+        let waitingFiles = WaitingFilesModel(
+            shelf: shelf,
+            isAlreadyImported: { try await library.recording(importedAs: $0) != nil },
+            access: {
+                .current(
+                    isLoaded: launchSequence.isReadyToRecord && importsSettled.isReady,
+                    firstLaunchDone: preferences.firstLaunchDone,
+                    isLocked: appLock.isLocked
+                )
+            },
+            isBusy: { imports.state.recorderIsBusy || imports.state.stage != .idle },
+            openForConfirm: { imports.choose($0) }
+        )
+        imports.onSavedSharedFile = { await waitingFiles.removeAfterSave($0) }
+        appLock.onUnlock = { Task { await waitingFiles.actOnArrivals() } }
+        self.imports = imports
+        self.waitingFiles = waitingFiles
         self.preferences = preferences
         self.launchSequence = launchSequence
         self.startRequests = startRequests
@@ -116,7 +154,7 @@ final class LiveServices {
             modelDetails: models,
             speech: speechAssets,
             backup: backup,
-            storage: DeviceStorage(directories: directories, library: library),
+            storage: DeviceStorage(directories: directories, library: library, sharedFiles: sharedFolder),
             appLock: appLock
         )
     }
@@ -161,7 +199,14 @@ final class LiveServices {
                 self.needsAttention.follow()
                 self.imports.follow()
             },
-            settleImports: { await self.imports.settleLeftovers() },
+            settleImports: {
+                await self.waitingFiles.removeUnfinished()
+                await self.waitingFiles.load()
+                await self.imports.settleLeftovers(waiting: Set(self.waitingFiles.files.map(\.id)))
+                self.importsSettled.isReady = true
+                self.waitingFiles.follow()
+                await self.waitingFiles.actOnArrivals()
+            },
             purgeRecentlyDeleted: { _ = try await self.library.purgeExpiredRecentlyDeleted() },
             tidyModels: {
                 // A raw copy can be very large.
@@ -177,7 +222,13 @@ final class LiveServices {
         if active { await recorder.applicationDidBecomeActive() }
         await transcription.setAppActive(active)
         if active { await imports.appBecameActive() }
+        if active, importsSettled.isReady { await waitingFiles.refreshAndAct() }
         // Before the launch sequence is that far, following starts with a first look.
         if active, needsAttention.isFollowing { await needsAttention.load() }
     }
+}
+
+@MainActor
+private final class ReadinessBox {
+    var isReady = false
 }

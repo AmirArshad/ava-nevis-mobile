@@ -21,6 +21,7 @@ struct RootView: View {
     @Environment(AppServices.self) private var services
     @Environment(NeedsAttentionModel.self) private var attention
     @Environment(RecordingStartRequests.self) private var startRequests: RecordingStartRequests?
+    @Environment(WaitingFilesModel.self) private var waitingFiles: WaitingFilesModel?
 
     /// Not earlier: asked for in the app's own `init`, UIKit starts without the accent colour
     /// and the tab bar turns blue.
@@ -74,9 +75,12 @@ struct RootView: View {
         .onChange(of: startRequests?.ready?.id, initial: true) { _, request in
             if request != nil { tab = .record }
         }
+        .onChange(of: waitingFiles?.tabSwitchToken, initial: true) { _, token in
+            if token != nil, waitingFiles?.takeTabSwitch() == true { tab = .importing }
+        }
         .recoveryOffer(when: preferences.firstLaunchDone)
         .fullScreenCover(isPresented: firstLaunchShown) {
-            FirstLaunchFlow(onFinished: {})
+            FirstLaunchFlow(onFinished: { Task { await waitingFiles?.actOnArrivals() } })
         }
         .onOpenRecording { id in
             historyOpening = HistorySelection(id)
