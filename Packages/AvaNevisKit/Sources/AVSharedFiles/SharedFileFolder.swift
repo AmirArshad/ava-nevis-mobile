@@ -206,6 +206,9 @@ public final class SharedFileFolder: SharedFileShelf, @unchecked Sendable {
             try await runStep(.fileCopied)
 
             // Force media file to disk and protect it.
+            // A clone of a locked file is locked too, and could never be removed.
+            chflags(destFile.path, 0)
+            chmod(destFile.path, 0o644)
             try DurableFile.sync(destFile)
             Self.protect(destFile)
             try await runStep(.fileSynced)
@@ -229,7 +232,13 @@ public final class SharedFileFolder: SharedFileShelf, @unchecked Sendable {
                 throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
             }
             committed = true
-            try DurableFile.syncDirectory(waitingURL)
+            do {
+                try DurableFile.syncDirectory(waitingURL)
+            } catch {
+                // The person is told that nothing was kept, so nothing may be.
+                Self.removeTreeWithoutFollowingSymlinks(at: itemWaiting)
+                throw error
+            }
             try await runStep(.committed)
 
             notifier?.post()
@@ -276,21 +285,7 @@ public final class SharedFileFolder: SharedFileShelf, @unchecked Sendable {
             let itemDir = waitingURL.appendingPathComponent(entry, isDirectory: false)
             guard Self.fileType(of: itemDir) == S_IFDIR else { continue }
 
-            let noteURL = itemDir.appendingPathComponent(Self.noteName, isDirectory: false)
-            guard Self.fileType(of: noteURL) == S_IFREG,
-                  let data = try? Data(contentsOf: noteURL),
-                  let note = try? decoder.decode(Note.self, from: data),
-                  note.id.rawValue == entry,
-                  !note.fileName.isEmpty,
-                  !note.fileName.contains("/"),
-                  note.fileName != ".",
-                  note.fileName != ".."
-            else { continue }
-
-            let fileDir = itemDir.appendingPathComponent(Self.fileFolderName, isDirectory: false)
-            guard Self.fileType(of: fileDir) == S_IFDIR else { continue }
-            let mediaURL = fileDir.appendingPathComponent(note.fileName, isDirectory: false)
-            guard Self.fileType(of: mediaURL) == S_IFREG else { continue }
+            guard let (note, mediaURL) = try Self.contents(of: itemDir, id: entry, decoder) else { continue }
 
             let shownURL = itemDir.appendingPathComponent(Self.shownName, isDirectory: false)
             let isNew = Self.fileType(of: shownURL) != S_IFREG
@@ -308,6 +303,43 @@ public final class SharedFileFolder: SharedFileShelf, @unchecked Sendable {
             if $0.receivedAt != $1.receivedAt { return $0.receivedAt > $1.receivedAt }
             return $0.id.rawValue > $1.id.rawValue
         }
+    }
+
+    /// The note and the copy. A copy whose note is damaged is shown with what the file itself
+    /// says: it must not stay on the phone unseen. `nil` when there is no copy.
+    private static func contents(of itemDir: URL, id: String, _ decoder: JSONDecoder) throws -> (Note, URL)? {
+        let fileDir = itemDir.appendingPathComponent(fileFolderName, isDirectory: false)
+        guard fileType(of: fileDir) == S_IFDIR else { return nil }
+
+        let noteURL = itemDir.appendingPathComponent(noteName, isDirectory: false)
+        if fileType(of: noteURL) == S_IFREG {
+            let data: Data
+            do { data = try Data(contentsOf: noteURL) } catch {
+                // Gone meanwhile, or not readable now, as before the first unlock.
+                guard fileType(of: noteURL) != nil else { return nil }
+                throw SharedFileShelfError.notReadable
+            }
+            if let note = try? decoder.decode(Note.self, from: data), note.id.rawValue == id,
+               !note.fileName.isEmpty, !note.fileName.contains("/"), note.fileName != ".", note.fileName != ".."
+            {
+                let media = fileDir.appendingPathComponent(note.fileName, isDirectory: false)
+                if fileType(of: media) == S_IFREG { return (note, media) }
+            }
+        }
+
+        let names: [String]
+        do { names = try FileManager.default.contentsOfDirectory(atPath: fileDir.path) } catch {
+            guard fileType(of: fileDir) != nil else { return nil }
+            throw SharedFileShelfError.notReadable
+        }
+        for name in names.sorted() {
+            let media = fileDir.appendingPathComponent(name, isDirectory: false)
+            var file = stat(), folder = stat()
+            guard lstat(media.path, &file) == 0, file.st_mode & S_IFMT == S_IFREG, lstat(itemDir.path, &folder) == 0 else { continue }
+            let received = Date(timeIntervalSince1970: TimeInterval(folder.st_birthtimespec.tv_sec))
+            return (Note(id: ImportID(rawValue: id), fileName: name, byteCount: Int64(file.st_size), receivedAt: received), media)
+        }
+        return nil
     }
 
     public func changes() async -> AsyncStream<Void> {
@@ -370,6 +402,14 @@ public final class SharedFileFolder: SharedFileShelf, @unchecked Sendable {
         try await runStep(.movedToRemoving)
 
         Self.removeTreeWithoutFollowingSymlinks(at: stagedRemoval)
+        if Self.fileType(of: stagedRemoval) != nil {
+            // Something is left. It goes back where it is seen and can be removed again. When not
+            // even that works, the next clean-up finishes it.
+            if rename(stagedRemoval.path, target.path) == 0 { try? DurableFile.syncDirectory(waitingURL) }
+            notifier?.post()
+            broadcaster.send(())
+            throw SharedFileShelfError.notRemoved
+        }
         try? DurableFile.syncDirectory(removingURL)
         try await runStep(.removed)
 

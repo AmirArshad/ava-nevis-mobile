@@ -528,4 +528,81 @@ struct SharedFileFolderTests {
         await laterShelf.removeUnfinished()
         #expect(!FileManager.default.fileExists(atPath: incomingItem.path))
     }
+
+    @Test(arguments: ["missing", "broken", "wrongName"])
+    func copyWithDamagedNoteIsStillShownAndCanBeRemoved(_ damage: String) async throws {
+        let box = try TempBox()
+        let shelf = SharedFileFolder(root: box.shelfRoot)
+        let received = try await shelf.receive(from: box.makeSource(name: "Interview.m4a"))
+        let item = box.shelfRoot.appendingPathComponent("waiting").appendingPathComponent(received.id.rawValue)
+        let note = item.appendingPathComponent("note.json")
+        switch damage {
+        case "missing": try FileManager.default.removeItem(at: note)
+        case "broken": try Data("{".utf8).write(to: note)
+        default: try Data(#"{"id":"other","fileName":"x","byteCount":1,"receivedAt":0}"#.utf8).write(to: note)
+        }
+        let listed = try #require(try await shelf.files().first)
+        #expect(listed.id == received.id)
+        #expect(listed.file.lastPathComponent == "Interview.m4a")
+        #expect(listed.byteCount == received.byteCount)
+        try await shelf.remove(received.id)
+        #expect(try await shelf.files().isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: item.path))
+    }
+
+    @Test func noteThatCannotBeReadNowIsNotAnEmptyList() async throws {
+        let box = try TempBox()
+        let shelf = SharedFileFolder(root: box.shelfRoot)
+        let received = try await shelf.receive(from: box.makeSource())
+        let note = box.shelfRoot.appendingPathComponent("waiting/\(received.id.rawValue)/note.json")
+        chmod(note.path, 0)
+        defer { chmod(note.path, 0o644) }
+        await #expect(throws: SharedFileShelfError.notReadable) { _ = try await shelf.files() }
+    }
+
+    @Test func copyThatCannotBeDeletedStaysInTheList() async throws {
+        let box = try TempBox()
+        let shelf = SharedFileFolder(root: box.shelfRoot)
+        let received = try await shelf.receive(from: box.makeSource(name: "Held.m4a"))
+        let folder = received.file.deletingLastPathComponent()
+        // The folder can still be renamed as a whole, but the file in it cannot be unlinked.
+        chmod(folder.path, 0o555)
+        await #expect(throws: SharedFileShelfError.notRemoved) { try await shelf.remove(received.id) }
+        let listed = try await shelf.files()
+        #expect(listed.map(\.file) == [received.file])
+        for file in listed { chmod(file.file.deletingLastPathComponent().path, 0o755) }
+        try await shelf.remove(received.id)
+        #expect(try await shelf.files().isEmpty)
+    }
+
+    @Test(arguments: [true, false])
+    func copyOfALockedReadOnlyOriginalCanBeRemoved(_ allowClone: Bool) async throws {
+        let box = try TempBox()
+        let source = try box.makeSource(name: "Locked original.m4a")
+        chmod(source.path, 0o444)
+        chflags(source.path, UInt32(UF_IMMUTABLE))
+        defer { chflags(source.path, 0) }
+        let shelf = SharedFileFolder(root: box.shelfRoot, allowClone: allowClone)
+        let received = try await shelf.receive(from: source)
+        try await shelf.remove(received.id)
+        #expect(!FileManager.default.fileExists(atPath: received.file.path))
+        var info = stat()
+        #expect(lstat(source.path, &info) == 0)
+        #expect(info.st_flags & UInt32(UF_IMMUTABLE) != 0)
+        #expect(info.st_mode & 0o777 == 0o444)
+    }
+
+    @Test(arguments: [
+        ("Call 12.06", "/x/IMG_1.m4a", nil, "Call 12.06.m4a"),
+        ("Call.m4a", "/x/IMG_1.M4A", nil, "Call.m4a"),
+        ("Call", "/x/IMG_1.mov", nil, "Call.mov"),
+        ("Call", "/x/temporary", "m4a", "Call.m4a"),
+        ("Call 12.06", "/x/temporary", "m4a", "Call 12.06.m4a"),
+        ("", "/x/Voice.m4a", nil, "Voice.m4a"),
+        (nil, "/x/Voice.m4a", "mov", "Voice.m4a"),
+        ("Call.mkv", "/x/temporary", nil, "Call.mkv"),
+    ] as [(String?, String, String?, String)])
+    func nameKeepsTheEndingThatSaysWhatTheFileIs(_ suggested: String?, _ path: String, _ usual: String?, _ expected: String) {
+        #expect(SafeFileName.name(suggested: suggested, source: URL(filePath: path), usualEnding: usual) == expected)
+    }
 }

@@ -53,6 +53,16 @@ public enum SafeFileName {
         return result
     }
 
+    /// The name for a copy. Apps suggest a title such as "Call 12.06", which has no ending
+    /// although it looks as if it had, and without the right one the file may not open. So the
+    /// ending of the file itself counts, or else the usual one of its type.
+    public static func name(suggested: String?, source: URL, usualEnding: String? = nil) -> String {
+        let ending = source.pathExtension.isEmpty ? usualEnding ?? "" : source.pathExtension
+        let name = suggested.flatMap { $0.isEmpty ? nil : $0 } ?? source.lastPathComponent
+        guard !ending.isEmpty, (name as NSString).pathExtension.lowercased() != ending.lowercased() else { return name }
+        return "\(name).\(ending)"
+    }
+
     private static func stripControls(_ text: String) -> String {
         var scalars = String.UnicodeScalarView()
         scalars.reserveCapacity(text.unicodeScalars.count)
