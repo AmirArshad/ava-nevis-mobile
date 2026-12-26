@@ -88,8 +88,10 @@ private struct RecordContent: View {
                 if let notice, notice.place == .card { noticeView(notice) }
                 if isResult {
                     VStack(alignment: .leading, spacing: isLarge ? AvaTheme.gap : AvaTheme.inset) {
-                        RecordStatusBlock(line: display.line, isCentred: false)
+                        // At the largest sizes there is room for one of them.
+                        if !isLarge { RecordStatusBlock(line: display.line, isCentred: false) }
                         if let notice, notice.place == .inline { noticeView(notice) }
+                        if isLarge { RecordStatusBlock(line: display.line, isCentred: false) }
                     }
                 } else {
                     instrument(display)

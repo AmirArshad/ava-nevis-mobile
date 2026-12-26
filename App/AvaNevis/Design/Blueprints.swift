@@ -202,7 +202,7 @@ private struct ReaderPreview: View {
                         .controlSize(.large).buttonStyle(.glass)
                     Slider(value: $position, in: 0...1234) { Text("Playback position") }
                         .accessibilityValue(DurationText.spoken(position))
-                    DurationText(seconds: position).font(AvaTheme.metadata)
+                    DurationText(seconds: position).font(AvaTheme.playerTime)
                 }.padding(.horizontal)
             }.frame(maxWidth: AvaTheme.readingWidth).frame(maxWidth: .infinity).background(AvaTheme.surface)
         }

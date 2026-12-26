@@ -102,7 +102,7 @@ struct ParakeetSetup: View {
             title: presentation.title ?? name,
             purpose: (presentation.title == nil ? model.facts?.purpose : presentation.notes.first) ?? ""
         ) {
-            if let row = presentation.row { ProgressRow(name: String(localized: "Status"), state: row) }
+            if let row = presentation.row { ProgressRow(state: row) }
             if let problem = presentation.problem { StatusLine(text: problem, tone: .error) }
             ForEach(presentation.title == nil ? presentation.notes : Array(presentation.notes.dropFirst()), id: \.self) {
                 Text($0).font(.footnote.monospacedDigit()).foregroundStyle(AvaTheme.secondary)

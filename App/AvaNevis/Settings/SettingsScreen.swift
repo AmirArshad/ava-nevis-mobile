@@ -32,15 +32,18 @@ extension View {
     /// scrolls from edge to edge.
     func settingsForm() -> some View { modifier(ReadableForm()) }
 
-    func centredTitleWhenWide() -> some View { modifier(CentredTitle()) }
+    /// - Parameter orLargeText: also at accessibility sizes, for a title too long for one line.
+    func centredTitleWhenWide(orLargeText: Bool = false) -> some View { modifier(CentredTitle(orLargeText: orLargeText)) }
 }
 
 /// A large title sits at the window's edge, away from a centred column. On a
 /// wide screen the title goes into the bar.
 private struct CentredTitle: ViewModifier {
+    let orLargeText: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.horizontalSizeClass) private var width
     func body(content: Content) -> some View {
-        content.navigationBarTitleDisplayMode(width == .regular ? .inline : .automatic)
+        content.navigationBarTitleDisplayMode(width == .regular || (orLargeText && typeSize.isAccessibilitySize) ? .inline : .automatic)
     }
 }
 
@@ -261,7 +264,7 @@ private struct SettingsForm: View {
     private var privacy: some View {
         Section {
             AppLockSetting(lock: dependencies.appLock)
-            explanation(Text("Relocks after \(Int(AppLockController.gracePeriod.components.seconds)) seconds away. Recording continues while locked."))
+            explanation(Text("When the lock is on, AvaNevis locks after \(Int(AppLockController.gracePeriod.components.seconds)) seconds away. Recording continues while locked."))
             DisclosureGroup("What happens to your recordings", isExpanded: $showsPrivacy) {
                 ForEach(PrivacyWording.lines(device: device), id: \.self) { line in
                     Label(line, systemImage: "checkmark").foregroundStyle(AvaTheme.secondary)

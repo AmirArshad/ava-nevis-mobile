@@ -96,7 +96,7 @@ import Testing
             let watching = Task { await model.observe() }
             #expect(await eventually { model.state == state })
             #expect(model.removalMessage.contains(ModelSetupPresentation.bytes(632_169_729)) == namesSize)
-            #expect(model.removalMessage.contains("Recordings and transcripts stay."))
+            #expect(model.removalMessage.hasSuffix("Recordings and transcripts stay. To use it again, download it again."))
             watching.cancel()
         }
     }

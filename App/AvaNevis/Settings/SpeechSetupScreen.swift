@@ -110,7 +110,7 @@ struct SpeechSetup: View {
         _ presentation: SpeechLanguagePresentation, row: ModelSetupState, descriptor: ModelDescriptor
     ) -> some View {
         InfoCard(title: descriptor.name, purpose: descriptor.purpose) {
-            ProgressRow(name: String(localized: "Status"), state: row)
+            ProgressRow(state: row)
             ForEach(presentation.notes, id: \.self) {
                 Text($0).font(.footnote).foregroundStyle(AvaTheme.secondary)
             }

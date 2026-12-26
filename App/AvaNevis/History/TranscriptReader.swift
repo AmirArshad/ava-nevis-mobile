@@ -15,6 +15,13 @@ struct TranscriptReader<Header: View>: View {
     @State private var hasOpened = false
     @State private var jumps = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    /// Where a line is brought to. At the largest sizes a line can be taller than the page,
+    /// and only its top keeps its timestamp in view.
+    private var lineAnchor: UnitPoint {
+        typeSize.isAccessibilitySize ? .top : UnitPoint(x: 0.5, y: 0.3)
+    }
 
     var body: some View {
         ScrollViewReader { page in
@@ -40,6 +47,8 @@ struct TranscriptReader<Header: View>: View {
                 .padding(.bottom, AvaTheme.section)
                 .frame(maxWidth: .infinity)
             }
+            // Between the bar and a line brought to the top.
+            .contentMargins(.top, typeSize.isAccessibilitySize ? AvaTheme.gap : 0, for: .scrollContent)
             .scrollDismissesKeyboard(.interactively)
             .onScrollPhaseChange { _, phase in
                 if phase == .tracking || phase == .interacting { isFollowing = false }
@@ -80,7 +89,7 @@ struct TranscriptReader<Header: View>: View {
     private func show(_ index: Int?, on page: ScrollViewProxy) {
         guard let index else { return }
         withAnimation(reduceMotion ? nil : .smooth) {
-            page.scrollTo(ReadingTimeline.Entry.lineID(index), anchor: UnitPoint(x: 0.5, y: 0.3))
+            page.scrollTo(ReadingTimeline.Entry.lineID(index), anchor: lineAnchor)
         }
     }
 
@@ -92,7 +101,7 @@ struct TranscriptReader<Header: View>: View {
         Task {
             // The lazy column has to exist before it can be scrolled.
             try? await Task.sleep(for: .milliseconds(50))
-            page.scrollTo(ReadingTimeline.Entry.lineID(index), anchor: UnitPoint(x: 0.5, y: 0.3))
+            page.scrollTo(ReadingTimeline.Entry.lineID(index), anchor: lineAnchor)
         }
     }
 

@@ -55,7 +55,7 @@ struct ConsentCard<Facts: View>: View {
 
     var body: some View {
         InfoCard(title: model.name, purpose: model.purpose) {
-            if let status { ProgressRow(name: String(localized: "Status"), state: status) }
+            if let status { ProgressRow(state: status) }
             if let source = model.source {
                 SourceLine(source: source)
             }
@@ -80,24 +80,20 @@ struct ConsentCard<Facts: View>: View {
     }
 }
 
-/// Where a download comes from, whole and on one line where the text size allows it.
+/// Where a download comes from, always whole. An address says by itself what it is; a
+/// name needs the word before it, and VoiceOver says it for both.
 private struct SourceLine: View {
     let source: String
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            line.font(.footnote)
-            // An address says by itself what it is.
-            Text(verbatim: source).font(.caption)
-            Text(verbatim: source).font(.caption2)
-            line.font(.footnote).fixedSize(horizontal: false, vertical: true)
-        }
-        .foregroundStyle(AvaTheme.secondary)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(line)
+        (source.contains("/") ? Text(verbatim: source) : spoken)
+            .font(.footnote)
+            .foregroundStyle(AvaTheme.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityLabel(spoken)
     }
 
-    private var line: Text { Text("From \(source)") }
+    private var spoken: Text { Text("From \(source)") }
 }
 
 extension ConsentCard where Facts == EmptyView {
@@ -107,12 +103,19 @@ extension ConsentCard where Facts == EmptyView {
 }
 
 struct ProgressRow: View {
-    let name: String
+    /// Of a model. Without one the row is part of that model's card.
+    var name: String?
     let state: ModelSetupState
 
     var body: some View {
         VStack(alignment: .leading, spacing: AvaTheme.gap) {
-            Text(name).font(.headline).foregroundStyle(AvaTheme.ink)
+            if let name {
+                Text(name).font(.headline).foregroundStyle(AvaTheme.ink)
+            } else {
+                Text("Status")
+                    .font(AvaTheme.instrumentLabel).tracking(em: 0.08, of: .caption)
+                    .foregroundStyle(AvaTheme.ink)
+            }
             ModelStatus(state: state)
         }
         .accessibilityElement(children: .combine)

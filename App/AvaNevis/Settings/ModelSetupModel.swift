@@ -258,10 +258,10 @@ final class ModelSetupModel {
     /// size is claimed for it.
     var removalMessage: String {
         if state == .updateRequired {
-            return String(localized: "Deletes the installed model and partial update from this \(deviceName). Recordings and transcripts stay.")
+            return String(localized: "Deletes the installed model and partial update from this \(deviceName). Recordings and transcripts stay. To use it again, download it again.")
         }
         let size = facts?.downloadBytes.map(ModelSetupPresentation.bytes) ?? ""
-        return String(localized: "Deletes the model (\(size)) from this \(deviceName). Recordings and transcripts stay.")
+        return String(localized: "Deletes the model (\(size)) from this \(deviceName). Recordings and transcripts stay. To use it again, download it again.")
     }
 
     /// Follows the model until the task is cancelled. Never starts anything.

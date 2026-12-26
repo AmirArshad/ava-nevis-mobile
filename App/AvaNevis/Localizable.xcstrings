@@ -509,9 +509,6 @@
     "Before you record" : {
 
     },
-    "Both ways run on this %@. You can also record now and decide later." : {
-
-    },
     "Can’t delete until the library is readable; it may already be saved." : {
 
     },
@@ -576,6 +573,9 @@
 
     },
     "Choose a recording to read or listen." : {
+
+    },
+    "Choose how recordings become text. Both ways run on this %@. You can also record now and decide later." : {
 
     },
     "Chosen for new recordings" : {
@@ -743,15 +743,15 @@
     "Deletes everything in this capture from this %@. Audio length is unknown." : {
 
     },
-    "Deletes the installed model and partial update from this %@. Recordings and transcripts stay." : {
+    "Deletes the installed model and partial update from this %@. Recordings and transcripts stay. To use it again, download it again." : {
 
     },
-    "Deletes the model (%@) from this %@. Recordings and transcripts stay." : {
+    "Deletes the model (%@) from this %@. Recordings and transcripts stay. To use it again, download it again." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Deletes the model (%1$@) from this %2$@. Recordings and transcripts stay."
+            "value" : "Deletes the model (%1$@) from this %2$@. Recordings and transcripts stay. To use it again, download it again."
           }
         }
       }
@@ -1701,9 +1701,6 @@
     "Recovered to History." : {
 
     },
-    "Relocks after %lld seconds away. Recording continues while locked." : {
-
-    },
     "Remaining: %@" : {
 
     },
@@ -1758,7 +1755,7 @@
     "Save raw audio" : {
 
     },
-    "Saved and transcribed here, never in the cloud. Next, choose whether device backups include them." : {
+    "Saved and transcribed here. Nothing is processed in the cloud. Next, choose whether device backups include them." : {
 
     },
     "Saved as audio only. Transcribed on this %@; audio stays here." : {
@@ -2355,6 +2352,9 @@
 
     },
     "What happens to your recordings" : {
+
+    },
+    "When the lock is on, AvaNevis locks after %lld seconds away. Recording continues while locked." : {
 
     },
     "With title and timestamps" : {

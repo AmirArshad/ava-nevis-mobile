@@ -117,7 +117,7 @@ private struct WelcomeStep: View {
             }
             point("mic", "It records what the microphone hears", "A room, a lecture, an interview or your own notes.")
             point("phone.down", "It can’t record other apps or calls", "The system blocks apps from recording calls or other apps on this \(device).")
-            point("lock", "Your recordings stay on this \(device)", "Saved and transcribed here, never in the cloud. Next, choose whether device backups include them.")
+            point("lock", "Your recordings stay on this \(device)", "Saved and transcribed here. Nothing is processed in the cloud. Next, choose whether device backups include them.")
         }
         .defaultScrollAnchor(typeSize.isAccessibilitySize ? .top : .center, for: .alignment)
         .id(typeSize)
@@ -168,7 +168,8 @@ private struct BackupStep: View {
             Button("Decide later") { model.next() }.contentButton(.quiet)
         }
         .navigationTitle("Device backup")
-        .centredTitleWhenWide()
+        // A large title would be cut off. The question in the card says it in full.
+        .centredTitleWhenWide(orLargeText: true)
         .skipButton(model)
     }
 
@@ -186,7 +187,7 @@ private struct TranscriptionStep: View {
     var body: some View {
         let device = SettingsDependencies.deviceName
         SetupPage {
-            Text("Both ways run on this \(device). You can also record now and decide later.")
+            Text("Choose how recordings become text. Both ways run on this \(device). You can also record now and decide later.")
                 .foregroundStyle(AvaTheme.secondary)
             chosenLine
             SpeechSetup(model: SpeechLanguageModel(speech: dependencies.speech, deviceName: device)) {

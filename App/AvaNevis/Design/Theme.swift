@@ -52,6 +52,8 @@ enum AvaTheme {
     static let expandedTimerScale: CGFloat = 2
     static let timestamp = MonoFont.font(.subheadline, weight: .semibold)
     static let playerTime = MonoFont.font(.subheadline)
+    /// The name of a category above its value. Not for states, model names or prose.
+    static let instrumentLabel = MonoFont.font(.caption, weight: .medium)
     /// Headings the app draws in its content. Navigation, lists and sheets keep the system's.
     static let coverHeading = Font.title2.weight(.semibold)
     static let heading = Font.title3.weight(.semibold)
@@ -113,6 +115,7 @@ private struct EmTracking: ViewModifier {
         case .largeTitle: .largeTitle
         case .title2: .title2
         case .title3: .title3
+        case .caption: .caption1
         default: .body
         }
         let category = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))

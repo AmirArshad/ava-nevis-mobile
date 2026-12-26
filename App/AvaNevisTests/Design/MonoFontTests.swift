@@ -25,7 +25,7 @@ import UIKit
     }
 
     @Test func everyRoleGrowsWithTheTextSize() {
-        for font in [AvaTheme.timer, AvaTheme.expandedTimer, AvaTheme.timestamp, AvaTheme.playerTime] {
+        for font in [AvaTheme.timer, AvaTheme.expandedTimer, AvaTheme.timestamp, AvaTheme.playerTime, AvaTheme.instrumentLabel] {
             let heights = DynamicTypeSize.allCases.map { size("1:23:45", font, $0).height }
             #expect(heights == heights.sorted(), "\(heights)")
             #expect((heights.last ?? 0) > size("1:23:45", font, .large).height * 1.3, "\(heights)")

@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// The bundled monospaced face, for clocks and timestamps. Compiled into the app and the
+/// The bundled monospaced face, for clocks, timestamps and small category labels. Compiled into the app and the
 /// widget extension, which each bring the font along.
 enum MonoFont {
     /// A place on the font's weight axis.
@@ -37,6 +37,7 @@ enum MonoFont {
         case .largeTitle: .largeTitle
         case .title2: .title2
         case .subheadline: .subheadline
+        case .caption: .caption1
         default: .body
         }
         let standard = UITraitCollection(preferredContentSizeCategory: .large)
