@@ -86,6 +86,11 @@ import Testing
         #expect(first.passages + second.passages == pieces[0].passages && abs(first.passages.count - second.passages.count) < 3)
     }
 
+    @Test(.timeLimit(.minutes(1))) func aLineOfMegabytes() {
+        let long = String(repeating: "Some words that go on. ", count: 100_000)
+        #expect(Passage.all(of: [TranscriptSegment(start: 0, end: 1, text: long)]).count > 3000)
+    }
+
     @Test func aVeryLongLineIsDivided() {
         let long = Array(repeating: "Some words that go on.", count: 200).joined(separator: " ")
         let parts = Passage.all(of: [TranscriptSegment(start: 3, end: 900, text: long)])

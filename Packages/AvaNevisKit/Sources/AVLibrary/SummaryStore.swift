@@ -11,7 +11,8 @@ extension FileRecordingLibrary: SummaryLibrary {
     public func summaries(for id: RecordingID) async throws -> [RecordingSummary] {
         let row = try row(id)
         let hash = transcriptText(row).map(TextRules.transcriptHash)
-        return Self.storedSummaries(row).map { summary($0, transcriptHash: hash) }
+        let names = SpeakerNames(record: row).desktopHash
+        return Self.storedSummaries(row).map { summary($0, transcriptHash: hash, namesHash: names) }
     }
 
     public func summarySource(for id: RecordingID) async throws -> SummarySource? {
@@ -52,10 +53,10 @@ extension FileRecordingLibrary: SummaryLibrary {
 
     private func contents(_ stored: JSONObject) -> SummaryFile.Contents? {
         Self.files(stored).first { $0.lowercased().hasSuffix(".json") }
-            .flatMap { try? folder.contents($0) }.flatMap(SummaryFile.read)
+            .flatMap { try? folder.contents($0, atMost: SummaryFile.largest) }.flatMap(SummaryFile.read)
     }
 
-    private func summary(_ stored: JSONObject, transcriptHash: String?) -> RecordingSummary {
+    private func summary(_ stored: JSONObject, transcriptHash: String?, namesHash: String) -> RecordingSummary {
         let file = contents(stored)
         func text(_ key: String) -> String? { stored[key]?.stringValue ?? file?.metadata[key]?.stringValue }
         // What the desktop does: without a stored hash nothing is said.
@@ -69,7 +70,9 @@ extension FileRecordingLibrary: SummaryLibrary {
             model: text("model") ?? "",
             device: device,
             madeAt: text("generatedAt").flatMap(naming.parse),
-            isOutdated: madeFrom.map { $0.lowercased() != transcriptHash } ?? false,
+            // Also when a speaker has another name by now: the summary still has the old one.
+            isOutdated: madeFrom.map { $0.lowercased() != transcriptHash } ?? false
+                || text("speakerNamesHash").map { $0.lowercased() != namesHash } ?? false,
             missing: file.map { SummaryFile.missing($0.metadata) } ?? [],
             languageIsUnsure: text("languageCheck") == "unsure"
         )
@@ -189,7 +192,7 @@ extension FileRecordingLibrary: SummaryLibrary {
         let row = try row(id)
         guard let stored = Self.storedSummaries(row).first(where: { Self.summaryID($0) == summary }) else { throw SummarySaveError.notFound }
         let page = Self.files(stored).first { $0.lowercased().hasSuffix(".md") }.flatMap(folder.text)
-        let made = self.summary(stored, transcriptHash: nil)
+        let made = self.summary(stored, transcriptHash: nil, namesHash: "")
         guard let text = page ?? made.text.map({
             SummaryFile.markdown(
                 $0, model: made.model, madeAt: stored["generatedAt"]?.stringValue ?? "", deviceName: made.device?.name ?? "Computer", missing: made.missing

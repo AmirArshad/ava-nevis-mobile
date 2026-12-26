@@ -233,6 +233,23 @@ import Testing
         #expect(source.speakerNamesHash == "sha256:5aa520c9d0ecb12ee041e275572a6686299f9f4cda2d7c15f395356fbe633b3c")
     }
 
+    @Test func aSpeakerIsRenamedLater() async throws {
+        let (files, library) = try await made()
+        try await library.saveSummary(finished(library), for: id)
+        #expect(try await library.summaries(for: id).first?.isOutdated == false)
+        try files.name([("Speaker 1", "Sara")])
+        #expect(try await files.open().summaries(for: id).first?.isOutdated == true)
+    }
+
+    @Test func aFileFarTooLargeIsNotRead() async throws {
+        let (files, library) = try await made()
+        try await library.saveSummary(finished(library), for: id)
+        let name = try #require(summaryFiles(files).first { $0.hasSuffix(".json") })
+        try files.write(files.text(name) + String(repeating: " ", count: Int(SummaryFile.largest)), to: name)
+        let summary = try #require(await files.open().summaries(for: id).first)
+        #expect(summary.text == nil && !summary.isFromDesktop)
+    }
+
     @Test func shared() async throws {
         let (_, library) = try await made()
         try await library.saveSummary(finished(library), for: id)

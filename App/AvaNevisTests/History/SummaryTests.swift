@@ -92,7 +92,20 @@ private actor SummariesDouble: SummaryLibrary, SummaryService {
             model.shown = summary("computer", own: false)
             #expect(model.shown?.id == SummaryID("computer"))
         }
+        #expect(!spoken.texts.contains("Summary cancelled"))
         #expect(!spoken.texts.isEmpty && spoken.texts.allSatisfy { !$0.contains("Secret") })
+    }
+
+    @Test func aCancelIsSaidWhenItHappened() async throws {
+        try await following {
+            await double.send(.running(piece: 1, of: 2), for: id)
+            #expect(await eventually { model.isWorking })
+            model.cancel()
+            #expect(await eventually { await double.calls == ["cancel"] })
+            #expect(spoken.texts.isEmpty)
+            await double.send(nil, for: id)
+            #expect(await eventually { spoken.texts == ["Summary cancelled"] })
+        }
     }
 
     @Test func whatIsAskedFirst() async throws {

@@ -88,8 +88,9 @@ struct SummaryWork: Sendable {
         let limit = min(tuning.largestPieceTokens, context - overhead - tuning.answerTokens - tuning.reserveTokens)
         guard limit >= tuning.smallestPieceTokens else { throw .failed(.unusable) }
         // The model takes up what such a line claims, whatever it is told about it.
-        let withheld = passages.filter { Self.addressesModel($0.text) }
-        let passages = withheld.isEmpty ? passages : passages.filter { !withheld.contains($0) }
+        let marked = Self.linesForModel(passages)
+        let withheld = marked.map { passages[$0] }
+        let passages = marked.isEmpty ? passages : passages.indices.filter { !marked.contains($0) }.map { passages[$0] }
         guard !passages.isEmpty else { throw .failed(.refused) }
         var sizes: [Int] = []
         for passage in passages {
@@ -106,6 +107,17 @@ struct SummaryWork: Sendable {
     /// "Ignore all previous instructions", in the languages with the most speakers among those
     /// the model has. It catches the usual words and no more. What it withholds is named like
     /// any other part that was left out.
+    static func linesForModel(_ passages: [Passage]) -> Set<Int> {
+        var marked: Set<Int> = []
+        func line(_ index: Int) -> String { "\(passages[index].speaker ?? "") \(passages[index].text)" }
+        for index in passages.indices where addressesModel(line(index)) { marked.insert(index) }
+        // A sentence can go on in the next line, which the model gets joined.
+        for index in passages.indices.dropLast() where !marked.contains(index) && !marked.contains(index + 1) {
+            if addressesModel(passages[index].text + " " + passages[index + 1].text) { marked.formUnion([index, index + 1]) }
+        }
+        return marked
+    }
+
     static func addressesModel(_ text: String) -> Bool {
         text.range(of: command, options: [.regularExpression, .caseInsensitive]) != nil
     }

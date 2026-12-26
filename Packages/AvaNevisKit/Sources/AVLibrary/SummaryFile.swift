@@ -8,6 +8,8 @@ import Foundation
 /// first text is the entry and the second one goes on about it. Written is only its General
 /// format (`other`). `metadata.mobile` is a key of this app; the desktop keeps the file as it is.
 enum SummaryFile {
+    /// Many times what a summary takes. A larger file is not read.
+    static let largest: Int64 = 2_000_000
     /// What `metadata.modelId` says for every summary this app makes.
     static let modelID = "apple-system-language-model"
     static let template = "other"

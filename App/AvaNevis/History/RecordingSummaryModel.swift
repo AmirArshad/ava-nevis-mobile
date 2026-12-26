@@ -121,6 +121,11 @@ final class RecordingSummaryModel {
         case .waiting(let reason) where before != state:
             job = state
             announce(SummaryWording.waiting(reason))
+        case nil:
+            let wasWorking = isWorking
+            job = nil
+            // Only now: a cancel that comes while it is saved changes nothing.
+            if wasWorking { announce(String(localized: "Summary cancelled")) }
         default: job = state
         }
     }
@@ -139,7 +144,6 @@ final class RecordingSummaryModel {
 
     func cancel() {
         Task { await service.cancel(id) }
-        announce(String(localized: "Summary cancelled"))
     }
 
     // MARK: - With one that is there

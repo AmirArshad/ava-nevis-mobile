@@ -64,8 +64,8 @@ struct Passage: Hashable, Sendable {
         guard text.count > longest else { return [text] }
         var parts: [String] = []
         var rest = Substring(text)
-        while rest.count > longest {
-            let limit = rest.index(rest.startIndex, offsetBy: longest)
+        // Never counts the rest: a foreign file can hold one line of megabytes.
+        while let limit = rest.index(rest.startIndex, offsetBy: longest, limitedBy: rest.endIndex), limit < rest.endIndex {
             let cut = rest[..<limit].lastIndex { ".!?。！？؟".contains($0) } ?? rest[..<limit].lastIndex(of: " ") ?? rest.index(before: limit)
             parts.append(String(rest[...cut]))
             rest = rest[rest.index(after: cut)...]
