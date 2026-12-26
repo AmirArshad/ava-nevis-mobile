@@ -150,15 +150,26 @@ public struct ImportedRecording: Hashable, Sendable {
     }
 }
 
+/// An import that an earlier run of the app did not finish.
+public struct UnfinishedImport: Hashable, Sendable {
+    public var id: ImportID
+    public var title: String
+
+    public init(id: ImportID, title: String) {
+        self.id = id
+        self.title = title
+    }
+}
+
 /// Takes the sound out of one file at a time and saves it as a recording.
 ///
 /// A running recording always wins. While the recorder is anything but idle the
 /// import reads, encodes and saves nothing, and goes on afterwards.
 public protocol MediaImporter: Sendable {
     /// Removes what an earlier run of the app left in the staging folder, once per
-    /// process, and returns the titles of the imports that were cut off: those that
+    /// process, and returns the imports that were cut off: those that
     /// were neither saved nor cancelled. Called at launch. Every other function waits for it.
-    func removeLeftovers() async -> [String]
+    func removeLeftovers() async -> [UnfinishedImport]
 
     /// Looks at a file. Never opens a network connection and never follows a
     /// reference out of the file.
@@ -171,9 +182,11 @@ public protocol MediaImporter: Sendable {
     /// it wrote is gone. Once `saving` was reported it finishes instead. An error leaves
     /// nothing behind either. Something half done is never in the library.
     ///
-    /// - Parameter progress: called in order, a few times per second at most.
+    /// - Parameters:
+    ///   - id: a new one for each import, except for a file that waits: see `SharedFile.id`.
+    ///   - progress: called in order, a few times per second at most.
     func run(
-        _ candidate: ImportCandidate, options: RecordingOptions, progress: @escaping @Sendable (ImportProgress) -> Void
+        _ candidate: ImportCandidate, as id: ImportID, options: RecordingOptions, progress: @escaping @Sendable (ImportProgress) -> Void
     ) async throws(ImportError) -> ImportedRecording
 
     /// A new empty folder in the staging folder for a copy that the system hands over,

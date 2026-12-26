@@ -1,3 +1,4 @@
+import AVCore
 import Foundation
 
 /// Where a file came from, and what follows from it. The rest of the import does not ask.
@@ -8,12 +9,15 @@ enum ImportOrigin: Equatable, Sendable {
     /// A copy Photos handed over, in a folder from `MediaImporter.makeInbox`. The folder is
     /// removed however the import ends.
     case photos(inbox: URL)
+    /// A copy that waits in AvaNevis because another app shared it. It outlives the import
+    /// unless that ends with a saved recording.
+    case shared(ImportID)
 
     var opensAccess: Bool { self == .files }
 
     var temporaryFolder: URL? {
         switch self {
-        case .files: nil
+        case .files, .shared: nil
         case .photos(let inbox): inbox
         }
     }
@@ -21,7 +25,7 @@ enum ImportOrigin: Equatable, Sendable {
     /// Named when the file cannot be brought to the device and nothing more is known.
     var source: ImportState.Source {
         switch self {
-        case .files: .elsewhere
+        case .files, .shared: .elsewhere
         case .photos: .photos
         }
     }

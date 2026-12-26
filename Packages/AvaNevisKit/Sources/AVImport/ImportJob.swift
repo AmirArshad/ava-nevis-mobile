@@ -58,10 +58,10 @@ struct ImportEnvironment: Sendable {
 /// One import from the first byte to the saved recording.
 struct ImportJob: Sendable {
     let environment: ImportEnvironment
+    let id: ImportID
     let candidate: ImportCandidate
     let options: RecordingOptions
     let progress: @Sendable (ImportProgress) -> Void
-    let id = ImportID()
 
     @concurrent func run() async throws(ImportError) -> ImportedRecording {
         do {

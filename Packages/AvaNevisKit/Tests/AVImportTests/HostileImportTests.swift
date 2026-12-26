@@ -250,7 +250,7 @@ private final class Listener: @unchecked Sendable {
         }
         let candidate = try await importer.inspect(file)
         // The encoder counts and writes nothing, so the library has nothing to take.
-        await #expect(throws: ImportError.self) { try await importer.run(candidate, options: .init()) { _ in } }
+        await #expect(throws: ImportError.self) { try await importer.run(candidate, as: ImportID(), options: .init()) { _ in } }
         let third = uses.value.count / 3
         #expect(third >= minutes * 18)
         let growth = (uses.value.suffix(third).min()! - uses.value.prefix(third).min()!) / 1_000_000

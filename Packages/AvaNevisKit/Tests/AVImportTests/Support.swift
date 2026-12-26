@@ -118,7 +118,7 @@ final class TestApp: Sendable {
     func run(_ file: URL, with importer: FileImporter? = nil, _ options: RecordingOptions = RecordingOptions()) async throws -> ImportedRecording {
         let importer = importer ?? self.importer()
         let candidate = try await importer.inspect(file)
-        return try await importer.run(candidate, options: options) { step in self.progress.change { $0.append(step) } }
+        return try await importer.run(candidate, as: ImportID(), options: options) { step in self.progress.change { $0.append(step) } }
     }
 
     /// The error of an import that must fail, with nothing left of it anywhere.

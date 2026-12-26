@@ -68,12 +68,12 @@ private actor Gate {
         let gate = Gate()
         let importer = importer { $0.reached = { if $0 == .encoderMade { await gate.pass() } } }
         let candidate = try await importer.inspect(file())
-        let first = Task { try await importer.run(candidate, options: .init()) { _ in } }
+        let first = Task { try await importer.run(candidate, as: ImportID(), options: .init()) { _ in } }
         try await until { await gate.isReached }
-        await #expect(throws: ImportError.busy) { try await importer.run(candidate, options: .init()) { _ in } }
+        await #expect(throws: ImportError.busy) { try await importer.run(candidate, as: ImportID(), options: .init()) { _ in } }
         await gate.open()
         _ = try await first.value
-        _ = try await importer.run(candidate, options: .init()) { _ in }
+        _ = try await importer.run(candidate, as: ImportID(), options: .init()) { _ in }
         #expect(app.audio.count == 2)
     }
 
@@ -239,9 +239,9 @@ private actor Gate {
         let file = try file(), importer = importer()
         let candidate = try await importer.inspect(file)
         try app.pick(Made.wav([Made.tone(seconds: 1)]), as: "Talk.wav")
-        await #expect(throws: ImportError.changed) { try await importer.run(candidate, options: .init()) { _ in } }
+        await #expect(throws: ImportError.changed) { try await importer.run(candidate, as: ImportID(), options: .init()) { _ in } }
         try FileManager.default.removeItem(at: file)
-        await #expect(throws: ImportError.changed) { try await importer.run(candidate, options: .init()) { _ in } }
+        await #expect(throws: ImportError.changed) { try await importer.run(candidate, as: ImportID(), options: .init()) { _ in } }
         #expect(app.staged == [])
         #expect(app.audio == [])
     }
@@ -321,7 +321,7 @@ private actor Gate {
         let importer = importer { $0.reached = { if $0 == step { withUnsafeCurrentTask { $0?.cancel() } } } }
         let file = try file()
         #expect(await Task { await app.failure(file, with: importer) }.value == .cancelled)
-        #expect(await app.importer().removeLeftovers() == [])
+        #expect(await app.importer().removeLeftovers().map(\.title) == [])
     }
 
     /// Too late: it is all or nothing.
@@ -386,8 +386,8 @@ private actor Gate {
         let next = try #require(after.value)
         #expect(next.staged.count == 1)
         let relaunched = next.importer()
-        #expect(await relaunched.removeLeftovers() == (step == .saved ? [] : ["Talk"]))
-        #expect(await relaunched.removeLeftovers() == [], "told once")
+        #expect(await relaunched.removeLeftovers().map(\.title) == (step == .saved ? [] : ["Talk"]))
+        #expect(await relaunched.removeLeftovers().map(\.title) == [], "told once")
         #expect(next.staged == [])
         #expect(try await next.library().recordings().count == (step == .saved ? 1 : 0))
         #expect(next.audio.count == (step == .saved ? 1 : 0))
@@ -404,7 +404,7 @@ private actor Gate {
         _ = try await app.run(file(), with: importer)
         guard let next = after.value else { return }
         let others = hasOthers ? 1 : 0
-        let titles = await next.importer().removeLeftovers()
+        let titles = await next.importer().removeLeftovers().map(\.title)
         let recordings = try await next.library().recordings()
         #expect(recordings.count == others + (titles.isEmpty ? 1 : 0), "either saved or told")
         #expect(titles.isEmpty || titles == ["Talk"])
@@ -424,7 +424,7 @@ private actor Gate {
         try manager.createSymbolicLink(at: staging.appendingPathComponent("link"), withDestinationURL: outside)
         try manager.createSymbolicLink(at: staging.appendingPathComponent("broken/link"), withDestinationURL: outside)
         try Data().write(to: staging.appendingPathComponent("file"))
-        #expect(await app.importer().removeLeftovers() == [])
+        #expect(await app.importer().removeLeftovers().map(\.title) == [])
         #expect(app.staged == [])
         #expect(manager.fileExists(atPath: outside.appendingPathComponent("import.json").path))
     }
@@ -434,7 +434,7 @@ private actor Gate {
         let outside = app.base.appendingPathComponent("precious"), manager = FileManager.default
         try manager.createDirectory(at: outside.appendingPathComponent("keep"), withIntermediateDirectories: true)
         try manager.createSymbolicLink(at: app.directories.importStaging, withDestinationURL: outside)
-        #expect(await app.importer().removeLeftovers() == [])
+        #expect(await app.importer().removeLeftovers().map(\.title) == [])
         #expect(manager.fileExists(atPath: outside.appendingPathComponent("keep").path))
     }
 
@@ -450,7 +450,7 @@ private actor Gate {
         await importer.removeInbox(inbox)
         #expect(app.staged == [])
         _ = try await importer.makeInbox()
-        #expect(await app.importer().removeLeftovers() == [])
+        #expect(await app.importer().removeLeftovers().map(\.title) == [])
         #expect(app.staged == [])
     }
 
@@ -458,9 +458,9 @@ private actor Gate {
     @Test func leftoversStayWhileTheLibraryCannotBeAsked() async throws {
         let id = ImportID()
         _ = try StagingFolder(url: app.directories.importStaging).make(.init(id: id, title: "Talk"))
-        #expect(await app.importer(library: BrokenLibrary()).removeLeftovers() == [])
+        #expect(await app.importer(library: BrokenLibrary()).removeLeftovers().map(\.title) == [])
         #expect(app.staged.count == 1)
-        #expect(await app.importer().removeLeftovers() == ["Talk"])
+        #expect(await app.importer().removeLeftovers().map(\.title) == ["Talk"])
     }
 
     /// As before the first unlock after a restart.
@@ -468,9 +468,9 @@ private actor Gate {
         let id = ImportID(), staging = StagingFolder(url: app.directories.importStaging)
         let note = try staging.make(.init(id: id, title: "Talk")).appendingPathComponent(StagingFolder.noteName).path
         chmod(note, 0)
-        #expect(await app.importer().removeLeftovers() == [])
+        #expect(await app.importer().removeLeftovers().map(\.title) == [])
         chmod(note, 0o600)
-        #expect(await app.importer().removeLeftovers() == ["Talk"])
+        #expect(await app.importer().removeLeftovers().map(\.title) == ["Talk"])
         #expect(app.staged == [])
     }
 

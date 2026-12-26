@@ -17,6 +17,7 @@ actor ScriptedImporter: MediaImporter {
 
     private(set) var inspected: [URL] = []
     private(set) var runs: [RecordingOptions] = []
+    private(set) var ids: [ImportID] = []
     private(set) var inboxes: [URL] = []
     private(set) var removedInboxes: [URL] = []
     private var progress: (@Sendable (ImportProgress) -> Void)?
@@ -59,7 +60,7 @@ actor ScriptedImporter: MediaImporter {
     }
     var isHolding: Bool { held != nil }
 
-    func removeLeftovers() -> [String] { leftovers }
+    func removeLeftovers() -> [UnfinishedImport] { leftovers.map { UnfinishedImport(id: ImportID(), title: $0) } }
 
     func inspect(_ file: URL) async throws(ImportError) -> ImportCandidate {
         inspected.append(file)
@@ -69,9 +70,10 @@ actor ScriptedImporter: MediaImporter {
     }
 
     func run(
-        _ candidate: ImportCandidate, options: RecordingOptions, progress: @escaping @Sendable (ImportProgress) -> Void
+        _ candidate: ImportCandidate, as id: ImportID, options: RecordingOptions, progress: @escaping @Sendable (ImportProgress) -> Void
     ) async throws(ImportError) -> ImportedRecording {
         runs.append(options)
+        ids.append(id)
         for step in steps { progress(step) }
         self.progress = progress
         if holdsRun { await hold() }

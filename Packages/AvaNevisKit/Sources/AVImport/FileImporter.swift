@@ -8,7 +8,7 @@ import Foundation
 /// folder for the remains of an earlier run. It never touches the audio session.
 public actor FileImporter: MediaImporter {
     private let environment: ImportEnvironment
-    private var leftovers: Task<[String], Never>?
+    private var leftovers: Task<[UnfinishedImport], Never>?
     private var areLeftoversReported = false
     private var isRunning = false
 
@@ -34,29 +34,29 @@ public actor FileImporter: MediaImporter {
 
     // MARK: Leftovers
 
-    public func removeLeftovers() async -> [String] {
-        let titles = await leftoversRemoved()
+    public func removeLeftovers() async -> [UnfinishedImport] {
+        let unfinished = await leftoversRemoved()
         // Told once, also when an import was faster than the launch.
         defer { areLeftoversReported = true }
-        return areLeftoversReported ? [] : titles
+        return areLeftoversReported ? [] : unfinished
     }
 
     @discardableResult
-    private func leftoversRemoved() async -> [String] {
+    private func leftoversRemoved() async -> [UnfinishedImport] {
         if let leftovers { return await leftovers.value }
         let task = Task { await Self.removeLeftovers(environment) }
         leftovers = task
         return await task.value
     }
 
-    private static func removeLeftovers(_ environment: ImportEnvironment) async -> [String] {
-        var titles: [String] = []
+    private static func removeLeftovers(_ environment: ImportEnvironment) async -> [UnfinishedImport] {
+        var unfinished: [UnfinishedImport] = []
         for (name, note) in environment.staging.leftovers() {
             if let note {
                 do {
                     if try await environment.library.recording(importedAs: note.id) == nil {
                         try await environment.library.forgetUnfinishedImport(note.id)
-                        titles.append(note.title)
+                        unfinished.append(.init(id: note.id, title: note.title))
                     }
                 } catch {
                     // The library cannot be asked now. The next launch asks again.
@@ -65,7 +65,7 @@ public actor FileImporter: MediaImporter {
             }
             environment.staging.remove(name)
         }
-        return titles.sorted()
+        return unfinished.sorted { $0.title < $1.title }
     }
 
     // MARK: Importing
@@ -91,13 +91,13 @@ public actor FileImporter: MediaImporter {
     }
 
     public func run(
-        _ candidate: ImportCandidate, options: RecordingOptions, progress: @escaping @Sendable (ImportProgress) -> Void
+        _ candidate: ImportCandidate, as id: ImportID, options: RecordingOptions, progress: @escaping @Sendable (ImportProgress) -> Void
     ) async throws(ImportError) -> ImportedRecording {
         guard !isRunning else { throw .busy }
         isRunning = true
         defer { isRunning = false }
         await leftoversRemoved()
-        return try await ImportJob(environment: environment, candidate: candidate, options: options, progress: progress).run()
+        return try await ImportJob(environment: environment, id: id, candidate: candidate, options: options, progress: progress).run()
     }
 
     // MARK: Copies that the system hands over

@@ -93,7 +93,7 @@ final class ImportModel {
     }
 
     /// Clears up after an earlier run of the app and says what it did not finish.
-    func settleLeftovers() async { unfinished = await importer.removeLeftovers() }
+    func settleLeftovers() async { unfinished = await importer.removeLeftovers().map(\.title) }
 
     /// The system takes the time in the background back when it is used up.
     func appBecameActive() async {
@@ -126,6 +126,9 @@ final class ImportModel {
             try await look(at: url, from: origin, isCurrent)
         }
     }
+
+    /// A file that waits. It stays in the list until its recording is saved.
+    func choose(_ file: SharedFile) { choose(file.file, from: .shared(file.id)) }
 
     /// A video from Photos is not a file yet: it is brought into a folder first, and then goes
     /// the way of every other file.
@@ -240,7 +243,7 @@ final class ImportModel {
             let reading = Task { for await progress in updates { receive(progress) } }
             let result: Result<ImportedRecording, ImportError>
             do throws(ImportError) {
-                result = .success(try await importer.run(candidate, options: options) { sink.yield($0) })
+                result = .success(try await importer.run(candidate, as: ImportID(), options: options) { sink.yield($0) })
             } catch {
                 result = .failure(error)
             }
