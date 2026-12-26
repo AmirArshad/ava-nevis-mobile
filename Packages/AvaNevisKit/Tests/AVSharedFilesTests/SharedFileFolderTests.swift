@@ -658,4 +658,26 @@ struct SharedFileFolderTests {
         #expect(!FileManager.default.fileExists(atPath: item.path))
         chflags(file.path, 0)
     }
+
+    /// An extension that was suspended for long could otherwise wake up in the middle of the
+    /// clean-up and put what is left of its copy into the list.
+    @Test func abandonedCopyIsTakenAwayInOneStepBeforeItIsDeleted() async throws {
+        let box = try TempBox()
+        let received = try await SharedFileFolder(root: box.shelfRoot).receive(from: box.makeSource())
+        let waiting = box.shelfRoot.appendingPathComponent("waiting/\(received.id.rawValue)")
+        let incoming = box.shelfRoot.appendingPathComponent("incoming/\(received.id.rawValue)")
+        try FileManager.default.moveItem(at: waiting, to: incoming)
+        // Stops the deletion half way.
+        chmod(incoming.appendingPathComponent("file").path, 0o555)
+        let later = SharedFileFolder(root: box.shelfRoot, now: { Date().addingTimeInterval(7200) })
+        await later.removeUnfinished()
+        #expect(rename(incoming.path, waiting.path) != 0, "the extension must find nothing to put in place")
+        #expect(try await later.files().isEmpty)
+        let removing = box.shelfRoot.appendingPathComponent("removing")
+        for name in try FileManager.default.contentsOfDirectory(atPath: removing.path) {
+            chmod(removing.appendingPathComponent("\(name)/file").path, 0o755)
+        }
+        await later.removeUnfinished()
+        #expect(try FileManager.default.contentsOfDirectory(atPath: removing.path).isEmpty)
+    }
 }

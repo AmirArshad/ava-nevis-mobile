@@ -448,7 +448,11 @@ public final class SharedFileFolder: SharedFileShelf, @unchecked Sendable {
                 let item = incomingURL.appendingPathComponent(entry, isDirectory: false)
                 let newest = Self.newestModificationDate(in: item)
                 if let newest, abs(reference.timeIntervalSince(newest)) > Self.unfinishedAgeLimit {
-                    Self.removeTreeWithoutFollowingSymlinks(at: item)
+                    // Out of the way in one step first: a suspended extension that wakes up now
+                    // must not put a half deleted copy into the list.
+                    let claimed = removingURL.appendingPathComponent("\(entry)-\(UUID().uuidString.lowercased())", isDirectory: false)
+                    guard (try? DurableFile.createDirectory(removingURL)) != nil, rename(item.path, claimed.path) == 0 else { continue }
+                    Self.removeTreeWithoutFollowingSymlinks(at: claimed)
                     removedAny = true
                 }
             }
