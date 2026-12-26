@@ -46,7 +46,7 @@ struct AvaNevisApp: App {
                 ContentUnavailableView(
                     "AvaNevis cannot open its storage",
                     systemImage: "externaldrive.badge.exclamationmark",
-                    description: Text(error.localizedDescription)
+                    description: Text(verbatim: ErrorReason.text(error))
                 )
                 .onAppear { FirstFrame.end() }
             }

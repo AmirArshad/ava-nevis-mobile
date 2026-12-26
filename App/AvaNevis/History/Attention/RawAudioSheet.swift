@@ -37,7 +37,7 @@ final class RawAudioModel {
         do {
             folder = try ShareModel.newFolder(in: temporaryRoot)
         } catch {
-            phase = .failed(AttentionWording.message(for: .failed(error.localizedDescription)))
+            phase = .failed(AttentionWording.message(for: .failed(ErrorReason.text(error))))
             return
         }
         self.folder = folder
