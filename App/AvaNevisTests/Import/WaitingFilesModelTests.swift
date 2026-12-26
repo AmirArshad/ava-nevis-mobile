@@ -80,6 +80,20 @@ import Testing
         #expect(await shelf.shown == [file.id])
     }
 
+    @Test func aNoticeThatIsToldOnceIsNotTakenAway() async {
+        let bench = ImportBench(ScriptedImporter(.success(ScriptedImporter.sample()), leftovers: ["Interview"]))
+        defer { bench.removeDefaults() }
+        await bench.model.settleLeftovers()
+        #expect(bench.model.hasUnreadNotice)
+        let waiting = WaitingFilesModel(
+            shelf: ScriptedShelf([file]), hasUnreadNotice: { bench.model.hasUnreadNotice }, openForConfirm: { bench.model.choose($0) }
+        )
+        await waiting.refreshAndAct()
+        #expect(waiting.takeTabSwitch())
+        #expect(bench.model.result == .unfinished(["Interview"]))
+        #expect(waiting.files.map(\.id) == [file.id])
+    }
+
     @Test func batchOpensListOnlyOnce() async {
         let other = ScriptedShelf.sample(id: ImportID().rawValue)
         let shelf = ScriptedShelf([file, other])

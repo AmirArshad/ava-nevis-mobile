@@ -196,7 +196,7 @@ enum ImportWording {
         String(localized: "AvaNevis still has a copy. Try again.")
     }
 
-    static var alreadyInHistory: String { String(localized: "Already in History. You can remove this copy.") }
+    static var alreadyImported: String { String(localized: "Already imported. You can remove this copy.") }
 
     static var libraryUnknownTitle: String { String(localized: "Can’t check History") }
 

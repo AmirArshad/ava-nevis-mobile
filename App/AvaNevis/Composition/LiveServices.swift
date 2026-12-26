@@ -84,8 +84,7 @@ final class LiveServices {
             parakeetEncoder: parakeetEncoder
         )
         let sharedFolder: SharedFileFolder? = (Bundle.main.object(forInfoDictionaryKey: "AvaNevisAppGroup") as? String)
-            .flatMap { $0.isEmpty ? nil : SharedFileFolder.containerURL(forAppGroup: $0) }
-            .map { SharedFileFolder(root: $0) }
+            .flatMap { SharedFileFolder(appGroup: $0) }
         self.sharedFolder = sharedFolder
         let shelf: any SharedFileShelf = sharedFolder ?? UnavailableSharedFileShelf()
 
@@ -132,7 +131,8 @@ final class LiveServices {
         let importsSettled = self.importsSettled
         let waitingFiles = WaitingFilesModel(
             shelf: shelf,
-            isAlreadyImported: { try await library.recording(importedAs: $0) != nil },
+            // Also when the person deleted the recording since: it must not come back.
+            isAlreadyImported: { try await library.saveState(forImport: $0) != .notSaved },
             access: {
                 .current(
                     isLoaded: launchSequence.isReadyToRecord && importsSettled.isReady,
@@ -141,6 +141,8 @@ final class LiveServices {
                 )
             },
             isBusy: { imports.state.recorderIsBusy || imports.state.stage != .idle },
+            // It would take away a notice that is told only once.
+            hasUnreadNotice: { imports.hasUnreadNotice },
             openForConfirm: { imports.choose($0) }
         )
         imports.onSavedSharedFile = { await waitingFiles.tidyAfterSave() }

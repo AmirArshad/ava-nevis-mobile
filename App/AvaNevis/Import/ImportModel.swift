@@ -78,6 +78,14 @@ final class ImportModel {
         return latest ?? (unfinished.isEmpty ? nil : .unfinished(unfinished))
     }
 
+    /// Something went wrong and was not dismissed yet.
+    var hasUnreadNotice: Bool {
+        switch result {
+        case .refused, .unfinished: true
+        case .saved, nil: false
+        }
+    }
+
     func dismissResult() {
         if refusal != nil { return refusal = nil }
         if latest == nil { unfinished = [] }

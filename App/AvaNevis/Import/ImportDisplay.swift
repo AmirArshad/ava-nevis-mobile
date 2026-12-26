@@ -242,7 +242,7 @@ struct WaitingFilesDisplay: Equatable {
     }
 
     /// Why this file cannot be imported although it is there.
-    func note(_ file: SharedFile) -> String? { alreadySaved.contains(file.id) ? ImportWording.alreadyInHistory : nil }
+    func note(_ file: SharedFile) -> String? { alreadySaved.contains(file.id) ? ImportWording.alreadyImported : nil }
 
     /// Said once above the rows: it is the library and not a file.
     var isLibraryUnknown: Bool { !unchecked.isEmpty }

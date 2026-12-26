@@ -29,6 +29,7 @@ final class WaitingFilesModel {
     @ObservationIgnored private let isAlreadyImported: @Sendable (ImportID) async throws -> Bool
     @ObservationIgnored private let access: @MainActor () -> RecordingStartAccess
     @ObservationIgnored private let isBusy: @MainActor () -> Bool
+    @ObservationIgnored private let hasUnreadNotice: @MainActor () -> Bool
     @ObservationIgnored private let openForConfirm: @MainActor (SharedFile) -> Void
     @ObservationIgnored private var watch: Task<Void, Never>?
     /// The latest reading of the folder. Each waits for the one before it, so that an older
@@ -43,12 +44,14 @@ final class WaitingFilesModel {
         isAlreadyImported: @escaping @Sendable (ImportID) async throws -> Bool = { _ in false },
         access: @escaping @MainActor () -> RecordingStartAccess = { .open },
         isBusy: @escaping @MainActor () -> Bool = { false },
+        hasUnreadNotice: @escaping @MainActor () -> Bool = { false },
         openForConfirm: @escaping @MainActor (SharedFile) -> Void = { _ in }
     ) {
         self.shelf = shelf
         self.isAlreadyImported = isAlreadyImported
         self.access = access
         self.isBusy = isBusy
+        self.hasUnreadNotice = hasUnreadNotice
         self.openForConfirm = openForConfirm
     }
 
@@ -149,7 +152,7 @@ final class WaitingFilesModel {
         // The app may have been locked meanwhile, or a recording begun. The list has them.
         guard access() == .open, !isBusy() else { return }
         tabSwitchToken = UUID()
-        if newFiles.count == 1, files.contains(where: { $0.id == newFiles[0].id }) {
+        if newFiles.count == 1, !hasUnreadNotice(), files.contains(where: { $0.id == newFiles[0].id }) {
             openForConfirm(newFiles[0])
         }
     }
