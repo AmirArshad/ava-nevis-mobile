@@ -273,6 +273,15 @@ private let total: Int64 = 632_169_729
         #expect(model.gate == .allowed)
     }
 
+    @Test func setUpAgainTheSwitchIsOn() async {
+        let script = SettingsScript(models: ScriptedModelStore(.ready))
+        script.preferences.findsSpeakersAutomatically = false
+        await model(script, isInUse: true).perform(.remove)
+        #expect(!script.preferences.findsSpeakersAutomatically, "nothing was removed")
+        await model(script).perform(.remove)
+        #expect(script.preferences.findsSpeakersAutomatically)
+    }
+
     @Test func removingItIsNotAboutTranscribing() async {
         let script = SettingsScript(models: ScriptedModelStore(.ready))
         let model = model(script, isInUse: true)

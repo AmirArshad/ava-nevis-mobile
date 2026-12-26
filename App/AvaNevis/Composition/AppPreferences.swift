@@ -18,6 +18,7 @@ final class AppPreferences {
         static let appLock = "appLockEnabled"
         static let cellularDownloads = "allowCellularModelDownloads"
         static let speakerOfferDismissed = "speakerOfferDismissed"
+        static let speakersAutomatic = "findSpeakersAutomatically"
     }
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -55,6 +56,9 @@ final class AppPreferences {
     /// The suggestion to set up finding speakers was put away for good. Settings still has it.
     var speakerOfferDismissed: Bool { didSet { defaults.set(speakerOfferDismissed, forKey: Key.speakerOfferDismissed) } }
 
+    /// With the models set up, speakers are found after each new transcript. On until switched off.
+    var findsSpeakersAutomatically: Bool { didSet { defaults.set(findsSpeakersAutomatically, forKey: Key.speakersAutomatic) } }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         firstLaunchDone = defaults.bool(forKey: Key.firstLaunchDone)
@@ -66,6 +70,12 @@ final class AppPreferences {
         appLockEnabled = defaults.bool(forKey: Key.appLock)
         allowCellularModelDownloads = defaults.bool(forKey: Key.cellularDownloads)
         speakerOfferDismissed = defaults.bool(forKey: Key.speakerOfferDismissed)
+        findsSpeakersAutomatically = defaults.object(forKey: Key.speakersAutomatic) as? Bool ?? true
+    }
+
+    /// Tells `service` about the switch, now and whenever it changes, until the task is cancelled.
+    func followSpeakerSwitch(_ service: any SpeakerService) async {
+        for await isOn in Observations({ self.findsSpeakersAutomatically }) { await service.setAutomatic(isOn) }
     }
 
     /// What a new recording asks the transcription queue for. `nil` means the

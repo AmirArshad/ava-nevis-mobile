@@ -130,6 +130,7 @@ actor SpeakerFixture: SpeakerService {
             work = nil
         }
     }
+    func setAutomatic(_ isOn: Bool) async {}
     func transcriptWasSaved(for id: RecordingID) {}
     func cancel(_ id: RecordingID) {
         work?.cancel()

@@ -1,3 +1,4 @@
+import AVCore
 import Foundation
 import Testing
 @testable import AvaNevis
@@ -48,6 +49,41 @@ import Testing
             #expect(third.includeRecordingsInDeviceBackup == nil)
             #expect(third.transcriptionEngine == nil && third.transcriptionLanguage == nil)
         }
+    }
+
+    @Test func theSpeakerSwitchIsOnUntilSwitchedOffAndStaysOff() {
+        withDefaults { defaults, _ in
+            let first = AppPreferences(defaults: defaults)
+            #expect(first.findsSpeakersAutomatically)
+            first.findsSpeakersAutomatically = false
+            #expect(!AppPreferences(defaults: defaults).findsSpeakersAutomatically)
+        }
+    }
+
+    @Test func theServiceHearsOfTheSpeakerSwitch() async {
+        actor Service: SpeakerService {
+            private(set) var heard: [Bool] = []
+            func setAutomatic(_ isOn: Bool) { heard.append(isOn) }
+            func availability() -> SpeakerAvailability { .ready }
+            func start(_ id: RecordingID, _ request: SpeakerRequest) {}
+            func transcriptWasSaved(for id: RecordingID) {}
+            func cancel(_ id: RecordingID) {}
+            func setAppActive(_ active: Bool) {}
+            func setRecording(_ isRecording: Bool) {}
+            func jobState(for id: RecordingID) -> SpeakerJobState? { nil }
+            func jobUpdates() -> AsyncStream<SpeakerJobUpdate> { AsyncStream { $0.finish() } }
+        }
+        let suite = "PreferencesTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = AppPreferences(defaults: defaults)
+        preferences.findsSpeakersAutomatically = false
+        let service = Service()
+        let following = Task { await preferences.followSpeakerSwitch(service) }
+        defer { following.cancel() }
+        #expect(await eventually { await service.heard == [false] })
+        preferences.findsSpeakersAutomatically = true
+        #expect(await eventually { await service.heard == [false, true] })
     }
 
     /// Another key after an update would turn the lock off without a word.

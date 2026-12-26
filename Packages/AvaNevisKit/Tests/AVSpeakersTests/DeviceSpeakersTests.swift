@@ -121,6 +121,44 @@ import Testing
         #expect(await engine.asked.count == 1)
     }
 
+    @Test func switchedOffOnlyATapStartsIt() async {
+        await service.setAutomatic(false)
+        await service.transcriptWasSaved(for: id)
+        #expect(await service.jobState(for: id) == nil)
+        #expect(await engine.asked.isEmpty)
+        await service.start(id, SpeakerRequest())
+        await eventually("The tap found nothing") { await library.saved.count == 1 }
+    }
+
+    @Test func switchedOnAgainItStartsByItself() async {
+        await service.setAutomatic(false)
+        await service.setAutomatic(true)
+        await service.transcriptWasSaved(for: id)
+        await eventually("Nothing was saved") { await library.saved.count == 1 }
+    }
+
+    @Test func switchingOffDropsWhatWaitsUnaskedAndNothingElse() async {
+        await service.setRecording(true)
+        await service.transcriptWasSaved(for: id)
+        await service.start(other, SpeakerRequest())
+        await reaches(.waiting(.recording))
+        await service.setAutomatic(false)
+        #expect(await service.jobState(for: id) == nil)
+        #expect(await service.jobState(for: other) == .waiting(.recording))
+        await service.setRecording(false)
+        await eventually("What was asked for is not done") { await library.saved.count == 1 }
+        #expect(await engine.asked.count == 1)
+    }
+
+    @Test func switchingOffLetsTheRunningOneFinish() async {
+        await engine.hold(true)
+        await service.transcriptWasSaved(for: id)
+        await reaches(.running(fraction: 0.42))
+        await service.setAutomatic(false)
+        await engine.hold(false)
+        await eventually("Nothing was saved") { await library.saved.count == 1 }
+    }
+
     @Test func aTranscriptThatGoesAwayIsNoNewsForWorkNobodyAskedFor() async {
         await library.refuseSource(SpeakerSaveError.transcriptChanged)
         await service.transcriptWasSaved(for: id)

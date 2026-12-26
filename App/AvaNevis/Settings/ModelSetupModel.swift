@@ -325,7 +325,11 @@ final class ModelSetupModel {
                     : String(localized: "Model is transcribing. Wait until it finishes to remove it.")
                 return
             }
-            do { try await setup.remove(model) } catch { report(error) }
+            do {
+                try await setup.remove(model)
+                // Setting them up again is a new start, with the switch on.
+                if findsSpeakers, action != .deletePartial { preferences.findsSpeakersAutomatically = true }
+            } catch { report(error) }
             await refresh()
         }
     }

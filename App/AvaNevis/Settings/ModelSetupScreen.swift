@@ -99,7 +99,7 @@ struct DownloadSetup: View {
                 let maintenance = presentation.actions.filter(\.isMaintenance)
                 if model.state == .ready || !maintenance.isEmpty {
                     VStack(alignment: .leading, spacing: AvaTheme.groupGap) {
-                        if model.state == .ready, !model.findsSpeakers { EngineUse(engine: .parakeetV3) }
+                        if model.state == .ready { if model.findsSpeakers { speakerSwitch } else { EngineUse(engine: .parakeetV3) } }
                         buttons(maintenance)
                     }
                 }
@@ -175,6 +175,16 @@ struct DownloadSetup: View {
                 tone: .warning
             )
             Button("Check storage again") { Task { await model.refresh() } }.contentButton(.secondary, maxWidth: .infinity)
+        }
+    }
+
+    private var speakerSwitch: some View {
+        @Bindable var preferences = preferences
+        return VStack(alignment: .leading, spacing: AvaTheme.small) {
+            Toggle("Find speakers automatically", isOn: $preferences.findsSpeakersAutomatically).tint(AvaTheme.deep)
+            Text("After each new transcription. When off, you can still find them in any recording.")
+                .font(.footnote).foregroundStyle(AvaTheme.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 

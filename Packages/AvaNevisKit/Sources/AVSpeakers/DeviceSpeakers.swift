@@ -28,6 +28,7 @@ public actor DeviceSpeakers: SpeakerService {
     private var jobs: [RecordingID: Job] = [:]
     /// Of the jobs, and how the last one of a recording failed.
     private var states: [RecordingID: SpeakerJobState] = [:]
+    private var startsByItself = true
     private var isActive = true
     private var isRecording = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
@@ -59,9 +60,16 @@ public actor DeviceSpeakers: SpeakerService {
         // A failure of an earlier transcript says nothing about this one.
         if jobs[id] == nil, states[id] != nil { clear(id) }
         guard jobs[id] == nil, await engine.isReady(),
-              let speakers = try? await library.speakers(for: id), speakers.speakers.isEmpty, speakers.result == nil, !speakers.lines.isEmpty
+              let speakers = try? await library.speakers(for: id), speakers.speakers.isEmpty, speakers.result == nil, !speakers.lines.isEmpty,
+              startsByItself
         else { return }
         start(id, SpeakerRequest(), isAutomatic: true)
+    }
+
+    public func setAutomatic(_ isOn: Bool) {
+        startsByItself = isOn
+        guard !isOn else { return }
+        for (id, job) in jobs where job.isAutomatic { if case .waiting? = states[id] { cancel(id) } }
     }
 
     private func start(_ id: RecordingID, _ request: SpeakerRequest, isAutomatic: Bool) {

@@ -258,9 +258,12 @@ public protocol SpeakerService: Sendable {
     func availability() async -> SpeakerAvailability
     /// Asking again for a recording whose speakers are being found changes nothing.
     func start(_ id: RecordingID, _ request: SpeakerRequest) async
-    /// A new transcript was saved. Starts without being asked when the model is set up and
-    /// the transcript has no speakers yet; otherwise it does nothing.
+    /// A new transcript was saved. Starts without being asked when the model is set up, the
+    /// transcript has no speakers yet and nobody switched it off; otherwise it does nothing.
     func transcriptWasSaved(for id: RecordingID) async
+    /// Whether `transcriptWasSaved` may start anything. Switched off, what waits unasked is
+    /// dropped and what runs is finished. What somebody asked for goes on.
+    func setAutomatic(_ isOn: Bool) async
     /// Nothing is saved. The transcript stays as it was.
     func cancel(_ id: RecordingID) async
     func setAppActive(_ active: Bool) async

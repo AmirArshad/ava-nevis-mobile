@@ -75,6 +75,7 @@ struct NoSpeakers: SpeakerLibrary, SpeakerService {
     func removeSpeakers(from id: RecordingID, stamp: String) async throws { throw SpeakerSaveError.notLabelable }
     func availability() async -> SpeakerAvailability { .needsSetup }
     func start(_ id: RecordingID, _ request: SpeakerRequest) async {}
+    func setAutomatic(_ isOn: Bool) async {}
     func transcriptWasSaved(for id: RecordingID) async {}
     func cancel(_ id: RecordingID) async {}
     func setAppActive(_ active: Bool) async {}
