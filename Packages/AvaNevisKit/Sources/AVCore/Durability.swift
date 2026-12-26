@@ -137,7 +137,7 @@ public enum DurableFile {
 }
 
 /// An error of a module of its own that has an `errno` in it. For callers that know the module
-/// only by its interface, as AVImport knows the encoder.
+/// only by its interface, as the recorder and AVImport know the encoder.
 public protocol SystemErrorCarrying: Error {
     var systemErrorCode: Int32? { get }
 }
@@ -150,6 +150,7 @@ public func underlyingErrno(_ error: any Error) -> Int32? {
         case .open(_, let code), .sync(_, let code), .makeDirectory(_, let code): return code
         }
     }
+    if let error = error as? any SystemErrorCarrying { return error.systemErrorCode }
     let error = error as NSError
     if error.domain == NSPOSIXErrorDomain { return Int32(error.code) }
     if let underlying = error.userInfo[NSUnderlyingErrorKey] as? any Error { return underlyingErrno(underlying) }

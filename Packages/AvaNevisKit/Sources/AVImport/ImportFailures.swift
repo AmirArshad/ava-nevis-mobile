@@ -57,7 +57,7 @@ enum ImportFailures {
     }
 
     static func writing(_ error: any Error) -> ImportError {
-        let isFull = [ENOSPC, EDQUOT].contains((error as? any SystemErrorCarrying)?.systemErrorCode) || isOutOfSpace(error)
+        let isFull = isOutOfSpace(error)
         return isFull ? .notEnoughSpace(needed: nil) : .saveFailed(reason: ErrorReason.text(error))
     }
 

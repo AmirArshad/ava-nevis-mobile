@@ -9,6 +9,8 @@ public enum ErrorReason {
         case let error as LibraryError: library(error)
         case DurableFile.Failure.open(_, let code), DurableFile.Failure.sync(_, let code), DurableFile.Failure.makeDirectory(_, let code):
             system(NSError(domain: NSPOSIXErrorDomain, code: Int(code)))
+        case let error as any SystemErrorCarrying:
+            error.systemErrorCode.map { system(NSError(domain: NSPOSIXErrorDomain, code: Int($0))) } ?? unexpected
         case let error as any LocalizedError: error.errorDescription ?? unexpected
         default: system(error as NSError)
         }
