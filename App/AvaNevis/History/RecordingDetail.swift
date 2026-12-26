@@ -94,7 +94,7 @@ final class RecordingDetailModel {
             do { text = try await library.transcript(for: id) } catch { problem = HistoryText.message(for: error) }
             let found = text == nil ? nil : try? await speakerLibrary.speakers(for: id)
             let canFind = text?.segments.isEmpty == false ? (try? await speakerLibrary.speakerSource(for: id)) != nil : false
-            let older = try? await library.transcriptVersions(for: id).count
+            let older = try? await library.transcriptVersionCount(for: id)
             recording = loaded
             if olderCount != older { olderCount = older }
             if transcript != text { transcript = text }
@@ -126,6 +126,8 @@ private struct RecordingDetailContent: View {
     @State private var page = DetailPage.first
     /// The transcript was left for the summary and comes back at the place that plays.
     @State private var hasLeftTranscript = false
+    /// That place. Taken once: with every line that plays the reader would be moved again.
+    @State private var returnsTo: TimeInterval?
     @State private var titleHidden = false
     @FocusState private var editingTitle: Bool
     @Environment(SettingsDependencies.self) private var settings: SettingsDependencies?
@@ -221,7 +223,7 @@ private struct RecordingDetailContent: View {
         if page == .summary, hasPages {
             SummaryPage(model: summary, player: player) { header(row) }
         } else {
-            TranscriptReader(timeline: model.timeline, player: player, openAt: hasLeftTranscript ? playingLine : position,
+            TranscriptReader(timeline: model.timeline, player: player, openAt: hasLeftTranscript ? returnsTo : position,
                              seeksOnOpening: !hasLeftTranscript,
                              rename: { label in speakers.canBeNamed(label) ? { speakers.askName(label) } : nil },
                              news: [speakers.isWorking, speakers.failure != nil, speakers.found?.speakers.isEmpty == false, speakers.outcome != nil]) {
@@ -256,7 +258,10 @@ private struct RecordingDetailContent: View {
         .safeAreaBar(edge: .top, spacing: 0) {
             if hasPages {
                 DetailPagePicker(page: Binding { page } set: {
-                    if page == .transcript { hasLeftTranscript = true }
+                    if $0 == .transcript, page != .transcript {
+                        returnsTo = playingLine
+                        hasLeftTranscript = true
+                    }
                     page = $0
                 })
             }
