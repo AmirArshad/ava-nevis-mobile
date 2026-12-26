@@ -30,19 +30,6 @@ struct TimestampChip: View {
     }
 }
 
-extension String {
-    /// The direction of the first letter that has one. `nil` when none has.
-    var isRightToLeft: Bool? {
-        // Most lines begin with a plain Latin letter, and need no regular expression.
-        for scalar in unicodeScalars {
-            guard scalar.isASCII else { break }
-            if scalar.properties.isAlphabetic { return false }
-        }
-        guard let first = range(of: #"[\p{bc=L}\p{bc=R}\p{bc=AL}]"#, options: .regularExpression) else { return nil }
-        return self[first].range(of: #"[\p{bc=R}\p{bc=AL}]"#, options: .regularExpression) != nil
-    }
-}
-
 struct TranscriptLine: View {
     let segment: TranscriptSegment
     /// `segment.text.isRightToLeft`, found once and not each time the line is drawn.

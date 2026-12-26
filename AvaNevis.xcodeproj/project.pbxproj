@@ -92,12 +92,36 @@
 			);
 			target = AA0000000000000000000012 /* AvaNevisWidgets */;
 		};
+		AA0000000000000000000513 = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Design/Theme.swift,
+				Design/Fonts/ArabicFont.swift,
+				Design/Fonts/MonoFont.swift,
+				Design/Fonts/Vazirmatn.ttf,
+				Design/Fonts/CascadiaMono.ttf,
+				Design/FractionProgress.swift,
+				Assets.xcassets,
+				Localizable.xcstrings,
+				PrivacyInfo.xcprivacy,
+			);
+			target = AA0000000000000000000013;
+		};
+		AA0000000000000000000514 = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				ShareView.swift,
+				ShareStatus.swift,
+			);
+			target = AA0000000000000000000010;
+		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		AA0000000000000000000501 /* AvaNevis */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
+				AA0000000000000000000513,
 				AA0000000000000000000511 /* Exceptions for "AvaNevis" folder in "AvaNevis" target */,
 				AA0000000000000000000512 /* Exceptions for "AvaNevis" folder in "AvaNevisWidgets" target */,
 			);
@@ -116,6 +140,7 @@
 		};
 		AA0000000000000000000504 /* AvaNevisShare */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (AA0000000000000000000514, );
 			path = AvaNevisShare;
 			sourceTree = "<group>";
 		};

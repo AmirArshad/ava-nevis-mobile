@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>UIAppFonts</key>
+	<array><string>CascadiaMono.ttf</string><string>Vazirmatn.ttf</string></array>
 	<key>CFBundleDisplayName</key>
 	<string>AvaNevis</string>
 	<key>AvaNevisAppGroup</key>
@@ -16,7 +18,7 @@
 		<key>NSExtensionPointIdentifier</key>
 		<string>com.apple.share-services</string>
 		<key>NSExtensionPrincipalClass</key>
-		<string>$(PRODUCT_MODULE_NAME).ShareViewController</string>
+		<string>ShareViewController</string>
 	</dict>
 	<key>UTImportedTypeDeclarations</key>
 	<array>
