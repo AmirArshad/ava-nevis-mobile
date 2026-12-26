@@ -85,13 +85,35 @@ private func line(_ start: Double, _ end: Double, _ text: String = "x", speaker:
         #expect(state(.pending, job: .waiting(.deviceBusy)) == .deviceBusy)
         #expect(state(.pending, job: .preparing) == .preparing)
         #expect(state(.pending, job: .running(fraction: 0.2), text) == .running(0.2))
-        #expect(state(.failed(code: "X", message: "Why")) == .failed("Why"))
+        #expect(state(.failed(code: "X", message: "Why")) == .failed("Why", code: "X"))
         #expect(state(.failed(code: TranscriptionStatus.audioOnlyCode, message: nil), audioOnly: true) == .audioOnly)
         #expect(state(.completed, text) == .complete)
         #expect(state(.completed, Transcript(segments: [], language: nil, duration: 1, engineRun: run)) == .noSpeech)
         if case .unreadable = state(.completed) {} else { Issue.record("a missing transcript must be reported") }
-        #expect(TranscriptState.failed("Why").note(hasTranscript: true)?.contains("Why") == true)
+        #expect(TranscriptState.failed("Why", code: "X").note(hasTranscript: true)?.contains("Why") == true)
         #expect(TranscriptState.complete.note(hasTranscript: true) == nil)
+    }
+
+    @Test func theDetailsAreForFailuresThatNeedThem() {
+        let broken = TranscriptState.failed("Why", code: "MODEL_LOAD_FAILED")
+        #expect(broken.technical("com.apple.CoreML 6") == "MODEL_LOAD_FAILED\ncom.apple.CoreML 6")
+        #expect(broken.technical(nil) == "MODEL_LOAD_FAILED", "after a restart only the code is known")
+        #expect(broken.note(hasTranscript: false) == "Why")
+        for state in [TranscriptState.failed("Why", code: "CANCELLED"), .failed("Why", code: "ENGINE_LANGUAGE_UNSUPPORTED"),
+                      .failed("Why", code: "ENGINE_DEVICE_UNSUPPORTED"), .needsAnswer, .audioOnly, .notStarted, .unreadable("Why")] {
+            #expect(state.technical("X 1") == nil)
+        }
+    }
+
+    @Test func thePageKnowsTheErrorOnlyWhileItIsTrue() async {
+        let id = RecordingID("a")
+        let jobs = TranscriptionDouble()
+        await jobs.set(failureDetail: "com.apple.CoreML 6")
+        let model = RecordingDetailModel(id: id, library: LibraryDouble([sample("a")]), transcription: jobs)
+        await model.apply(.failed(code: "X", message: "Why"))
+        #expect(model.failureDetail == "com.apple.CoreML 6")
+        await model.apply(.running(fraction: 0.1))
+        #expect(model.failureDetail == nil)
     }
 
     @Test func theDetailFollowsItsRecording() async {

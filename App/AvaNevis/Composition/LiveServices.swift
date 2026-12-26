@@ -214,7 +214,7 @@ final class LiveServices {
             settleCaptures: { await self.recorder.housekeeping() },
             followRecorder: {
                 self.activity.start(recorder: self.recorder, library: self.library)
-                let alerts = RecordingAlerts(services: self.services, preferences: self.preferences)
+                let alerts = RecordingAlerts(services: self.services)
                 alerts.start()
                 self.alerts = alerts
                 self.needsAttention.follow()

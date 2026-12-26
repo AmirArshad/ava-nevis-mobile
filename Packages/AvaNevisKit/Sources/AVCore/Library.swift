@@ -351,6 +351,10 @@ public protocol RecordingLibrary: FinishedCaptureSink {
     /// the Files app) and returns the file, for the share sheet.
     func exportTranscript(_ id: RecordingID, as format: TranscriptExportFormat) async throws -> URL
 
+    /// The transcript as plain text with the names of its speakers, or that of an older
+    /// one. Writes no file.
+    func plainTranscript(_ id: RecordingID, version: TranscriptVersionID?) async throws -> String
+
     /// What the library holds that is not an ordinary listed recording, for "Needs
     /// attention". Never throws: a library that cannot be read is itself a finding.
     func attention() async -> LibraryAttention
@@ -368,6 +372,8 @@ public extension RecordingLibrary {
             byteCount: try? await recentlyDeletedByteCount()
         )
     }
+
+    func plainTranscript(_ id: RecordingID, version: TranscriptVersionID?) async throws -> String { throw LibraryError.notFound(id) }
 
     func transcriptHandwork(for id: RecordingID) async throws -> TranscriptHandwork? { nil }
 

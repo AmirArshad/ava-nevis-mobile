@@ -211,6 +211,14 @@ actor LibraryDouble: RecordingLibrary {
         guard versionTranscripts[version] != nil else { throw LibraryError.versionNotFound(id, version) }
         return URL(filePath: "/exports/\(version).\(format.fileExtension)")
     }
+    /// Happens while the text is read.
+    var whileReading: (@Sendable () async -> Void)?
+    func set(whileReading: (@Sendable () async -> Void)?) { self.whileReading = whileReading }
+    func plainTranscript(_ id: RecordingID, version: TranscriptVersionID?) async throws -> String {
+        try check()
+        await whileReading?()
+        return "Words of \(id) \(version?.rawValue ?? "current")"
+    }
     func deleteTranscriptVersion(_ version: TranscriptVersionID, for id: RecordingID) throws {
         calls.append("delete version \(id) \(version)")
         if let versionDeletionFailure { throw versionDeletionFailure }
@@ -239,6 +247,9 @@ actor TranscriptionDouble: TranscriptionService {
         states[id] = state
         listeners.forEach { $0.yield(TranscriptionJobUpdate(recordingID: id, engine: .parakeetV3, state: state)) }
     }
+    private var detail: String?
+    func set(failureDetail: String?) { detail = failureDetail }
+    func failureDetail(for id: RecordingID) -> String? { detail }
     func set(log: CallLog) { self.log = log }
     func set(failure: TranscriptionError?) { self.failure = failure }
     func set(engines: [(EngineDescriptor, EngineAvailability)]) {

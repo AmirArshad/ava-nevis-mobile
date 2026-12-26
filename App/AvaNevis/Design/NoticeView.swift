@@ -26,6 +26,7 @@ struct NoticeView: View {
                 InfoCard(title: content.title, purpose: content.detail ?? "", tone: content.tone) {
                     outcome.font(.subheadline)
                     actions
+                    if let technical = content.technical { TechnicalDetails(text: technical) }
                 }
             case .banner:
                 banner.transition(reduceMotion ? .identity : .opacity.animation(.easeOut(duration: 0.15)))

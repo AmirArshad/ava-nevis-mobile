@@ -27,6 +27,9 @@ final class RecordingSummaryModel {
     var question: Question?
     /// The copy to share.
     var shared: URL?
+    /// Goes up with every copied summary.
+    private(set) var copies = 0
+    @ObservationIgnored var copier = TextCopier()
     private var chosen: SummaryID?
 
     @ObservationIgnored private let library: any RecordingLibrary
@@ -154,6 +157,17 @@ final class RecordingSummaryModel {
         }
     }
 
+    func copy(_ summary: RecordingSummary) async {
+        do {
+            try await copier.copy(saying: String(localized: "Summary copied")) {
+                try await store.plainSummary(summary.id, for: id)
+            }
+            copies += 1
+        } catch {
+            question = .problem(title: String(localized: "The summary was not copied"), message: HistoryText.message(for: error))
+        }
+    }
+
     /// The person has confirmed.
     func delete(_ summary: RecordingSummary) async {
         do {
@@ -193,6 +207,7 @@ private struct SummaryQuestions: ViewModifier {
                 SystemShareSheet(url: file.url) { model.shared = nil }.presentationDetents([.medium, .large])
             }
             .sensoryFeedback(.warning, trigger: deletions)
+            .sensoryFeedback(.success, trigger: model.copies)
     }
 
     private var title: Text {

@@ -148,6 +148,9 @@ final class AppLockController {
 
     // MARK: Windows
 
+    /// Locked, or away with the lock on: whether it locks is only decided on the return.
+    var isClosed: Bool { isLocked || (isEnabled && leftAt != nil) }
+
     func windowEntered(_ id: ObjectIdentifier) {
         if windowsOnScreen.isEmpty, let leftAt, isEnabled, now() - leftAt >= grace { lock() }
         leftAt = nil

@@ -35,6 +35,10 @@ private actor SummariesDouble: SummaryLibrary, SummaryService {
         if let failure { throw failure }
         return URL(filePath: "/\(summary.rawValue).md")
     }
+    func plainSummary(_ summary: SummaryID, for id: RecordingID) throws -> String {
+        if let failure { throw failure }
+        return "Words of \(summary.rawValue)"
+    }
     func availability(for id: RecordingID) -> SummaryAvailability { state }
     func start(_ id: RecordingID) { calls.append("start") }
     func cancel(_ id: RecordingID) { calls.append("cancel") }
@@ -151,6 +155,21 @@ private actor SummariesDouble: SummaryLibrary, SummaryService {
         await model.delete(own)
         #expect(model.question == .problem(title: "The summary was not deleted", message: "Full."))
         #expect(model.problem == "Full.")
+    }
+
+    @Test func copyingASummary() async {
+        let clipboard = Clipboard()
+        model.copier = clipboard.copier
+        await model.copy(summary("own", own: true))
+        #expect(clipboard.texts == ["Words of own"] && clipboard.spoken == ["Summary copied"] && model.copies == 1)
+
+        clipboard.isLocked = true
+        await model.copy(summary("own", own: true))
+        #expect(clipboard.texts.count == 1 && clipboard.spoken.count == 1 && model.copies == 1)
+
+        await double.set(failure: LibraryError.writeFailed("Full."))
+        await model.copy(summary("own", own: true))
+        #expect(model.question == .problem(title: "The summary was not copied", message: "Full."))
     }
 
     @Test func listsOfTheDesktopHaveNames() {

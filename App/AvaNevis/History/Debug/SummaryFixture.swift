@@ -73,6 +73,7 @@ actor SummaryFixture: SummaryLibrary, SummaryService {
         try Data("# Garden interview".utf8).write(to: file)
         return file
     }
+    func plainSummary(_ summary: SummaryID, for id: RecordingID) -> String { "Garden interview" }
 
     func availability(for id: RecordingID) -> SummaryAvailability {
         switch state {

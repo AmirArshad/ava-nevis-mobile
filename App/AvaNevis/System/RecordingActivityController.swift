@@ -202,7 +202,7 @@ final class RecordingActivityController {
     }
 
     private func receive(_ event: RecorderEvent) {
-        guard case .endedEarlyUnsaved(let id, _) = event else { return }
+        guard case .endedEarlyUnsaved(let id, _, _) = event else { return }
         endedUnsaved.insert(id)
     }
 

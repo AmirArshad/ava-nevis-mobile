@@ -336,6 +336,11 @@ extension TestLibrary {
             #expect(try await library.exportTranscript(id, version: version, as: format).lastPathComponent
                 == "Talk (Parakeet v3 2026-12-25) 2.\(format.fileExtension)")
             #expect(try String(contentsOf: url, encoding: .utf8) == text)
+            if format == .plainText {
+                let shown = try await library.transcript(for: id, version: version).segments
+                let copied = try await library.plainTranscript(id, version: version)
+                #expect(!shown.isEmpty && shown.allSatisfy { copied.contains($0.text) && copied.contains($0.speaker ?? "") })
+            }
         }
         let long = TranscriptExport.fileBaseName(title: String(repeating: "会", count: 200), detail: "Parakeet: v3 2026-12-25")
         #expect(long.hasSuffix(" (Parakeet v3 2026-12-25)") && long.utf8.count <= 200)

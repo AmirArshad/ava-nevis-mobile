@@ -430,10 +430,10 @@ private struct AttentionBench {
         await screen.load()
         await bench.model.load()
         #expect(screen.unreadable == bench.model.findings.compactMap(\.unreadable))
-        #expect(screen.unreadableCount == 1 && screen.entries.count == 1, "a readable entry is not offered")
+        #expect(screen.unreadable.count == 1 && screen.entries.count == 1, "a readable entry is not offered")
         await bench.model.removeUnreadable(unread("x"))
         await screen.load()
-        #expect(screen.unreadable.isEmpty && screen.unreadableCount == 0)
+        #expect(screen.unreadable.isEmpty)
         #expect(screen.entries.count == 1)
     }
 }

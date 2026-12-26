@@ -3,28 +3,15 @@ import AVFAudio
 import Accelerate
 
 /// Folds interleaved frames down to one channel, the average of the two.
-public enum PCMDownmix {
-    public static func mono(_ samples: [Int16], channels: Int) -> [Int16] {
-        guard channels > 1 else { return samples }
-        let mixed = monoFloat(samples, channels: channels, scale: 1)
-        return [Int16](unsafeUninitializedCapacity: mixed.count) { buffer, count in
-            if let base = buffer.baseAddress { vDSP_vfixr16(mixed, 1, base, 1, vDSP_Length(mixed.count)) }
-            count = mixed.count
-        }
-    }
-
-    /// The same as samples between -1 and 1.
-    public static func monoFloat(_ samples: [Int16], channels: Int) -> [Float] {
-        monoFloat(samples, channels: channels, scale: 1 / 32_768)
-    }
-
-    private static func monoFloat(_ samples: [Int16], channels: Int, scale: Float) -> [Float] {
+enum PCMDownmix {
+    /// As samples between -1 and 1.
+    static func monoFloat(_ samples: [Int16], channels: Int) -> [Float] {
         precondition(channels > 0 && samples.count.isMultiple(of: channels))
         let frames = samples.count / channels
         guard frames > 0 else { return [] }
         return [Float](unsafeUninitializedCapacity: frames) { buffer, count in
             var scratch: [Float] = []
-            write(samples, channels: channels, scale: scale, to: buffer.baseAddress!, scratch: &scratch)
+            write(samples, channels: channels, to: buffer.baseAddress!, scratch: &scratch)
             count = frames
         }
     }
@@ -32,7 +19,7 @@ public enum PCMDownmix {
     /// The same as `monoFloat`, into memory with room for every frame. `scratch` grows
     /// to what is needed and can be used again; one channel needs none.
     fileprivate static func write(
-        _ samples: [Int16], channels: Int, scale: Float = 1 / 32_768, to output: UnsafeMutablePointer<Float>, scratch: inout [Float]
+        _ samples: [Int16], channels: Int, to output: UnsafeMutablePointer<Float>, scratch: inout [Float]
     ) {
         precondition(channels > 0 && samples.count.isMultiple(of: channels))
         let frames = samples.count / channels
@@ -46,24 +33,8 @@ public enum PCMDownmix {
                 vDSP_vadd(output, 1, scratch, 1, output, 1, length)
             }
         }
-        var factor = scale / Float(channels)
+        var factor = 1 / 32_768 / Float(channels)
         vDSP_vsmul(output, 1, &factor, output, 1, length)
-    }
-}
-
-/// Any reader as a mono one, at the same sample rate.
-public final class MonoAudioReader: AudioFileReader {
-    private let source: any AudioFileReader
-
-    public init(_ source: any AudioFileReader) { self.source = source }
-
-    public var format: PCMFormat { PCMFormat(sampleRate: source.format.sampleRate, channels: 1) }
-    public var frameCount: Int64 { source.frameCount }
-    public func seek(toFrame frame: Int64) throws { try source.seek(toFrame: frame) }
-    public func close() { source.close() }
-
-    public func read(maxFrames: Int) throws -> [Int16] {
-        PCMDownmix.mono(try source.read(maxFrames: maxFrames), channels: source.format.channels)
     }
 }
 

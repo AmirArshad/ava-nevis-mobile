@@ -193,6 +193,17 @@ extension FileRecordingLibrary: SummaryLibrary {
 
     public func exportSummary(_ summary: SummaryID, for id: RecordingID) async throws -> URL {
         let row = try row(id)
+        return try writeExport(
+            markdown(summary, in: row), base: TranscriptExport.fileBaseName(title: RecordMapping.title(row), detail: "summary"),
+            fileExtension: "md"
+        )
+    }
+
+    public func plainSummary(_ summary: SummaryID, for id: RecordingID) async throws -> String {
+        TranscriptExport.plainText(try markdown(summary, in: row(id)))
+    }
+
+    private func markdown(_ summary: SummaryID, in row: JSONObject) throws -> String {
         guard let stored = Self.storedSummaries(row).first(where: { Self.summaryID($0) == summary }) else { throw SummarySaveError.notFound }
         let page = Self.files(stored).first { $0.lowercased().hasSuffix(".md") }.flatMap(folder.text)
         let made = self.summary(stored, transcriptHash: nil, namesHash: "")
@@ -201,6 +212,6 @@ extension FileRecordingLibrary: SummaryLibrary {
                 $0, language: stored["language"]?.stringValue ?? "en", model: made.model, madeAt: stored["generatedAt"]?.stringValue ?? "", deviceName: made.device?.name ?? "Computer", missing: made.missing
             )
         }) else { throw SummarySaveError.notFound }
-        return try writeExport(text, base: TranscriptExport.fileBaseName(title: RecordMapping.title(row), detail: "summary"), fileExtension: "md")
+        return text
     }
 }

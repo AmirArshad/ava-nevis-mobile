@@ -219,6 +219,13 @@ public protocol SummaryLibrary: Sendable {
 
     /// Writes the summary as text into the Exports folder and returns the file.
     func exportSummary(_ summary: SummaryID, for id: RecordingID) async throws -> URL
+
+    /// The same text without Markdown. Writes no file.
+    func plainSummary(_ summary: SummaryID, for id: RecordingID) async throws -> String
+}
+
+public extension SummaryLibrary {
+    func plainSummary(_ summary: SummaryID, for id: RecordingID) async throws -> String { throw SummarySaveError.notFound }
 }
 
 public enum SummarySaveError: Error, Hashable, Sendable {

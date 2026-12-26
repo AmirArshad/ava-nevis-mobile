@@ -19,8 +19,6 @@ final class RecentlyDeletedModel {
     /// Most recently deleted first, as the library gives them.
     private(set) var entries: [DeletedRecording] = []
     /// Kept, but not in `entries`, because they cannot be read right now.
-    private(set) var unreadableCount = 0
-    /// The same ones, for "Remove anyway".
     private(set) var unreadable: [UnreadableDeletedEntry] = []
     /// What all entries together use.
     private(set) var byteCount: Int64 = 0
@@ -58,7 +56,6 @@ final class RecentlyDeletedModel {
         do {
             let found = try await library.recentlyDeletedSummary()
             entries = found.entries
-            unreadableCount = found.unreadable.count
             unreadable = found.unreadable
             // The library's own figure, so that Settings says the same.
             byteCount = found.byteCount ?? found.entries.reduce(0) { $0 + $1.byteCount }
@@ -84,7 +81,7 @@ final class RecentlyDeletedModel {
             await load()
             // The list was changed, and only making sure of it failed: then it is restored.
             // One more that cannot be read may be this one. Those from before are not.
-            guard case LibraryError.writeFailed = error, phase == .ready, unreadableCount <= unreadable,
+            guard case LibraryError.writeFailed = error, phase == .ready, self.unreadable.count <= unreadable,
                   !entries.contains(where: { $0.id == entry.id })
             else { return report(String(localized: "The recording was not restored"), error) }
             return await transcription.resumePending()

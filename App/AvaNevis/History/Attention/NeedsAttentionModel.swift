@@ -437,7 +437,7 @@ final class NeedsAttentionModel {
             ?? AttentionWording.inUse(deleting: action == .discardRecovered)
         message.detail = withoutPaths(message.detail)
         var detail: String?
-        if case .saveFailed(let reason) = error { detail = withoutPaths(reason) }
+        if case .saveFailed(let reason) = error { detail = withoutPaths(reason.text) }
         await stay(id, message, asked: action == .discardRecovered ? item(id)?.capture : nil, detail: detail)
     }
 

@@ -112,12 +112,20 @@ public protocol TranscriptionService: Sendable {
 
     func jobState(for id: RecordingID) async -> TranscriptionJobState?
 
+    /// The error behind a failed job, for whoever asks for the details. `nil` after a
+    /// restart, and when there is none.
+    func failureDetail(for id: RecordingID) async -> String?
+
     /// The state of every job the service knows, read in one step. A recording
     /// without a job is not in it. For a list: one call, not one per row.
     func jobStates() async -> [RecordingID: TranscriptionJobState]
 
     /// A new stream for each caller.
     func jobUpdates() async -> AsyncStream<TranscriptionJobUpdate>
+}
+
+public extension TranscriptionService {
+    func failureDetail(for id: RecordingID) async -> String? { nil }
 }
 
 // MARK: - One heavy model at a time

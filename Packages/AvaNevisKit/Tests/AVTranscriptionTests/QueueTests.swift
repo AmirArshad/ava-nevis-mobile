@@ -379,7 +379,9 @@ import Testing
             Issue.record("not failed in the library")
             return
         }
-        #expect(!message.isEmpty)
+        // The sentence is for people. The error is there for whoever asks.
+        #expect(!message.isEmpty && !message.contains("windowFailed"))
+        #expect(await queue.failureDetail(for: World.id)?.contains("windowFailed") == true)
         #expect(try await world.library.transcript(for: World.id) == earlier)
         #expect(FileManager.default.fileExists(atPath: world.library.file(World.id).path))
         #expect(world.jobFolders.isEmpty)
@@ -389,6 +391,7 @@ import Testing
         await world.engine.configure { $0.failsAlways = false }
         try await queue.enqueue(World.id, request: World.request)
         try await queue.wait(for: .completed)
+        #expect(await queue.failureDetail(for: World.id) == nil)
     }
 
     @Test func aModelThatDoesNotLoadIsReported() async throws {

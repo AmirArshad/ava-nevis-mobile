@@ -83,6 +83,21 @@ extension FileRecordingLibrary {
         return try export(row, markdown: markdown, as: format, base: TranscriptExport.fileBaseName(title: RecordMapping.title(row), detail: detail))
     }
 
+    public func plainTranscript(_ id: RecordingID, version: TranscriptVersionID?) async throws -> String {
+        let row: JSONObject, markdown: String
+        if let version {
+            (row, markdown) = try self.version(version, of: id)
+        } else {
+            row = try self.row(id)
+            guard let text = try readableTranscript(row) else { throw TranscriptExportError.noTranscript }
+            markdown = text
+        }
+        // From the lines on the page, and not from the file: it knows older forms of a line, too.
+        return transcript(row, markdown: markdown).segments.map { line in
+            "[\(formatTranscriptTimestamp(line.start))] " + (line.speaker.map { "\($0): " } ?? "") + line.text
+        }.joined(separator: "\n")
+    }
+
     /// The row as it was with this version, and its text.
     private func version(_ version: TranscriptVersionID, of id: RecordingID) throws -> (row: JSONObject, markdown: String) {
         let row = try row(id)

@@ -20,14 +20,10 @@ private struct RecentlyDeletedContent: View {
 
     var body: some View {
         List {
-            if model.unreadableCount > 0 || !notices.isEmpty {
+            if !model.unreadable.isEmpty || !notices.isEmpty {
                 Section {
                     ForEach(notices) { notice in
                         AttentionNoticeRow(notice: notice, model: attention, dismiss: { attention.dismiss(notice) })
-                    }
-                    // Each one listed below says this itself.
-                    if model.unreadableCount > model.unreadable.count {
-                        StatusLine(text: HistoryText.unreadableEntries(count: model.unreadableCount), tone: .warning)
                     }
                     ForEach(model.unreadable) { UnreadableEntryRow(entry: $0, model: attention, questions: questions) }
                 }
@@ -104,7 +100,7 @@ private struct RecentlyDeletedContent: View {
             }
             .background(AvaTheme.background)
         case .ready:
-            if model.entries.isEmpty, model.unreadableCount == 0, notices.isEmpty {
+            if model.entries.isEmpty, model.unreadable.isEmpty, notices.isEmpty {
                 EmptyState(title: String(localized: "Nothing in Recently Deleted"), symbol: "trash",
                            message: String(localized: "Deleted recordings stay here for \(RecentlyDeleted.keepingDays) days before permanent deletion."))
             }

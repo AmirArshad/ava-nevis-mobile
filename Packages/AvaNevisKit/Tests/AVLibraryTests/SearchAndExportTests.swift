@@ -379,7 +379,7 @@ import Testing
         #expect(try text(await library.exportTranscript(id, as: .srt))
             == "1\n00:00:00,000 --> 00:00:01,250\nHello -> there.\n\n2\n00:00:01,500 --> 00:01:05,000\nBye.\n")
         #expect(try text(await library.exportTranscript(id, as: .vtt))
-            == "WEBVTT\n\n00:00:00.000 --> 00:00:01.250\nHello -> there.\n\n00:00:01.500 --> 00:01:05.000\nBye.\n")
+            == "WEBVTT\n\n00:00:00.000 --> 00:00:01.250\nHello -&gt; there.\n\n00:00:01.500 --> 00:01:05.000\nBye.\n")
     }
 
     /// `-->` is not allowed anywhere in the words of a cue.
@@ -391,8 +391,40 @@ import Testing
             // By code units, as a parser reads it: a mark after the arrow does not hide it.
             let arrows = text.utf8.split(separator: 0x0A).filter { Data($0).range(of: Data("-->".utf8)) != nil }
             #expect(arrows.map { String(decoding: $0, as: UTF8.self).prefix(2) } == ["00"])
-            #expect(Data(text.utf8).range(of: Data("Speaker 1: a ->".utf8)) != nil)
+            #expect(Data(text.utf8).range(of: Data("Speaker 1: a -\(text.hasPrefix("WEBVTT") ? "&gt;" : ">")".utf8)) != nil)
         }
+    }
+
+    /// As on the desktop: WebVTT reads these three as markup, SRT knows no escapes.
+    @Test func onlyWebVTTEscapesMarkup() {
+        let cues = [CaptionCue(startMs: 0, endMs: 1000, text: "R&D <b>is</b> &amp; > 3", speaker: "Speaker 1")]
+        let names = SpeakerNames(record: JSONObject([("ai", .object(JSONObject([("diarization", .object(JSONObject([
+            ("speakerNames", .object(JSONObject([("Speaker 1", .string("Zoë <host> & Co"))]))),
+        ])))])))]))
+        #expect(TranscriptExport.vtt(cues, names: names).contains("\nZoë &lt;host&gt; &amp; Co: R&amp;D &lt;b&gt;is&lt;/b&gt; &amp;amp; &gt; 3\n"))
+        #expect(TranscriptExport.srt(cues, names: names).contains("\nZoë <host> & Co: R&D <b>is</b> &amp; > 3\n"))
+    }
+
+    @Test func textToCopyIsTheTextOfThePageAndLeavesNoFile() async throws {
+        let files = try TestLibrary()
+        try files.seedDesktop()
+        let library = files.open()
+        let copied = try await library.plainTranscript(id, version: nil)
+        #expect(copied.contains("] Zoë <host>:") && !copied.contains("Speaker 1") && !copied.contains("**"))
+        #expect((try? FileManager.default.contentsOfDirectory(atPath: files.directories.exports.path)) ?? [] == [])
+        // Every line of the page, as the page has it.
+        let shown = try #require(try await library.transcript(for: id)).segments
+        #expect(copied.split(separator: "\n").count == shown.count)
+        #expect(zip(copied.split(separator: "\n"), shown).allSatisfy { $0.hasSuffix("\($1.speaker.map { "\($0): " } ?? "")\($1.text)") })
+    }
+
+    @Test func aNameIsAlsoCopiedFromAnEarlyFormOfTheTranscript() async throws {
+        let files = try TestLibrary()
+        try files.seedDesktop([desktopRecord().replacingOccurrences(of: "\"Speaker 1\"", with: "\"SPEAKER_01\"")])
+        try files.write("# Meeting\n\n## Transcript\n\n**[00:00] SPEAKER_00:** We agreed.\n\n**[00:06] SPEAKER_01:** Then we left.\n",
+                        to: "meeting_20260302_101500.md")
+        let copied = try await files.open().plainTranscript(id, version: nil)
+        #expect(copied == "[00:00] SPEAKER_00: We agreed.\n[00:06] Zoë <host>: Then we left.")
     }
 
     /// The timing file names the engine that ran, and reading it back asks for no particular one.

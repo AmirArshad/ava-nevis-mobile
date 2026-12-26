@@ -318,7 +318,8 @@ struct HistoryFixture {
         }
         fixture.audioOnly = try await add("Voice memo", hoursAgo: 30, audioOnly: true, markers: [3])
         let failed = try await add("Morning walk", hoursAgo: 34, gaps: [CaptureGap(position: 4, duration: 95, reason: .userPause)])
-        try await library.markTranscriptionFailed(failed, code: "ENGINE_FAILED", message: "The model could not be loaded.")
+        try await library.markTranscriptionFailed(failed, code: "MODEL_LOAD_FAILED", message: "The model could not be loaded.")
+        await jobs.set(.failed(code: "MODEL_LOAD_FAILED", message: "The model could not be loaded."), for: failed)
         fixture.failed = failed
         return fixture
     }
@@ -457,6 +458,9 @@ actor PreviewLibrary: RecordingLibrary {
     func exportTranscript(_ id: RecordingID, version: TranscriptVersionID, as format: TranscriptExportFormat) async throws -> URL {
         try await base.exportTranscript(id, version: version, as: format)
     }
+    func plainTranscript(_ id: RecordingID, version: TranscriptVersionID?) async throws -> String {
+        try await base.plainTranscript(id, version: version)
+    }
     func deleteTranscriptVersion(_ version: TranscriptVersionID, for id: RecordingID) async throws {
         guard let index = older[id]?.firstIndex(where: { $0.0.id == version }) else {
             return try await base.deleteTranscriptVersion(version, for: id)
@@ -594,6 +598,9 @@ private actor PreviewTranscription: TranscriptionService {
     func setAppActive(_ active: Bool) {}
     func jobState(for id: RecordingID) -> TranscriptionJobState? { states[id] }
     func jobStates() -> [RecordingID: TranscriptionJobState] { states }
+    func failureDetail(for id: RecordingID) -> String? {
+        ErrorReason.technical(NSError(domain: "com.apple.CoreML", code: 6, userInfo: [NSUnderlyingErrorKey: POSIXError(.ENOMEM)]))
+    }
     func jobUpdates() -> AsyncStream<TranscriptionJobUpdate> {
         let (stream, continuation) = AsyncStream.makeStream(of: TranscriptionJobUpdate.self)
         listeners.append(continuation)

@@ -19,6 +19,15 @@ import Testing
         }
     }
 
+    @Test func theDetailsNameTheErrorAndWhatIsBehindIt() {
+        let disk = NSError(domain: NSPOSIXErrorDomain, code: 28)
+        #expect(ErrorReason.technical(CocoaError(.fileWriteUnknown, userInfo: [NSUnderlyingErrorKey: disk])) == "NSCocoaErrorDomain 512\nNSPOSIXErrorDomain 28")
+        #expect(ErrorReason.technical(Unknown.broken(7)) == "Unknown.broken(7)")
+        let place = LibraryError.writeFailed("No room at \(NSHomeDirectory())/Library/a.json, /private\(NSHomeDirectory())/b")
+        #expect(ErrorReason.technical(place).contains("~/Library/a.json, ~/b"))
+        #expect(!ErrorReason.technical(place).contains(NSHomeDirectory()))
+    }
+
     @Test func aFullDiskIsSaidAsSuch() {
         #expect(ErrorReason.text(POSIXError(.ENOSPC)) == "There is not enough free storage.")
     }

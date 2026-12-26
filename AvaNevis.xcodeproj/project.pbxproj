@@ -91,6 +91,7 @@
 			membershipExceptions = (
 				Design/Fonts/CascadiaMono.ttf,
 				Design/Fonts/MonoFont.swift,
+				PrivacyInfo.xcprivacy,
 			);
 			target = AA0000000000000000000012 /* AvaNevisWidgets */;
 		};

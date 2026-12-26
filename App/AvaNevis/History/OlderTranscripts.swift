@@ -55,6 +55,7 @@ private struct OlderTranscriptsContent: View {
     @State var model: OlderTranscriptsModel
     @State private var sheet: Sheet?
     @Environment(\.dismiss) private var dismiss
+    @Environment(SettingsDependencies.self) private var settings: SettingsDependencies?
 
     var body: some View {
         NavigationStack(path: $model.path) {
@@ -71,7 +72,10 @@ private struct OlderTranscriptsContent: View {
                 }
         }
         // Outside the stack: the list stops listening while a transcript covers it.
-        .task { await model.run() }
+        .task {
+            model.copier.isLocked = { [settings] in settings?.appLock.isClosed ?? false }
+            await model.run()
+        }
         .olderTranscriptQuestions(model)
         .sheet(item: $sheet) { sheet in
             switch sheet {
@@ -108,6 +112,7 @@ private struct OlderTranscriptsContent: View {
                     Button("Share", systemImage: "square.and.arrow.up") { sheet = .share(version.id) }.tint(AvaTheme.deep)
                 }
                 .contextMenu {
+                    Button("Copy transcript", systemImage: "doc.on.doc") { Task { await model.copy(version) } }
                     Button("Share", systemImage: "square.and.arrow.up") { sheet = .share(version.id) }
                     Button("Transcript details", systemImage: "info.circle") { sheet = .engine(version.engineRun) }
                     Divider()
@@ -331,6 +336,7 @@ private struct OlderTranscriptQuestions: ViewModifier {
                 }
             }
             .sensoryFeedback(.warning, trigger: deletions)
+            .sensoryFeedback(.success, trigger: model.copies)
     }
 
     private var isAsking: Binding<Bool> {

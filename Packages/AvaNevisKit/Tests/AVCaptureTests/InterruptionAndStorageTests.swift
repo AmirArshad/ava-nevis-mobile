@@ -280,7 +280,8 @@ import Testing
             #expect(entry.capture.endReason == .interruptionNotResumed)
             #expect(entry.capture.gaps.isEmpty)
         } else {
-            #expect(end == .endedEarlyUnsaved(id, .interruptionNotResumed))
+            guard case .endedEarlyUnsaved(id, .interruptionNotResumed, let technical)? = end else { Issue.record("\(String(describing: end))"); return }
+            #expect(technical?.isEmpty == false)
             #expect(await recorder.recoverableCaptures().map(\.id) == [id])
             #expect(try await recorder.recover(id).endReason == .interruptionNotResumed)
         }

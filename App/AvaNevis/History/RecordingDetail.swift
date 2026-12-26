@@ -1,4 +1,5 @@
 import AVCore
+import AVTranscription
 import SwiftUI
 
 /// One recording: its name and facts, the transcript or why there is none, and
@@ -34,6 +35,8 @@ final class RecordingDetailModel {
     private(set) var canFindSpeakers = false
     /// Why a transcript that should be there cannot be read.
     private(set) var transcriptProblem: String?
+    /// The error behind a failed transcription, as far as this launch knows it.
+    private(set) var failureDetail: String?
     /// How many older transcripts are kept. `nil` when that could not be read; the way
     /// there is then shown without a number.
     private(set) var olderCount: Int? = 0
@@ -56,7 +59,7 @@ final class RecordingDetailModel {
     func run() async {
         let changes = await library.changes()
         let updates = await transcription.jobUpdates()
-        job = await transcription.jobState(for: id)
+        await apply(await transcription.jobState(for: id))
         await load()
         await withTaskGroup(of: Void.self) { group in
             group.addTask {
@@ -73,7 +76,12 @@ final class RecordingDetailModel {
         }
     }
 
-    func apply(_ state: TranscriptionJobState) { job = state }
+    func apply(_ state: TranscriptionJobState?) async {
+        job = state
+        let detail: String? = if case .failed? = state { await transcription.failureDetail(for: id) } else { nil }
+        // The next state may be here already.
+        if job == state { failureDetail = detail }
+    }
 
     func load() async {
         do {
@@ -171,8 +179,10 @@ private struct RecordingDetailContent: View {
         .task { await model.run() }
         .task {
             summary.isLocked = { [settings] in settings?.appLock.isLocked ?? false }
+            summary.copier.isLocked = { [settings] in settings?.appLock.isClosed ?? false }
             await summary.run()
         }
+        .task { actions.copier.isLocked = { [settings] in settings?.appLock.isClosed ?? false } }
         .task {
             speakers.isLocked = { [settings] in settings?.appLock.isLocked ?? false }
             await speakers.run()
@@ -216,7 +226,8 @@ private struct RecordingDetailContent: View {
                              rename: { label in speakers.canBeNamed(label) ? { speakers.askName(label) } : nil },
                              news: [speakers.isWorking, speakers.failure != nil, speakers.found?.speakers.isEmpty == false, speakers.outcome != nil]) {
                 header(row)
-                TranscriptStatus(row: row, transcript: model.transcript, problem: model.transcriptProblem, actions: actions)
+                TranscriptStatus(row: row, transcript: model.transcript, problem: model.transcriptProblem,
+                                 failureDetail: model.failureDetail, actions: actions)
                 if model.olderCount != 0 {
                     OlderTranscriptsButton(count: model.olderCount) {
                         // The sheet has a player of its own.
@@ -286,6 +297,9 @@ private struct DetailMenu: View {
 
     var body: some View {
         Button("Rename", systemImage: "pencil") { editing.wrappedValue = true }
+        if speakers.page.transcript?.segments.isEmpty == false {
+            Button("Copy transcript", systemImage: "doc.on.doc") { Task { await actions.copyTranscript(row.recording) } }
+        }
         TranscriptionButton(row: row, actions: actions, host: host)
         // With speakers in the text, their own menu has it.
         if speakers.page.canFindSpeakers, !speakers.isWorking, speakers.found?.speakers.isEmpty == true {
@@ -437,6 +451,7 @@ private struct TranscriptStatus: View {
     let row: HistoryRow
     let transcript: Transcript?
     let problem: String?
+    let failureDetail: String?
     let actions: RecordingActions
     @Environment(HistoryHost.self) private var host: HistoryHost?
 
@@ -456,6 +471,7 @@ private struct TranscriptStatus: View {
                     }
                 }
                 TranscriptionButton(row: row, actions: actions, host: host).contentButton(.secondary, maxWidth: .infinity)
+                if let technical = state.technical(failureDetail) { TechnicalDetails(text: technical) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(AvaTheme.inset)
@@ -491,7 +507,7 @@ enum TranscriptState: Hashable {
     case noSpeech, notStarted, audioOnly
     case queued, paused, needsSetup, deviceBusy, preparing
     case running(Double)
-    case failed(String?)
+    case failed(String?, code: String)
     /// The transcript has hand-made changes, and the queue had no answer about them.
     case needsAnswer
     case unreadable(String)
@@ -524,8 +540,19 @@ enum TranscriptState: Hashable {
     }
 
     private static func failed(_ code: String, _ message: String?) -> TranscriptState {
-        code == HistoryText.replacementNotConfirmedCode ? .needsAnswer : .failed(message)
+        code == HistoryText.replacementNotConfirmedCode ? .needsAnswer : .failed(message, code: code)
     }
+
+    /// For whoever asks: the code, which the library keeps, and the error while it is known.
+    /// Not where nothing broke and the sentence says all there is.
+    func technical(_ error: String?) -> String? {
+        guard case .failed(_, let code) = self, !Self.explained.contains(code) else { return nil }
+        return [code, error].compactMap(\.self).joined(separator: "\n").nilIfEmpty
+    }
+
+    private static let explained: Set = [
+        TranscriptionFailureCode.cancelled, TranscriptionFailureCode.languageUnsupported, TranscriptionFailureCode.deviceUnsupported,
+    ]
 
     /// A sentence under the state. An earlier transcript stays readable below a new attempt.
     @MainActor func note(hasTranscript: Bool) -> String? {
@@ -538,7 +565,7 @@ enum TranscriptState: Hashable {
         case .needsSetup: String(localized: "Download or update the chosen engine’s model to start.")
         case .preparing: String(localized: "Loading model. First time can take over a minute.")
         case .running: earlier ?? String(localized: "Runs on this \(HistoryText.device). Keep AvaNevis on screen.")
-        case .failed(let message): [message, earlier].compactMap(\.self).joined(separator: "\n").nilIfEmpty
+        case .failed(let message, _): [message, earlier].compactMap(\.self).joined(separator: "\n").nilIfEmpty
         case .needsAnswer: String(localized: "Your edits were kept and no new transcript was saved. Retry to keep or replace the old one.")
         case .unreadable(let message): message
         }

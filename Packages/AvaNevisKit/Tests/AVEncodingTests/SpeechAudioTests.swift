@@ -21,16 +21,7 @@ import Testing
     }
 
     @Test func downmixAveragesTheChannels() throws {
-        #expect(PCMDownmix.mono([100, 300, -32_768, -32_768, 32_767, 32_767, 5, -5], channels: 2) == [200, -32_768, 32_767, 0])
-        #expect(PCMDownmix.mono([1, 2, 3], channels: 1) == [1, 2, 3])
-        #expect(PCMDownmix.mono([], channels: 2).isEmpty)
         #expect(PCMDownmix.monoFloat([16_384, 0, -32_768, -32_768], channels: 2) == [0.25, -1])
-
-        let mono = MonoAudioReader(try wav([10, 20, 30, 40, 50, 60], PCMFormat(sampleRate: 48_000, channels: 2)))
-        #expect(mono.format == .capture)
-        #expect(mono.frameCount == 3)
-        try mono.seek(toFrame: 1)
-        #expect(try mono.read(maxFrames: 10) == [35, 55])
     }
 
     @Test(arguments: [48_000, 44_100, 16_000])

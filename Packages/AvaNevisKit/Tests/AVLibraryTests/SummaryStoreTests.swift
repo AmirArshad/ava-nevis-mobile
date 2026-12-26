@@ -302,5 +302,10 @@ import Testing
         let url = try await library.exportSummary(summary.id, for: id)
         #expect(url.lastPathComponent.hasSuffix("(summary).md"))
         #expect(try String(contentsOf: url, encoding: .utf8).contains("Details may be wrong"))
+        // To copy: the same words with their warning, and no Markdown.
+        let copied = try await library.plainSummary(summary.id, for: id)
+        #expect(copied.contains("Details may be wrong") && !copied.contains("**") && !copied.contains("# "))
+        #expect(copied.contains(try #require(summary.text).overview))
+        await #expect(throws: SummarySaveError.notFound) { try await library.plainSummary(SummaryID("gone"), for: id) }
     }
 }

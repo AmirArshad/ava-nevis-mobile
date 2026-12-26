@@ -231,6 +231,20 @@ import Testing
         #expect(bench.problem?.title == "Recording not saved")
         #expect(bench.problem?.remedy == .recovery)
         #expect(await bench.queue.enqueued.isEmpty)
+        #expect(bench.problem?.technical == nil, "nothing to unfold")
+    }
+
+    @Test func theErrorBehindAFailedSaveIsThereForWhoeverAsks() async throws {
+        let bench = await RecordBench.recording()
+        await bench.recorder.answer(stop: .failure(.saveFailed(FailureReason("Disk.", technical: "NSPOSIXErrorDomain 28"))))
+        await bench.model.stop()
+        let problem = try #require(bench.problem)
+        #expect(problem.technical == "NSPOSIXErrorDomain 28" && !problem.detail.contains("NSPOSIX"))
+        #expect(RecordNoticeContent(.problem(problem), device: "iPhone", canOpenHistory: true).technical == "NSPOSIXErrorDomain 28")
+
+        bench.model.dismissNotice()
+        bench.recorder.events.send(.endedEarlyUnsaved(CaptureSessionID(), .storageFull, technical: "NSCocoaErrorDomain 640"))
+        #expect(await eventually { bench.problem?.technical == "NSCocoaErrorDomain 640" })
     }
 
     @Test func supersededIsNotAnErrorToShow() async {
@@ -385,7 +399,7 @@ import Testing
         let sent = Mailbox()
         let bench = RecordBench()
         let alerts = RecordingAlerts(
-            services: bench.services, preferences: bench.preferences,
+            services: bench.services,
             notifier: RecordingNotifier { await sent.add($0) }, isAppActive: { isActive }
         )
         alerts.start()
@@ -400,7 +414,7 @@ import Testing
     }
 
     @Test(arguments: [true, false])
-    func appLockHidesTheTitle(_ isLocked: Bool) async throws {
+    func aNotificationNeverNamesTheRecording(_ isLocked: Bool) async throws {
         let directories = AppDirectories.temporary()
         defer { directories.remove() }
         let (library, id) = try await savedRecording(in: directories, request: .init(engine: .parakeetV3))
@@ -409,12 +423,16 @@ import Testing
         bench.preferences.appLockEnabled = isLocked
         let sent = Mailbox()
         let alerts = RecordingAlerts(
-            services: bench.services, preferences: bench.preferences,
+            services: bench.services,
             notifier: RecordingNotifier { await sent.add($0) }, isAppActive: { false }
         )
         await alerts.handle(.endedEarly(.init(recordingID: id, duration: 1, endReason: .inputLost)))
-        let alert = try #require(await sent.alerts.first)
-        #expect((alert.title + alert.body).contains("Salary talk") == !isLocked)
+        await alerts.handle(.endedEarlyUnsaved(CaptureSessionID(), .inputLost, technical: "Salary talk"))
+        await alerts.handle(.interrupted)
+        await alerts.handle(.resumedAfterInterruption(gap: 3))
+        let alerted = await sent.alerts
+        #expect(alerted.first == .init(title: "Recording ended early and was saved", body: "The microphone was lost and could not be reopened."))
+        #expect(alerted.count == 4 && !alerted.contains { ($0.title + $0.body).contains("Salary") })
         #expect(await bench.queue.enqueued == [id], "with the engine saved in the recording, not today's choice")
     }
 }

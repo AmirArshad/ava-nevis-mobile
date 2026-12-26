@@ -23,8 +23,8 @@ struct RecordingNotifier: Sendable {
         try? await UNUserNotificationCenter.current().add(request)
     }
 
-    /// - Parameter recordingTitle: `nil` when unknown or when app lock hides it.
-    static func alert(for event: RecorderEvent, recordingTitle: String?, isRecoverable: Bool, device: String) -> Alert {
+    /// Never names the recording: a notification is on the lock screen for everybody.
+    static func alert(for event: RecorderEvent, isRecoverable: Bool, device: String) -> Alert {
         switch event {
         case .interrupted:
             Alert(
@@ -39,12 +39,9 @@ struct RecordingNotifier: Sendable {
         case .endedEarly(let recording):
             Alert(
                 title: String(localized: "Recording ended early and was saved"),
-                body: [
-                    recordingTitle.map { String(localized: "“\($0)”.") },
-                    RecordWording.endedEarly(recording.endReason, device: device),
-                ].compactMap { $0 }.joined(separator: " ")
+                body: RecordWording.endedEarly(recording.endReason, device: device) ?? ""
             )
-        case .endedEarlyUnsaved(_, let reason):
+        case .endedEarlyUnsaved(_, let reason, _):
             Alert(
                 title: String(localized: "Recording ended early and was not saved"),
                 body: [
@@ -64,19 +61,16 @@ struct RecordingNotifier: Sendable {
 @MainActor
 final class RecordingAlerts {
     private let services: AppServices
-    private let preferences: AppPreferences
     private let notifier: RecordingNotifier
     private let isAppActive: @MainActor () -> Bool
     private var follower: Task<Void, Never>?
 
     init(
         services: AppServices,
-        preferences: AppPreferences,
         notifier: RecordingNotifier = .live,
         isAppActive: @escaping @MainActor () -> Bool = { UIApplication.shared.applicationState == .active }
     ) {
         self.services = services
-        self.preferences = preferences
         self.notifier = notifier
         self.isAppActive = isAppActive
     }
@@ -98,22 +92,12 @@ final class RecordingAlerts {
 
     func handle(_ event: RecorderEvent) async {
         let mustNotify = !isAppActive()
-        var title: String?
         var isRecoverable = false
-        switch event {
-        case .endedEarly(let recording):
-            if !preferences.appLockEnabled {
-                title = (try? await services.library.recording(recording.recordingID))?.title
-            }
-        case .endedEarlyUnsaved(let id, _):
+        if case .endedEarlyUnsaved(let id, _, _) = event {
             isRecoverable = await services.recorder.recoverableCaptures().contains { $0.id == id }
-        case .interrupted, .resumedAfterInterruption:
-            break
         }
         if mustNotify {
-            await notifier.post(RecordingNotifier.alert(
-                for: event, recordingTitle: title, isRecoverable: isRecoverable, device: RecordWording.device
-            ))
+            await notifier.post(RecordingNotifier.alert(for: event, isRecoverable: isRecoverable, device: RecordWording.device))
         }
         if case .endedEarly(let recording) = event {
             _ = await TranscriptionHandoff(library: services.library, transcription: services.transcription)

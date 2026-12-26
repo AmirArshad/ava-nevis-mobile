@@ -182,16 +182,19 @@ import Testing
         lock.windowEntered(id)
         #expect(!lock.isLocked)
 
+        #expect(!lock.isClosed)
         lock.windowLeft(id)
+        #expect(lock.isClosed, "away, and nobody has checked yet")
         clock.now += .seconds(15)
         lock.windowEntered(id)
-        #expect(lock.isLocked)
+        #expect(lock.isLocked && lock.isClosed)
     }
 
     @Test func nothingLocksWhenItIsOff() {
         let (lock, _) = make(ScriptedAuthenticator(), enabled: false)
         lock.windowEntered(id)
         lock.windowLeft(id)
+        #expect(!lock.isClosed)
         clock.now += .seconds(3600)
         lock.windowEntered(id)
         #expect(!lock.isLocked)

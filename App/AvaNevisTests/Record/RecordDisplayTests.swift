@@ -126,7 +126,7 @@ private let everyStatus: [RecorderStatus] = phases.flatMap { phase in
         let why = try #require(RecordWording.endedEarly(reason, device: "iPhone"))
         // The title says that it ended early, the text below it says why.
         let event = RecorderEvent.endedEarly(.init(recordingID: .init("1"), duration: 60, endReason: reason))
-        let alert = RecordingNotifier.alert(for: event, recordingTitle: nil, isRecoverable: false, device: "iPhone")
+        let alert = RecordingNotifier.alert(for: event, isRecoverable: false, device: "iPhone")
         #expect(alert.title.contains("ended early"))
         #expect(alert.body.contains(why))
         #expect(!"\(alert.title) \(alert.body)".lowercased().contains("crash"))
@@ -141,16 +141,5 @@ private let everyStatus: [RecorderStatus] = phases.flatMap { phase in
         #expect(RecordWording.timeLeft(0) == "Less than a minute left")
         #expect(RecordWording.timeLeft(20 * 60 + 59) == "About 20 minutes left")
         #expect(RecordWording.timeLeft(6 * 3600 + 3599) == "About 6 hours left")
-    }
-
-    @Test func notificationsHideTheTitleWhenNoneIsGiven() {
-        let event = RecorderEvent.endedEarly(.init(recordingID: .init("1"), duration: 60, endReason: .inputLost))
-        let open = RecordingNotifier.alert(for: event, recordingTitle: "Salary talk", isRecoverable: false, device: "iPhone")
-        let hidden = RecordingNotifier.alert(for: event, recordingTitle: nil, isRecoverable: false, device: "iPhone")
-        #expect(open.body.contains("Salary talk"))
-        #expect(!open.title.contains("Salary talk"))
-        #expect(!hidden.body.contains("Salary talk"))
-        #expect(hidden.title == "Recording ended early and was saved")
-        #expect(hidden.body.contains("The microphone was lost"))
     }
 }

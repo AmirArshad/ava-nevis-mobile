@@ -22,4 +22,16 @@ import Testing
         #expect(Set(disk.NSPrivacyAccessedAPITypeReasons) == ["85F4.1", "E174.1"])
         #expect(!manifest.NSPrivacyTracking)
     }
+
+    /// An extension is a program of its own, and carries its own manifest.
+    @Test func everyExtensionBringsTheSameManifest() throws {
+        let app = try Data(contentsOf: #require(Bundle.main.url(forResource: "PrivacyInfo", withExtension: "xcprivacy")))
+        let plugIns = try #require(Bundle.main.builtInPlugInsURL)
+        let extensions = try FileManager.default.contentsOfDirectory(at: plugIns, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "appex" }
+        #expect(extensions.count == 2)
+        for url in extensions {
+            #expect(try Data(contentsOf: url.appending(path: "PrivacyInfo.xcprivacy")) == app, "\(url.lastPathComponent)")
+        }
+    }
 }

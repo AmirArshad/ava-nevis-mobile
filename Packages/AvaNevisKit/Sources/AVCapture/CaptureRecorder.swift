@@ -520,8 +520,12 @@ public actor CaptureRecorder: Recorder {
         }
     }
 
+    private static func failure(_ error: any Error, _ before: String = "") -> FailureReason {
+        FailureReason(before + reason(error), technical: ErrorReason.technical(error))
+    }
+
     private static func notDiscarded(_ error: any Error) -> Result<Void, RecorderError> {
-        .failure(.saveFailed(Self.reason(error)))
+        .failure(.saveFailed(Self.failure(error)))
     }
 
     /// Ends a recording without the user.
@@ -534,7 +538,7 @@ public actor CaptureRecorder: Recorder {
             case .success(let recording): events.send(.endedEarly(recording))
             // Also when there was no audio at all. The user has to hear that the
             // recording ended; `recoverableCaptures()` says whether anything is left.
-            case .failure: events.send(.endedEarlyUnsaved(id, reason))
+            case .failure(let error): events.send(.endedEarlyUnsaved(id, reason, technical: error.technical))
             }
         }
     }
@@ -590,7 +594,7 @@ public actor CaptureRecorder: Recorder {
             result = .success(try await save(s.writer.folder, manifest, file: file!, reason: reason))
         } catch {
             log.error("Capture kept for recovery: \(error)")
-            result = .failure(.saveFailed(Self.reason(error)))
+            result = .failure(.saveFailed(Self.failure(error)))
         }
         end(s)
         return result
@@ -955,7 +959,7 @@ public actor CaptureRecorder: Recorder {
         case .inUse: throw .superseded
         case .failed(let error):
             log.error("Capture not locked: \(error)")
-            throw .saveFailed("This recording could not be opened. \(Self.reason(error))")
+            throw .saveFailed(Self.failure(error, "This recording could not be opened. "))
         }
         busy.insert(id)
         return folder
@@ -973,7 +977,7 @@ public actor CaptureRecorder: Recorder {
             let recording: CaptureSaveState
             do { recording = try await library.recordingID(forCapture: id) } catch {
                 log.error("The library could not be asked about a saved capture: \(error)")
-                throw .saveFailed(Self.reason(error))
+                throw .saveFailed(Self.failure(error))
             }
             guard case .saved(saved.recordingID) = recording else { throw .noAudio }
             settle(id, .saved(saved.recordingID))
@@ -1002,7 +1006,7 @@ public actor CaptureRecorder: Recorder {
             return try await save(folder, manifest, file: file!, reason: reason)
         } catch {
             log.error("Recovery failed, capture kept: \(error)")
-            throw .saveFailed(Self.reason(error))
+            throw .saveFailed(Self.failure(error))
         }
     }
 
@@ -1051,7 +1055,7 @@ public actor CaptureRecorder: Recorder {
         do throws(RecorderError) {
             opened = try open(id)
         } catch {
-            if case .saveFailed(let reason) = error { throw .failed(reason) }
+            if case .saveFailed(let reason) = error { throw .failed(reason.text) }
             throw .inUse
         }
         guard let folder = opened else { throw .notFound }

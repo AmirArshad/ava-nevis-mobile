@@ -95,7 +95,8 @@ enum RecordWording {
                     ? String(localized: "No recording is open.")
                     : String(localized: "The recording is busy. Try again in a moment.")
             )
-        case .saveFailed(let reason):
+        case .saveFailed(let why):
+            let reason = why.text
             switch action {
             case .discardRecovered:
                 return Message(

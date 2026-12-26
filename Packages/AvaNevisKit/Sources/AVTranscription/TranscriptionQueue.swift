@@ -86,6 +86,9 @@ public actor TranscriptionQueue: TranscriptionService {
     private var jobs: [JobRecord] = []
     /// The last update sent for each recording.
     private var states: [RecordingID: TranscriptionJobUpdate] = [:]
+    /// The errors behind failed jobs, for the details on screen. Only of this launch: the
+    /// library keeps the code and the sentence.
+    private var technical: [RecordingID: String] = [:]
     /// Jobs that ended as failed while the library could not be told. The library
     /// still calls them pending, and they must not run again because of that.
     private var untold: [RecordingID: JobRecord] = [:]
@@ -348,6 +351,10 @@ public actor TranscriptionQueue: TranscriptionService {
 
     public func jobState(for id: RecordingID) async -> TranscriptionJobState? { states[id]?.state }
 
+    public func failureDetail(for id: RecordingID) async -> String? {
+        if case .failed? = states[id]?.state { technical[id] } else { nil }
+    }
+
     public func jobStates() async -> [RecordingID: TranscriptionJobState] { states.mapValues(\.state) }
 
     public func jobUpdates() async -> AsyncStream<TranscriptionJobUpdate> { updates.stream(bufferingNewest: 1024) }
@@ -517,11 +524,11 @@ public actor TranscriptionQueue: TranscriptionService {
             } catch LibraryError.notFound {
                 return await drop(job)
             } catch {
-                return await fail(job, TranscriptionFailureCode.saveFailed, "The saved transcript could not be read, so it was not replaced.")
+                return await fail(job, TranscriptionFailureCode.saveFailed, "The saved transcript could not be read, so it was not replaced.", error)
             }
             audioURL = try await library.audioURL(for: job.recordingID)
         } catch {
-            return await failAudio(job, String(describing: error))
+            return await failAudio(job, error)
         }
         let source: AudioWindowSource
         let audioIdentity: String
@@ -529,7 +536,7 @@ public actor TranscriptionQueue: TranscriptionService {
             source = try AudioWindowSource(url: audioURL, decoding: decoder)
             audioIdentity = try FileIdentity.of(audioURL)
         } catch {
-            return await failAudio(job, String(describing: error))
+            return await failAudio(job, error)
         }
 
         guard let engine = engine(job.request.engine) else { return }
@@ -573,7 +580,7 @@ public actor TranscriptionQueue: TranscriptionService {
                 guard let next = try await source.window(from: checkpoint.position) else { break }
                 window = next
             } catch {
-                return await failAudio(job, String(describing: error))
+                return await failAudio(job, error)
             }
             guard let heard = await transcribe(window, job: job, engine: engine, limit: limit) else { return }
             guard isLive(job) else { return }
@@ -595,7 +602,7 @@ public actor TranscriptionQueue: TranscriptionService {
                 compute: compute
             )
             do { try store.save(record, for: job.id) } catch {
-                return await fail(job, TranscriptionFailureCode.checkpointFailed, "Progress could not be saved. Check your free storage.")
+                return await fail(job, TranscriptionFailureCode.checkpointFailed, "Progress could not be saved. Check your free storage.", error)
             }
             checkpoint.append(record)
             finishedWindows += 1
@@ -627,7 +634,7 @@ public actor TranscriptionQueue: TranscriptionService {
         // Kept until the library has it: a crash from here on saves this very
         // transcript again and not a new one.
         do { try store.saveResult(transcript, for: job.id) } catch {
-            return await fail(job, TranscriptionFailureCode.checkpointFailed, "Progress could not be saved. Check your free storage.")
+            return await fail(job, TranscriptionFailureCode.checkpointFailed, "Progress could not be saved. Check your free storage.", error)
         }
         await finish(job, transcript)
     }
@@ -662,7 +669,7 @@ public actor TranscriptionQueue: TranscriptionService {
                 }
                 attempt += 1
                 guard attempt <= tuning.windowAttempts else {
-                    await fail(job, TranscriptionFailureCode.engineFailed, "\(engine.label) could not transcribe this recording.")
+                    await fail(job, TranscriptionFailureCode.engineFailed, "\(engine.label) could not transcribe this recording.", error)
                     return nil
                 }
             }
@@ -759,7 +766,7 @@ public actor TranscriptionQueue: TranscriptionService {
             } else if hung {
                 await fail(job, TranscriptionFailureCode.modelLoadFailed, "\(engine.label) took too long to load. \(Self.hungAdvice)")
             } else {
-                await fail(job, TranscriptionFailureCode.modelLoadFailed, "\(engine.label) could not be loaded. Remove the model in Settings and set it up again if this keeps happening.")
+                await fail(job, TranscriptionFailureCode.modelLoadFailed, "\(engine.label) could not be loaded. Remove the model in Settings and set it up again if this keeps happening.", error)
             }
             return false
         }
@@ -879,7 +886,7 @@ public actor TranscriptionQueue: TranscriptionService {
             // A save that failed in doubt may be in place all the same. Then it is not reported as lost.
             let saved = (try? await library.recording(job.recordingID)).flatMap(\.self).map { Self.isSaved(transcript, in: $0) } ?? false
             guard saved else {
-                await end(job, code: TranscriptionFailureCode.saveFailed, message: "The transcript could not be saved. Check your free storage.")
+                await end(job, code: TranscriptionFailureCode.saveFailed, message: "The transcript could not be saved. Check your free storage.", error)
                 return
             }
         }
@@ -916,15 +923,15 @@ public actor TranscriptionQueue: TranscriptionService {
         }
     }
 
-    private func fail(_ job: JobRecord, _ code: String, _ message: String) async {
+    private func fail(_ job: JobRecord, _ code: String, _ message: String, _ error: (any Error)? = nil) async {
         await lockLedger()
         defer { unlockLedger() }
         guard isLive(job) else { return }
-        await end(job, code: code, message: message)
+        await end(job, code: code, message: message, error)
     }
 
-    private func failAudio(_ job: JobRecord, _ detail: String) async {
-        await fail(job, TranscriptionFailureCode.audioUnreadable, "The audio of this recording could not be read.")
+    private func failAudio(_ job: JobRecord, _ error: any Error) async {
+        await fail(job, TranscriptionFailureCode.audioUnreadable, "The audio of this recording could not be read.", error)
     }
 
     private func drop(_ job: JobRecord) async {
@@ -946,7 +953,9 @@ public actor TranscriptionQueue: TranscriptionService {
     }
 
     /// Ends a job as failed. Needs the ledger lock.
-    private func end(_ job: JobRecord, code: String, message: String) async {
+    private func end(_ job: JobRecord, code: String, message: String, _ error: (any Error)? = nil) async {
+        // Before the state is sent: whoever hears of it asks for this.
+        technical[job.recordingID] = error.map(ErrorReason.technical)
         // Before anything is stored: a stored failure would be told to a restored recording.
         if await isGone(job.recordingID) { return dropNow(job) }
         var record = job

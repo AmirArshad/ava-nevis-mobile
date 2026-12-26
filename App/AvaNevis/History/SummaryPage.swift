@@ -233,6 +233,7 @@ private struct SummarySourceRow: View {
 
     @ViewBuilder private var actions: some View {
         if summary.text != nil {
+            Button("Copy summary", systemImage: "doc.on.doc") { Task { await model.copy(summary) } }
             Button("Share", systemImage: "square.and.arrow.up") { Task { await model.share(summary) } }
         }
         if hasOwn, !model.isWorking {

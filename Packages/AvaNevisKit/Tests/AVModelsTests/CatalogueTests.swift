@@ -37,7 +37,8 @@ import Testing
         #expect(model.files.count == 20 && model.totalSizeBytes == 632_169_729)
         #expect(model.files.filter { $0.path.hasPrefix("Encoder_v2.mlmodelc/") }.count == 4)
         #expect(model.descriptor.downloadSize == model.files.reduce(0) { $0 + $1.sizeBytes })
-        #expect(model.descriptor.license == "CC-BY-4.0")
+        // The model's page names one in its metadata and the other in its text. Both are shown.
+        #expect(model.descriptor.license == "CC-BY-4.0, Apache-2.0")
         #expect(model.attribution.contains("NVIDIA") && model.attribution.contains("FluidInference"))
         for file in model.files {
             for source in model.sources {
@@ -194,7 +195,7 @@ import Testing
         #expect(facts.source == "huggingface.co/avanevis/parakeet-tdt-0.6b-v3-coreml, or from huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-coreml if that is not available")
         #expect(model.descriptor.source == facts.source)
         #expect(facts.revision == "7dd20fe")
-        #expect(facts.license == "CC-BY-4.0")
+        #expect(facts.license == "CC-BY-4.0, Apache-2.0")
         #expect(facts.privacy == "Stays on this iPad and is used only here.")
         #expect(!facts.purpose.isEmpty)
     }

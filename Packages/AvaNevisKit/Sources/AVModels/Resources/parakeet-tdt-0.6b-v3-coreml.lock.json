@@ -13,7 +13,7 @@
       "repository": "avanevis/parakeet-tdt-0.6b-v3-coreml",
       "revision": "a2829cfd68370ad49e6cf83b3340cef96d303a36"
     },
-    "license": "CC-BY-4.0",
+    "license": "CC-BY-4.0, Apache-2.0",
     "attribution": "Parakeet TDT 0.6B v3 by NVIDIA (https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), converted to Core ML by FluidInference (https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-coreml). Licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). AvaNevis downloads an unmodified copy that it hosts (https://huggingface.co/avanevis/parakeet-tdt-0.6b-v3-coreml), or the original if that copy is not available.",
     "defaultVariant": "int8-v2",
     "variants": [

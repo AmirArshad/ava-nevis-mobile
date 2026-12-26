@@ -149,7 +149,7 @@ enum TranscriptExport {
 
     static func vtt(_ cues: [CaptionCue], names: SpeakerNames) -> String {
         "WEBVTT\n\n" + subtitleCues(cues, names).map { cue in
-            "\(stamp(cue.startMs, ".")) --> \(stamp(cue.endMs, "."))\n\(body(cue))"
+            "\(stamp(cue.startMs, ".")) --> \(stamp(cue.endMs, "."))\n\(escaped(body(cue)))"
         }.joined(separator: "\n\n") + "\n"
     }
 
@@ -167,11 +167,15 @@ enum TranscriptExport {
     }
 
     private static func body(_ cue: CaptionCue) -> String {
-        guard let speaker = cue.speaker else { return cue.text }
-        let escaped = speaker.replacingOccurrences(of: "&", with: "&amp;")
-            .replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;")
-        return "\(escaped): \(cue.text)"
+        cue.speaker.map { "\($0): \(cue.text)" } ?? cue.text
+    }
+
+    /// In WebVTT these three begin a tag or a character reference. SRT has no such rule.
+    /// Literally, so that one with an accent on it is found too.
+    private static func escaped(_ text: String) -> String {
+        [("&", "&amp;"), ("<", "&lt;"), (">", "&gt;")].reduce(text) {
+            $0.replacingOccurrences(of: $1.0, with: $1.1, options: .literal)
+        }
     }
 
     private static func stamp(_ milliseconds: Int, _ separator: String) -> String {

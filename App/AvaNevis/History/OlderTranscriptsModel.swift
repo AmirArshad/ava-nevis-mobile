@@ -20,6 +20,9 @@ final class OlderTranscriptsModel {
     /// The transcript that is open. Closes by itself when it is deleted.
     var path: [TranscriptVersionID]
     var question: Question?
+    /// Goes up with every copied transcript.
+    private(set) var copies = 0
+    @ObservationIgnored var copier = TextCopier()
 
     @ObservationIgnored private let library: any RecordingLibrary
 
@@ -60,6 +63,17 @@ final class OlderTranscriptsModel {
 
     func transcript(_ version: TranscriptVersionID) async throws -> Transcript {
         try await library.transcript(for: id, version: version)
+    }
+
+    func copy(_ version: TranscriptVersion) async {
+        do {
+            try await copier.copy(saying: String(localized: "Transcript copied")) {
+                try await library.plainTranscript(id, version: version.id)
+            }
+            copies += 1
+        } catch {
+            question = .problem(title: String(localized: "The transcript was not copied"), message: HistoryText.message(for: error))
+        }
     }
 
     /// The user has confirmed.

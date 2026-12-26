@@ -34,6 +34,9 @@ final class RecordingActions {
     var sheet: Sheet?
     /// The text in the rename alert.
     var newTitle = ""
+    /// Goes up with every copied transcript.
+    private(set) var copies = 0
+    @ObservationIgnored var copier = TextCopier()
 
     @ObservationIgnored private let library: any RecordingLibrary
     @ObservationIgnored private let transcription: any TranscriptionService
@@ -97,6 +100,17 @@ final class RecordingActions {
     /// Also when that cannot be told.
     private func isListed(_ id: RecordingID) async -> Bool {
         do { return try await library.recording(id) != nil } catch { return true }
+    }
+
+    func copyTranscript(_ recording: Recording) async {
+        do {
+            try await copier.copy(saying: String(localized: "Transcript copied")) {
+                try await library.plainTranscript(recording.id, version: nil)
+            }
+            copies += 1
+        } catch {
+            report(String(localized: "The transcript was not copied"), error)
+        }
     }
 
     // MARK: - Transcribing
@@ -213,6 +227,7 @@ private struct RecordingActionsPresenter: ViewModifier {
                 }
             }
             .sensoryFeedback(.warning, trigger: deletions)
+            .sensoryFeedback(.success, trigger: actions.copies)
     }
 
     private var isAsking: Binding<Bool> {

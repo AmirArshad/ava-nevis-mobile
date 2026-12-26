@@ -16,6 +16,8 @@ enum RecordNotice: Equatable {
         var title: String
         var detail: String
         var remedy: Remedy = .none
+        /// The error itself, for whoever asks.
+        var technical: String?
     }
 
     case saved(Saved)
@@ -285,7 +287,7 @@ final class RecordModel {
             guard request != .stopping, !isShowing(recording.recordingID) else { return }
             pulse(.warning)
             await showSaved(recording)
-        case .endedEarlyUnsaved(let id, let reason):
+        case .endedEarlyUnsaved(let id, let reason, let technical):
             guard request != .stopping else { return }
             let why = RecordWording.endedEarly(reason, device: device) ?? ""
             let isKept = await recorder.recoverableCaptures().contains { $0.id == id }
@@ -295,7 +297,8 @@ final class RecordModel {
                 detail: isKept
                     ? String(localized: "\(why) The audio so far is on this \(device) and can be recovered.")
                     : String(localized: "\(why) No recoverable audio was found."),
-                remedy: isKept ? .recovery : .none
+                remedy: isKept ? .recovery : .none,
+                technical: technical
             ))
         }
     }
@@ -549,7 +552,7 @@ final class RecordModel {
         default: .none
         }
         pulse(.warning)
-        show(.init(title: message.title, detail: message.detail, remedy: remedy))
+        show(.init(title: message.title, detail: message.detail, remedy: remedy, technical: error.technical))
     }
 
     private func show(_ problem: RecordNotice.Problem) {

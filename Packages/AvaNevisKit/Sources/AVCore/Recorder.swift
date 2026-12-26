@@ -188,11 +188,14 @@ public enum RecorderError: Error, Hashable, Sendable {
     case startFailed(String)
     /// The capture is safe on disk but could not be saved to the library. It
     /// will be offered for recovery.
-    case saveFailed(String)
+    case saveFailed(FailureReason)
     /// The capture holds no audio.
     case noAudio
     /// Stop lost against an earlier Discard, or Discard against an earlier Stop.
     case superseded
+
+    /// The error behind a failed save, for whoever asks for the details.
+    public var technical: String? { if case .saveFailed(let reason) = self { reason.technical } else { nil } }
 }
 
 /// The result of a Stop that saved a recording.
@@ -232,8 +235,8 @@ public enum RecorderEvent: Hashable, Sendable {
     /// The recording ended without the user pressing Stop and was saved.
     case endedEarly(StoppedRecording)
     /// The recording ended without the user and could not be saved; it is kept
-    /// for recovery.
-    case endedEarlyUnsaved(CaptureSessionID, CaptureEndReason)
+    /// for recovery. With what went wrong, for the details.
+    case endedEarlyUnsaved(CaptureSessionID, CaptureEndReason, technical: String? = nil)
 }
 
 /// The last levels a recorder sent, for readers that do not follow the stream.

@@ -27,6 +27,8 @@ struct RecordNoticeContent: Equatable {
     /// What became of the transcription, once that is known.
     var outcome: Outcome?
     var actions: [Action]
+    /// The error itself, behind a tap.
+    var technical: String?
 }
 
 extension RecordNoticeContent {
@@ -37,6 +39,7 @@ extension RecordNoticeContent {
             tone = .error
             title = problem.title
             detail = problem.detail
+            technical = problem.technical
             actions = switch problem.remedy {
             case .recovery: [.recoverAudio, .dismiss]
             case .settings: [.openSettings, .dismiss]

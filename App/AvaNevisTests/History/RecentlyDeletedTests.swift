@@ -55,7 +55,7 @@ import Testing
         await library.set(extraBytes: 500)
         let model = await loaded()
         #expect(model.entries == [first, second])
-        #expect(model.unreadableCount == 1)
+        #expect(model.unreadable.count == 1)
         #expect(model.unreadable.map(\.id.rawValue) == ["bad"])
         #expect(model.byteCount == 5_500, "the library's own figure")
         #expect(await library.deletedReads == 1)
@@ -140,13 +140,13 @@ import Testing
         await library.set(unreadable: 2)
         let model = await loaded([])
         #expect(model.phase == .ready && model.entries.isEmpty)
-        #expect(model.unreadableCount == 2)
+        #expect(model.unreadable.count == 2)
         // There is nothing that could be deleted.
         await model.askDeleteAll()
         #expect(model.question == nil)
         await library.set(unreadable: 0)
         await model.load()
-        #expect(model.unreadableCount == 0)
+        #expect(model.unreadable.count == 0)
     }
 
     /// The library throws, and the recording is back all the same.
@@ -167,7 +167,7 @@ import Testing
         await model.restore(first)
         #expect(model.question == nil)
         #expect(model.entries == [second])
-        #expect(model.unreadableCount == 1)
+        #expect(model.unreadable.count == 1)
         #expect(await jobs.resumes == 1)
     }
 
@@ -201,8 +201,6 @@ import Testing
         #expect(HistoryText.deleteMessage.contains("using storage until deleted permanently"))
         #expect(HistoryText.deleteAllMessage(count: 1) == "Deletes 1 recording permanently. This cannot be undone.")
         #expect(HistoryText.deleteAllMessage(count: 12) == "Deletes 12 recordings permanently. This cannot be undone.")
-        #expect(HistoryText.unreadableEntries(count: 1) == "1 recording here cannot be read right now. It is kept.")
-        #expect(HistoryText.unreadableEntries(count: 3) == "3 recordings here cannot be read right now. They are kept.")
         let rule = HistoryText.recentlyDeletedRule(bytes: 5_000_000)
         #expect(rule.contains("30 days") && rule.contains(Int64(5_000_000).formatted(.byteCount(style: .file))))
     }
