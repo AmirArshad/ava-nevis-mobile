@@ -553,7 +553,12 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
 
     public func forgetUnfinishedCommit(of sessionID: CaptureSessionID) throws { try forgetUnfinished(sessionID.rawValue) }
 
-    public func forgetUnfinishedImport(_ id: ImportID) throws { try forgetUnfinished(CommitIntent.source(of: id)) }
+    public func forgetUnfinishedImport(_ id: ImportID) throws {
+        try start()
+        // The list that was lost may have named it. A capture is different: there the user decides.
+        guard damage == nil else { throw LibraryError.writeFailed("The list of recordings is damaged.") }
+        try forgetUnfinished(CommitIntent.source(of: id))
+    }
 
     private func forgetUnfinished(_ session: String) throws {
         try start()

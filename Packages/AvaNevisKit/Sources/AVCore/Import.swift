@@ -230,6 +230,7 @@ public protocol FinishedImportSink: Sendable {
     func recording(importedAs id: ImportID) async throws -> Recording?
 
     /// Removes what a commit that failed left in the recordings folder. Does nothing to a
-    /// saved recording. Returns only after the removal is forced to disk.
+    /// saved recording. Returns only after the removal is forced to disk. Throws while the
+    /// list is damaged: the lost one may have named the recording.
     func forgetUnfinishedImport(_ id: ImportID) async throws
 }

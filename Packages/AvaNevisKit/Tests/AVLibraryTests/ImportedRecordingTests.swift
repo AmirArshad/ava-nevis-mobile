@@ -139,6 +139,19 @@ private let audioName = "meeting_20261225_153000.opus"
         #expect(await library.attention() == LibraryAttention())
     }
 
+    /// The list may have named it, and nobody can tell now.
+    @Test func whileTheListIsDamagedTheAudioStays() async throws {
+        let imported = try files.imported()
+        files.failures.cut(at: .metadataSaved)
+        await #expect(throws: PowerCut.self) { try await files.open().commit(imported) }
+        files.failures.cut(at: nil)
+        try Data("{ not a list".utf8).write(to: files["meetings.json"])
+        let library = files.open()
+        try await library.start()
+        await #expect(throws: LibraryError.self) { try await library.forgetUnfinishedImport(imported.id) }
+        #expect(try Data(contentsOf: files[audioName]) == TestLibrary.audio)
+    }
+
     @Test(arguments: ["meetings.json", "meeting_20261225_153000.md", ".\(audioName).copying"])
     func aRefusedWriteLeavesNothing(_ name: String) async throws {
         let library = files.open(), imported = try files.imported()
