@@ -55,7 +55,8 @@ struct LibraryFolder: Sendable {
         guard lstat(self[name].path, &value) == 0, value.st_mode & S_IFMT == S_IFREG else { return nil }
         return Info(
             size: Int64(value.st_size),
-            modified: Int64(value.st_mtimespec.tv_sec) * 1_000_000_000 + Int64(value.st_mtimespec.tv_nsec),
+            // Only compared. A date of the year 1601, which Windows gives, does not fit and must not trap.
+            modified: Int64(value.st_mtimespec.tv_sec) &* 1_000_000_000 &+ Int64(value.st_mtimespec.tv_nsec),
             inode: UInt64(value.st_ino)
         )
     }
