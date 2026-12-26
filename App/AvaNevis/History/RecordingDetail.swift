@@ -557,6 +557,8 @@ struct EngineInfoSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                // Nothing in the transcript says so, and this is the place that does.
+                if let speakers, speakers.speakerCount < 2 { speakerSection }
                 Section {
                     ForEach(EngineFact.all(for: run)) { fact in
                         LabeledContent {
@@ -572,19 +574,7 @@ struct EngineInfoSheet: View {
                     Text("Saved with the transcript when it was made.").foregroundStyle(AvaTheme.secondary)
                 }
                 .listRowBackground(AvaTheme.surface)
-                if let speakers {
-                    Section {
-                        Text(verbatim: SpeakerWording.found(speakers.speakerCount)).foregroundStyle(AvaTheme.ink)
-                        if let date = speakers.completedAt {
-                            LabeledContent {
-                                Text(verbatim: HistoryText.date(date)).foregroundStyle(AvaTheme.secondary)
-                            } label: { Text("Finished").foregroundStyle(AvaTheme.ink) }
-                        }
-                    } header: { Text("Speakers").foregroundStyle(AvaTheme.secondary) } footer: {
-                        Text(verbatim: SpeakerWording.source(speakers)).foregroundStyle(AvaTheme.secondary)
-                    }
-                    .listRowBackground(AvaTheme.surface)
-                }
+                if (speakers?.speakerCount ?? 0) > 1 { speakerSection }
             }
             .settingsForm()
             .navigationTitle("Transcript details")
@@ -592,5 +582,21 @@ struct EngineInfoSheet: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
         .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
+    }
+
+    @ViewBuilder private var speakerSection: some View {
+        if let speakers {
+            Section {
+                Text(verbatim: SpeakerWording.found(speakers.speakerCount)).foregroundStyle(AvaTheme.ink)
+                if let date = speakers.completedAt {
+                    LabeledContent {
+                        Text(verbatim: HistoryText.date(date)).foregroundStyle(AvaTheme.secondary)
+                    } label: { Text("Finished").foregroundStyle(AvaTheme.ink) }
+                }
+            } header: { Text("Speakers").foregroundStyle(AvaTheme.secondary) } footer: {
+                Text(verbatim: SpeakerWording.source(speakers)).foregroundStyle(AvaTheme.secondary)
+            }
+            .listRowBackground(AvaTheme.surface)
+        }
     }
 }

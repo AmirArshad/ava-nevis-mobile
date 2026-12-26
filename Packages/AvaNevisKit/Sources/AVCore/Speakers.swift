@@ -137,8 +137,13 @@ public enum SpeakerEngineName {
     static let prefix = "fluidaudio-"
     public static let model = prefix + "speaker-diarization-community-1"
 
-    /// For people. `nil` for a result of the desktop app.
-    public static func label(_ model: String) -> String? { model.hasPrefix(prefix) ? "FluidAudio" : nil }
+    /// Whether this app found the speakers. Everything else came from the desktop app.
+    public static func isOwn(_ model: String) -> Bool { model.hasPrefix(prefix) }
+
+    /// For people. `nil` for an engine this version does not know.
+    public static func label(_ model: String) -> String? {
+        isOwn(model) ? "FluidAudio" : model.hasPrefix("speakrs-") ? "Speakrs" : nil
+    }
 }
 
 public enum SpeakerSaveError: Error, Hashable, Sendable {

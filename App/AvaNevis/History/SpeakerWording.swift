@@ -8,8 +8,12 @@ enum SpeakerWording {
     static func source(_ result: RecordingSpeakers.Result?) -> String {
         let caution = String(localized: "Speakers can be mixed up.")
         guard let result else { return caution }
-        guard let engine = SpeakerEngineName.label(result.model) else { return String(localized: "Speakers found on your computer.") + " " + caution }
-        return String(localized: "Speakers found by \(engine).") + " " + caution
+        let source = switch (SpeakerEngineName.label(result.model), SpeakerEngineName.isOwn(result.model)) {
+        case (let engine?, true): String(localized: "Speakers found by \(engine).")
+        case (let engine?, false): String(localized: "Speakers found by \(engine) on your computer.")
+        case (nil, _): String(localized: "Speakers found on your computer.")
+        }
+        return source + " " + caution
     }
 
     static func found(_ count: Int) -> String {
@@ -22,9 +26,9 @@ enum SpeakerWording {
 
     static func failure(_ failure: SpeakerFailure) -> String {
         switch failure {
-        case .needsSetup: String(localized: "The speaker models are not installed.")
-        case .transcriptChanged: String(localized: "The transcript or its names changed while speakers were being found.")
-        case .notLabelable: String(localized: "Speakers can’t be added to this transcript. It has no times or was written differently.")
+        case .needsSetup: String(localized: "Speaker models aren’t installed.")
+        case .transcriptChanged: String(localized: "The transcript or speaker names changed while finding speakers.")
+        case .notLabelable: String(localized: "Speakers can’t be added to this transcript. It has no timestamps or uses a different format.")
         case .engine(let reason), .storage(let reason): reason
         }
     }
@@ -33,7 +37,7 @@ enum SpeakerWording {
         switch reason {
         case .transcription: String(localized: "Waiting for another transcription")
         case .summary: String(localized: "Waiting for a summary")
-        case .speakers: String(localized: "Waiting for another recording’s speakers")
+        case .speakers: String(localized: "Waiting for speakers on another recording")
         case .recording: String(localized: "Waiting for the recording to finish")
         case .appNotActive: String(localized: "Finding speakers paused")
         }
@@ -41,8 +45,8 @@ enum SpeakerWording {
 
     /// What becomes of names when speakers are looked for again.
     static func namesMessage(_ handwork: TranscriptHandwork) -> String {
-        String(localized: "Your names won’t be carried over: \(HistoryText.list(handwork.speakerNames)).") + "\n\n"
-            + String(localized: "You can keep the old transcript as an older version. Replacing deletes it and its names permanently.")
+        String(localized: "Speaker names won’t be carried over: \(HistoryText.list(handwork.speakerNames)).") + "\n\n"
+            + String(localized: "You can keep the current transcript as an older version. Replacing deletes it and these names permanently.")
     }
 
     static func message(for error: any Error) -> String {

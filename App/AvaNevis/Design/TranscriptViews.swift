@@ -91,7 +91,7 @@ struct TranscriptLine: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Speaker, \(speaker)")
-                .accessibilityHint("Changes the name")
+                .accessibilityHint("Renames this speaker")
             } else {
                 name.accessibilityLabel("Speaker, \(speaker)")
             }

@@ -8,6 +8,7 @@ struct SpeakersSection: View {
     /// Of each speaker, the same as in the lines.
     let color: (String) -> Color
     @Environment(AppPreferences.self) private var preferences: AppPreferences?
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         if isShown {
@@ -40,27 +41,31 @@ struct SpeakersSection: View {
     // MARK: Work
 
     private func work(_ job: SpeakerJobState) -> some View {
-        VStack(alignment: .leading, spacing: AvaTheme.inset) {
-            line(job)
-            if job != .saving {
-                if let note = note(job) {
-                    Text(verbatim: note)
-                        .font(.subheadline).foregroundStyle(AvaTheme.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+        // Low, because there is a transcript to read below it.
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: AvaTheme.gap)) : AnyLayout(HStackLayout(spacing: AvaTheme.inset))
+        return VStack(alignment: .leading, spacing: AvaTheme.gap) {
+            layout {
+                line(job).frame(maxWidth: .infinity, alignment: .leading)
+                if job != .saving {
+                    Button("Cancel") { model.cancel() }.contentButton(.secondary, maxWidth: typeSize.isAccessibilitySize ? .infinity : nil)
+                        .accessibilityLabel("Cancel finding speakers")
                 }
-                Button("Cancel") { model.cancel() }.contentButton(.secondary, maxWidth: .infinity)
-                    .accessibilityLabel("Cancel finding speakers")
+            }
+            if let note = note(job) {
+                Text(verbatim: note)
+                    .font(.subheadline).foregroundStyle(AvaTheme.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(AvaTheme.inset)
+        .padding(AvaTheme.groupGap)
         .background(AvaTheme.surface, in: .rect(cornerRadius: AvaTheme.contentRadius))
     }
 
     private func note(_ job: SpeakerJobState) -> String? {
         switch job {
-        case .waiting(.appNotActive): String(localized: "Starts over when AvaNevis is back on screen.")
-        case .waiting: nil
+        case .waiting(.appNotActive): String(localized: "Starts over when you return to AvaNevis.")
+        case .waiting, .saving: nil
         default: String(localized: "Starts over if you leave the app or record.")
         }
     }
@@ -145,7 +150,7 @@ private struct SpeakerOffer: View {
     }
 
     private var detail: String {
-        let purpose = String(localized: "See who spoke when, found on this \(HistoryText.device).")
+        let purpose = String(localized: "See who spoke when. Runs on this \(HistoryText.device).")
         guard let bytes else { return purpose }
         return purpose + " " + String(localized: "Download size: \(bytes, format: .byteCount(style: .file))") + "."
     }
@@ -208,9 +213,15 @@ private struct SpeakersStrip: View {
             .fixedSize(horizontal: false, vertical: true)
         if speaker.canBeNamed {
             // A short name starts at the edge too, and not in the middle of its target.
-            Button { model.askName(speaker.label) } label: { text.frame(minWidth: AvaTheme.target, alignment: .leading) }
+            Button { model.askName(speaker.label) } label: {
+                HStack(alignment: .firstTextBaseline, spacing: AvaTheme.small) {
+                    text
+                    Image(systemName: "pencil").font(.footnote).foregroundStyle(AvaTheme.secondary)
+                }
+                .frame(minWidth: AvaTheme.target, alignment: .leading)
+            }
                 .contentButton(.quiet)
-                .accessibilityLabel(speaker.name.map { "Rename \(speaker.label), \($0)" } ?? "Name \(speaker.label)")
+                .accessibilityLabel(speaker.name.map { "Rename \(speaker.label), currently \($0)" } ?? "Name \(speaker.label)")
         } else {
             text.frame(minHeight: AvaTheme.target)
         }

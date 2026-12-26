@@ -134,7 +134,7 @@ struct ModelSetupPresentation: Hashable {
             problem = updateProblem
             notes = [
                 findsSpeakers
-                    ? String(localized: "The installed files are no longer used. Update before finding speakers.")
+                    ? String(localized: "The installed speaker models can no longer be used. Update to find speakers.")
                     : String(localized: "The installed files have a fault that can garble words and are no longer used. Update before transcribing."),
                 String(localized: "Current files stay on this \(deviceName) until the update is verified."),
             ]
@@ -270,7 +270,8 @@ final class ModelSetupModel {
     /// size is claimed for it.
     var removalMessage: String {
         if findsSpeakers {
-            return String(localized: "Deletes the speaker models from this \(deviceName). Existing speaker labels and names stay. To find speakers again, download them again.")
+            let size = facts?.downloadBytes.map(ModelSetupPresentation.bytes) ?? ""
+            return String(localized: "Deletes the speaker models (\(size)) from this \(deviceName). Existing speaker labels and names stay. Download them again to find speakers.")
         }
         if state == .updateRequired {
             return String(localized: "Deletes the installed model and partial update from this \(deviceName). Recordings and transcripts stay. To use it again, download it again.")
@@ -320,7 +321,7 @@ final class ModelSetupModel {
         case .remove, .deletePartial, .tryRemovingAgain:
             if action != .deletePartial, await isInUse() {
                 notice = findsSpeakers
-                    ? String(localized: "Speakers are being found. Wait until it finishes to remove the models.")
+                    ? String(localized: "Finding speakers now. Wait until it finishes to remove the models.")
                     : String(localized: "Model is transcribing. Wait until it finishes to remove it.")
                 return
             }

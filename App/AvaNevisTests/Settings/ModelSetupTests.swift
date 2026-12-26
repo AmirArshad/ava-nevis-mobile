@@ -279,7 +279,7 @@ private let total: Int64 = 632_169_729
         #expect(model.removalMessage.contains("Existing speaker labels and names stay."))
         await model.perform(.remove)
         #expect(await script.models.removeCalls == 0)
-        #expect(model.notice == "Speakers are being found. Wait until it finishes to remove the models.")
+        #expect(model.notice == "Finding speakers now. Wait until it finishes to remove the models.")
         let update = ModelSetupPresentation(state: .updateRequired, details: nil, deviceName: "iPhone", findsSpeakers: true)
         #expect(!update.notes.joined().contains("transcribing"))
     }

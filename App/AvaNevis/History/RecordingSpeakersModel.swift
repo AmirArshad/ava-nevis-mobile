@@ -184,7 +184,7 @@ final class RecordingSpeakersModel {
             try await library.removeSpeakers(from: id, stamp: handwork.stamp)
             outcome = nil
         } catch {
-            question = .problem(title: String(localized: "The speakers were not removed"), message: SpeakerWording.message(for: error))
+            question = .problem(title: String(localized: "Couldn’t remove speakers"), message: SpeakerWording.message(for: error))
         }
         await page.load()
     }

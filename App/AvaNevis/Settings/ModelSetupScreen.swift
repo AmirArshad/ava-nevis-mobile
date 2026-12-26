@@ -53,12 +53,15 @@ struct SpeakerSetupScreen: View {
     @Environment(AppServices.self) private var services
     @Environment(SettingsDependencies.self) private var dependencies: SettingsDependencies?
     @Environment(AppPreferences.self) private var preferences: AppPreferences?
+    @State private var isReady = false
 
     var body: some View {
         SetupPage {
             if let dependencies, let preferences {
-                Text("Once set up, speakers are found on this \(SettingsDependencies.deviceName) after each new transcription.")
-                    .foregroundStyle(AvaTheme.secondary)
+                if !isReady {
+                    Text("Once set up, speakers are found on this \(SettingsDependencies.deviceName) after each new transcription.")
+                        .foregroundStyle(AvaTheme.secondary)
+                }
                 DownloadSetup(model: ModelSetupModel(
                     model: ModelSetupModel.speakers, services: services, dependencies: dependencies, preferences: preferences
                 ))
@@ -66,6 +69,9 @@ struct SpeakerSetupScreen: View {
         }
         .navigationTitle("Find speakers")
         .navigationBarTitleDisplayMode(.inline)
+        .task {
+            for await state in await services.models.stateStream(of: ModelSetupModel.speakers) { isReady = state == .ready }
+        }
     }
 }
 

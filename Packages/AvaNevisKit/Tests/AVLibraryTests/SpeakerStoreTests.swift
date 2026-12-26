@@ -265,7 +265,7 @@ private let phone = SummaryDevice(model: "iPhone18,2", name: "iPhone", osVersion
         let library = files.open()
         let speakers = try #require(await library.speakers(for: desktopID))
         #expect(speakers.speakers.map(\.label) == ["Speaker 1", "Speaker 2"] && speakers.speakers[0].name == "Zoë <host>")
-        #expect(speakers.result?.speakerCount == 2 && SpeakerEngineName.label(speakers.result?.model ?? "") == nil)
+        #expect(speakers.result?.speakerCount == 2 && !SpeakerEngineName.isOwn(speakers.result?.model ?? ""))
         let before = try files.rows()[0]
         try await library.nameSpeaker("Speaker 2", "Robin", transcriptHash: speakers.hash, for: desktopID)
         #expect(try await lines(library, desktopID).map { $0.prefix(5) } == ["Zoë <", "Robin"])

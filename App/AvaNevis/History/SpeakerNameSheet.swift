@@ -61,6 +61,8 @@ struct SpeakerNameSheet: View {
         }
         .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
         .interactiveDismissDisabled(name != naming.speaker.name ?? "")
+        // At the largest sizes the keyboard would cover the way to listen.
+        .onAppear { if !typeSize.isAccessibilitySize { isEditing = true } }
         .onDisappear { player.endExcerpt() }
     }
 
