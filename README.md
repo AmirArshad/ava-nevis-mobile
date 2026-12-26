@@ -38,6 +38,7 @@ The package is split into modules:
 | `AVModels` | Model setup: consent, download, verify, remove |
 | `AVImport` | Reading a chosen audio or video file and converting its sound for the library |
 | `AVTranscription` | Engines and the resumable transcription queue |
+| `AVSharedFiles` | The folder for files shared from other apps, used by the app and the share extension |
 | `AVIntents` | Shortcuts actions, shared with the Control Center extension |
 
 ## Build and test
