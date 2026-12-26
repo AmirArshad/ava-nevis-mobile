@@ -1,0 +1,531 @@
+import AVCore
+import Foundation
+import Testing
+@testable import AVSharedFiles
+
+private struct FixedFreeStorage: FreeStorageProvider {
+    let bytes: Int64?
+    func freeBytes(at url: URL) -> Int64? { bytes }
+}
+
+private final class TempBox {
+    let root: URL
+    let sources: URL
+    let shelfRoot: URL
+
+    init() throws {
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("AVSharedFilesTests-\(UUID().uuidString)", isDirectory: true)
+        sources = root.appendingPathComponent("sources", isDirectory: true)
+        shelfRoot = root.appendingPathComponent("SharedFiles", isDirectory: true)
+        try FileManager.default.createDirectory(at: sources, withIntermediateDirectories: true)
+    }
+
+    deinit {
+        // Restore permissions if a test locked a folder.
+        chmod(shelfRoot.path, 0o755)
+        chmod(shelfRoot.appendingPathComponent("waiting").path, 0o755)
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    func makeSource(name: String = "Meeting.m4a", bytes: Data = Data("fake audio bytes".utf8)) throws -> URL {
+        let url = sources.appendingPathComponent(name)
+        try bytes.write(to: url)
+        return url
+    }
+}
+
+@Suite(.timeLimit(.minutes(1)))
+struct SharedFileFolderTests {
+
+    @Test func missingFolderIsEmptyListButUnreadableFolderThrows() async throws {
+        let box = try TempBox()
+        let shelf = SharedFileFolder(root: box.shelfRoot)
+
+        // Never created yet -> empty list.
+        #expect(try await shelf.files().isEmpty)
+
+        // Create and make unreadable -> must throw, never empty list.
+        let src = try box.makeSource()
+        _ = try await shelf.receive(from: src)
+        let waiting = box.shelfRoot.appendingPathComponent("waiting")
+        chmod(waiting.path, 0o000)
+        defer { chmod(waiting.path, 0o755) }
+
+        await #expect(throws: SharedFileShelfError.notReadable) {
+            _ = try await shelf.files()
+        }
+    }
+
+    @Test func unavailableShelfThrowsOnFilesAndRemove() async throws {
+        let shelf = UnavailableSharedFileShelf()
+        await #expect(throws: SharedFileShelfError.unavailable) {
+            _ = try await shelf.files()
+        }
+        await #expect(throws: SharedFileShelfError.unavailable) {
+            try await shelf.remove(ImportID())
+        }
+    }
+
+    @Test func sourceIsUnchangedAndNeverHardLinked() async throws {
+        let box = try TempBox()
+        let payload = Data(repeating: 0xAB, count: 64 * 1024)
+        let src = try box.makeSource(name: "Interview.m4a", bytes: payload)
+
+        // Set explicit mtime so we can check dates are untouched.
+        let fixedDate = Date(timeIntervalSince1970: 1_700_000_000)
+        try FileManager.default.setAttributes([.modificationDate: fixedDate], ofItemAtPath: src.path)
+        var beforeStat = stat()
+        #expect(lstat(src.path, &beforeStat) == 0)
+
+        let shelf = SharedFileFolder(root: box.shelfRoot)
+        let received = try await shelf.receive(from: src)
+
+        // Check source bytes, name, inode, link count, and mtime are unchanged.
+        #expect(FileManager.default.fileExists(atPath: src.path))
+        #expect(try Data(contentsOf: src) == payload)
+        var afterStat = stat()
+        #expect(lstat(src.path, &afterStat) == 0)
+        #expect(afterStat.st_ino == beforeStat.st_ino)
+        #expect(afterStat.st_nlink == 1)
+        #expect(afterStat.st_mtimespec.tv_sec == beforeStat.st_mtimespec.tv_sec)
+
+        // Copy has same bytes, distinct inode, link count 1 (not a hard link).
+        #expect(try Data(contentsOf: received.file) == payload)
+        var copyStat = stat()
+        #expect(lstat(received.file.path, &copyStat) == 0)
+        #expect(copyStat.st_ino != beforeStat.st_ino)
+        #expect(copyStat.st_nlink == 1)
+
+        // Removing the waiting file leaves source untouched.
+        try await shelf.remove(received.id)
+        #expect(try Data(contentsOf: src) == payload)
+        #expect(try await shelf.files().isEmpty)
+    }
+
+    @Test func chunkedCopyReportsProgressAndRespects200MBReserve() async throws {
+        let box = try TempBox()
+        let payload = Data(repeating: 0x55, count: 100_000)
+        let src = try box.makeSource(name: "Long.wav", bytes: payload)
+
+        // Insufficient space (below size + 200 MB) -> refused on chunked copy.
+        let tightShelf = SharedFileFolder(
+            root: box.shelfRoot,
+            storage: FixedFreeStorage(bytes: SharedFileFolder.storageReserve + 50_000),
+            allowClone: false,
+            chunkSize: 4096
+        )
+        await #expect(throws: SharedFileReceiveError.notEnoughSpace(needed: Int64(payload.count) + SharedFileFolder.storageReserve)) {
+            _ = try await tightShelf.receive(from: src)
+        }
+        #expect(try await tightShelf.files().isEmpty)
+
+        // Unknown free space never refuses.
+        final class ProgressBox: @unchecked Sendable {
+            let lock = NSLock()
+            var values: [Double] = []
+            func append(_ v: Double) { lock.withLock { values.append(v) } }
+        }
+        let progressBox = ProgressBox()
+        let unknownSpaceShelf = SharedFileFolder(
+            root: box.shelfRoot,
+            storage: FixedFreeStorage(bytes: nil),
+            allowClone: false,
+            chunkSize: 4096
+        )
+        let received = try await unknownSpaceShelf.receive(from: src) { progressBox.append($0) }
+        #expect(try Data(contentsOf: received.file) == payload)
+        #expect(!progressBox.values.isEmpty)
+        #expect(progressBox.values.last == 1.0)
+    }
+
+    @Test func cloneSucceedsEvenWhenFreeSpaceBelowReserve() async throws {
+        let box = try TempBox()
+        let payload = Data(repeating: 0x33, count: 32_768)
+        let src = try box.makeSource(name: "Cloneable.m4a", bytes: payload)
+
+        // On APFS (same volume), clone needs no extra space so tight free space still succeeds.
+        let shelf = SharedFileFolder(
+            root: box.shelfRoot,
+            storage: FixedFreeStorage(bytes: 1_000),
+            allowClone: true
+        )
+        let received = try await shelf.receive(from: src)
+        #expect(try Data(contentsOf: received.file) == payload)
+    }
+
+    @Test func backupExclusionIsSetWhenCreatedAndAtLaunch() async throws {
+        let box = try TempBox()
+        let src = try box.makeSource()
+        let shelf = SharedFileFolder(root: box.shelfRoot)
+        _ = try await shelf.receive(from: src)
+
+        let values = try box.shelfRoot.resourceValues(forKeys: [.isExcludedFromBackupKey])
+        #expect(values.isExcludedFromBackup == true)
+
+        // Reset and verify ensureProtectedAndExcluded restores it.
+        var mutable = box.shelfRoot
+        var reset = URLResourceValues()
+        reset.isExcludedFromBackup = false
+        try mutable.setResourceValues(reset)
+
+        try shelf.ensureProtectedAndExcluded()
+        let after = try box.shelfRoot.resourceValues(forKeys: [.isExcludedFromBackupKey])
+        #expect(after.isExcludedFromBackup == true)
+    }
+
+    @Test func stopAtEveryStepOfTakingAndRemoving() async throws {
+        // Every pre-commit step leaves nothing listed and cleans up on error.
+        let preCommitSteps: [SharedFileFolder.Step] = [.incomingFolderCreated, .fileCopied, .fileSynced, .noteWritten]
+        for step in preCommitSteps {
+            let box = try TempBox()
+            let src = try box.makeSource(name: "StepTest.m4a")
+            struct SimulatedCrash: Error {}
+            let shelf = SharedFileFolder(root: box.shelfRoot, allowClone: false, onStep: { reached in
+                if reached == step { throw SimulatedCrash() }
+            })
+            await #expect(throws: SharedFileReceiveError.notCopied) {
+                _ = try await shelf.receive(from: src)
+            }
+            #expect(try await shelf.files().isEmpty, "Step \(step) must not produce a waiting file")
+            let incoming = box.shelfRoot.appendingPathComponent("incoming")
+            let remaining = (try? FileManager.default.contentsOfDirectory(atPath: incoming.path)) ?? []
+            #expect(remaining.isEmpty, "Step \(step) must clean up its incoming folder")
+        }
+
+        // Crash right after moving to removing/: never listed again, and removeUnfinished finishes deletion.
+        let box = try TempBox()
+        let src = try box.makeSource(name: "RemoveStep.m4a")
+        struct SimulatedCrash: Error {}
+        let shelf = SharedFileFolder(root: box.shelfRoot, onStep: { reached in
+            if reached == .movedToRemoving { throw SimulatedCrash() }
+        })
+        let received = try await shelf.receive(from: src)
+        do {
+            try await shelf.remove(received.id)
+            Issue.record("Expected SimulatedCrash")
+        } catch is SimulatedCrash {}
+
+        // Never shows again!
+        #expect(try await shelf.files().isEmpty)
+        let removing = box.shelfRoot.appendingPathComponent("removing")
+        #expect(!((try? FileManager.default.contentsOfDirectory(atPath: removing.path)) ?? []).isEmpty)
+
+        // Next clean-up finishes deleting it.
+        let nextLaunch = SharedFileFolder(root: box.shelfRoot)
+        await nextLaunch.removeUnfinished()
+        #expect(((try? FileManager.default.contentsOfDirectory(atPath: removing.path)) ?? []).isEmpty)
+    }
+
+    @Test func cancelDuringChunkedCopyLeavesNothing() async throws {
+        let box = try TempBox()
+        let payload = Data(repeating: 0x42, count: 2 * 1024 * 1024)
+        let src = try box.makeSource(name: "Big.mov", bytes: payload)
+        let shelf = SharedFileFolder(root: box.shelfRoot, allowClone: false, chunkSize: 1024)
+
+        let task = Task {
+            try await shelf.receive(from: src)
+        }
+        task.cancel()
+        do {
+            _ = try await task.value
+            // If it somehow finished before cancel took effect, that's only possible on tiny files;
+            // either way incoming must be empty.
+        } catch let err as SharedFileReceiveError {
+            #expect(err == .cancelled)
+            #expect(try await shelf.files().isEmpty)
+        }
+        let incoming = box.shelfRoot.appendingPathComponent("incoming")
+        let remaining = (try? FileManager.default.contentsOfDirectory(atPath: incoming.path)) ?? []
+        #expect(remaining.isEmpty)
+    }
+
+    @Test func hostileNamesAndTwoFilesWithSameName() async throws {
+        let box = try TempBox()
+        let shelf = SharedFileFolder(root: box.shelfRoot)
+        let src = try box.makeSource(name: "valid.m4a")
+
+        let hostileNames = [
+            "../../etc/passwd.m4a",
+            "a/b/c.mp4",
+            "bad\u{0000}name\n\r\t\u{007F}.wav",
+            ".hidden.m4a",
+            "..",
+            String(repeating: "a", count: 300) + ".m4a",
+            "گزارش جلسه.m4a", // Normal Persian RTL preserved
+            "invoice\u{202E}gpj.mp4", // BiDi override stripped
+        ]
+
+        for name in hostileNames {
+            let file = try await shelf.receive(from: src, suggestedName: name)
+            let actualName = file.file.lastPathComponent
+            #expect(!actualName.contains("/"))
+            #expect(!actualName.hasPrefix("."))
+            #expect(actualName != "." && actualName != "..")
+            #expect(actualName.utf8.count <= 255)
+            #expect(!actualName.unicodeScalars.contains { $0.value <= 0x1F || $0.value == 0x7F || $0.value == 0x202E })
+            if name == "گزارش جلسه.m4a" {
+                #expect(actualName == "گزارش جلسه.m4a")
+            }
+            if name.hasSuffix(".m4a") && name.count > 255 {
+                #expect(actualName.hasSuffix(".m4a"))
+            }
+        }
+
+        // Two files with the exact same name both wait independently.
+        let first = try await shelf.receive(from: src, suggestedName: "Duplicate.m4a")
+        let second = try await shelf.receive(from: src, suggestedName: "Duplicate.m4a")
+        #expect(first.id != second.id)
+        #expect(first.file != second.file)
+        #expect(first.title == "Duplicate")
+        #expect(second.title == "Duplicate")
+        let listed = try await shelf.files()
+        #expect(listed.contains { $0.id == first.id })
+        #expect(listed.contains { $0.id == second.id })
+    }
+
+    @Test func hostileSourcesAreRefused() async throws {
+        let box = try TempBox()
+        let shelf = SharedFileFolder(root: box.shelfRoot)
+
+        // 1. Folder / package
+        let pkg = box.sources.appendingPathComponent("Recording.band", isDirectory: true)
+        try FileManager.default.createDirectory(at: pkg, withIntermediateDirectories: true)
+        await #expect(throws: SharedFileReceiveError.unsupported) {
+            _ = try await shelf.receive(from: pkg)
+        }
+
+        // 2. Symbolic link as source
+        let real = try box.makeSource(name: "Real.m4a")
+        let link = box.sources.appendingPathComponent("Link.m4a")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+        await #expect(throws: SharedFileReceiveError.unsupported) {
+            _ = try await shelf.receive(from: link)
+        }
+
+        // 3. Empty file
+        let empty = try box.makeSource(name: "Empty.m4a", bytes: Data())
+        await #expect(throws: SharedFileReceiveError.unsupported) {
+            _ = try await shelf.receive(from: empty)
+        }
+
+        // 4. FIFO (named pipe) — must not hang and must be refused
+        let fifo = box.sources.appendingPathComponent("Pipe.m4a")
+        #expect(mkfifo(fifo.path, 0o644) == 0)
+        await #expect(throws: SharedFileReceiveError.unsupported) {
+            _ = try await shelf.receive(from: fifo)
+        }
+
+        #expect(try await shelf.files().isEmpty)
+    }
+
+    @Test func symlinkInPlaceOfOurFoldersIsRefusedAndNeverFollowed() async throws {
+        let box = try TempBox()
+        let victim = box.root.appendingPathComponent("victim", isDirectory: true)
+        try FileManager.default.createDirectory(at: victim, withIntermediateDirectories: true)
+        let victimFile = victim.appendingPathComponent("keep.txt")
+        try Data("precious".utf8).write(to: victimFile)
+
+        // Symlink in place of root
+        try FileManager.default.createSymbolicLink(at: box.shelfRoot, withDestinationURL: victim)
+        let shelf = SharedFileFolder(root: box.shelfRoot)
+        let src = try box.makeSource()
+
+        await #expect(throws: SharedFileShelfError.unsafePath) {
+            _ = try await shelf.files()
+        }
+        await #expect(throws: SharedFileReceiveError.notCopied) {
+            _ = try await shelf.receive(from: src)
+        }
+        await shelf.removeUnfinished()
+        // Victim untouched!
+        #expect(FileManager.default.fileExists(atPath: victimFile.path))
+
+        // Symlink in place of waiting/
+        try FileManager.default.removeItem(at: box.shelfRoot)
+        try FileManager.default.createDirectory(at: box.shelfRoot, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(
+            at: box.shelfRoot.appendingPathComponent("waiting"),
+            withDestinationURL: victim
+        )
+        await #expect(throws: SharedFileShelfError.unsafePath) {
+            _ = try await shelf.files()
+        }
+        await #expect(throws: SharedFileReceiveError.notCopied) {
+            _ = try await shelf.receive(from: src)
+        }
+        #expect(FileManager.default.fileExists(atPath: victimFile.path))
+    }
+
+    @Test func fileThatGrowsWhileCopiedIsRefusedAndCleanedUp() async throws {
+        let box = try TempBox()
+        let src = try box.makeSource(name: "Growing.m4a", bytes: Data(repeating: 1, count: 8192))
+
+        let shelf = SharedFileFolder(root: box.shelfRoot, allowClone: false, chunkSize: 1024, onStep: { step in
+            if step == .incomingFolderCreated {
+                // Append more bytes to source right before chunked copy begins (after fstat).
+                let handle = try FileHandle(forWritingTo: src)
+                try handle.seekToEnd()
+                try handle.write(contentsOf: Data(repeating: 2, count: 4096))
+                try handle.close()
+            }
+        })
+
+        await #expect(throws: SharedFileReceiveError.changed) {
+            _ = try await shelf.receive(from: src)
+        }
+        #expect(try await shelf.files().isEmpty)
+        let incoming = box.shelfRoot.appendingPathComponent("incoming")
+        #expect(((try? FileManager.default.contentsOfDirectory(atPath: incoming.path)) ?? []).isEmpty)
+    }
+
+    @Test func twoReceiversAtOnceBothSucceed() async throws {
+        let box = try TempBox()
+        let src1 = try box.makeSource(name: "First.m4a", bytes: Data(repeating: 0x11, count: 65_536))
+        let src2 = try box.makeSource(name: "Second.m4a", bytes: Data(repeating: 0x22, count: 65_536))
+        let shelf = SharedFileFolder(root: box.shelfRoot, allowClone: false, chunkSize: 4096)
+
+        async let r1 = shelf.receive(from: src1)
+        async let r2 = shelf.receive(from: src2)
+        let (f1, f2) = try await (r1, r2)
+
+        #expect(f1.id != f2.id)
+        let all = try await shelf.files()
+        #expect(all.count == 2)
+        #expect(try Data(contentsOf: f1.file) == Data(repeating: 0x11, count: 65_536))
+        #expect(try Data(contentsOf: f2.file) == Data(repeating: 0x22, count: 65_536))
+    }
+
+    @Test func cleanUpBesideRunningCopyLeavesFreshAndRemovesStaleInEitherDirection() async throws {
+        let box = try TempBox()
+        let baseTime = Date(timeIntervalSince1970: 1_800_000_000)
+
+        // Create incoming folders manually to simulate: fresh (10 min old), old (2 hours old), future (2 hours ahead).
+        let incoming = box.shelfRoot.appendingPathComponent("incoming", isDirectory: true)
+        try FileManager.default.createDirectory(at: incoming, withIntermediateDirectories: true)
+
+        func makeIncoming(_ name: String, mtime: Date) throws -> URL {
+            let dir = incoming.appendingPathComponent(name, isDirectory: true)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let file = dir.appendingPathComponent("partial")
+            try Data([1, 2, 3]).write(to: file)
+            try FileManager.default.setAttributes([.modificationDate: mtime], ofItemAtPath: file.path)
+            try FileManager.default.setAttributes([.modificationDate: mtime], ofItemAtPath: dir.path)
+            return dir
+        }
+
+        let fresh = try makeIncoming("fresh", mtime: baseTime.addingTimeInterval(-600))
+        let old = try makeIncoming("old", mtime: baseTime.addingTimeInterval(-7200))
+        let future = try makeIncoming("future", mtime: baseTime.addingTimeInterval(7200))
+
+        let shelf = SharedFileFolder(root: box.shelfRoot, now: { baseTime })
+        await shelf.removeUnfinished()
+
+        #expect(FileManager.default.fileExists(atPath: fresh.path))
+        #expect(!FileManager.default.fileExists(atPath: old.path))
+        #expect(!FileManager.default.fileExists(atPath: future.path))
+
+        // If an incoming folder IS cleared while a writer is running, the writer's commit fails and reports failure.
+        let src = try box.makeSource(name: "Cleared.m4a")
+        let id = ImportID()
+        let racingShelf = SharedFileFolder(root: box.shelfRoot, allowClone: false, onStep: { step in
+            if step == .noteWritten {
+                // Simulate clean-up removing incoming/<id> right before rename.
+                try? FileManager.default.removeItem(at: incoming.appendingPathComponent(id.rawValue))
+            }
+        })
+        await #expect(throws: SharedFileReceiveError.notCopied) {
+            _ = try await racingShelf.receive(from: src, id: id)
+        }
+        #expect(try await racingShelf.files().isEmpty)
+    }
+
+    @Test func isNewAndMarkShownSurviveRelaunch() async throws {
+        let box = try TempBox()
+        let src = try box.makeSource(name: "Note.m4a")
+
+        let firstLaunch = SharedFileFolder(root: box.shelfRoot)
+        let received = try await firstLaunch.receive(from: src)
+        #expect(received.isNew == true)
+        #expect(try await firstLaunch.files().first?.isNew == true)
+
+        await firstLaunch.markShown([received.id])
+
+        // New instance simulates relaunch.
+        let secondLaunch = SharedFileFolder(root: box.shelfRoot)
+        let listed = try await secondLaunch.files()
+        #expect(listed.count == 1)
+        #expect(listed[0].isNew == false)
+    }
+
+    @Test func changesFiresAcrossSeparateInstancesWithoutPolling() async throws {
+        let box = try TempBox()
+        let src = try box.makeSource(name: "SideBySide.m4a")
+        let noteName = "com.avanevis.test.\(UUID().uuidString)"
+
+        // Two distinct instances (simulating app and extension) sharing the same folder & notification name.
+        let appShelf = SharedFileFolder(root: box.shelfRoot, notificationName: noteName)
+        let extShelf = SharedFileFolder(root: box.shelfRoot, notificationName: noteName)
+
+        let stream = await appShelf.changes()
+        let waiter = Task<Bool, Never> {
+            var iter = stream.makeAsyncIterator()
+            return await iter.next() != nil
+        }
+
+        // Small yield so subscription is active.
+        try await Task.sleep(for: .milliseconds(50))
+        _ = try await extShelf.receive(from: src)
+
+        let notified = await waiter.value
+        #expect(notified == true)
+    }
+
+    @Test func byteCountReflectsWaitingFiles() async throws {
+        let box = try TempBox()
+        let shelf = SharedFileFolder(root: box.shelfRoot)
+        #expect(shelf.byteCount() == 0)
+
+        let src = try box.makeSource(name: "Sized.m4a", bytes: Data(repeating: 7, count: 65_536))
+        let received = try await shelf.receive(from: src)
+        #expect(shelf.byteCount() >= 65_536)
+
+        try await shelf.remove(received.id)
+        #expect(shelf.byteCount() == 0)
+    }
+
+    @Test func removeThrowsWhenFileCannotBeRemovedAndIsStillThere() async throws {
+        let box = try TempBox()
+        let src = try box.makeSource(name: "Locked.m4a")
+        let shelf = SharedFileFolder(root: box.shelfRoot)
+        let received = try await shelf.receive(from: src)
+
+        let waiting = box.shelfRoot.appendingPathComponent("waiting")
+        chmod(waiting.path, 0o555)
+        defer { chmod(waiting.path, 0o755) }
+
+        await #expect(throws: SharedFileShelfError.notRemoved) {
+            try await shelf.remove(received.id)
+        }
+        chmod(waiting.path, 0o755)
+        #expect(try await shelf.files().count == 1)
+    }
+
+    @Test func killedProcessLeavingCompleteIncomingNeverShowsInFiles() async throws {
+        let box = try TempBox()
+        let src = try box.makeSource(name: "AlmostDone.m4a")
+        let shelf = SharedFileFolder(root: box.shelfRoot)
+        // Receive one file to establish layout, then move it back to incoming/ to simulate a
+        // SIGKILL right before the commit rename (where defer never ran).
+        let received = try await shelf.receive(from: src)
+        let waitingItem = box.shelfRoot.appendingPathComponent("waiting").appendingPathComponent(received.id.rawValue)
+        let incomingItem = box.shelfRoot.appendingPathComponent("incoming").appendingPathComponent(received.id.rawValue)
+        try FileManager.default.moveItem(at: waitingItem, to: incomingItem)
+
+        #expect(try await shelf.files().isEmpty)
+
+        // Two hours later, clean-up removes it.
+        let laterShelf = SharedFileFolder(root: box.shelfRoot, now: { Date().addingTimeInterval(7200) })
+        await laterShelf.removeUnfinished()
+        #expect(!FileManager.default.fileExists(atPath: incomingItem.path))
+    }
+}
