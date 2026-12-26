@@ -768,7 +768,7 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
     // MARK: - Deleting (the rest is in RecentlyDeletedFolder.swift)
 
     private static let ownSuffix = TextPattern(
-        #"(?:opus|wav|m4a|mp3|flac|md|captions\.json|speakers\.json|summary\.json|summary\.md|transcript-[^/]+\.(?:md|json)|captions-[^/]+\.json)"#
+        #"(?:opus|wav|m4a|mp3|flac|md|captions\.json|speakers\.json|summary\.json|summary\.md|summary-[^/]+\.(?:md|json)|transcript-[^/]+\.(?:md|json)|captions-[^/]+\.json)"#
     )
 
     private static let audioSuffixes: Set<String> = ["opus", "wav", "m4a", "mp3", "flac"]
@@ -998,10 +998,15 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
             guard !cues.isEmpty else { throw TranscriptExportError.subtitleTimingsMissing }
             text = format == .srt ? TranscriptExport.srt(cues, names: names) : TranscriptExport.vtt(cues, names: names)
         }
+        return try writeExport(text, base: base, fileExtension: format.fileExtension)
+    }
+
+    /// Never replaces a file that is there: the next free number is added to the name.
+    func writeExport(_ text: String, base: String, fileExtension: String) throws -> URL {
         try prepareExportsDirectory()
         var counter = 1
         while true {
-            let name = (counter == 1 ? base : "\(base) \(counter)") + "." + format.fileExtension
+            let name = (counter == 1 ? base : "\(base) \(counter)") + "." + fileExtension
             let url = directories.exports.appendingPathComponent(name, isDirectory: false)
             // Taking the name first makes sure that no existing file is replaced.
             let descriptor = open(url.path, O_WRONLY | O_CREAT | O_EXCL, 0o644)

@@ -75,6 +75,14 @@ struct SpeakerNames: Hashable, Sendable {
     /// Part of what the search index depends on.
     var fingerprint: String { names.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: "\n") }
 
+    /// The desktop's hash of the names: over `{"Speaker 1": "Sara"}` with sorted keys. Empty without names.
+    var desktopHash: String {
+        guard !names.isEmpty else { return "" }
+        func quoted(_ text: String) -> String { String(decoding: JSONValue.string(text).serialized(), as: UTF8.self) }
+        let pairs = names.sorted { $0.key < $1.key }.map { "\(quoted($0.key)): \(quoted($0.value))" }
+        return "sha256:" + TextRules.sha256Hex(Data("{\(pairs.joined(separator: ", "))}".utf8))
+    }
+
     func display(_ speaker: String?) -> String? { speaker.map { names[$0] ?? $0 } }
 
     func applied(toMarkdown markdown: String) -> String {

@@ -1,0 +1,200 @@
+import AVCore
+import Foundation
+
+/// Summaries in the library: `ai.summary` of the record names the files of the current one,
+/// `mobileKeptSummaries` those beside it.
+///
+/// A new summary gets files of its own, like a new transcript, and one metadata write makes
+/// it real. Until then the earlier one is untouched; a crash leaves files that no record
+/// names, and the note about them (`TranscriptFilesNote`) lets the next start remove them.
+extension FileRecordingLibrary: SummaryLibrary {
+    public func summaries(for id: RecordingID) async throws -> [RecordingSummary] {
+        let row = try row(id)
+        let hash = transcriptText(row).map(TextRules.transcriptHash)
+        return Self.storedSummaries(row).map { summary($0, transcriptHash: hash) }
+    }
+
+    public func summarySource(for id: RecordingID) async throws -> SummarySource? {
+        let row = try row(id)
+        return transcriptText(row).map { source(row, markdown: $0) }
+    }
+
+    private func source(_ row: JSONObject, markdown: String) -> SummarySource {
+        let transcript = transcript(row, markdown: markdown)
+        return SummarySource(
+            segments: transcript.segments, language: transcript.language, hash: TextRules.transcriptHash(markdown),
+            speakerNamesHash: SpeakerNames(record: row).desktopHash
+        )
+    }
+
+    // MARK: Reading
+
+    /// The current one first, then the others, the last one kept first.
+    private static func storedSummaries(_ row: JSONObject) -> [JSONObject] {
+        ([currentSummary(row)] + keptSummaries(row).reversed()).compactMap(\.self).filter { !files($0).isEmpty }
+    }
+
+    private static func currentSummary(_ row: JSONObject) -> JSONObject? { row["ai"]?.objectValue?["summary"]?.objectValue }
+
+    private static func keptSummaries(_ row: JSONObject) -> [JSONObject] {
+        (row[RecordMapping.Key.keptSummaries]?.arrayValue ?? []).compactMap(\.objectValue)
+    }
+
+    private static func files(_ stored: JSONObject) -> [String] {
+        [("jsonPath", ".json"), ("markdownPath", ".md")].compactMap { key, suffix in
+            RecordMapping.fileName(stored, key).flatMap { $0.lowercased().hasSuffix(suffix) && !isLibraryFile($0) ? $0 : nil }
+        }
+    }
+
+    private static func summaryID(_ stored: JSONObject) -> SummaryID { SummaryID(files(stored).first ?? "") }
+
+    private static func isMadeHere(_ stored: JSONObject) -> Bool { stored["modelId"]?.stringValue == SummaryFile.modelID }
+
+    private func contents(_ stored: JSONObject) -> SummaryFile.Contents? {
+        Self.files(stored).first { $0.lowercased().hasSuffix(".json") }
+            .flatMap { try? folder.contents($0) }.flatMap(SummaryFile.read)
+    }
+
+    private func summary(_ stored: JSONObject, transcriptHash: String?) -> RecordingSummary {
+        let file = contents(stored)
+        func text(_ key: String) -> String? { stored[key]?.stringValue ?? file?.metadata[key]?.stringValue }
+        // What the desktop does: without a stored hash nothing is said.
+        let madeFrom = text("sourceTranscriptHash")
+        var device = file.flatMap { SummaryFile.device($0.metadata) }
+        // Its file cannot be read, but it is known to be from this app.
+        if device == nil, Self.isMadeHere(stored) { device = SummaryDevice(model: "", name: "", osVersion: "", appVersion: "") }
+        return RecordingSummary(
+            id: Self.summaryID(stored),
+            text: file?.text,
+            model: text("model") ?? "",
+            device: device,
+            madeAt: text("generatedAt").flatMap(naming.parse),
+            isOutdated: madeFrom.map { $0.lowercased() != transcriptHash } ?? false,
+            missing: file.map { SummaryFile.missing($0.metadata) } ?? [],
+            languageIsUnsure: text("languageCheck") == "unsure"
+        )
+    }
+
+    // MARK: Saving
+
+    public func saveSummary(_ summary: FinishedSummary, for id: RecordingID) async throws {
+        try start()
+        var rows = try load()
+        guard let index = rows.firstIndex(where: { RecordMapping.id($0) == id.rawValue }) else { throw LibraryError.notFound(id) }
+        let before = rows[index]
+        guard let audioName = RecordMapping.fileName(before, "audioPath") else { throw LibraryError.audioMissing(id) }
+        guard let markdown = transcriptText(before), TextRules.transcriptHash(markdown) == summary.source.hash else {
+            throw SummarySaveError.transcriptChanged
+        }
+        let text = SummaryFile.clean(summary.text)
+        guard !text.overview.isEmpty else { throw LibraryError.writeFailed("The summary is empty.") }
+
+        let madeAt = naming.isoUTC(summary.madeAt)
+        let base = "\(DesktopNaming.stem(audioName)).summary-\(UUID().uuidString.lowercased())"
+        let jsonName = base + ".json", markdownName = base + ".md"
+        // What the file and the record both say.
+        let shared: [(String, JSONValue)] = [
+            ("language", .string(TranscriptMarkdown.primaryLanguage(summary.language) ?? summary.language)),
+            ("languageSource", .string("recording")),
+            ("transcriptLanguage", .string(TranscriptMarkdown.primaryLanguage(summary.language) ?? summary.language)),
+            ("languageCheck", .string(summary.languageIsUnsure ? "unsure" : "passed")),
+            ("modelId", .string(SummaryFile.modelID)),
+            ("model", .string(summary.model)),
+            ("tag", .optional(before["tag"]?.stringValue.flatMap(RecordingTag.normalized))),
+            ("template", .string(SummaryFile.template)),
+            ("templateVersion", .string(SummaryFile.templateVersion)),
+            ("generatedAt", .string(madeAt)),
+            ("sourceTranscriptHash", .string(summary.source.hash)),
+            ("speakerNamesHash", .string(summary.source.speakerNamesHash)),
+        ]
+        let mobile = JSONObject([
+            ("device", .object(JSONObject([
+                ("model", .string(summary.device.model)), ("name", .string(summary.device.name)),
+                ("osVersion", .string(summary.device.osVersion)), ("appVersion", .string(summary.device.appVersion)),
+            ]))),
+            ("missing", .array(summary.missing.map {
+                .object(JSONObject([("start", .double(TextRules.seconds($0.start))), ("end", .double(TextRules.seconds($0.end)))]))
+            })),
+        ])
+        let file = SummaryFile.json(
+            text, metadata: JSONObject([("profile", .string(SummaryFile.profile))] + shared + [("mobile", .object(mobile))]), facts: summary.facts
+        )
+        let page = SummaryFile.markdown(
+            text, model: summary.model, madeAt: madeAt, deviceName: summary.device.name, missing: summary.missing
+        )
+
+        // An earlier one of this app is replaced. Any other one stays, word for word.
+        let current = Self.currentSummary(before)
+        let kept = Self.keptSummaries(before) + [current].compactMap(\.self).filter { !Self.files($0).isEmpty }
+        let replaced = kept.filter(Self.isMadeHere).flatMap(Self.files)
+        var ai = before["ai"]?.objectValue ?? JSONObject()
+        ai["summary"] = .object(JSONObject(
+            [("status", .string("completed"))] + shared + [
+                ("modelProfile", .string(SummaryFile.profile)),
+                ("jsonPath", .string(folder[jsonName].path)), ("markdownPath", .string(folder[markdownName].path)), ("error", .null),
+            ]
+        ))
+        rows[index]["ai"] = .object(ai)
+        Self.setKept(kept.filter { !Self.isMadeHere($0) }, in: &rows[index])
+
+        try change(rows, of: id, adding: [jsonName, markdownName], leaving: replaced) {
+            try self.folder.write(JSONValue.object(file).serialized() + Data("\n".utf8), to: jsonName)
+            try self.folder.write(Data(page.utf8), to: markdownName)
+        }
+    }
+
+    private static func setKept(_ kept: [JSONObject], in row: inout JSONObject) {
+        row[RecordMapping.Key.keptSummaries] = kept.isEmpty ? nil : .array(kept.map(JSONValue.object))
+    }
+
+    /// Writes the files, then the list, then removes what the list no longer names.
+    private func change(_ rows: [JSONObject], of id: RecordingID, adding: [String], leaving: [String], write: () throws -> Void) throws {
+        let unchanged = try load()
+        try noteTranscriptFiles(adding + leaving, of: id)
+        try folder.hooks.cut(.transcriptFilesNoted)
+        do { try write() } catch {
+            try? dropTranscriptFiles(adding, of: id, unchanged)
+            throw LibraryError.writeFailed("The summary could not be saved: \(ErrorReason.text(error))")
+        }
+        try folder.hooks.cut(.transcriptWritten)
+        do throws(SaveFailure) { try save(rows) } catch {
+            // In doubt the new files stay: the library on disk may list them.
+            if case .notSaved = error { try? dropTranscriptFiles(adding, of: id, unchanged) }
+            throw error.reported
+        }
+        try folder.hooks.cut(.metadataSaved)
+        try dropTranscriptFiles(leaving, of: id, rows)
+        broadcaster.send(.updated(id))
+    }
+
+    // MARK: Removing and sharing
+
+    public func deleteSummary(_ summary: SummaryID, for id: RecordingID) async throws {
+        try start()
+        var rows = try load()
+        guard let index = rows.firstIndex(where: { RecordMapping.id($0) == id.rawValue }) else { throw LibraryError.notFound(id) }
+        guard let stored = Self.storedSummaries(rows[index]).first(where: { Self.summaryID($0) == summary }) else { throw SummarySaveError.notFound }
+        var kept = Self.keptSummaries(rows[index]).filter { Self.summaryID($0) != summary }
+        if let current = Self.currentSummary(rows[index]), Self.summaryID(current) == summary {
+            // The desktop shows the current one only, so another one takes its place.
+            var ai = rows[index]["ai"]?.objectValue ?? JSONObject()
+            ai["summary"] = kept.popLast().map(JSONValue.object)
+            rows[index]["ai"] = ai.isEmpty ? nil : .object(ai)
+        }
+        Self.setKept(kept, in: &rows[index])
+        try change(rows, of: id, adding: [], leaving: Self.files(stored)) {}
+    }
+
+    public func exportSummary(_ summary: SummaryID, for id: RecordingID) async throws -> URL {
+        let row = try row(id)
+        guard let stored = Self.storedSummaries(row).first(where: { Self.summaryID($0) == summary }) else { throw SummarySaveError.notFound }
+        let page = Self.files(stored).first { $0.lowercased().hasSuffix(".md") }.flatMap(folder.text)
+        let made = self.summary(stored, transcriptHash: nil)
+        guard let text = page ?? made.text.map({
+            SummaryFile.markdown(
+                $0, model: made.model, madeAt: stored["generatedAt"]?.stringValue ?? "", deviceName: made.device?.name ?? "Computer", missing: made.missing
+            )
+        }) else { throw SummarySaveError.notFound }
+        return try writeExport(text, base: TranscriptExport.fileBaseName(title: RecordMapping.title(row), detail: "summary"), fileExtension: "md")
+    }
+}

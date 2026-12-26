@@ -1,0 +1,244 @@
+import AVCore
+@testable import AVLibrary
+import Foundation
+import Testing
+
+/// Summaries beside the transcript, in the desktop's files.
+@Suite struct SummaryStoreTests {
+    private let id = RecordingID("20261225_153000")
+    private static let desktopID = RecordingID("20260302_101500")
+
+    private static let text = SummaryText(overview: "  The show\nmoves. ", sections: [
+        SummarySection(key: SummarySection.keyPoints, items: [
+            SummaryItem(title: "New date", text: "The show moves to the 19th.", times: [3]),
+            SummaryItem(title: "Late", text: "It ends later.", times: [3725]),
+        ]),
+        SummarySection(key: SummarySection.outcomes, items: [SummaryItem(text: "The show moves.")]),
+        SummarySection(key: SummarySection.nextSteps, items: [
+            SummaryItem(text: "Tell the florists.", owner: "Sara", due: "Wednesday", times: [5]), SummaryItem(text: "Call the shop."),
+        ]),
+        SummarySection(key: SummarySection.openQuestions, items: []),
+    ])
+
+    private func finished(_ library: FileRecordingLibrary, _ id: RecordingID? = nil, overview: String? = nil) async throws -> FinishedSummary {
+        var text = Self.text
+        if let overview { text.overview = overview }
+        return FinishedSummary(
+            text: text, source: try #require(await library.summarySource(for: id ?? self.id)), language: "de", languageIsUnsure: false,
+            model: "Apple on-device model",
+            device: SummaryDevice(model: "iPhone18,2", name: "iPhone", osVersion: "27.0", appVersion: "0.1"), madeAt: TestLibrary.clock,
+            missing: [SummaryRange(start: 750, end: 845)],
+            facts: SummaryRunFacts(seconds: 12.5, pieces: 3, merges: 1, splits: 1, retries: 2, contextTokens: 4096)
+        )
+    }
+
+    private func made() async throws -> (TestLibrary, FileRecordingLibrary) {
+        let files = try TestLibrary()
+        let library = files.open()
+        _ = try await library.commit(files.capture())
+        try await library.saveTranscript(transcript([(0, 5, "Hello."), (5, 9, "Hi.")], language: "de", speaker: "Speaker 1"), for: id)
+        return (files, library)
+    }
+
+    private func summaryFiles(_ files: TestLibrary) throws -> [String] { try files.names { $0.contains("summary") } }
+
+    @Test func savedAndReadAgain() async throws {
+        let (files, library) = try await made()
+        #expect(try await library.summaries(for: id).isEmpty)
+        try await library.saveSummary(finished(library), for: id)
+
+        let summary = try #require(await files.open().summaries(for: id).first)
+        #expect(summary.text?.overview == "The show moves.")
+        #expect(summary.text?.sections.map(\.key) == [SummarySection.keyPoints, SummarySection.outcomes, SummarySection.nextSteps])
+        #expect(summary.text?.sections[0].items == Self.text.sections[0].items)
+        #expect(summary.text?.sections[2].items == Self.text.sections[2].items)
+        #expect(summary.device?.name == "iPhone" && !summary.isFromDesktop && !summary.isOutdated && !summary.languageIsUnsure)
+        #expect(summary.missing == [SummaryRange(start: 750, end: 845)])
+        #expect(summary.madeAt == TestLibrary.clock)
+        #expect(try files.notes().isEmpty)
+        #expect(try summaryFiles(files).count == 2)
+    }
+
+    /// The fields and the shapes of the desktop's `save_summary_outputs` and `ai.summary`.
+    @Test func theFilesAreTheDesktops() async throws {
+        let (files, library) = try await made()
+        try await library.saveSummary(finished(library), for: id)
+        let row = try files.rows()[0]
+        let stored = try #require(row["ai"]?.objectValue?["summary"]?.objectValue)
+        #expect(stored["status"] == .string("completed") && stored["template"] == .string("other"))
+        let markdown = try files.text(files.file("transcriptPath"))
+        #expect(stored["sourceTranscriptHash"]?.stringValue == TextRules.transcriptHash(markdown))
+
+        let name = try #require(RecordMapping.fileName(stored, "jsonPath"))
+        let json = try #require(JSONValue.parse(Data(contentsOf: files[name])).value.objectValue)
+        let summary = try #require(json["summary"]?.objectValue)
+        #expect(summary.keys == ["summary", "template", "key_points", "outcomes_and_takeaways", "next_steps", "open_questions"])
+        let point = summary["key_points"]?.arrayValue?.last?.objectValue
+        #expect(point?["timestamps"] == .array([.string("01:02:05")]))
+        let steps = summary["next_steps"]?.arrayValue?.compactMap(\.objectValue)
+        #expect(steps?[0]["owner"] == .string("Sara") && steps?[1]["owner"] == .string("Unknown") && steps?[1]["due"] == .null)
+        #expect(json["runStats"]?.objectValue?["durationMs"] == .int(12_500))
+        let pageName = try #require(RecordMapping.fileName(stored, "markdownPath"))
+        let page = try files.text(pageName)
+        #expect(page.hasPrefix("# Summary\n\nThe show moves.\n"))
+        #expect(page.contains("- Tell the florists. (Owner: Sara; Due: Wednesday; Time: 00:05)"))
+        #expect(page.contains("Details may be wrong") && page.contains("12:30 - 14:05") && !page.contains("Open questions"))
+    }
+
+    @Test func aNewOneTakesThePlaceOfTheEarlier() async throws {
+        let (files, library) = try await made()
+        try await library.saveSummary(finished(library), for: id)
+        let first = try summaryFiles(files)
+        try await library.saveSummary(finished(library, overview: "Second."), for: id)
+        #expect(try await library.summaries(for: id).map(\.text?.overview) == ["Second."])
+        #expect(try summaryFiles(files).count == 2 && Set(summaryFiles(files)).isDisjoint(with: first))
+    }
+
+    @Test func outdatedAfterTheTranscriptChanges() async throws {
+        let (files, library) = try await made()
+        let early = try await finished(library)
+        try await library.saveSummary(early, for: id)
+        try await library.saveTranscript(transcript([(0, 5, "Something else.")]), for: id)
+        #expect(try await library.summaries(for: id).map(\.isOutdated) == [true])
+        #expect(try summaryFiles(files).count == 2)
+        // Made from the old transcript and finished too late.
+        await #expect(throws: SummarySaveError.transcriptChanged) { try await library.saveSummary(early, for: self.id) }
+        #expect(try await library.summaries(for: id).count == 1 && files.notes().isEmpty)
+    }
+
+    // MARK: Beside the desktop's
+
+    private static let desktopSummary = """
+    {"summary": {"summary": "خلاصهٔ جلسه", "template": "interview", "key_qa": [{"question": "Why?", "answer_summary": "Because.", "timestamp": "00:04"}],
+      "notable_quotes": [{"quote": "Yes.", "speaker": "Dana", "timestamp": null}],
+      "action_items": [{"task": "Send it", "owner": "Unknown", "due": "null", "timestamp": "99:99:99"}, "x"], "later": 3},
+     "metadata": {"model": "Qwen", "generatedAt": "2026-03-02T11:00:00Z"}}
+    """
+
+    private func desktop() throws -> TestLibrary {
+        let files = try TestLibrary()
+        try files.seedDesktop()
+        try files.write(Self.desktopSummary, to: "meeting_20260302_101500.summary.json")
+        try files.write("# Summary\n\nخلاصهٔ جلسه\n", to: "meeting_20260302_101500.summary.md")
+        return files
+    }
+
+    @Test func aDesktopSummaryOfAnotherFormat() async throws {
+        let summary = try #require(await desktop().open().summaries(for: Self.desktopID).first)
+        #expect(summary.isFromDesktop && summary.model == "Qwen" && summary.isOutdated)
+        #expect(summary.text?.overview == "خلاصهٔ جلسه")
+        #expect(summary.text?.sections.map(\.key) == ["key_qa", "notable_quotes", "action_items"])
+        #expect(summary.text?.sections[0].items == [SummaryItem(title: "Why?", text: "Because.", times: [4])])
+        #expect(summary.text?.sections[1].items == [SummaryItem(text: "Yes.", note: "Dana")])
+        #expect(summary.text?.sections[2].items.first?.owner == nil && summary.text?.sections[2].items.first?.due == nil)
+    }
+
+    @Test func bothAreKept() async throws {
+        let files = try desktop()
+        let library = files.open()
+        let before = try files.rows()[0]
+        try await library.saveSummary(finished(library, Self.desktopID), for: Self.desktopID)
+        try await library.saveSummary(finished(library, Self.desktopID, overview: "Second."), for: Self.desktopID)
+        #expect(try await library.summaries(for: Self.desktopID).map(\.isFromDesktop) == [false, true])
+        #expect(try files.text("meeting_20260302_101500.summary.json") == Self.desktopSummary)
+        #expect(try summaryFiles(files).count == 4)
+        let row = try files.rows()[0]
+        // Word for word, and nothing else of the record changed.
+        #expect(row["mobileKeptSummaries"]?.arrayValue?.first == before["ai"]?.objectValue?["summary"])
+        #expect(row["ai"]?.objectValue?["diarization"] == before["ai"]?.objectValue?["diarization"])
+        for key in before.keys where key != "ai" { #expect(row[key] == before[key]) }
+
+        // Without ours the desktop's is the current one again, and the record as it was.
+        let ours = try #require(await library.summaries(for: Self.desktopID).first)
+        try await library.deleteSummary(ours.id, for: Self.desktopID)
+        #expect(try files.rows()[0] == before)
+        #expect(try summaryFiles(files).count == 2)
+    }
+
+    @Test func deletingTheDesktopsKeepsOurs() async throws {
+        let files = try desktop()
+        let library = files.open()
+        try await library.saveSummary(finished(library, Self.desktopID), for: Self.desktopID)
+        let theirs = try #require(await library.summaries(for: Self.desktopID).last)
+        try await library.deleteSummary(theirs.id, for: Self.desktopID)
+        #expect(try await library.summaries(for: Self.desktopID).map(\.isFromDesktop) == [false])
+        #expect(try files.rows()[0]["mobileKeptSummaries"] == nil && summaryFiles(files).count == 2)
+        await #expect(throws: SummarySaveError.notFound) { try await library.deleteSummary(theirs.id, for: Self.desktopID) }
+    }
+
+    @Test func unreadableAndMissingFiles() async throws {
+        let files = try desktop()
+        try files.write("{", to: "meeting_20260302_101500.summary.json")
+        #expect(try await files.open().summaries(for: Self.desktopID).map(\.text) == [nil])
+        // The Markdown can still be shared.
+        let library = files.open()
+        let id = try #require(await library.summaries(for: Self.desktopID).first?.id)
+        #expect(try await String(contentsOf: library.exportSummary(id, for: Self.desktopID), encoding: .utf8).contains("خلاصهٔ جلسه"))
+    }
+
+    // MARK: All or nothing
+
+    @Test(arguments: [LibraryStep.transcriptFilesNoted, .transcriptWritten, .metadataSaved, .transcriptFilesDropped])
+    func aCrashLeavesOneWholeSummary(at step: LibraryStep) async throws {
+        let (files, library) = try await made()
+        try await library.saveSummary(finished(library), for: id)
+        let second = try await finished(library, overview: "Second.")
+        files.failures.cut(at: step)
+        await #expect(throws: PowerCut.self) { try await library.saveSummary(second, for: self.id) }
+        files.failures.cut(at: nil)
+        let reopened = files.open()
+        let saved = step == .metadataSaved || step == .transcriptFilesDropped
+        #expect(try await reopened.summaries(for: id).map(\.text?.overview) == [saved ? "Second." : "The show moves."])
+        #expect(try summaryFiles(files).count == 2 && files.notes().isEmpty)
+    }
+
+    @Test(arguments: [".json", ".md", "meetings.json"])
+    func aFullDiskKeepsTheEarlierOne(refusing suffix: String) async throws {
+        let (files, library) = try await made()
+        try await library.saveSummary(finished(library), for: id)
+        let before = try summaryFiles(files)
+        let second = try await finished(library, overview: "Second.")
+        files.failures.refuse { $0.hasSuffix(suffix) && ($0.contains("summary-") || suffix == "meetings.json") }
+        await #expect(throws: LibraryError.self) { try await library.saveSummary(second, for: self.id) }
+        files.failures.refuse { _ in false }
+        #expect(try await library.summaries(for: id).map(\.text?.overview) == ["The show moves."])
+        #expect(try summaryFiles(files) == before)
+    }
+
+    // MARK: With the rest of the library
+
+    @Test func deletedAndRestoredWithTheRecording() async throws {
+        let files = try desktop()
+        let library = files.open()
+        try await library.saveSummary(finished(library, Self.desktopID), for: Self.desktopID)
+        let before = try summaryFiles(files)
+        try await library.delete(Self.desktopID)
+        #expect(try summaryFiles(files).isEmpty)
+        let entry = try #require(await library.recentlyDeleted().first)
+        try await library.restore(entry.id)
+        #expect(try summaryFiles(files) == before)
+        #expect(try await library.summaries(for: Self.desktopID).compactMap(\.text).count == 2)
+        try await library.delete(Self.desktopID)
+        let again = try #require(await library.recentlyDeleted().first)
+        try await library.deletePermanently(again.id)
+        #expect(try summaryFiles(files).isEmpty)
+    }
+
+    @Test func theSourceHasTheNamesOfTheSpeakers() async throws {
+        let (files, _) = try await made()
+        try files.name([("Speaker 1", "Zoë \"Z\"")])
+        let source = try #require(await files.open().summarySource(for: id))
+        #expect(source.segments.map(\.speaker) == ["Zoë \"Z\"", "Zoë \"Z\""] && source.language == "de")
+        // Python: hashlib.sha256(json.dumps({"Speaker 1": 'Zoë "Z"'}, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+        #expect(source.speakerNamesHash == "sha256:5aa520c9d0ecb12ee041e275572a6686299f9f4cda2d7c15f395356fbe633b3c")
+    }
+
+    @Test func shared() async throws {
+        let (_, library) = try await made()
+        try await library.saveSummary(finished(library), for: id)
+        let summary = try #require(await library.summaries(for: id).first)
+        let url = try await library.exportSummary(summary.id, for: id)
+        #expect(url.lastPathComponent.hasSuffix("(summary).md"))
+        #expect(try String(contentsOf: url, encoding: .utf8).contains("Details may be wrong"))
+    }
+}
