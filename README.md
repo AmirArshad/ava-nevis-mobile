@@ -2,7 +2,7 @@
 
 The home of AvaNevis on iPhone and iPad: the app, and the research behind it.
 
-The app is a **proof of concept**, not a release. It is a native SwiftUI app for iOS and iPadOS 26 or later that records with the microphone or imports an audio or video file, keeps the recording safe on the device, transcribes it on the device, shows it back and can summarise it with the system's on-device model. The desktop app, `AmirArshad/ava-nevis`, is the reference product.
+The app is a **proof of concept**, not a release. It is a native SwiftUI app for iOS and iPadOS 26 or later that records with the microphone or imports an audio or video file, keeps the recording safe on the device, transcribes it on the device, shows it back, can find out who speaks when, and can summarise it with the system's on-device model. The desktop app, `AmirArshad/ava-nevis`, is the reference product.
 
 ## Product rules
 
@@ -38,6 +38,7 @@ The package is split into modules:
 | `AVModels` | Model setup: consent, download, verify, remove |
 | `AVImport` | Reading a chosen audio or video file and converting its sound for the library |
 | `AVTranscription` | Engines and the resumable transcription queue |
+| `AVSpeakers` | Finding who speaks when in a recording, on the device |
 | `AVSummaries` | Summaries of transcripts with the system's on-device model |
 | `AVSharedFiles` | The folder for files shared from other apps, used by the app and the share extension |
 | `AVIntents` | Shortcuts actions, shared with the Control Center extension |
@@ -90,11 +91,11 @@ Before the first public release, which goes out together with private sync on th
 
 - Import an audio or video file, from Files, Photos or another app's share button, and transcribe it on the device. Of a video, only the sound is kept.
 - Summaries made on the device with Apple's built-in model, started by the user.
+- Finding speakers on the device, after its own model is set up. Built; the test on a real iPhone is open.
 - Private sync, off until it is turned on.
 
 Later:
 
-- Finding speakers on the device, if a trial on a real iPhone goes well.
 - A stats page, also on the desktop: recordings, transcripts, summaries and chats, by model and by device, counted from the library itself.
 
 ## Licence and credits

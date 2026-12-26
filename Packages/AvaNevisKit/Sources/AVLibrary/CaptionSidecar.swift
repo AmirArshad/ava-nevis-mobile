@@ -27,8 +27,10 @@ struct CaptionSidecar: Hashable, Sendable {
 
     // MARK: File form
 
-    func serialized() -> Data {
-        var object = JSONObject([
+    /// - Parameter old: the file this one replaces. What is not known in it stays.
+    func serialized(over old: Data? = nil) -> Data {
+        var object = old.flatMap { (try? JSONValue.parse($0))?.value.objectValue } ?? JSONObject()
+        for (key, value) in [
             ("schemaVersion", .int(Self.schemaVersion)),
             ("sourceTranscriptHash", .string(sourceTranscriptHash)),
             ("engine", .string(engine)),
@@ -36,7 +38,7 @@ struct CaptionSidecar: Hashable, Sendable {
             ("cues", .array(cues.map { cue in
                 Self.timedObject(cue.startMs, cue.endMs, cue.text, cue.speaker)
             })),
-        ])
+        ] as [(String, JSONValue)] { object[key] = value }
         if let segments {
             object["mobileSegments"] = .array(segments.enumerated().map { index, segment in
                 guard case .object(var item) = Self.timedObject(

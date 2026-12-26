@@ -106,7 +106,7 @@ extension FileRecordingLibrary: SpeakerLibrary {
             )
             guard let text = text(markdown, pieces) else { throw SpeakerSaveError.notLabelable }
             sidecar.sourceTranscriptHash = TextRules.transcriptHash(text)
-            return Relabelled(markdown: text, captions: sidecar.serialized(), labelled: labelled)
+            return Relabelled(markdown: text, captions: sidecar.serialized(over: data), labelled: labelled)
         }
         // Made by the desktop. Its timing file keeps everything but the labels.
         let aligned = sidecar.flatMap { SpeakerLabelling.lines(lines, cues: $0.cues) }

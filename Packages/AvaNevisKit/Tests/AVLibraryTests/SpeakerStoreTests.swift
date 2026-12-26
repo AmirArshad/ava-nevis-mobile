@@ -246,6 +246,16 @@ private let phone = SummaryDevice(model: "iPhone18,2", name: "iPhone", osVersion
         await #expect(throws: SpeakerSaveError.notLabelable) { try await library.speakerSource(for: self.id) }
     }
 
+    @Test func theTimingFileKeepsWhatThisAppDoesNotKnow() async throws {
+        let (files, library) = try await made()
+        let name = try files.file("captionsPath")
+        try files.write(files.text(name).replacing("{", with: "{\"future\": 42, ", maxReplacements: 1), to: name)
+        try await library.saveSpeakers(found(library), for: id, replacing: nil)
+        let after = try files.text(files.file("captionsPath"))
+        #expect(after.contains("\"future\":42") || after.contains("\"future\": 42"))
+        #expect(try await library.transcript(for: id)?.segments.count == 3)
+    }
+
     /// 4.9997 s is shown as 00:04, also once it was in a file that counts in milliseconds.
     @Test func timesStayTheSameSecond() async throws {
         let line = TranscriptSegment(
