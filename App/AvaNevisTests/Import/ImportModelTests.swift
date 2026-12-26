@@ -184,10 +184,10 @@ import Testing
         let bench = ImportBench(ScriptedImporter(.failure(.noSound)))
         defer { bench.removeDefaults() }
         bench.model.choose(.copying)
-        #expect(await eventually { bench.refusal == "This video has no sound track." })
+        #expect(await eventually { bench.refusal == "This video has no audio." })
         #expect(bench.model.display.showsSources)
         await bench.expectEverythingGivenBack(opened: 0)
-        #expect(bench.spoken.texts.last == "Not imported. This video has no sound track.")
+        #expect(bench.spoken.texts.last == "Not imported. This video has no audio.")
         bench.model.dismissResult()
         #expect(bench.model.result == nil)
     }
@@ -214,7 +214,7 @@ import Testing
         ]))
         bench.model.choose(ImportBench.file, from: .files)
         #expect(await eventually {
-            bench.refusal == "The file could not be fetched from iCloud. There is no internet connection."
+            bench.refusal == "Could not get the file from iCloud. There is no internet connection."
         })
         await bench.expectEverythingGivenBack()
         #expect(await bench.importer.inspected.isEmpty)
@@ -285,7 +285,7 @@ import Testing
         await bench.record()
         let inbox = try await bench.importer.makeInbox()
         bench.model.choose(inbox.appending(path: "a.mov"), from: .photos(inbox: inbox))
-        #expect(bench.refusal == "A recording is open. Finish it, then choose the file again.")
+        #expect(bench.refusal == "A recording is in progress. Finish it, then choose the file again.")
         #expect(bench.model.state.stage == .idle)
         bench.model.choose(ImportBench.file, from: .files)
         bench.model.choose(.copying)

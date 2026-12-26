@@ -387,7 +387,7 @@
     "A licence text is missing from this build." : {
 
     },
-    "A recording is open. Finish it, then choose the file again." : {
+    "A recording is in progress. Finish it, then choose the file again." : {
 
     },
     "A room, a lecture, an interview or your own notes." : {
@@ -1650,7 +1650,7 @@
     "Paused, storage is low" : {
 
     },
-    "Photos did not hand over a video." : {
+    "Photos didn’t provide a video." : {
 
     },
     "Plain text" : {
@@ -2183,10 +2183,10 @@
     "The entry is still in Recently Deleted." : {
 
     },
-    "The file could not be fetched from iCloud. %@" : {
+    "Could not get the file from iCloud. %@" : {
 
     },
-    "The file could not be fetched. %@" : {
+    "Could not get the file. %@" : {
 
     },
     "The file could not be written. %@" : {
@@ -2304,7 +2304,7 @@
     "The transcript file is missing." : {
 
     },
-    "The video could not be fetched from Photos. %@" : {
+    "Could not get the video from Photos. %@" : {
 
     },
     "The whole download is %@. When off, it waits for Wi-Fi." : {
@@ -2343,10 +2343,10 @@
     "This file is copy-protected, so its sound can’t be read." : {
 
     },
-    "This file is damaged and can’t be read to its end." : {
+    "This file is damaged and can’t be read to the end." : {
 
     },
-    "This file is longer than %lld days, the most that can be imported." : {
+    "This file is longer than the %lld-day limit." : {
 
     },
     "This file’s sample rate is too low or too high to import." : {
@@ -2400,7 +2400,7 @@
     "This video has %lld audio tracks. The first one is imported." : {
 
     },
-    "This video has no sound track." : {
+    "This video has no audio." : {
 
     },
     "Titles and transcripts" : {

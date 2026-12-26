@@ -97,7 +97,7 @@ import UniformTypeIdentifiers
         let sentences = errors.map { ImportWording.sentence(for: $0, device: "iPhone") }
         #expect(Set(sentences).count == errors.count)
         for sentence in sentences { #expect(sentence.hasSuffix("."), "\(sentence)") }
-        #expect(sentences[6] == "This file is longer than 7 days, the most that can be imported.")
+        #expect(sentences[6] == "This file is longer than the 7-day limit.")
         #expect(sentences[7].contains(ImportWording.size(5_000_000)))
         #expect(sentences.last == "The audio could not be saved. Why.")
     }

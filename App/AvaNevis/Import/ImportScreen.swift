@@ -112,6 +112,10 @@ private struct ImportContent: View {
             }
             .padding(.bottom, notice == nil && isLarge ? 0 : AvaTheme.section)
             .frame(minHeight: isLarge ? nil : roomAbove, alignment: .bottom)
+            // Below the buttons the largest text would start behind the tab bar.
+            if isLarge, let note = display.idleNote {
+                ImportNoteView(note: note, isCentred: true, openSettings: openSettings).padding(.bottom, AvaTheme.inset)
+            }
             VStack(spacing: AvaTheme.groupGap) {
                 sourceButton("Choose from Files", "Audio or video", symbol: "folder") { isChoosingFile = true }
                 sourceButton("Choose from Photos", "Video", symbol: "photo.on.rectangle") { isChoosingVideo = true }
@@ -125,7 +129,7 @@ private struct ImportContent: View {
                 // Breaks between words that belong together at the usual sizes.
                 .frame(maxWidth: isLarge ? nil : 280)
                 .padding(.top, AvaTheme.inset)
-            if let note = display.idleNote {
+            if !isLarge, let note = display.idleNote {
                 ImportNoteView(note: note, isCentred: true, openSettings: openSettings).padding(.top, AvaTheme.section)
             }
         }
@@ -147,7 +151,7 @@ private struct ImportContent: View {
     ) -> some View {
         Button(action: action) {
             Label {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: AvaTheme.small) {
                     Text(title)
                     Text(caption).font(.footnote).fontWeight(.regular)
                 }
@@ -178,8 +182,17 @@ private struct ImportFilePage: View {
     let openSettings: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
 
+    /// The largest text has the reason why the import cannot start before everything else:
+    /// where it belongs, it would be far below the edge.
+    private var isLarge: Bool { typeSize.isAccessibilitySize }
+
     var body: some View {
         VStack(alignment: .leading, spacing: AvaTheme.section) {
+            if isLarge {
+                ForEach([display.startNote, display.spaceNote].compactMap(\.self), id: \.text) {
+                    ImportNoteView(note: $0, openSettings: openSettings)
+                }
+            }
             if let name = model.state.name { file(name) }
             if display.showsChoices { choices }
             if let status = display.status { ImportStatusView(status: status) }
@@ -196,7 +209,7 @@ private struct ImportFilePage: View {
                 .accessibilityAddTraits(.isHeader)
             if let candidate = model.state.candidate {
                 facts(candidate)
-                if let note = display.spaceNote { ImportNoteView(note: note, openSettings: openSettings) }
+                if !isLarge, let note = display.spaceNote { ImportNoteView(note: note, openSettings: openSettings) }
                 if let tracks = ImportWording.tracks(candidate) {
                     Label(tracks, systemImage: "waveform")
                         .labelStyle(RowLabelStyle())
@@ -210,7 +223,7 @@ private struct ImportFilePage: View {
 
     private func facts(_ candidate: ImportCandidate) -> some View {
         ViewThatFits(in: .horizontal) {
-            if !typeSize.isAccessibilitySize {
+            if !isLarge {
                 Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: AvaTheme.section) {
                     GridRow { length(candidate); space(candidate) }
                 }
@@ -326,7 +339,9 @@ private struct ImportEngineRows: View {
                     Text(verbatim: value).foregroundStyle(AvaTheme.secondary)
                 }
                 if typeSize.isAccessibilitySize { Spacer(minLength: AvaTheme.gap) }
-                Image(systemName: "chevron.forward").font(.footnote.bold()).foregroundStyle(AvaTheme.tertiary)
+                Image(systemName: "chevron.forward")
+                    .font(typeSize.isAccessibilitySize ? .caption.weight(.semibold) : .footnote.bold())
+                    .foregroundStyle(AvaTheme.tertiary)
                     .accessibilityHidden(true)
             }
             .multilineTextAlignment(.leading)
@@ -403,7 +418,7 @@ private struct ImportActions: View {
 
     var body: some View {
         VStack(spacing: AvaTheme.gap) {
-            if let note = display.startNote {
+            if !typeSize.isAccessibilitySize, let note = display.startNote {
                 StatusLine(text: note.text, tone: note.tone, symbol: note.symbol).font(AvaTheme.metadata)
             }
             if let start = display.start {

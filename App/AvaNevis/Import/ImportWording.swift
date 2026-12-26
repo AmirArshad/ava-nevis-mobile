@@ -31,7 +31,7 @@ enum ImportWording {
     static var recordingFirst: String { String(localized: "Finish recording before importing") }
 
     /// For a file that arrives while a recording is open.
-    static var recordingIsOpen: String { String(localized: "A recording is open. Finish it, then choose the file again.") }
+    static var recordingIsOpen: String { String(localized: "A recording is in progress. Finish it, then choose the file again.") }
 
     /// What is missing for a transcript, before a file is chosen. `nil` when nothing is.
     static func setup(_ plan: AfterStopPlan) -> ImportDisplay.Note? {
@@ -126,13 +126,13 @@ enum ImportWording {
     /// Why nothing was imported, each with its own sentence.
     static func sentence(for error: ImportError, device: String) -> String {
         switch error {
-        case .noSound: String(localized: "This video has no sound track.")
+        case .noSound: String(localized: "This video has no audio.")
         case .protected: String(localized: "This file is copy-protected, so its sound can’t be read.")
         case .unsupported: String(localized: "The system can’t open this kind of file.")
-        case .damaged: String(localized: "This file is damaged and can’t be read to its end.")
+        case .damaged: String(localized: "This file is damaged and can’t be read to the end.")
         case .refersElsewhere: String(localized: "This file’s sound is kept in another file or on the web, not in the file itself.")
         case .sampleRate: String(localized: "This file’s sample rate is too low or too high to import.")
-        case .tooLong: String(localized: "This file is longer than \(Int(ImportLimits.maxDuration / 86_400)) days, the most that can be imported.")
+        case .tooLong: String(localized: "This file is longer than the \(Int(ImportLimits.maxDuration / 86_400))-day limit.")
         case .notEnoughSpace(let needed?):
             String(localized: "Not enough storage on this \(device). The import needs about \(size(needed)).")
         case .notEnoughSpace(nil): String(localized: "Not enough storage on this \(device).")
@@ -148,9 +148,9 @@ enum ImportWording {
     static func sentence(for failure: ImportFailure, device: String) -> String {
         switch failure {
         case .refused(let error): sentence(for: error, device: device)
-        case .notFetched(.photos, let reason): String(localized: "The video could not be fetched from Photos. \(reason)")
-        case .notFetched(.iCloud, let reason): String(localized: "The file could not be fetched from iCloud. \(reason)")
-        case .notFetched(.elsewhere, let reason): String(localized: "The file could not be fetched. \(reason)")
+        case .notFetched(.photos, let reason): String(localized: "Could not get the video from Photos. \(reason)")
+        case .notFetched(.iCloud, let reason): String(localized: "Could not get the file from iCloud. \(reason)")
+        case .notFetched(.elsewhere, let reason): String(localized: "Could not get the file. \(reason)")
         }
     }
 
@@ -160,7 +160,7 @@ enum ImportWording {
     static var serverUnreachable: String { String(localized: "The service that holds it can’t be reached.") }
     static var signedOut: String { String(localized: "You are signed out of the service that holds it.") }
     static var notInICloud: String { String(localized: "It isn’t available in iCloud right now.") }
-    static var nothingHandedOver: String { String(localized: "Photos did not hand over a video.") }
+    static var nothingHandedOver: String { String(localized: "Photos didn’t provide a video.") }
 
     // MARK: History
 
