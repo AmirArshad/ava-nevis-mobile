@@ -30,7 +30,7 @@ struct WaveformBuffer {
 /// A reading describes the 50 ms that have just ended. An envelope follows it, up quickly
 /// and down slowly, and leaves a bar every 66⅔ ms. Time is counted in ticks of 1/60 s,
 /// three for a reading and four for a bar, so the bars never drift against the readings.
-/// Without a new reading nothing here changes, and the picture stays as it is.
+/// Without a new reading nothing here changes. `TracePacer` says how much of it is shown.
 struct LevelTrace: Equatable {
     /// Points between two bars.
     static let pitch = 5.0
@@ -47,6 +47,8 @@ struct LevelTrace: Equatable {
     private(set) var latest = 0.0
     /// The height of the head, where the next bar grows.
     private(set) var envelope = 0.0
+    /// How many readings there were, with those skipped.
+    private(set) var readings: Int
     /// Ticks since the newest bar.
     private var ticks: Int
     private var bars: [Double] = []
@@ -54,11 +56,13 @@ struct LevelTrace: Equatable {
     private var oldest = 0
 
     init(skipped: Int = 0) {
-        ticks = Self.ticksPerReading * max(0, skipped) % Self.ticksPerBar
+        readings = max(0, skipped)
+        ticks = Self.ticksPerReading * readings % Self.ticksPerBar
     }
 
     mutating func append(peak: Float) {
         latest = LevelCurve.height(ofPeak: Double(peak))
+        readings += 1
         let untilBar = Self.ticksPerBar - ticks
         guard untilBar <= Self.ticksPerReading else {
             advance(by: Self.ticksPerReading)
@@ -77,8 +81,22 @@ struct LevelTrace: Equatable {
     func bar(_ age: Int) -> Double { bars[(oldest + bars.count - 1 - age) % bars.count] }
 
     /// How far left of the head a bar stands, in points.
-    func distance(ofBar age: Int) -> Double {
-        (Double(age) + Double(ticks) / Double(Self.ticksPerBar)) * Self.pitch
+    /// - Parameter lag: how many readings the picture is behind. A bar that the picture has
+    ///   not reached yet is right of the head.
+    func distance(ofBar age: Int, lag: Double = 0) -> Double {
+        (Double(age) + (Double(ticks) - lag * Double(Self.ticksPerReading)) / Double(Self.ticksPerBar)) * Self.pitch
+    }
+
+    /// The height of the head in a picture that is behind: between the bars on both sides.
+    func envelope(lag: Double) -> Double {
+        let back = max(0, lag) * Double(Self.ticksPerReading)
+        guard back > 0, !bars.isEmpty else { return envelope }
+        let sinceBar = Double(ticks)
+        if back < sinceBar { return envelope + (bar(0) - envelope) * back / sinceBar }
+        let place = (back - sinceBar) / Double(Self.ticksPerBar)
+        let age = min(Int(place), bars.count - 1)
+        let older = min(age + 1, bars.count - 1)
+        return bar(age) + (bar(older) - bar(age)) * min(1, place - Double(age))
     }
 
     /// How many bars a trace of this width can show.
@@ -100,5 +118,39 @@ struct LevelTrace: Equatable {
             bars[oldest] = envelope
             oldest = (oldest + 1) % Self.limit
         }
+    }
+}
+
+/// Turns readings that arrive in bursts into an even movement.
+///
+/// The microphone delivers 100 ms at once, so two readings arrive together ten times a
+/// second. Drawn on arrival, the trace jumps by one and a half bars. This lets the picture
+/// follow about 100 ms behind, at the speed of the audio. It never passes the newest
+/// reading: when none arrives, the picture comes to rest there.
+struct TracePacer {
+    private static let readingsPerSecond = 20.0
+    /// Readings to be behind on average. Half of it is left when the next burst is due.
+    private static let distance = 2.0
+    /// How much the speed changes for each reading too many or too few.
+    private static let correction = 0.08
+    /// Further behind, there is nothing to follow: a new recording, or a screen that was away.
+    private static let limit = 8.0
+
+    private var shown: Double?
+    private var time: TimeInterval = 0
+
+    /// How many readings the picture is behind at this time.
+    mutating func lag(at now: TimeInterval, readings: Int) -> Double {
+        let newest = Double(readings)
+        defer { time = now }
+        guard let shown, shown <= newest, newest - shown <= Self.limit else {
+            let start = max(0, newest - Self.distance)
+            self.shown = start
+            return newest - start
+        }
+        let speed = Self.readingsPerSecond * (1 + Self.correction * (newest - shown - Self.distance))
+        let next = min(newest, shown + max(0, now - time) * speed)
+        self.shown = next
+        return newest - next
     }
 }

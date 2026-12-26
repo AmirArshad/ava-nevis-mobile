@@ -30,6 +30,10 @@ struct LiveWaveform: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.displayScale) private var scale
+    /// Written while drawing, which must not ask for another drawing.
+    @SwiftUI.State private var pace = Pace()
+
+    private final class Pace { var pacer = TracePacer() }
 
     private var description: String {
         switch state {
@@ -43,17 +47,9 @@ struct LiveWaveform: View {
 
     var body: some View {
         let color = state == .interrupted || state == .noAudio ? AvaTheme.warning : AvaTheme.secondary
-        Canvas { context, size in
-            if state == .live {
-                let drawing = TraceDrawing(trace: buffer.trace, isStill: reduceMotion, isOpaque: contrast == .increased)
-                drawing.draw(in: &context, size: size, hairline: 1 / scale)
-            } else {
-                var axis = Path()
-                axis.move(to: CGPoint(x: 0, y: size.height / 2))
-                axis.addLine(to: CGPoint(x: size.width, y: size.height / 2))
-                context.stroke(axis, with: .color(color),
-                               style: StrokeStyle(lineWidth: 1, dash: state == .interrupted ? [6, 5] : []))
-            }
+        // Asks for pictures only while audio arrives and can be seen to move.
+        TimelineView(.animation(minimumInterval: 1 / 60, paused: state != .live || reduceMotion)) { timeline in
+            picture(color: color, time: timeline.date.timeIntervalSinceReferenceDate)
         }
         .overlay {
             if let symbol = state.symbol {
@@ -66,12 +62,33 @@ struct LiveWaveform: View {
         .accessibilityValue(description)
         .accessibilityAddTraits([.isImage, .updatesFrequently])
     }
+
+    private func picture(color: Color, time: TimeInterval) -> some View {
+        Canvas { context, size in
+            if state == .live {
+                let lag = reduceMotion ? 0 : pace.pacer.lag(at: time, readings: buffer.trace.readings)
+                let drawing = TraceDrawing(trace: buffer.trace, lag: lag, isStill: reduceMotion, isOpaque: contrast == .increased)
+                drawing.draw(in: &context, size: size, hairline: 1 / scale)
+            } else {
+                var axis = Path()
+                axis.move(to: CGPoint(x: 0, y: size.height / 2))
+                axis.addLine(to: CGPoint(x: size.width, y: size.height / 2))
+                let shading: GraphicsContext.Shading = state == .idle && contrast != .increased
+                    ? .linearGradient(AvaTheme.Trace.rest, startPoint: .zero, endPoint: CGPoint(x: size.width, y: 0))
+                    : .color(color)
+                context.stroke(axis, with: shading,
+                               style: StrokeStyle(lineWidth: 1, dash: state == .interrupted ? [6, 5] : []))
+            }
+        }
+    }
 }
 
 /// The trace while audio arrives: older bars fade to the left of a head that stays in its
-/// place, in a thin frame. The same trace always gives the same picture.
+/// place, in a thin frame. The same trace and lag always give the same picture.
 private struct TraceDrawing {
     let trace: LevelTrace
+    /// How many readings the picture is behind the trace.
+    let lag: Double
     /// With Reduce Motion: a level that grows sideways, and nothing that travels.
     let isStill: Bool
     /// With Increase Contrast.
@@ -114,8 +131,8 @@ private struct TraceDrawing {
             : .linearGradient(AvaTheme.Trace.past, startPoint: CGPoint(x: inside.minX, y: 0), endPoint: CGPoint(x: head, y: 0))
 
         var bars = Path()
-        for age in 0..<min(trace.barCount, LevelTrace.capacity(width: inside.width)) {
-            let distance = trace.distance(ofBar: age)
+        for age in 0..<min(trace.barCount, LevelTrace.capacity(width: inside.width) + Int(lag)) {
+            let distance = trace.distance(ofBar: age, lag: lag)
             let x = head - distance
             // Nearer than its own width a bar is still behind the head.
             guard distance >= Self.barWidth, x + Self.barWidth / 2 >= inside.minX,
@@ -129,7 +146,7 @@ private struct TraceDrawing {
             }
         }
         context.fill(bars, with: past)
-        if let bar = bar(at: head, height: trace.envelope, in: inside) {
+        if let bar = bar(at: head, height: trace.envelope(lag: lag), in: inside) {
             context.fill(bar, with: .color(paint(AvaTheme.Trace.head)))
         }
     }

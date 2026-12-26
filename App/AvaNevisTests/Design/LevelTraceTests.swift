@@ -136,3 +136,81 @@ import Testing
         #expect((0..<100).allSatisfy { long.bar($0 + 3) == shorter.bar($0) })
     }
 }
+
+/// Bursts of readings become an even movement that never runs ahead of the sound.
+@Suite struct TracePacerTests {
+    private static let frame = 1.0 / 60
+
+    /// How far the picture is after each frame, for two readings every 100 ms.
+    private func positions(frames: Int, late: (Int) -> Double = { _ in 0 }, until end: Double = .infinity) -> [(shown: Double, readings: Int)] {
+        var pacer = TracePacer()
+        return (0..<frames).map { index in
+            let now = Double(index) * Self.frame
+            let bursts = (0...).prefix { Double($0) * 0.1 + late($0) <= min(now, end) + 1e-9 }.count
+            let readings = 100 + 2 * bursts
+            return (Double(readings) - pacer.lag(at: now, readings: readings), readings)
+        }
+    }
+
+    @Test func burstsMoveThePictureEvenly() {
+        let shown = positions(frames: 600).map(\.shown).dropFirst(300)
+        let steps = zip(shown.dropFirst(), shown).map { $0 - $1 }
+        // A third of a reading in each frame. On arrival it would be 0, 0, 0, 0, 0, 2.
+        #expect(steps.allSatisfy { abs($0 - 1.0 / 3) < 0.05 })
+    }
+
+    @Test func aSlightlyLateBurstDoesNotStopIt() {
+        let shown = positions(frames: 600) { $0 % 3 == 0 ? 0.03 : 0 }.map(\.shown).dropFirst(300)
+        #expect(zip(shown.dropFirst(), shown).allSatisfy { $0 - $1 > 0.2 })
+    }
+
+    @Test func itNeverPassesTheNewestReadingAndNeverGoesBack() {
+        let all = positions(frames: 600) { Double($0 * 37 % 9) / 100 }
+        #expect(all.allSatisfy { $0.shown <= Double($0.readings) })
+        #expect(zip(all.dropFirst(), all).allSatisfy { $0.shown >= $1.shown })
+    }
+
+    @Test func itRestsSoonAfterTheReadingsStop() {
+        let all = positions(frames: 600, until: 5)
+        // 5 s are 300 frames; a quarter of a second later nothing moves.
+        #expect(all[316...].allSatisfy { $0.shown == Double($0.readings) })
+    }
+
+    @Test func aNewRecordingAndAReturningScreenAreNotChased() {
+        var pacer = TracePacer()
+        _ = pacer.lag(at: 0, readings: 500)
+        #expect(pacer.lag(at: 1, readings: 0) == 0)
+        #expect(pacer.lag(at: 1.1, readings: 300) == 2)
+    }
+}
+
+/// A picture that is behind shows what the trace was then.
+@Suite struct LaggingTraceTests {
+    @Test(arguments: 1...6)
+    func aWholeReadingBehindTheBarsStandWhereTheyStood(lag: Int) {
+        let peaks = (0..<40).map { Float($0 * 37 % 100) / 100 }
+        func trace(_ count: Int) -> LevelTrace {
+            var trace = LevelTrace()
+            for peak in peaks.prefix(count) { trace.append(peak: peak) }
+            return trace
+        }
+        let then = trace(40 - lag), now = trace(40)
+        let newer = now.barCount - then.barCount
+        for age in 0..<then.barCount {
+            #expect(abs(now.distance(ofBar: age + newer, lag: Double(lag)) - then.distance(ofBar: age)) < 1e-9)
+        }
+        // The bars after that moment are not there yet.
+        for age in 0..<newer { #expect(now.distance(ofBar: age, lag: Double(lag)) < 0) }
+    }
+
+    @Test func theHeadMovesFromBarToBarWithoutAJump() {
+        var trace = LevelTrace()
+        for peak in [0.2, 0.9, 0.1, 0.8, 0.4, 0.6] as [Float] { trace.append(peak: peak) }
+        #expect(trace.envelope(lag: 0) == trace.envelope)
+        let heights = stride(from: 0.0, through: 4, by: 0.01).map { trace.envelope(lag: $0) }
+        #expect(zip(heights.dropFirst(), heights).allSatisfy { abs($0 - $1) < 0.02 })
+        // Exactly at a bar the head has that bar's height.
+        let atBar = trace.distance(ofBar: 0) / LevelTrace.pitch * 4 / 3
+        #expect(abs(trace.envelope(lag: atBar) - trace.bar(0)) < 1e-9)
+    }
+}
