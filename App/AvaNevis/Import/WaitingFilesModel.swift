@@ -14,8 +14,13 @@ final class WaitingFilesModel {
     private(set) var isUnreadable = false
     /// Files whose copy is being removed. Their buttons are off.
     private(set) var removing: Set<ImportID> = []
-    /// The title of a file that could not be removed, until it is dismissed.
-    private(set) var notRemoved: String?
+    /// The title of a file that could not be removed, until it is dismissed or gone.
+    var notRemoved: String? { failedRemoval?.title }
+    /// Their recordings are in the library, but the copies could not be removed. Never
+    /// imported again.
+    private(set) var alreadySaved: Set<ImportID> = []
+    /// The library could not say whether these were imported already. They wait until it can.
+    private(set) var unchecked: Set<ImportID> = []
     /// Non-nil when an arrival wants one window to switch to the Import tab. Claimed once via
     /// `takeTabSwitch()`, so with two iPad windows only one switches.
     private(set) var tabSwitchToken: UUID?
@@ -26,6 +31,12 @@ final class WaitingFilesModel {
     @ObservationIgnored private let isBusy: @MainActor () -> Bool
     @ObservationIgnored private let openForConfirm: @MainActor (SharedFile) -> Void
     @ObservationIgnored private var watch: Task<Void, Never>?
+    /// The latest reading of the folder. Each waits for the one before it, so that an older
+    /// list never replaces a newer one.
+    @ObservationIgnored private var reading: Task<Void, Never>?
+    private var failedRemoval: SharedFile?
+    /// Acted on by this run of the app. A reading can be older than the note in the folder.
+    @ObservationIgnored private var actedOn: Set<ImportID> = []
 
     init(
         shelf: any SharedFileShelf,
@@ -49,7 +60,10 @@ final class WaitingFilesModel {
     func follow() {
         guard watch == nil else { return }
         watch = Task { [weak self, shelf] in
-            for await _ in await shelf.changes() {
+            let changes = await shelf.changes()
+            // What arrived before the subscription.
+            await self?.refreshAndAct()
+            for await _ in changes {
                 guard let self, !Task.isCancelled else { return }
                 await self.refreshAndAct()
             }
@@ -60,29 +74,53 @@ final class WaitingFilesModel {
         await shelf.removeUnfinished()
     }
 
+    /// Shows what is in the folder from now on, or later.
     func load() async {
-        do {
-            let raw = try await shelf.files()
-            var kept: [SharedFile] = []
-            kept.reserveCapacity(raw.count)
-            for item in raw {
-                do {
-                    if try await isAlreadyImported(item.id) {
-                        // Already saved in the library (e.g. crash between saving and removing).
-                        // Remove its waiting copy and never list it.
-                        try? await shelf.remove(item.id)
-                        continue
-                    }
-                } catch {
-                    // The library cannot answer now: keep the file.
-                }
-                kept.append(item)
-            }
-            files = kept
-            isUnreadable = false
-        } catch {
-            isUnreadable = true
+        let earlier = reading
+        let mine = Task {
+            await earlier?.value
+            await read()
         }
+        reading = mine
+        await mine.value
+    }
+
+    private func read() async {
+        let found: [SharedFile]
+        do { found = try await shelf.files() } catch {
+            isUnreadable = true
+            return
+        }
+        var kept: [SharedFile] = [], saved: Set<ImportID> = [], unknown: Set<ImportID> = []
+        for var file in found {
+            if actedOn.contains(file.id) { file.isNew = false }
+            do {
+                if try await isAlreadyImported(file.id) {
+                    // The app stopped between saving and removing, or the removal failed.
+                    do {
+                        try await shelf.remove(file.id)
+                        continue
+                    } catch {
+                        saved.insert(file.id)
+                        // Said once. The row goes on saying it.
+                        if !alreadySaved.contains(file.id) { failedRemoval = file }
+                    }
+                }
+            } catch {
+                unknown.insert(file.id)
+            }
+            kept.append(file)
+        }
+        files = kept
+        alreadySaved = saved
+        unchecked = unknown
+        isUnreadable = false
+        if let failed = failedRemoval, !kept.contains(where: { $0.id == failed.id }) { failedRemoval = nil }
+    }
+
+    /// Whether the file may go into the import now.
+    func canImport(_ id: ImportID) -> Bool {
+        !alreadySaved.contains(id) && !unchecked.contains(id) && !removing.contains(id)
     }
 
     /// Loads the latest waiting files and acts on any new arrivals if the app is unlocked and ready.
@@ -95,48 +133,50 @@ final class WaitingFilesModel {
     /// is finished and the launch sequence is far enough.
     func actOnArrivals() async {
         guard access() == .open else { return }
-        let newFiles = files.filter(\.isNew)
+        // A window could not take it before the app was locked.
+        if tabSwitchToken != nil { tabSwitchToken = UUID() }
+        let newFiles = files.filter { $0.isNew && canImport($0.id) }
         guard !newFiles.isEmpty else { return }
 
         let ids = Set(newFiles.map(\.id))
         // Mark shown immediately in memory so a concurrent call cannot act twice.
+        actedOn.formUnion(ids)
         for index in files.indices where ids.contains(files[index].id) {
             files[index].isNew = false
         }
         await shelf.markShown(ids)
 
-        guard !isBusy() else { return }
+        // The app may have been locked meanwhile, or a recording begun. The list has them.
+        guard access() == .open, !isBusy() else { return }
         tabSwitchToken = UUID()
-        if newFiles.count == 1 {
+        if newFiles.count == 1, files.contains(where: { $0.id == newFiles[0].id }) {
             openForConfirm(newFiles[0])
         }
     }
 
     /// Claims a pending tab switch once. Returns `true` for the first window only.
     func takeTabSwitch() -> Bool {
-        guard tabSwitchToken != nil else { return false }
+        guard tabSwitchToken != nil, access() == .open else { return false }
         tabSwitchToken = nil
         return true
     }
 
-    /// Removes AvaNevis's copy after its recording was saved to the library.
-    func removeAfterSave(_ id: ImportID) async {
-        try? await shelf.remove(id)
-        await load()
-    }
+    /// The recording of this file is in the library. Reading the folder removes the copy, and
+    /// keeps it in sight when that fails.
+    func tidyAfterSave() async { await load() }
 
     /// Removes AvaNevis's copy. The screen asks first.
     func remove(_ id: ImportID) async {
         guard let file = files.first(where: { $0.id == id }), removing.insert(id).inserted else { return }
         defer { removing.remove(id) }
-        notRemoved = nil
+        failedRemoval = nil
         do {
             try await shelf.remove(id)
         } catch {
-            notRemoved = file.title
+            failedRemoval = file
         }
         await load()
     }
 
-    func dismissNotRemoved() { notRemoved = nil }
+    func dismissNotRemoved() { failedRemoval = nil }
 }

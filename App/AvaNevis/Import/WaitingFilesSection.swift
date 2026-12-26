@@ -30,7 +30,7 @@ struct WaitingFilesSection: View {
                     purpose: ImportWording.waitingUnreadableDetail(hasLastKnown: display.showsLastKnownLabel),
                     tone: .error
                 ) {
-                    Button("Retry") { Task { await waiting.load() } }
+                    Button("Retry") { Task { await waiting.refreshAndAct() } }
                         .contentButton(.quiet)
                 }
                 .padding(.top, AvaTheme.groupGap)
@@ -47,6 +47,13 @@ struct WaitingFilesSection: View {
                 .accessibilityFocused($focus, equals: .notRemoved)
                 .padding(.top, AvaTheme.groupGap)
             }
+            if display.isLibraryUnknown {
+                InfoCard(title: ImportWording.libraryUnknownTitle, purpose: ImportWording.libraryUnknownDetail, tone: .error) {
+                    Button("Retry") { Task { await waiting.refreshAndAct() } }
+                        .contentButton(.quiet)
+                }
+                .padding(.top, AvaTheme.groupGap)
+            }
             if display.showsLastKnownLabel {
                 Text(ImportWording.lastKnownFiles)
                     .font(AvaTheme.metadata)
@@ -60,6 +67,7 @@ struct WaitingFilesSection: View {
                         if index > 0 { Hairline() }
                         WaitingFileRow(
                             file: file,
+                            note: display.note(file),
                             canImport: display.canImport(file),
                             canRemove: display.canRemove(file),
                             focus: $focus,
@@ -93,6 +101,7 @@ struct WaitingFilesSection: View {
 
 private struct WaitingFileRow: View {
     let file: SharedFile
+    let note: String?
     let canImport: Bool
     let canRemove: Bool
     let focus: AccessibilityFocusState<WaitingFilesSection.FocusTarget?>.Binding
@@ -117,6 +126,12 @@ private struct WaitingFileRow: View {
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
                 facts(sizeText: sizeText, dateText: dateText)
+                if let note {
+                    Text(verbatim: note)
+                        .font(.subheadline)
+                        .foregroundStyle(AvaTheme.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .accessibilityElement(children: .combine)
             .accessibilityFocused(focus, equals: .row(file.id))

@@ -196,6 +196,14 @@ enum ImportWording {
         String(localized: "AvaNevis still has a copy. Try again.")
     }
 
+    static var alreadyInHistory: String { String(localized: "Already in History. You can remove this copy.") }
+
+    static var libraryUnknownTitle: String { String(localized: "Can’t check History") }
+
+    static var libraryUnknownDetail: String {
+        String(localized: "AvaNevis can’t tell whether these files were imported already. Import is off until it can.")
+    }
+
     static func removeConfirmTitle(_ filename: String) -> String {
         String(localized: "Remove “\(filename)”?")
     }

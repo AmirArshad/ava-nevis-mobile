@@ -52,6 +52,8 @@ private struct ImportContent: View {
             isUnreadable: waiting.isUnreadable,
             removing: waiting.removing,
             notRemoved: waiting.notRemoved,
+            alreadySaved: waiting.alreadySaved,
+            unchecked: waiting.unchecked,
             isLocked: isLocked,
             excluding: model.currentSharedID,
             canImport: canImport
@@ -160,7 +162,8 @@ private struct ImportContent: View {
             }
             if let waiting, let waitingDisplay, waitingDisplay.showsSection {
                 WaitingFilesSection(waiting: waiting, display: waitingDisplay) { file in
-                    model.choose(file)
+                    // The list may have changed since the row was drawn.
+                    if waiting.canImport(file.id) { model.choose(file) }
                 }
                 .padding(.top, AvaTheme.section)
             }

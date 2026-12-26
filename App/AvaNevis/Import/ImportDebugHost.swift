@@ -20,7 +20,7 @@ struct ImportDebugHost: View {
         // What it came to.
         case saved, transcribed, silent, nospeech, savedaudio, refused, failed, unfinished, busy
         // Files shared from other apps.
-        case waitingone, waitingmany, waitingrecording, waitingunreadable, waitingremovefailed, confirmwaiting
+        case waitingone, waitingmany, waitingrecording, waitingunreadable, waitingremovefailed, waitingsaved, waitingnolibrary, confirmwaiting
         // Share sheet states.
         case sharecopying, sharecopyingunknown, sharewaiting, sharefailed
         case live
@@ -85,7 +85,7 @@ struct ImportDebugStage {
         WaitingFilesDisplay(
             files: waiting.files,
             isLocked: script.dependencies.appLock.isLocked,
-            excluding: nil
+            excluding: model.currentSharedID
         ).badgeCount
     }
 
@@ -113,9 +113,12 @@ struct ImportDebugStage {
         shelf = ScriptedShelf(
             Self.waitingFiles(for: state),
             isReadable: true,
-            canRemove: state != .waitingremovefailed
+            canRemove: ![.waitingremovefailed, .waitingsaved].contains(state)
         )
-        waiting = WaitingFilesModel(shelf: shelf)
+        waiting = WaitingFilesModel(shelf: shelf, isAlreadyImported: { _ in
+            if state == .waitingnolibrary { throw ScriptedShelf.Unreadable() }
+            return state == .waitingsaved
+        })
     }
 
     private static func waitingFiles(for state: ImportDebugHost.State) -> [SharedFile] {
@@ -123,7 +126,7 @@ struct ImportDebugStage {
         let hour: TimeInterval = 3_600
         let day: TimeInterval = 86_400
         switch state {
-        case .waitingone:
+        case .waitingone, .waitingsaved:
             return [
                 ScriptedShelf.sample("Planning call.m4a", id: "10000000-0000-0000-0000-000000000001", byteCount: 41_200_000, receivedAt: now.addingTimeInterval(-hour)),
             ]
@@ -135,7 +138,7 @@ struct ImportDebugStage {
                 ScriptedShelf.sample("Field recording.wav", id: "20000000-0000-0000-0000-000000000004", byteCount: 312_000_000, receivedAt: now.addingTimeInterval(-3 * day)),
                 ScriptedShelf.sample("Voice memo.mp3", id: "20000000-0000-0000-0000-000000000005", byteCount: 12_800_000, receivedAt: now.addingTimeInterval(-7 * day)),
             ]
-        case .waitingrecording:
+        case .waitingrecording, .waitingnolibrary:
             return [
                 ScriptedShelf.sample("Planning call.m4a", id: "30000000-0000-0000-0000-000000000001", byteCount: 41_200_000, receivedAt: now.addingTimeInterval(-1_800)),
                 ScriptedShelf.sample("گفت‌وگوی باغ ۲.m4a", id: "30000000-0000-0000-0000-000000000002", byteCount: 28_400_000, receivedAt: now.addingTimeInterval(-day)),
@@ -201,7 +204,7 @@ struct ImportDebugStage {
         let file = URL(filePath: "/dev/null/Planning call.mov")
         switch state {
         case .idle, .needssetup, .noengine, .recording, .unfinished, .live,
-             .waitingone, .waitingmany, .waitingrecording,
+             .waitingone, .waitingmany, .waitingrecording, .waitingsaved, .waitingnolibrary,
              .sharecopying, .sharecopyingunknown, .sharewaiting, .sharefailed:
             return
         case .waitingunreadable:
@@ -217,6 +220,9 @@ struct ImportDebugStage {
                 try await Task.sleep(for: .seconds(86_400))
                 throw CancellationError()
             })
+        case .confirmwaiting:
+            if let first = waiting.files.first { model.choose(first) }
+            return
         case .confirmrecording:
             // Chosen before the recording began.
             await waitForDecision(file, isRecording: true)
@@ -260,6 +266,8 @@ struct ImportDebugStage {
 #Preview("Waiting (recording)") { ImportDebugHost(state: .waitingrecording) }
 #Preview("Waiting (unreadable)") { ImportDebugHost(state: .waitingunreadable) }
 #Preview("Waiting (remove failed)") { ImportDebugHost(state: .waitingremovefailed) }
+#Preview("Waiting (already saved)") { ImportDebugHost(state: .waitingsaved) }
+#Preview("Waiting (library unknown)") { ImportDebugHost(state: .waitingnolibrary) }
 #Preview("Confirm (other waiting)") { ImportDebugHost(state: .confirmwaiting) }
 #Preview("Share copying") { ImportDebugHost(state: .sharecopying) }
 #Preview("Share copying unknown") { ImportDebugHost(state: .sharecopyingunknown) }

@@ -146,7 +146,7 @@ import Testing
         let olderText = ImportWording.receivedDate(older, now: now, calendar: calendar, locale: locale)
         #expect(!olderText.hasPrefix("Today"))
         #expect(olderText.contains("2026"))
-        #expect(olderText.contains("09:15"))
+        #expect(olderText.contains("9:15"))
 
         let facts = ImportWording.waitingFacts(byteCount: 41_200_000, receivedAt: earlierToday, now: now, calendar: calendar, locale: locale)
         #expect(facts.contains(ImportWording.size(41_200_000)))
@@ -179,7 +179,7 @@ import Testing
         #expect(ImportWording.otherWaiting(count: 0) == nil)
         #expect(ImportWording.otherWaiting(count: 1) == "1 other file waiting")
         #expect(ImportWording.otherWaiting(count: 4) == "4 other files waiting")
-        #expect(ImportWording.removeConfirmTitle("گفت‌وگوی باغ ۲.m4a") == "Remove “گفت‌وگوی باغ ۲.m4a”?")
+        #expect(ImportWording.removeConfirmTitle("گفت‌وگوی باغ ۲.m4a") == "Remove “\u{2068}گفت‌وگوی باغ ۲.m4a\u{2069}”?")
         #expect(ImportWording.notRemovedTitle("Planning call") == "Couldn’t remove “Planning call”")
     }
 

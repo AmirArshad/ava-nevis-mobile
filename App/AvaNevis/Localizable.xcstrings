@@ -7,7 +7,13 @@
     "1 other file waiting" : {
 
     },
+    "Already in History. You can remove this copy." : {
+
+    },
     "AvaNevis can’t import this item. Share an audio or video file instead." : {
+
+    },
+    "AvaNevis can’t tell whether these files were imported already. Import is off until it can." : {
 
     },
     "AvaNevis couldn’t open the folder of shared files. Try again in a moment." : {
@@ -17,6 +23,9 @@
 
     },
     "AvaNevis still has a copy. Try again." : {
+
+    },
+    "Can’t check History" : {
 
     },
     "Can’t read waiting files" : {
@@ -71,12 +80,6 @@
 
     },
     "Today, %@" : {
-
-    },
-    "Waiting in AvaNevis" : {
-
-    },
-    "Waiting in AvaNevis. %@. Open AvaNevis to import this file." : {
 
     },
     "Waiting to import" : {
@@ -2653,6 +2656,9 @@
 
     },
     "Waiting to be transcribed. Set up %@ in Settings first." : {
+
+    },
+    "Waiting to import. %@. Open AvaNevis to import this file." : {
 
     },
     "Waiting to transcribe" : {

@@ -24,8 +24,9 @@ final class ImportModel {
     /// The Import tab can be seen, and moves the focus of VoiceOver to a result itself.
     @ObservationIgnored var isOnScreen = false
     /// Called once a shared file's recording has been saved to the library, so its waiting copy
-    /// can be removed. Never called on refusal, cancel, replacement or quit.
-    @ObservationIgnored var onSavedSharedFile: (@MainActor (ImportID) async -> Void)?
+    /// can be removed, and before the screen is free for the next file. Never called on refusal,
+    /// cancel, replacement or quit.
+    @ObservationIgnored var onSavedSharedFile: (@MainActor () async -> Void)?
 
     let device: String
     @ObservationIgnored private let importer: any MediaImporter
@@ -247,7 +248,7 @@ final class ImportModel {
         guard state.stage == .confirming, !state.recorderIsBusy, let candidate = state.candidate, candidate.fits else { return }
         let options = choice.options
         let importID = file?.sharedID ?? ImportID()
-        let savedSharedID = file?.sharedID
+        let isShared = file?.sharedID != nil
         change {
             $0.stage = .importing(.converting(seconds: 0, total: candidate.duration))
             $0.fraction = ImportDisplay.fraction(0, of: candidate.duration)
@@ -267,8 +268,9 @@ final class ImportModel {
             await reading.value
             switch result {
             case .success(let recording):
+                // On its own: a Cancel that came too late must not keep the copy.
+                if isShared, let onSavedSharedFile { await Task { await onSavedSharedFile() }.value }
                 await end(.saved(.init(recording: recording)))
-                if let savedSharedID { await onSavedSharedFile?(savedSharedID) }
                 await handOver(recording.recordingID, options: options)
             case .failure(let error):
                 await end(.refused(error))

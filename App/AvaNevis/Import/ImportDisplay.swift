@@ -171,6 +171,10 @@ struct WaitingFilesDisplay: Equatable {
     let removing: Set<ImportID>
     /// The title of a file whose removal failed, until dismissed.
     let notRemoved: String?
+    /// Saved already, only the copy could not be removed.
+    let alreadySaved: Set<ImportID>
+    /// The library could not say whether these were imported.
+    let unchecked: Set<ImportID>
     /// Whether the app lock currently hides waiting files and counts.
     let isLocked: Bool
     /// The ID of a waiting file currently open in the import flow, if any.
@@ -183,6 +187,8 @@ struct WaitingFilesDisplay: Equatable {
         isUnreadable: Bool = false,
         removing: Set<ImportID> = [],
         notRemoved: String? = nil,
+        alreadySaved: Set<ImportID> = [],
+        unchecked: Set<ImportID> = [],
         isLocked: Bool = false,
         excluding excludedID: ImportID? = nil,
         canImport: Bool = true
@@ -191,6 +197,8 @@ struct WaitingFilesDisplay: Equatable {
         self.isUnreadable = isUnreadable
         self.removing = removing
         self.notRemoved = notRemoved
+        self.alreadySaved = alreadySaved
+        self.unchecked = unchecked
         self.isLocked = isLocked
         self.excludedID = excludedID
         self.canImport = canImport
@@ -230,8 +238,14 @@ struct WaitingFilesDisplay: Equatable {
 
     /// Whether `Import` is enabled for `file`.
     func canImport(_ file: SharedFile) -> Bool {
-        canImport && !removing.contains(file.id)
+        canImport && !removing.contains(file.id) && !alreadySaved.contains(file.id) && !unchecked.contains(file.id)
     }
+
+    /// Why this file cannot be imported although it is there.
+    func note(_ file: SharedFile) -> String? { alreadySaved.contains(file.id) ? ImportWording.alreadyInHistory : nil }
+
+    /// Said once above the rows: it is the library and not a file.
+    var isLibraryUnknown: Bool { !unchecked.isEmpty }
 
     /// Whether `Remove` is enabled for `file`. Stays enabled while recording is busy.
     func canRemove(_ file: SharedFile) -> Bool {

@@ -143,7 +143,7 @@ final class LiveServices {
             isBusy: { imports.state.recorderIsBusy || imports.state.stage != .idle },
             openForConfirm: { imports.choose($0) }
         )
-        imports.onSavedSharedFile = { await waitingFiles.removeAfterSave($0) }
+        imports.onSavedSharedFile = { await waitingFiles.tidyAfterSave() }
         appLock.onUnlock = { Task { await waitingFiles.actOnArrivals() } }
         self.imports = imports
         self.waitingFiles = waitingFiles
@@ -222,7 +222,10 @@ final class LiveServices {
         if active { await recorder.applicationDidBecomeActive() }
         await transcription.setAppActive(active)
         if active { await imports.appBecameActive() }
-        if active, importsSettled.isReady { await waitingFiles.refreshAndAct() }
+        if active, importsSettled.isReady {
+            await waitingFiles.removeUnfinished()
+            await waitingFiles.refreshAndAct()
+        }
         // Before the launch sequence is that far, following starts with a first look.
         if active, needsAttention.isFollowing { await needsAttention.load() }
     }
