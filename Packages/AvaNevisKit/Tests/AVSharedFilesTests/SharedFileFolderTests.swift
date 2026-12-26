@@ -610,9 +610,11 @@ struct SharedFileFolderTests {
     /// Whoever reads the folder again after a change would try once more, and so for ever.
     @Test func removalThatFailsIsNoChange() async throws {
         let box = try TempBox()
+        // Under another name: the arrival is announced through the system too, which can take a
+        // while, and must not be taken for a change by the removal.
+        let sender = SharedFileFolder(root: box.shelfRoot, notificationName: "com.avanevis.tests.\(UUID().uuidString)")
+        let received = try await sender.receive(from: box.makeSource())
         let shelf = SharedFileFolder(root: box.shelfRoot)
-        let received = try await shelf.receive(from: box.makeSource())
-        try await Task.sleep(for: .milliseconds(200))
         let changes = await shelf.changes()
         let folder = received.file.deletingLastPathComponent()
         chmod(folder.path, 0o555)
