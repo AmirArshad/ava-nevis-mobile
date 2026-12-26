@@ -32,6 +32,9 @@ public struct Recording: Hashable, Identifiable, Codable, Sendable {
     public var gaps: [CaptureGap]
     public var markers: [TimeInterval]
     public var inputName: String?
+    /// Set when the audio was taken from a file. Such a recording has no microphone, gaps,
+    /// markers or end reason.
+    public var importedFrom: ImportSourceKind?
     public var transcription: TranscriptionStatus
     /// What made the saved transcript. `nil` without a transcript.
     public var engineRun: EngineRun?
@@ -51,6 +54,7 @@ public struct Recording: Hashable, Identifiable, Codable, Sendable {
         gaps: [CaptureGap] = [],
         markers: [TimeInterval] = [],
         inputName: String? = nil,
+        importedFrom: ImportSourceKind? = nil,
         transcription: TranscriptionStatus = .pending,
         engineRun: EngineRun? = nil,
         transcriptionRequest: TranscriptionRequest? = nil,
@@ -66,6 +70,7 @@ public struct Recording: Hashable, Identifiable, Codable, Sendable {
         self.gaps = gaps
         self.markers = markers
         self.inputName = inputName
+        self.importedFrom = importedFrom
         self.transcription = transcription
         self.engineRun = engineRun
         self.transcriptionRequest = transcriptionRequest

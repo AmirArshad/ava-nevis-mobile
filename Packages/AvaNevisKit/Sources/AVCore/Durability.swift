@@ -202,6 +202,9 @@ public struct AppDirectories: Hashable, Sendable {
     public var recentlyDeleted: URL { root.appendingPathComponent("recently-deleted", isDirectory: true) }
     /// One `<session>.capture` folder per unfinished capture.
     public var captures: URL { root.appendingPathComponent("captures", isDirectory: true) }
+    /// The files of an import that is running, and copies that Photos handed over for one.
+    /// Never inside `captures`: everything there is offered for recovery. Emptied at launch.
+    public var importStaging: URL { root.appendingPathComponent("import-staging", isDirectory: true) }
     /// Verified, installed models. Always left out of device backups.
     public var models: URL { root.appendingPathComponent("models", isDirectory: true) }
     /// Downloads being staged and verified. Always left out of device backups.
