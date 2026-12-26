@@ -20,7 +20,7 @@ import Testing
         #expect(content.place == .banner)
         #expect(content.tone == .success)
         #expect(content.title == "Recording saved")
-        #expect(content.detail == "\(RecordWording.length(65)) on this iPhone.")
+        #expect(content.detail == nil)
         #expect(content.outcome == nil)
         #expect(content.actions == [.openInHistory, .dismiss])
     }
@@ -51,13 +51,13 @@ import Testing
     }
 
     @Test(arguments: [CaptureEndReason.interruptionNotResumed, .inputLost, .storageFull, .recoveredAfterInterruption])
-    func anEarlyEndStaysACardAndSaysWhy(reason: CaptureEndReason) throws {
+    func anEarlyEndIsAWarningInTheSameBannerAndSaysWhy(reason: CaptureEndReason) throws {
         let content = content(reason, .noEngine)
         let why = try #require(RecordWording.endedEarly(reason, device: "iPhone"))
-        #expect(content.place == .card)
+        #expect(content.place == .banner)
         #expect(content.tone == .warning)
         #expect(content.title == "Recording ended early and was saved")
-        #expect(content.detail == "\(why) \(RecordWording.length(65)) of audio is on this iPhone.")
+        #expect(content.detail == why)
         #expect(content.actions == [.openInHistory, .dismiss])
     }
 

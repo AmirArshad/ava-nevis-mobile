@@ -108,7 +108,7 @@ private struct WelcomeStep: View {
     var body: some View {
         SetupPage {
             if !typeSize.isAccessibilitySize {
-                BrandMark(size: 88)
+                BrandMark(size: 88, limit: 96)
                     .frame(maxWidth: .infinity)
                     .padding(.bottom, AvaTheme.inset)
             }

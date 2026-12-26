@@ -27,6 +27,8 @@ struct LiveWaveform: View {
 
     let buffer: WaveformBuffer
     let state: State
+    /// Not behind the app lock, which covers a screen that is still there.
+    var isSeen = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.displayScale) private var scale
@@ -48,7 +50,7 @@ struct LiveWaveform: View {
     var body: some View {
         let color = state == .interrupted || state == .noAudio ? AvaTheme.warning : AvaTheme.secondary
         // Asks for pictures only while audio arrives and can be seen to move.
-        TimelineView(.animation(minimumInterval: 1 / 60, paused: state != .live || reduceMotion)) { timeline in
+        TimelineView(.animation(minimumInterval: 1 / 60, paused: state != .live || !isSeen || reduceMotion)) { timeline in
             picture(color: color, time: timeline.date.timeIntervalSinceReferenceDate)
         }
         .overlay {

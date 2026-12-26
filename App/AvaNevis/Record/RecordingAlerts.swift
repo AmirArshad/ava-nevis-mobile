@@ -42,7 +42,6 @@ struct RecordingNotifier: Sendable {
                 body: [
                     recordingTitle.map { String(localized: "“\($0)”.") },
                     RecordWording.endedEarly(recording.endReason, device: device),
-                    String(localized: "\(RecordWording.length(recording.duration)) of audio is on this \(device)."),
                 ].compactMap { $0 }.joined(separator: " ")
             )
         case .endedEarlyUnsaved(_, let reason):

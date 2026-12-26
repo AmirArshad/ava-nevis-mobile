@@ -157,8 +157,7 @@ struct AppLockCover: View {
         ScrollView {
             VStack(spacing: AvaTheme.section) {
                 VStack(spacing: AvaTheme.inset) {
-                    // While something records, its state comes first.
-                    if CoverRecordingStatus(lock.recorderStatus) == nil { BrandMark(size: 56) }
+                    BrandMark(size: 56)
                     Text(lock.isLocked ? "AvaNevis is locked" : "AvaNevis")
                         .font(AvaTheme.coverHeading).tracking(em: -0.02, of: .title2)
                         .foregroundStyle(AvaTheme.ink)

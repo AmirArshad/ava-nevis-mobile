@@ -125,12 +125,13 @@ struct LevelTrace: Equatable {
 ///
 /// The microphone delivers 100 ms at once, so two readings arrive together ten times a
 /// second. Drawn on arrival, the trace jumps by one and a half bars. This lets the picture
-/// follow about 100 ms behind, at the speed of the audio. It never passes the newest
+/// follow a little over 100 ms behind, at the speed of the audio. It never passes the newest
 /// reading: when none arrives, the picture comes to rest there.
 struct TracePacer {
     private static let readingsPerSecond = 20.0
-    /// Readings to be behind on average. Half of it is left when the next burst is due.
-    private static let distance = 2.0
+    /// Readings to be behind on average. More than one is left when the next burst is due:
+    /// the head then always stands between two bars whose heights no longer change.
+    private static let distance = 2.25
     /// How much the speed changes for each reading too many or too few.
     private static let correction = 0.08
     /// Further behind, there is nothing to follow: a new recording, or a screen that was away.

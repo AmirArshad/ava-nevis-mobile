@@ -159,6 +159,11 @@ import Testing
         #expect(steps.allSatisfy { abs($0 - 1.0 / 3) < 0.05 })
     }
 
+    /// Nearer to the newest reading the head would stand on a height that the next burst changes.
+    @Test func itStaysMoreThanAReadingBehind() {
+        #expect(positions(frames: 600).dropFirst(300).allSatisfy { Double($0.readings) - $0.shown >= 1 })
+    }
+
     @Test func aSlightlyLateBurstDoesNotStopIt() {
         let shown = positions(frames: 600) { $0 % 3 == 0 ? 0.03 : 0 }.map(\.shown).dropFirst(300)
         #expect(zip(shown.dropFirst(), shown).allSatisfy { $0 - $1 > 0.2 })
@@ -180,7 +185,7 @@ import Testing
         var pacer = TracePacer()
         _ = pacer.lag(at: 0, readings: 500)
         #expect(pacer.lag(at: 1, readings: 0) == 0)
-        #expect(pacer.lag(at: 1.1, readings: 300) == 2)
+        #expect(pacer.lag(at: 1.1, readings: 300) == 2.25)
     }
 }
 
@@ -201,6 +206,19 @@ import Testing
         }
         // The bars after that moment are not there yet.
         for age in 0..<newer { #expect(now.distance(ofBar: age, lag: Double(lag)) < 0) }
+    }
+
+    @Test func theHeadOfAMomentKeepsItsHeightWhenMoreReadingsArrive() {
+        var trace = LevelTrace()
+        for index in 0..<60 {
+            trace.append(peak: Float(index * 37 % 100) / 100)
+            // The first 50 ms have no bar to stand on yet.
+            guard trace.barCount > 0 else { continue }
+            let before = trace.envelope(lag: 1)
+            var later = trace
+            for peak in [1, 0] as [Float] { later.append(peak: peak) }
+            #expect(abs(later.envelope(lag: 3) - before) < 1e-9)
+        }
     }
 
     @Test func theHeadMovesFromBarToBarWithoutAJump() {

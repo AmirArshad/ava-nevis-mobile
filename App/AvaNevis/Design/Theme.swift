@@ -33,6 +33,9 @@ enum AvaTheme {
     /// ink, secondary or strong; a status colour is only for the symbols.
     static let bannerFill = deep.opacity(0.42)
     static let bannerEdge = accent.opacity(0.28)
+    /// The same for one that ended early.
+    static let warningBannerFill = warning.opacity(0.2)
+    static let warningBannerEdge = warning.opacity(0.45)
 
     /// The live trace. Decoration: words beside it always say the state. With Increase
     /// Contrast its bars are drawn without these opacities.

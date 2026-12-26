@@ -3,10 +3,10 @@ import AVCore
 /// What a notice shows, and where. Pure, so that every result is covered by a test.
 struct RecordNoticeContent: Equatable {
     enum Place {
-        /// A low banner in the room above the status: an ordinary Stop needs nothing from
-        /// the user, and moves nothing.
+        /// A low banner in the room above the status, where it moves nothing: the audio is
+        /// saved, and nothing has to be done.
         case banner
-        /// A card above everything else.
+        /// A card above everything else: something is not saved, or cannot be done.
         case card
     }
 
@@ -21,7 +21,8 @@ struct RecordNoticeContent: Equatable {
     var place: Place
     var tone: StatusLine.Tone
     var title: String
-    var detail: String
+    /// Why. An ordinary save needs no reason.
+    var detail: String?
     /// What became of the transcription, once that is known.
     var outcome: Outcome?
     var actions: [Action]
@@ -39,18 +40,14 @@ struct RecordNoticeContent: Equatable {
             case .none: [.dismiss]
             }
         case .saved(let saved):
-            let length = RecordWording.length(saved.duration)
+            place = .banner
             if saved.endReason == .stopped {
-                place = .banner
                 tone = .success
                 title = String(localized: "Recording saved")
-                detail = String(localized: "\(length) on this \(device).")
             } else {
-                place = .card
                 tone = .warning
                 title = String(localized: "Recording ended early and was saved")
-                let kept = String(localized: "\(length) of audio is on this \(device).")
-                detail = [RecordWording.endedEarly(saved.endReason, device: device), kept].compactMap(\.self).joined(separator: " ")
+                detail = RecordWording.endedEarly(saved.endReason, device: device)
             }
             outcome = saved.transcription.map { Outcome($0, device: device) }
             actions = canOpenHistory ? [.openInHistory, .dismiss] : [.dismiss]
