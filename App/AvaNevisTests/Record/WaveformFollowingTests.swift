@@ -112,6 +112,23 @@ import UIKit
         await screen.leave()
     }
 
+    /// Its session is told only after the first sound, as on a busy device.
+    @Test func theFirstLevelsOfANewRecordingAreShown() async {
+        let bench = RecordBench()
+        await bench.follow()
+        await bench.recorder.holdStart()
+        let start = Task { await bench.model.startTapped() }
+        #expect(await eventually { await bench.recorder.isHolding })
+        #expect(bench.recorder.levels.reads == 1, "asked before the recorder starts")
+        send(5, to: bench.recorder)
+        await bench.recorder.release()
+        await start.value
+        #expect(await eventually { bench.model.display.waveform == .live })
+        let screen = await bench.showLevels()
+        #expect(bars(bench.model).count { $0 > 0 } == 5)
+        await screen.leave()
+    }
+
     /// The first view ends a little after the second one began.
     @Test func aQuickReturnDrawsEachLevelOnce() async {
         let bench = await RecordBench.recording()

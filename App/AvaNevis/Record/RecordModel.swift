@@ -257,7 +257,10 @@ final class RecordModel {
         status = new
         if new.phase != .idle { lastSession = new }
         if new.sessionID != old.sessionID { markedPosition = nil }
-        if new.sessionID != old.sessionID || (wasLive && LiveWaveform.State(status: new) != .live) { clearWaveform() }
+        // `start()` has cleared it before the first sound. Asking again now, where the new
+        // recording's levels begin, could come after some of them.
+        let isNewToTheWaveform = new.sessionID != old.sessionID && request != .starting
+        if isNewToTheWaveform || (wasLive && LiveWaveform.State(status: new) != .live) { clearWaveform() }
 
         if new.warnings.contains(.noAudioArriving), !old.warnings.contains(.noAudioArriving) {
             warn(String(localized: "No audio arriving. The recording is still open, but nothing is being recorded."))
@@ -374,6 +377,7 @@ final class RecordModel {
         request = .starting
         cancelRequested = false
         clearWaveform()
+        _ = await waveformBegin.value
         let audioOnly = audioOnlyOverride ?? preferences.recordAudioOnly
         audioOnlyOverride = nil
         let options = RecordingOptions(audioOnly: audioOnly, transcription: audioOnly ? nil : preferences.transcriptionRequest)
