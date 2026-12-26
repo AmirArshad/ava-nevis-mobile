@@ -17,6 +17,7 @@
 		AA0000000000000000000108 /* AvaNevisWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000406 /* AvaNevisWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		AA0000000000000000000109 /* AVIntents in Frameworks */ = {isa = PBXBuildFile; productRef = AA0000000000000000000208 /* AVIntents */; };
 		AA000000000000000000010A /* AVIntents in Frameworks */ = {isa = PBXBuildFile; productRef = AA0000000000000000000209 /* AVIntents */; };
+		AA000000000000000000010B /* AVImport in Frameworks */ = {isa = PBXBuildFile; productRef = AA000000000000000000020A /* AVImport */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -109,6 +110,7 @@
 				AA0000000000000000000102 /* AVCapture in Frameworks */,
 				AA0000000000000000000103 /* AVEncoding in Frameworks */,
 				AA0000000000000000000104 /* AVLibrary in Frameworks */,
+				AA000000000000000000010B /* AVImport in Frameworks */,
 				AA0000000000000000000105 /* AVTranscription in Frameworks */,
 				AA0000000000000000000106 /* AVModels in Frameworks */,
 				AA0000000000000000000109 /* AVIntents in Frameworks */,
@@ -200,6 +202,7 @@
 				AA0000000000000000000202 /* AVCapture */,
 				AA0000000000000000000203 /* AVEncoding */,
 				AA0000000000000000000204 /* AVLibrary */,
+				AA000000000000000000020A /* AVImport */,
 				AA0000000000000000000205 /* AVTranscription */,
 				AA0000000000000000000206 /* AVModels */,
 				AA0000000000000000000208 /* AVIntents */,
@@ -605,6 +608,10 @@
 		AA0000000000000000000209 /* AVIntents */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = AVIntents;
+		};
+		AA000000000000000000020A /* AVImport */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = AVImport;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};
