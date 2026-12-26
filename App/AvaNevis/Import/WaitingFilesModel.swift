@@ -157,7 +157,8 @@ final class WaitingFilesModel {
         if let asked {
             tapped = nil
             tabSwitchToken = UUID()
-            openStraight(asked)
+            // An import would take away a notice that is told only once. The file stays in the list.
+            if !hasUnreadNotice() { openStraight(asked) }
         }
         guard !newFiles.isEmpty else { return }
 

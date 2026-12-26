@@ -188,6 +188,16 @@ import Testing
         #expect(straight == [file.id, other.id])
     }
 
+    /// An import begun by the tap would take the notice away unread.
+    @Test func aTapLeavesAnUnreadNotice() async {
+        var straight: [ImportID] = []
+        let waiting = WaitingFilesModel(shelf: ScriptedShelf([file]), hasUnreadNotice: { true }, openStraight: { straight.append($0.id) })
+        await waiting.openTapped(file.id)
+        #expect(straight.isEmpty)
+        #expect(waiting.takeTabSwitch())
+        #expect(waiting.canImport(file.id))
+    }
+
     @Test func aTapOnAFileThatIsGoneOpensNothing() async {
         let shelf = ScriptedShelf([])
         var straight: [ImportID] = []

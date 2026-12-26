@@ -82,7 +82,8 @@ struct RootView: View {
             if token != nil, waiting?.takeTabSwitch() == true { tab = .importing }
         }
         .onChange(of: imports?.recordingToOpen, initial: true) { _, id in
-            if id != nil, let id = imports?.takeRecordingToOpen() { open(id) }
+            // Not over another page the person went to during a long import.
+            if id != nil, let id = imports?.takeRecordingToOpen(), tab == .importing { open(id) }
         }
         .recoveryOffer(when: preferences.firstLaunchDone)
         .fullScreenCover(isPresented: firstLaunchShown) {
