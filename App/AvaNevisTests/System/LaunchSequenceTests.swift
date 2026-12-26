@@ -14,14 +14,15 @@ import Testing
         }
         let steps = LaunchSequence.Steps(
             startLibrary: step("library"), applyBackupChoice: step("backup"), settleCaptures: step("captures"),
-            followRecorder: step("follow"), purgeRecentlyDeleted: step("purge"), tidyModels: step("models"), resumeTranscriptions: step("transcriptions")
+            followRecorder: step("follow"), settleImports: step("imports"),
+            purgeRecentlyDeleted: step("purge"), tidyModels: step("models"), resumeTranscriptions: step("transcriptions")
         )
         await launch.run(steps)
         // Every window calls it.
         await launch.run(steps)
         #expect(log.steps == [
             "library not ready", "backup not ready", "captures not ready", "follow not ready",
-            "purge ready", "models ready", "transcriptions ready",
+            "imports ready", "purge ready", "models ready", "transcriptions ready",
         ])
     }
 
@@ -31,7 +32,7 @@ import Testing
         let log = Log()
         let launch = LaunchSequence()
         await launch.run(LaunchSequence.Steps(
-            startLibrary: {}, applyBackupChoice: {}, settleCaptures: {}, followRecorder: {},
+            startLibrary: {}, applyBackupChoice: {}, settleCaptures: {}, followRecorder: {}, settleImports: {},
             purgeRecentlyDeleted: {
                 #expect(launch.isReadyToRecord)
                 _ = try await library.purgeExpiredRecentlyDeleted()

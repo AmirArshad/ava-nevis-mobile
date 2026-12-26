@@ -7,7 +7,7 @@ import SwiftUI
 
 /// Shows History on a library made for looking at it.
 ///
-/// Launch with `-HistoryPreview list|detail|rtl|empty|states|search|failed|audio|share|engine|rename|delete|transcribe`,
+/// Launch with `-HistoryPreview list|detail|imported|rtl|empty|states|search|failed|audio|share|engine|rename|delete|transcribe`,
 /// `replace` (the detail of a recording whose speakers have names, with the question before it is
 /// transcribed again), `replacemany` (the same with more names and changed text), `needsanswer` (without
 /// the question), `older` (its older transcripts), `oldertext` (one of them open), `olderdelete`,
@@ -27,7 +27,7 @@ import SwiftUI
 /// `-HistoryQuery <text>` to search (`list`). `-HistorySidebar YES` opens the iPad's sidebar.
 struct HistoryDebugHost: View {
     enum Page: String {
-        case list, detail, rtl, empty, states, search, failed, audio, share, engine, rename, delete, transcribe
+        case list, detail, imported, rtl, empty, states, search, failed, audio, share, engine, rename, delete, transcribe
         case replace, replacemany, needsanswer, older, oldertext, olderdelete
         case deleted, deletednone, deletedunread, deletednow, deletedall, short, onlydeleted
         case attention, attentionend, attentionlast, attentionsingle, attentiondelete, attentionexport, attentionexported, attentionnotices
@@ -64,6 +64,7 @@ struct HistoryDebugHost: View {
             if let fixture {
                 TabView(selection: .constant(1)) {
                     Tab("Record", systemImage: "mic", value: 0) { Color.clear }
+                    Tab("Import", systemImage: "tray.and.arrow.down", value: 3) { Color.clear }
                     Tab("History", systemImage: "clock.arrow.circlepath", value: 1) { screen(fixture) }
                         .badge(fixture.attention.count)
                     Tab("Settings", systemImage: "gearshape", value: 2) { Color.clear }
@@ -98,6 +99,10 @@ struct HistoryDebugHost: View {
         case .list, .empty, .states, .short, .onlydeleted: HistoryScreen()
         case .search: HistoryScreen(selection: fixture.garden.map { HistorySelection($0, at: 18) })
         case .detail: HistoryScreen(selection: fixture.garden.map { HistorySelection($0) })
+        case .imported:
+            if let id = fixture.failed {
+                HistoryScreen(selection: HistorySelection(id)).task { await fixture.preview.showAsImported(id, from: .video) }
+            }
         case .rtl: HistoryScreen(selection: fixture.persian.map { HistorySelection($0) })
         case .failed: HistoryScreen(selection: fixture.failed.map { HistorySelection($0) })
         case .audio: HistoryScreen(selection: fixture.audioOnly.map { HistorySelection($0) })
@@ -366,12 +371,29 @@ actor PreviewLibrary: RecordingLibrary {
 
     private var speakers: [RecordingID: [String: String]] = [:]
     private var edited: Set<RecordingID> = []
+    private var imported: [RecordingID: ImportSourceKind] = [:]
     private var older: [RecordingID: [(TranscriptVersion, Transcript)]] = [:]
 
     init(base: FileRecordingLibrary, entries: [DeletedRecording], unreadable: Int) {
         self.base = base
         self.unreadable = unreadable
         self.entries = entries
+    }
+
+    /// As the library lists what came from a file.
+    func showAsImported(_ id: RecordingID, from kind: ImportSourceKind) {
+        imported[id] = kind
+        send(.updated(id))
+    }
+    private func marked(_ recording: Recording) -> Recording {
+        guard let kind = imported[recording.id] else { return recording }
+        var recording = recording
+        recording.importedFrom = kind
+        recording.inputName = nil
+        recording.gaps = []
+        recording.markers = []
+        recording.endReason = nil
+        return recording
     }
 
     // Speakers cannot be renamed in the app, and versions cannot be days old. Both live here.
@@ -463,11 +485,11 @@ actor PreviewLibrary: RecordingLibrary {
 
     func recordings() async throws -> [Recording] {
         if listFails { throw LibraryError.damaged("The file could not be opened.") }
-        return (try await base.recordings() + restored).sorted { $0.date > $1.date }
+        return (try await base.recordings() + restored).map(marked).sorted { $0.date > $1.date }
     }
     func recording(_ id: RecordingID) async throws -> Recording? {
         if let recording = restored.first(where: { $0.id == id }) { return recording }
-        return try await base.recording(id)
+        return try await base.recording(id).map(marked)
     }
     func changes() async -> AsyncStream<LibraryChange> {
         let (stream, continuation) = AsyncStream.makeStream(of: LibraryChange.self)

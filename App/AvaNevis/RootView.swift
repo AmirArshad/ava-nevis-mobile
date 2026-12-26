@@ -3,11 +3,12 @@ import SwiftUI
 
 enum AppTab: Hashable {
     case record
+    case importing
     case history
     case settings
 }
 
-/// The three tabs of the first version. Chat is added only on devices where a
+/// Record, Import, History and Settings. Chat is added only on devices where a
 /// model has qualified, so it is not here.
 struct RootView: View {
     @Environment(AppPreferences.self) private var preferences
@@ -33,6 +34,8 @@ struct RootView: View {
             HistoryDebugHost()
         } else if let host = RecordDebugHost.requested {
             host
+        } else if let host = ImportDebugHost.requested {
+            host
         } else if SettingsDebugHost.isRequested {
             SettingsDebugHost()
         } else {
@@ -47,6 +50,9 @@ struct RootView: View {
         TabView(selection: $tab) {
             Tab("Record", systemImage: "mic", value: AppTab.record) {
                 RecordScreen()
+            }
+            Tab("Import", systemImage: "tray.and.arrow.down", value: AppTab.importing) {
+                ImportScreen(openSettings: { tab = .settings })
             }
             Tab("History", systemImage: "clock.arrow.circlepath", value: AppTab.history) {
                 HistoryScreen(selection: historyOpening)

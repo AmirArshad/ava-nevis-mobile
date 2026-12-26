@@ -36,6 +36,7 @@ import Testing
         (.queued(engine: "Parakeet v3", state: .preparing), .neutral, "hourglass"),
         (.queued(engine: "Parakeet v3", state: .running(fraction: 0.4)), .neutral, "hourglass"),
         (.queued(engine: "Parakeet v3", state: .completed), .success, nil),
+        (.noSpeech, .neutral, "text.bubble"),
         (.queued(engine: "Parakeet v3", state: .failed(code: "E", message: "No room.")), .error, nil),
         (.queued(engine: "Parakeet v3", state: .failed(code: "E", message: nil)), .error, nil),
     ] as [(TranscriptionOutcome, StatusLine.Tone, String?)])

@@ -1,16 +1,6 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "%@ Audio so far is on this %@." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "%1$@ Audio so far is on this %2$@."
-          }
-        }
-      }
-    },
     "“%@” has no complete audio file" : {
 
     },
@@ -67,13 +57,36 @@
         }
       }
     },
+    "%@ Audio so far is on this %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ Audio so far is on this %2$@."
+          }
+        }
+      }
+    },
     "%@ bytes" : {
 
+    },
+    "%@ can’t be used. %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ can’t be used. %2$@"
+          }
+        }
+      }
     },
     "%@ can’t transcribe with these settings. Recordings are still saved." : {
 
     },
     "%@ does not support the chosen language." : {
+
+    },
+    "%@ doesn’t support the chosen language" : {
 
     },
     "%@ is not available." : {
@@ -90,6 +103,9 @@
       }
     },
     "%@ microphone" : {
+
+    },
+    "%@ needs setup to transcribe" : {
 
     },
     "%@ No recoverable audio was found." : {
@@ -135,6 +151,9 @@
         }
       }
     },
+    "%@ There will be no transcript." : {
+
+    },
     "%@, %@" : {
       "localizations" : {
         "en" : {
@@ -155,81 +174,7 @@
         }
       }
     },
-    "Also saved to Exports in Files. Not covered by app lock, and follows this %@’s backup." : {
-
-    },
-    "Audio found. This recording can now be recovered. Decide again." : {
-
-    },
-    "Audio is still on this %@. Try again. %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Audio is still on this %1$@. Try again. %2$@"
-          }
-        }
-      }
-    },
-    "Audio is transcribed on this %@ and stays here." : {
-
-    },
-    "Choose a language first" : {
-
-    },
-    "Choose how recordings become text. Both ways run on this %@." : {
-
-    },
-    "Could not update backup setting. Nothing changed. Try again." : {
-
-    },
-    "Damaged recording without audio" : {
-
-    },
-    "Delete permanently" : {
-
-    },
-    "Delete this recording permanently?" : {
-
-    },
-    "Deleted permanently." : {
-
-    },
-    "Deletes everything in this recording from this %@. Audio length is unknown." : {
-
-    },
-    "Deletes %lld recordings permanently. This cannot be undone." : {
-      "localizations" : {
-        "en" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Deletes %lld recording permanently. This cannot be undone."
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "Deletes %lld recordings permanently. This cannot be undone."
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "Download stopped: %@. Progress is kept. Try again to continue." : {
-
-    },
-    "In History with no transcript, and audio is missing or incomplete." : {
-
-    },
-    "Kept when “%@” was transcribed again. Current transcript not listed." : {
-
-    },
-    "Language pack removed from AvaNevis. The system deletes it once no other app needs it." : {
+    "%@. There will be no transcript." : {
 
     },
     "%lld audio files that no recording listed were added to History." : {
@@ -442,6 +387,9 @@
     "A licence text is missing from this build." : {
 
     },
+    "A recording is open. Finish it, then choose the file again." : {
+
+    },
     "A room, a lecture, an interview or your own notes." : {
 
     },
@@ -464,6 +412,12 @@
 
     },
     "Already saved in History." : {
+
+    },
+    "Also saved to Exports in Files. Not covered by app lock, and follows this %@’s backup." : {
+
+    },
+    "Another import is still running. Try again when it has finished." : {
 
     },
     "Another recording is still open. Stop it first." : {
@@ -503,6 +457,9 @@
     "Apple Speech needs a language and its language pack." : {
 
     },
+    "As saved" : {
+
+    },
     "Audio" : {
 
     },
@@ -510,6 +467,9 @@
 
     },
     "Audio found; this capture can now be recovered. Decide again." : {
+
+    },
+    "Audio found. This recording can now be recovered. Decide again." : {
 
     },
     "Audio gap" : {
@@ -525,6 +485,19 @@
         }
       }
     },
+    "Audio is still on this %@. Try again. %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Audio is still on this %1$@. Try again. %2$@"
+          }
+        }
+      }
+    },
+    "Audio is transcribed on this %@ and stays here." : {
+
+    },
     "Audio is transcribed on this %@." : {
 
     },
@@ -535,6 +508,9 @@
 
     },
     "Audio only, not transcribed." : {
+
+    },
+    "Audio or video" : {
 
     },
     "Audio so far is on this %@. Allow the microphone in Settings to continue, or stop to save." : {
@@ -579,6 +555,9 @@
     "Cancel download" : {
 
     },
+    "Cancelling" : {
+
+    },
     "Cancelling keeps downloaded files." : {
 
     },
@@ -609,16 +588,37 @@
     "Checking file sizes and fingerprints before use." : {
 
     },
+    "Checking the file" : {
+
+    },
     "Checking what is installed" : {
 
     },
     "Choose a language" : {
 
     },
+    "Choose a language first" : {
+
+    },
     "Choose a language first." : {
 
     },
     "Choose a recording to read or listen." : {
+
+    },
+    "Choose each file again to import it." : {
+
+    },
+    "Choose from Files" : {
+
+    },
+    "Choose from Photos" : {
+
+    },
+    "Choose how recordings become text. Both ways run on this %@." : {
+
+    },
+    "Choose the file again to import it." : {
 
     },
     "Chosen for new recordings" : {
@@ -660,6 +660,9 @@
     "Could not start audio output. Try again." : {
 
     },
+    "Could not update backup setting. Nothing changed. Try again." : {
+
+    },
     "Could not write more audio to this %@’s storage." : {
 
     },
@@ -670,6 +673,9 @@
 
     },
     "Cut off before you stopped it." : {
+
+    },
+    "Damaged recording without audio" : {
 
     },
     "Date not known" : {
@@ -708,13 +714,22 @@
     "Delete partial download" : {
 
     },
+    "Delete permanently" : {
+
+    },
     "Delete the partial download?" : {
 
     },
     "Delete this older transcript?" : {
 
     },
+    "Delete this recording permanently?" : {
+
+    },
     "Deleted for good." : {
+
+    },
+    "Deleted permanently." : {
 
     },
     "Deleted recordings stay here for %lld days before permanent deletion." : {
@@ -742,6 +757,28 @@
         }
       }
     },
+    "Deletes %lld recordings permanently. This cannot be undone." : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Deletes %lld recording permanently. This cannot be undone."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Deletes %lld recordings permanently. This cannot be undone."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "Deletes all contents (%@) from this %@." : {
       "localizations" : {
         "en" : {
@@ -759,6 +796,9 @@
 
     },
     "Deletes downloaded files so far. Recordings and transcripts stay." : {
+
+    },
+    "Deletes everything in this recording from this %@. Audio length is unknown." : {
 
     },
     "Deletes the installed model and partial update from this %@. Recordings and transcripts stay. To use it again, download it again." : {
@@ -831,6 +871,9 @@
     "Download size: %@" : {
 
     },
+    "Download stopped: %@. Progress is kept. Try again to continue." : {
+
+    },
     "Download update" : {
 
     },
@@ -894,16 +937,25 @@
     "Find your exports" : {
 
     },
+    "Finish recording before importing" : {
+
+    },
     "Finished" : {
 
     },
     "First launch" : {
 
     },
+    "Fixture" : {
+
+    },
     "folder last changed %@" : {
 
     },
     "Follow playback" : {
+
+    },
+    "For this file" : {
 
     },
     "Forward 15 seconds" : {
@@ -934,6 +986,15 @@
     "Garden interview" : {
 
     },
+    "Getting the file" : {
+
+    },
+    "Getting the file from iCloud" : {
+
+    },
+    "Getting the video from Photos" : {
+
+    },
     "Hide recording details" : {
 
     },
@@ -941,6 +1002,30 @@
 
     },
     "If excluded, they stay only on this %@ and are lost with it." : {
+
+    },
+    "Import" : {
+
+    },
+    "Import and transcribe" : {
+
+    },
+    "Import audio only" : {
+
+    },
+    "Import cancelled" : {
+
+    },
+    "Import saved" : {
+
+    },
+    "Imported from a video" : {
+
+    },
+    "Imported from an audio file" : {
+
+    },
+    "Importing" : {
 
     },
     "In AvaNevis’s private storage on this %@ (%@), hidden from the Files app." : {
@@ -954,6 +1039,9 @@
       }
     },
     "In History with a transcript, but audio is missing or incomplete." : {
+
+    },
+    "In History with no transcript, and audio is missing or incomplete." : {
 
     },
     "Include recordings" : {
@@ -990,6 +1078,9 @@
 
     },
     "It is no longer in Recently Deleted." : {
+
+    },
+    "It isn’t available in iCloud right now." : {
 
     },
     "It records what the microphone hears" : {
@@ -1045,10 +1136,16 @@
     "Kept the edited transcript. To transcribe again, open it in History." : {
 
     },
+    "Kept when “%@” was transcribed again. Current transcript not listed." : {
+
+    },
     "Language" : {
 
     },
     "Language pack is busy. Try again shortly." : {
+
+    },
+    "Language pack removed from AvaNevis. The system deletes it once no other app needs it." : {
 
     },
     "Large, not compressed" : {
@@ -1058,6 +1155,9 @@
 
     },
     "Later" : {
+
+    },
+    "Length" : {
 
     },
     "length not known" : {
@@ -1259,6 +1359,9 @@
     "No device passcode set. Add one in Settings, then try again." : {
 
     },
+    "No engine chosen for transcription" : {
+
+    },
     "No engine chosen. New recordings are saved and wait until you choose one." : {
 
     },
@@ -1295,6 +1398,9 @@
     "No speech transcribed" : {
 
     },
+    "No speech transcribed." : {
+
+    },
     "Not available on this %@" : {
 
     },
@@ -1312,6 +1418,19 @@
     },
     "Not deleted. Already saved in History." : {
 
+    },
+    "Not enough storage on this %@." : {
+
+    },
+    "Not enough storage on this %@. The import needs about %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Not enough storage on this %1$@. The import needs about %2$@."
+          }
+        }
+      }
     },
     "Not enough storage to record" : {
 
@@ -1332,10 +1451,23 @@
     "Not enough storage. Needs %@." : {
 
     },
-    "Not in History. Cannot be recovered right now." : {
+    "Not enough storage. The import needs about %@, and %@ is free on this %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Not enough storage. The import needs about %1$@, and %2$@ is free on this %3$@."
+          }
+        }
+      }
+    },
+    "Not imported" : {
 
     },
     "Not in History yet. Recover saves it as a recording that ended early." : {
+
+    },
+    "Not in History. Cannot be recovered right now." : {
 
     },
     "Not in History. Recover tries saving again." : {
@@ -1350,10 +1482,10 @@
     "Not removed; already gone from Recently Deleted." : {
 
     },
-    "Not removed. Already gone from Recently Deleted." : {
+    "Not removed; readable again in Recently Deleted." : {
 
     },
-    "Not removed; readable again in Recently Deleted." : {
+    "Not removed. Already gone from Recently Deleted." : {
 
     },
     "Not removed. Readable again in Recently Deleted." : {
@@ -1440,6 +1572,9 @@
     "On mobile data, hotspot, or Low Data Mode." : {
 
     },
+    "Only the audio is saved. The original stays where it is." : {
+
+    },
     "Open" : {
 
     },
@@ -1503,16 +1638,19 @@
     "Paused" : {
 
     },
-    "Paused, and writing audio failed" : {
+    "Paused by the system. Resumes when the microphone is free. The gap is marked." : {
 
     },
-    "Paused by the system. Resumes when the microphone is free. The gap is marked." : {
+    "Paused, and writing audio failed" : {
 
     },
     "Paused, storage is almost full" : {
 
     },
     "Paused, storage is low" : {
+
+    },
+    "Photos did not hand over a video." : {
 
     },
     "Plain text" : {
@@ -1567,6 +1705,9 @@
 
     },
     "Ready on this %@" : {
+
+    },
+    "Ready to import" : {
 
     },
     "Ready to record" : {
@@ -1746,10 +1887,10 @@
     "Removed for good." : {
 
     },
-    "Removed. Its recording was deleted earlier." : {
+    "Removed permanently." : {
 
     },
-    "Removed permanently." : {
+    "Removed. Its recording was deleted earlier." : {
 
     },
     "Rename" : {
@@ -1911,6 +2052,9 @@
     "Some recordings were not deleted" : {
 
     },
+    "Space needed" : {
+
+    },
     "Speaker names: %@" : {
 
     },
@@ -1996,6 +2140,9 @@
     "The audio could not be converted." : {
 
     },
+    "The audio could not be saved. %@" : {
+
+    },
     "The audio file could not be read." : {
 
     },
@@ -2024,6 +2171,9 @@
     "The audio will be deleted. It cannot be recovered." : {
 
     },
+    "The connection failed." : {
+
+    },
     "The copy could not be written." : {
 
     },
@@ -2033,7 +2183,28 @@
     "The entry is still in Recently Deleted." : {
 
     },
+    "The file could not be fetched from iCloud. %@" : {
+
+    },
+    "The file could not be fetched. %@" : {
+
+    },
     "The file could not be written. %@" : {
+
+    },
+    "The file was moved, changed or deleted after you chose it. Choose it again." : {
+
+    },
+    "The import of “%@” did not finish." : {
+
+    },
+    "The import stopped making progress. Try again." : {
+
+    },
+    "The import was cancelled." : {
+
+    },
+    "The imports of %@ did not finish." : {
 
     },
     "The installed files have a fault that can garble words and are no longer used. Update before transcribing." : {
@@ -2081,6 +2252,9 @@
     "The recording is open, but no audio is arriving yet." : {
 
     },
+    "The recording is saved and waits until you choose one." : {
+
+    },
     "The recording is still on this %@. %@" : {
       "localizations" : {
         "en" : {
@@ -2090,6 +2264,12 @@
           }
         }
       }
+    },
+    "The recording waits until %@ is set up." : {
+
+    },
+    "The recording waits until you choose an engine." : {
+
     },
     "The recording was not deleted" : {
 
@@ -2101,6 +2281,15 @@
 
     },
     "The saved file, not converted" : {
+
+    },
+    "The service that holds it can’t be reached." : {
+
+    },
+    "The system can’t open this kind of file." : {
+
+    },
+    "The system didn’t let AvaNevis read this file." : {
 
     },
     "The system doesn’t allow apps to record them on this %@." : {
@@ -2115,28 +2304,22 @@
     "The transcript file is missing." : {
 
     },
+    "The video could not be fetched from Photos. %@" : {
+
+    },
     "The whole download is %@. When off, it waits for Wi-Fi." : {
+
+    },
+    "There is no internet connection." : {
 
     },
     "There is not enough free storage." : {
 
     },
+    "There will be no transcript." : {
+
+    },
     "This %@ is writing too slowly. Audio is held in memory and some may be lost. Any lost part is marked as a gap." : {
-
-    },
-    "This recording changed. Review it again first." : {
-
-    },
-    "This recording is gone. It was saved or deleted." : {
-
-    },
-    "This recording is in use. Try again shortly." : {
-
-    },
-    "This recording is too long for a WAV file." : {
-
-    },
-    "This recording may already be saved. It can’t be deleted until the library is readable." : {
 
     },
     "This %@’s storage refused a write. Audio shown on the timer is stored. Stop soon to save it." : {
@@ -2151,6 +2334,27 @@
     "This engine doesn’t support this recording’s language." : {
 
     },
+    "This file has %lld audio tracks. The first one is imported." : {
+
+    },
+    "This file has no audible sound." : {
+
+    },
+    "This file is copy-protected, so its sound can’t be read." : {
+
+    },
+    "This file is damaged and can’t be read to its end." : {
+
+    },
+    "This file is longer than %lld days, the most that can be imported." : {
+
+    },
+    "This file’s sample rate is too low or too high to import." : {
+
+    },
+    "This file’s sound is kept in another file or on the web, not in the file itself." : {
+
+    },
     "This is a proof of concept, not a release. Keep a copy of recordings you can’t lose." : {
 
     },
@@ -2163,10 +2367,25 @@
     "This recording cannot be transcribed here" : {
 
     },
+    "This recording changed. Review it again first." : {
+
+    },
+    "This recording is gone. It was saved or deleted." : {
+
+    },
+    "This recording is in use. Try again shortly." : {
+
+    },
     "This recording is no longer in Recently Deleted." : {
 
     },
     "This recording is no longer in the library." : {
+
+    },
+    "This recording is too long for a WAV file." : {
+
+    },
+    "This recording may already be saved. It can’t be deleted until the library is readable." : {
 
     },
     "This recording was saved as audio only." : {
@@ -2176,6 +2395,12 @@
 
     },
     "This version of AvaNevis does not know this model." : {
+
+    },
+    "This video has %lld audio tracks. The first one is imported." : {
+
+    },
+    "This video has no sound track." : {
 
     },
     "Titles and transcripts" : {
@@ -2328,6 +2553,9 @@
     "Version" : {
 
     },
+    "Video" : {
+
+    },
     "Waiting for audio" : {
 
     },
@@ -2335,6 +2563,9 @@
 
     },
     "Waiting for model setup" : {
+
+    },
+    "Waiting for the recording to finish" : {
 
     },
     "Waiting to be transcribed. Set up %@ in Settings first." : {
@@ -2369,6 +2600,9 @@
 
     },
     "Work that could not be finished" : {
+
+    },
+    "You are signed out of the service that holds it." : {
 
     },
     "You can change this in Settings." : {

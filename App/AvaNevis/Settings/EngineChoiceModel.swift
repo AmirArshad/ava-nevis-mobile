@@ -9,6 +9,13 @@ enum LanguageNames {
         Locale(identifier: code).language.languageCode?.identifier ?? code
     }
 
+    /// The chosen language, or what happens without one.
+    @MainActor static func value(of choices: any EngineChoices) -> String {
+        if let language = choices.transcriptionLanguage { return name(language) }
+        return choices.transcriptionEngine == .parakeetV3
+            ? String(localized: "Detected automatically") : String(localized: "Not chosen")
+    }
+
     /// The languages with a two-letter code: the ones people look for.
     static let common: [String] = Locale.LanguageCode.isoLanguageCodes
         .map(\.identifier)
@@ -56,6 +63,18 @@ struct AvailabilityWording: Hashable {
     }
 }
 
+/// Where an engine and a language are chosen: Settings for new recordings, or one file that
+/// is imported.
+@MainActor
+protocol EngineChoices: AnyObject {
+    var transcriptionEngine: EngineID? { get set }
+    /// `nil` lets the engine detect the language.
+    var transcriptionLanguage: String? { get set }
+    var recordAudioOnly: Bool { get }
+}
+
+extension AppPreferences: EngineChoices {}
+
 /// Which engine and language new recordings use. It only ever changes on a tap
 /// and never downloads.
 @MainActor
@@ -77,7 +96,7 @@ final class EngineChoiceModel {
 
     let deviceName: String
     private let transcription: any TranscriptionService
-    private let preferences: AppPreferences
+    private let preferences: any EngineChoices
     private let deviceLanguages: [String]
 
     private(set) var engines: [EngineDescriptor] = []
@@ -88,7 +107,7 @@ final class EngineChoiceModel {
 
     init(
         transcription: any TranscriptionService,
-        preferences: AppPreferences,
+        preferences: any EngineChoices,
         deviceName: String,
         deviceLanguages: [String] = Locale.preferredLanguages
     ) {

@@ -165,6 +165,8 @@ enum TranscriptionOutcome: Equatable, Sendable {
     case noEngine
     case queued(engine: String, state: TranscriptionJobState)
     case notQueued(String)
+    /// The job completed, and its transcript has no words.
+    case noSpeech
 
     func text(device: String) -> String {
         switch self {
@@ -174,6 +176,8 @@ enum TranscriptionOutcome: Equatable, Sendable {
             String(localized: "Not transcribed yet. Choose an engine in Settings.")
         case .notQueued(let reason):
             String(localized: "Not transcribed. \(reason)")
+        case .noSpeech:
+            String(localized: "No speech transcribed.")
         case .queued(let engine, let state):
             switch state {
             case .waiting(.needsModelSetup):

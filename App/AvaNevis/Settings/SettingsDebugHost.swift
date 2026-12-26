@@ -46,10 +46,11 @@ struct SettingsDebugHost: View {
     @ViewBuilder private var content: some View {
         switch page {
         case .settings, .persian, .settingsmiddle, .settingsend, .settingsopen:
-            TabView(selection: .constant(2)) {
+            TabView(selection: .constant(3)) {
                 Tab("Record", systemImage: "mic", value: 0) { Color(.background) }
-                Tab("History", systemImage: "clock.arrow.circlepath", value: 1) { Color(.background) }
-                Tab("Settings", systemImage: "gearshape", value: 2) { SettingsScreen(startsUnfolded: page == .settingsopen) }
+                Tab("Import", systemImage: "tray.and.arrow.down", value: 1) { Color(.background) }
+                Tab("History", systemImage: "clock.arrow.circlepath", value: 2) { Color(.background) }
+                Tab("Settings", systemImage: "gearshape", value: 3) { SettingsScreen(startsUnfolded: page == .settingsopen) }
             }
             .task {
                 if page == .settingsmiddle { await Self.scroll(to: 0.5) }

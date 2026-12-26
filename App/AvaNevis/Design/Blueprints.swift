@@ -19,6 +19,7 @@ struct Blueprint: View {
                 NavigationSplitView(columnVisibility: .constant(.all)) {
                     List {
                         Label("Record", systemImage: "mic")
+                        Label("Import", systemImage: "tray.and.arrow.down")
                         Label("Settings", systemImage: "gearshape")
                         Section("History") {
                             if page != .empty { HistoryRows() }
@@ -39,6 +40,7 @@ struct Blueprint: View {
                     Tab("Record", systemImage: "mic", value: 0) {
                         NavigationStack { CapturePreview(page: page) }
                     }
+                    Tab("Import", systemImage: "tray.and.arrow.down", value: 3) { AvaTheme.background }
                     Tab("History", systemImage: "clock.arrow.circlepath", value: 1) {
                         NavigationStack {
                             if page == .transcript { ReaderPreview() }

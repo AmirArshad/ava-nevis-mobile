@@ -2,13 +2,16 @@ import AVCore
 import SwiftUI
 
 struct EngineChoiceScreen: View {
+    /// Chooses for one file. `nil` chooses for new recordings, in Settings.
+    var file: (any EngineChoices)?
     @Environment(AppServices.self) private var services
     @Environment(AppPreferences.self) private var preferences
 
     var body: some View {
+        let choices = file ?? preferences
         EngineChoiceForm(model: EngineChoiceModel(
-            transcription: services.transcription, preferences: preferences, deviceName: SettingsDependencies.deviceName
-        ))
+            transcription: services.transcription, preferences: choices, deviceName: SettingsDependencies.deviceName
+        ), choices: choices, isForFile: file != nil)
         .navigationTitle("Engine")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -16,9 +19,12 @@ struct EngineChoiceScreen: View {
 
 private struct EngineChoiceForm: View {
     @State var model: EngineChoiceModel
-    @Environment(AppPreferences.self) private var preferences
+    let choices: any EngineChoices
+    /// An engine is set up in Settings, never from the choice for one file.
+    let isForFile: Bool
     /// Where a choice leads when the engine cannot work yet.
     @State private var setup: Route?
+    @State private var needsLanguage = false
 
     private struct Route: Hashable, Identifiable {
         var engine: EngineID
@@ -30,12 +36,13 @@ private struct EngineChoiceForm: View {
             Group {
                 Section {
                     if let message = model.unsupportedLanguageMessage { StatusLine(text: message, tone: .warning) }
-                    choiceRow(isChosen: preferences.transcriptionEngine == nil, action: { model.chooseNone() }) {
+                    choiceRow(isChosen: choices.transcriptionEngine == nil, action: { model.chooseNone() }) {
                         Text("No engine for now").font(.headline)
-                        Text("Recordings are saved and wait until you choose one.").foregroundStyle(AvaTheme.secondary)
+                        Text(isForFile ? "The recording is saved and waits until you choose one." : "Recordings are saved and wait until you choose one.")
+                            .foregroundStyle(AvaTheme.secondary)
                     }
                 } footer: {
-                    if preferences.transcriptionEngine != nil { Text(model.summary) }
+                    if !isForFile, choices.transcriptionEngine != nil { Text(model.summary) }
                 }
                 ForEach(model.engines) { engine in
                     Section { engineRows(engine) } footer: {
@@ -59,6 +66,9 @@ private struct EngineChoiceForm: View {
                 ModelSetupScreen(engine: route.engine)
             }
         }
+        .navigationDestination(isPresented: $needsLanguage) {
+            LanguageScreen(engine: .appleSpeech, file: choices) { choices.transcriptionEngine = .appleSpeech }
+        }
     }
 
     @ViewBuilder private func engineRows(_ engine: EngineDescriptor) -> some View {
@@ -72,12 +82,14 @@ private struct EngineChoiceForm: View {
             // Not a button, and not greyed out: the row says why.
             details.accessibilityElement(children: .combine)
         default:
-            choiceRow(isChosen: preferences.transcriptionEngine == engine.id, action: { choose(engine.id) }) { details }
-            Button { setup = Route(engine: engine.id) } label: {
-                LabeledContent("Setup") { Image(systemName: "chevron.forward").font(.footnote.bold()).accessibilityHidden(true) }
+            choiceRow(isChosen: choices.transcriptionEngine == engine.id, action: { choose(engine.id) }) { details }
+            if !isForFile {
+                Button { setup = Route(engine: engine.id) } label: {
+                    LabeledContent("Setup") { Image(systemName: "chevron.forward").font(.footnote.bold()).accessibilityHidden(true) }
+                }
+                .foregroundStyle(AvaTheme.ink)
+                .accessibilityLabel("Set up \(engine.name)")
             }
-            .foregroundStyle(AvaTheme.ink)
-            .accessibilityLabel("Set up \(engine.name)")
         }
     }
 
@@ -100,6 +112,8 @@ private struct EngineChoiceForm: View {
     private func choose(_ engine: EngineID) {
         Task {
             switch await model.choose(engine) {
+            case .needsLanguage where isForFile: needsLanguage = true
+            case .needsSetup where isForFile: break
             case .needsSetup, .needsLanguage: setup = Route(engine: engine)
             case .chosen, .unavailable: break
             }
@@ -112,13 +126,18 @@ private struct EngineChoiceForm: View {
 struct LanguageScreen: View {
     /// Lists this engine's languages. `nil` lists every engine's.
     var engine: EngineID?
+    /// Chooses for one file. `nil` chooses for new recordings, in Settings.
+    var file: (any EngineChoices)?
+    /// A language that the engine has was chosen.
+    var onChoose: () -> Void = {}
     @Environment(AppServices.self) private var services
     @Environment(AppPreferences.self) private var preferences
 
     var body: some View {
+        let choices = file ?? preferences
         LanguageList(engine: engine, model: EngineChoiceModel(
-            transcription: services.transcription, preferences: preferences, deviceName: SettingsDependencies.deviceName
-        ))
+            transcription: services.transcription, preferences: choices, deviceName: SettingsDependencies.deviceName
+        ), choices: choices, onChoose: onChoose)
         .navigationTitle("Language")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -127,18 +146,19 @@ struct LanguageScreen: View {
 private struct LanguageList: View {
     let engine: EngineID?
     @State var model: EngineChoiceModel
+    let choices: any EngineChoices
+    let onChoose: () -> Void
     @State private var lists: EngineChoiceModel.LanguageLists?
     @State private var search = ""
     @State private var unsupported: String?
-    @Environment(AppPreferences.self) private var preferences
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         List {
             Group {
-                if engine != .appleSpeech, preferences.transcriptionEngine != .appleSpeech, search.isEmpty {
+                if engine != .appleSpeech, choices.transcriptionEngine != .appleSpeech, search.isEmpty {
                     Section {
-                        row(String(localized: "Detect automatically"), isChosen: preferences.transcriptionLanguage == nil) {
+                        row(String(localized: "Detect automatically"), isChosen: choices.transcriptionLanguage == nil) {
                             await model.chooseLanguage(nil)
                             dismiss()
                         }
@@ -175,9 +195,14 @@ private struct LanguageList: View {
         if !shown.isEmpty {
             Section(title) {
                 ForEach(shown, id: \.self) { code in
-                    row(LanguageNames.name(code), isChosen: preferences.transcriptionLanguage == code) {
+                    row(LanguageNames.name(code), isChosen: choices.transcriptionLanguage == code) {
                         await model.chooseLanguage(code)
-                        if isSupported { dismiss() } else { unsupported = message(code) }
+                        if isSupported {
+                            onChoose()
+                            dismiss()
+                        } else {
+                            unsupported = message(code)
+                        }
                     }
                 }
             }
