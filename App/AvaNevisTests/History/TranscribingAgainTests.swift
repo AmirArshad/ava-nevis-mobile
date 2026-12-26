@@ -277,7 +277,7 @@ private let audioOnly = sample("a", status: .failed(code: TranscriptionStatus.au
 }
 
 /// The questions as the system shows them, and the app lock above them.
-@MainActor @Suite(.serialized) struct TranscribingAgainScreenTests {
+@MainActor @Suite(.oneAtATimeOnScreen) struct TranscribingAgainScreenTests {
     private let library = LibraryDouble([failed])
     private let jobs = TranscriptionDouble()
 

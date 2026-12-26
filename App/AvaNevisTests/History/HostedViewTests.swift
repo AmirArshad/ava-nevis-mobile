@@ -44,6 +44,42 @@ final class Hosted {
     }
 }
 
+/// Tests with a window take turns, also between suites: there is one screen, and a view that
+/// another test's window covers may not be updated.
+struct OneAtATimeOnScreen: SuiteTrait, TestTrait, TestScoping {
+    let isRecursive = true
+
+    private actor Turn {
+        private var isTaken = false
+        private var waiting: [CheckedContinuation<Void, Never>] = []
+
+        func take() async {
+            guard isTaken else { return isTaken = true }
+            await withCheckedContinuation { waiting.append($0) }
+        }
+
+        func pass() {
+            if waiting.isEmpty { isTaken = false } else { waiting.removeFirst().resume() }
+        }
+    }
+    private static let turn = Turn()
+
+    func provideScope(for test: Test, testCase: Test.Case?, performing function: @Sendable () async throws -> Void) async throws {
+        // Asked for the suite and for the test too.
+        guard testCase != nil else { return try await function() }
+        await Self.turn.take()
+        do { try await function() } catch {
+            await Self.turn.pass()
+            throw error
+        }
+        await Self.turn.pass()
+    }
+}
+
+extension Trait where Self == OneAtATimeOnScreen {
+    static var oneAtATimeOnScreen: Self { Self() }
+}
+
 /// What the page around the view under test passes down.
 @MainActor @Observable
 private final class Page {
@@ -51,7 +87,7 @@ private final class Page {
     var position: TimeInterval?
 }
 
-@MainActor @Suite(.serialized) struct HostedViewTests {
+@MainActor @Suite(.oneAtATimeOnScreen) struct HostedViewTests {
     private struct Reader: View {
         let page: Page
         let player: PlayerModel

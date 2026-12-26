@@ -165,7 +165,7 @@ import UIKit
         }
     }
 
-    @Test func theScreenFollowsOnlyWhileItIsVisibleAndActive() async throws {
+    @Test(.oneAtATimeOnScreen) func theScreenFollowsOnlyWhileItIsVisibleAndActive() async throws {
         let bench = await RecordBench.recording()
         let levels = bench.recorder.levels
         let stage = Stage()

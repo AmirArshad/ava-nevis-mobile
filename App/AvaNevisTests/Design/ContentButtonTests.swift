@@ -4,7 +4,7 @@ import UIKit
 @testable import AvaNevis
 
 /// The system draws the buttons, so their real size is measured.
-@MainActor @Suite(.serialized) struct ContentButtonTests {
+@MainActor @Suite(.oneAtATimeOnScreen) struct ContentButtonTests {
     @Observable final class Measured { var sizes: [String: CGSize] = [:] }
 
     private struct Probe: View {
