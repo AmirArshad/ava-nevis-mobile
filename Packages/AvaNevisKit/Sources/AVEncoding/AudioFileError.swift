@@ -1,3 +1,4 @@
+import AVCore
 import Foundation
 
 /// What can go wrong when AVEncoding writes, reads or exports an audio file.
@@ -29,6 +30,15 @@ public enum AudioFileError: Error, Hashable, Sendable {
     case closed
     /// A seek to a frame the file does not have.
     case invalidSeek(frame: Int64)
+}
+
+extension AudioFileError: SystemErrorCarrying {
+    public var systemErrorCode: Int32? {
+        switch self {
+        case .cannotOpen(_, let code), .readFailed(_, let code), .writeFailed(_, let code): code
+        default: nil
+        }
+    }
 }
 
 extension URL {

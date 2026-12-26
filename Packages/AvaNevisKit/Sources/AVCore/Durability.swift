@@ -136,6 +136,32 @@ public enum DurableFile {
     }
 }
 
+/// An error of a module of its own that has an `errno` in it. For callers that know the module
+/// only by its interface, as AVImport knows the encoder.
+public protocol SystemErrorCarrying: Error {
+    var systemErrorCode: Int32? { get }
+}
+
+/// The `errno` behind an error, however it was wrapped.
+public func underlyingErrno(_ error: any Error) -> Int32? {
+    if let error = error as? POSIXError { return error.code.rawValue }
+    if let error = error as? DurableFile.Failure {
+        switch error {
+        case .open(_, let code), .sync(_, let code), .makeDirectory(_, let code): return code
+        }
+    }
+    let error = error as NSError
+    if error.domain == NSPOSIXErrorDomain { return Int32(error.code) }
+    if let underlying = error.userInfo[NSUnderlyingErrorKey] as? any Error { return underlyingErrno(underlying) }
+    if error.domain == NSCocoaErrorDomain, error.code == CocoaError.fileWriteOutOfSpace.rawValue { return ENOSPC }
+    return nil
+}
+
+public func isOutOfSpace(_ error: any Error) -> Bool {
+    let code = underlyingErrno(error)
+    return code == ENOSPC || code == EDQUOT
+}
+
 /// Sends each value to every subscriber. The building block behind the
 /// "a new stream for each caller" functions of the service protocols.
 public final class Broadcaster<Value: Sendable>: @unchecked Sendable {
