@@ -137,11 +137,14 @@ public struct ImportedRecording: Hashable, Sendable {
     public var recordingID: RecordingID
     public var title: String
     public var duration: TimeInterval
+    /// Nothing audible was in the file. It is saved all the same, and the screen says so.
+    public var isSilent: Bool
 
-    public init(recordingID: RecordingID, title: String, duration: TimeInterval) {
+    public init(recordingID: RecordingID, title: String, duration: TimeInterval, isSilent: Bool = false) {
         self.recordingID = recordingID
         self.title = title
         self.duration = duration
+        self.isSilent = isSilent
     }
 }
 
