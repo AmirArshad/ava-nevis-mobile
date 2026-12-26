@@ -97,6 +97,8 @@ struct OpenedSound: Sendable {
         // The system fails by itself on such a file that was cut short. Its length is only shown:
         // edits and gaps can make it longer than the sound that a whole file gives.
         case .bySystem: opened(end, nil)
+        // A length that the size cannot hold is only wrong.
+        case .bySystemExactly: opened(end, end <= longest ? end : nil)
         case .stated(let seconds): opened(seconds, seconds)
         case .unknown: opened(nil, nil)
         }

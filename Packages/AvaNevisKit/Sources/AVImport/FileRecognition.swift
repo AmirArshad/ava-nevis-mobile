@@ -48,7 +48,8 @@ final class FileBytes {
 ///
 /// | Cut short | Noticed by |
 /// |---|---|
-/// | MP4, MOV, AIFF, CAF, AU | the system, with an error |
+/// | MP4, MOV | the system, with an error |
+/// | AIFF, CAF, AU | the system, with an error or by the length it reads |
 /// | WAV | the size its header gives the audio |
 /// | MP3 with a Xing, Info or VBRI header | the size or the number of frames in it |
 /// | FLAC | the number of samples in its header |
@@ -65,6 +66,9 @@ struct RecognizedFile: Hashable, Sendable {
         /// As the system reads it from the file, or works it out from the time stamps of a
         /// stream. Good enough to show, and no proof that something is missing.
         case bySystem
+        /// As the system reads it, from a kind of file that has no edits or gaps. Less sound than
+        /// that means that the file was cut short, which the system does not always say.
+        case bySystemExactly
         case stated(TimeInterval)
         /// The file does not say.
         case unknown
@@ -96,11 +100,11 @@ extension RecognizedFile {
             self.init(reader: .system(mimeType: "audio/wav"), leastBytesPerSecond: Self.plainBytesPerSecond)
             isCutShort = try Self.isWAVCutShort(file)
         } else if has("FORM"), has("AIFF", at: 8) || has("AIFC", at: 8) {
-            self.init(reader: .system(mimeType: "audio/aiff"))
+            self.init(reader: .system(mimeType: "audio/aiff"), length: .bySystemExactly)
         } else if has("caff") {
-            self.init(reader: .system(mimeType: "audio/x-caf"))
+            self.init(reader: .system(mimeType: "audio/x-caf"), length: .bySystemExactly)
         } else if has(".snd") {
-            self.init(reader: .system(mimeType: "audio/basic"))
+            self.init(reader: .system(mimeType: "audio/basic"), length: .bySystemExactly)
         } else if has("#!AMR-WB\n") {
             self.init(reader: .system(mimeType: "audio/AMR-WB"), length: .unknown)
         } else if has("#!AMR\n") {

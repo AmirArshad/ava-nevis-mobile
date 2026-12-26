@@ -125,6 +125,14 @@ private final class Listener: @unchecked Sendable {
         #expect(await app.failure(try app.pick(data.prefix(data.count * 3 / 5), as: "cut.\(kind)")) == .damaged)
     }
 
+    /// The system can end such a file early without an error.
+    @Test(arguments: [0.88, 0.9, 0.92, 0.94]) func aCompressedCAFThatLostItsLastSeconds(keeping part: Double) async throws {
+        let file = app.picked("a.caf")
+        try Made.write([Made.tone(seconds: 20)], as: kAudioFormatMPEG4AAC, to: file)
+        let data = try Data(contentsOf: file)
+        #expect(await app.failure(try app.pick(data.prefix(Int(Double(data.count) * part)), as: "cut.caf")) == .damaged)
+    }
+
     @Test(arguments: ["xing.mp3", "vorbis.ogg", "video.mp4"]) func aCommittedFileCutShortIsNeverSaved(_ fixture: String) async throws {
         let data = try Data(contentsOf: app.pick(fixture: fixture))
         #expect(await app.failure(try app.pick(data.prefix(data.count * 3 / 5), as: "cut")) == .damaged)
