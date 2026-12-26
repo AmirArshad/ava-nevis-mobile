@@ -26,6 +26,7 @@ let package = Package(
         .library(name: "AVIntents", targets: ["AVIntents"]),
         .library(name: "AVImport", targets: ["AVImport"]),
         .library(name: "AVSharedFiles", targets: ["AVSharedFiles"]),
+        .library(name: "AVSummaries", targets: ["AVSummaries"]),
     ],
     dependencies: [
         // FluidAudio 0.18.8, Apache-2.0. `traits: []` leaves out text-to-speech,
@@ -65,6 +66,10 @@ let package = Package(
         // Files shared from other apps into the App Group container.
         .target(name: "AVSharedFiles", dependencies: ["AVCore"]),
         .testTarget(name: "AVSharedFilesTests", dependencies: ["AVSharedFiles", "AVCore"]),
+
+        // Summaries of transcripts with the system's on-device model.
+        .target(name: "AVSummaries", dependencies: ["AVCore"]),
+        .testTarget(name: "AVSummariesTests", dependencies: ["AVSummaries", "AVLibrary", "AVCore"]),
 
         // Explicit model setup: consent, download, verify, remove.
         .target(name: "AVModels", dependencies: ["AVCore"], resources: [.process("Resources")]),

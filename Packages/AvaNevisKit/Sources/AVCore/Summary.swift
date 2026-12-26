@@ -268,6 +268,8 @@ public enum SummaryWaitReason: Hashable, Sendable {
 
 public enum SummaryJobState: Hashable, Sendable {
     case waiting(SummaryWaitReason)
+    /// The transcript is read and measured.
+    case preparing
     /// `piece` counts from 1. After the last piece they are brought together.
     case running(piece: Int, of: Int)
     case saving

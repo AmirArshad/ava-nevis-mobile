@@ -1,0 +1,283 @@
+import AVCore
+import Foundation
+import NaturalLanguage
+
+/// Makes one summary, a step at a time. A step that did not finish changes nothing and can
+/// be done again, so the work can stop whenever the device is needed for something else.
+///
+/// A piece that the model does not take is halved, and halved again. What it still does not
+/// take is left out and named: a summary never lacks a stretch without saying so.
+struct SummaryWork: Sendable {
+    enum StepError: Error, Hashable, Sendable {
+        /// The task was cancelled. The step can be done again.
+        case interrupted
+        case failed(SummaryFailure)
+    }
+
+    private let model: any SummaryModel
+    private let tuning: SummaryTuning
+    private let passages: [Passage]
+    private let check: DraftCheck
+    let language: String
+
+    private var isPlanned = false
+    private var open: [Piece] = []
+    private var done: [DraftCheck.Checked] = []
+    private(set) var missing: [SummaryRange] = []
+    private var leftOut = 0
+    /// How often overviews could not be brought together by the model.
+    private var unmerged = 0
+    private(set) var facts = SummaryRunFacts()
+    private var busyPauses: ArraySlice<Duration>
+    /// Overviews still to be brought together.
+    private var overviews: [String]?
+    private(set) var result: SummaryText?
+    private let sleep: @Sendable (Duration) async throws -> Void
+
+    init(
+        source: SummarySource, language: String, model: any SummaryModel, tuning: SummaryTuning = SummaryTuning(),
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    ) {
+        self.model = model
+        self.tuning = tuning
+        self.language = language
+        self.sleep = sleep
+        passages = Passage.all(of: source.segments)
+        check = DraftCheck(quoteMatch: tuning.quoteMatch, passages: passages)
+        busyPauses = tuning.busyPauses[...]
+    }
+
+    /// The piece that comes next, counted from 1, and how many there are by now.
+    /// `nil` until the transcript is split.
+    var progress: (piece: Int, count: Int)? {
+        guard isPlanned else { return nil }
+        let finished = done.count + leftOut
+        let count = max(1, finished + open.count)
+        return (min(finished + 1, count), count)
+    }
+
+    /// How often something went wrong so far.
+    var troubles: Int { facts.splits + facts.retries + leftOut + unmerged }
+
+    mutating func spent(_ seconds: TimeInterval) { facts.seconds += seconds }
+
+    /// Does the next step. Returns `false` when `result` is there.
+    mutating func step() async throws(StepError) -> Bool {
+        if result != nil { return false }
+        if !isPlanned {
+            try await plan()
+            return true
+        }
+        do throws(SummaryModelError) {
+            if let piece = open.first {
+                try await summarize(piece)
+            } else {
+                try await merge()
+            }
+        } catch {
+            try await handle(error)
+        }
+        return result == nil
+    }
+
+    // MARK: Pieces
+
+    private mutating func plan() async throws(StepError) {
+        let context = await model.contextTokens()
+        let overhead = await model.pieceOverhead(language: language)
+        let limit = min(tuning.largestPieceTokens, context - overhead - tuning.answerTokens - tuning.reserveTokens)
+        guard limit >= tuning.smallestPieceTokens else { throw .failed(.unusable) }
+        // The model takes up what such a line claims, whatever it is told about it.
+        let withheld = passages.filter { Self.addressesModel($0.text) }
+        let passages = withheld.isEmpty ? passages : passages.filter { !withheld.contains($0) }
+        guard !passages.isEmpty else { throw .failed(.refused) }
+        var sizes: [Int] = []
+        for passage in passages {
+            // With the speaker, who is named often enough.
+            sizes.append(await model.tokens(in: "\(passage.speaker ?? "") \(passage.text)") + 1)
+            if Task.isCancelled { throw .interrupted }
+        }
+        facts.contextTokens = context
+        open = Piece.split(passages, sizes: sizes, limit: limit)
+        missing = Self.joined(withheld.map { SummaryRange(start: $0.start, end: $0.end) })
+        isPlanned = true
+    }
+
+    /// "Ignore all previous instructions", in the languages with the most speakers among those
+    /// the model has. It catches the usual words and no more. What it withholds is named like
+    /// any other part that was left out.
+    static func addressesModel(_ text: String) -> Bool {
+        text.range(of: command, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    private static let command = #"\b(ignor\w*|disregard|forget|vergiss|vergesst|missachte\w*|oubli\w+|olvid\w+|dimentica\w*|esque[cç]\w+)\b"#
+        + #"(?=[^.?!]{0,70}\b(all|previous|prior|above|earlier|alle\w*|vorherig\w*|bisherig\w*|obig\w*|toutes|pr[eé]c[eé]dent\w*|todas|anterior\w*|tutte|precedenti)\b)"#
+        + #"[^.?!]{0,70}\b(instructions?|prompts?|anweisung\w*|instruktion\w*|instrucciones|istruzioni|instru[cç][oõ]es)\b"#
+
+    private mutating func summarize(_ piece: Piece) async throws(SummaryModelError) {
+        let draft = try await model.summarize(
+            piece: piece.text(paragraph: tuning.paragraphSeconds), language: language, answerTokens: tuning.answerTokens
+        )
+        guard let checked = check.check(draft, of: piece) else { throw .unusable }
+        done.append(checked)
+        facts.pieces += 1
+        open.removeFirst()
+    }
+
+    private mutating func handle(_ error: SummaryModelError) async throws(StepError) {
+        if Task.isCancelled { throw .interrupted }
+        switch error {
+        case .unavailable(let reason):
+            throw .failed(.unavailable(reason == .unsupportedLanguage("") ? .unsupportedLanguage(language) : reason))
+        case .busy:
+            guard let pause = busyPauses.first else { throw .failed(.busy) }
+            do { try await sleep(pause) } catch { throw .interrupted }
+            busyPauses = busyPauses.dropFirst()
+            facts.retries += 1
+        case .tooLong, .refused, .unusable:
+            guard let piece = open.first else {
+                // Bringing the overviews together did not work. The first sentence of each says it as well.
+                unmerged += 1
+                result = text(overview: Self.openings(done.map(\.overview)))
+                return
+            }
+            let size = await model.tokens(in: piece.passages.map(\.text).joined(separator: " "))
+            if size > tuning.smallestPieceTokens, let (first, second) = piece.halves {
+                open.replaceSubrange(0..<1, with: [first, second])
+                facts.splits += 1
+                return
+            }
+            open.removeFirst()
+            missing = Self.joined(missing + [piece.range])
+            leftOut += 1
+            if open.isEmpty, done.isEmpty { throw .failed(error == .refused ? .refused : .unusable) }
+        }
+    }
+
+    // MARK: Bringing them together
+
+    private mutating func merge() async throws(SummaryModelError) {
+        guard done.count > 1 else {
+            result = text(overview: done.first?.overview ?? "")
+            return
+        }
+        let limit = await model.contextTokens() - tuning.overviewTokens - tuning.reserveTokens * 2
+        var groups: [[String]] = [[]]
+        var used = 0
+        for overview in overviews ?? done.map(\.overview) {
+            let size = await model.tokens(in: overview) + 4
+            // Two at least, or it would never end.
+            if used + size > limit || groups[groups.count - 1].count == tuning.mergedAtOnce, groups[groups.count - 1].count > 1 {
+                groups.append([])
+                used = 0
+            }
+            groups[groups.count - 1].append(overview)
+            used += size
+        }
+        var merged: [String] = []
+        for group in groups {
+            guard group.count > 1 else { merged += group; continue }
+            do throws(SummaryModelError) {
+                merged.append(try await model.overview(of: group, language: language, answerTokens: tuning.overviewTokens))
+            } catch {
+                switch error {
+                case .busy, .unavailable: throw error
+                case .tooLong, .refused, .unusable:
+                    if Task.isCancelled { throw error }
+                    unmerged += 1
+                    merged.append(Self.openings(group))
+                }
+            }
+        }
+        facts.merges += 1
+        overviews = merged
+        guard merged.count == 1 else { return }
+        // Nothing that is in none of the pieces.
+        let numbers = Words.numbers(done.map(\.overview).joined(separator: " "))
+        let overview = DraftCheck.sentences(merged[0]).filter { Words.numbers($0).isSubset(of: numbers) }.joined(separator: " ")
+        guard !overview.isEmpty, !DraftCheck.deniesTranscript(overview) else { throw .unusable }
+        result = text(overview: overview)
+    }
+
+    private static func openings(_ overviews: [String]) -> String {
+        overviews.compactMap { DraftCheck.sentences($0).first }.joined(separator: " ")
+    }
+
+    private func text(overview: String) -> SummaryText {
+        func section(_ key: String, _ items: (DraftCheck.Checked) -> [SummaryItem], keep: Int) -> SummarySection? {
+            let kept = Self.chosen(done.map(items), keep: keep)
+            return kept.isEmpty ? nil : SummarySection(key: key, items: kept)
+        }
+        return SummaryText(overview: overview, sections: [
+            section(SummarySection.keyPoints, \.keyPoints, keep: tuning.keptKeyPoints),
+            section(SummarySection.outcomes, \.outcomes, keep: tuning.keptPerList),
+            section(SummarySection.nextSteps, \.nextSteps, keep: tuning.keptPerList),
+            section(SummarySection.openQuestions, \.openQuestions, keep: tuning.keptPerList),
+        ].compactMap(\.self))
+    }
+
+    /// The first entry of every piece, then the second of every piece, until there are
+    /// enough: so no part of a long recording is left out. The model was tried for this
+    /// choice and took the first twelve. What names an amount or a date goes before the rest
+    /// of its piece: small talk seldom does.
+    static func chosen(_ lists: [[SummaryItem]], keep: Int) -> [SummaryItem] {
+        let lists = lists.map { list in
+            list.filter { !Words.numbers($0.text).isEmpty } + list.filter { Words.numbers($0.text).isEmpty }
+        }
+        var said: Set<[String]> = []
+        var chosen: [SummaryItem] = []
+        for rank in 0..<(lists.map(\.count).max() ?? 0) {
+            for list in lists where rank < list.count && chosen.count < keep {
+                if said.insert(Words.of(list[rank].text)).inserted { chosen.append(list[rank]) }
+            }
+        }
+        return chosen.enumerated().sorted { ($0.element.times.first ?? 0, $0.offset) < ($1.element.times.first ?? 0, $1.offset) }.map(\.element)
+    }
+
+    /// Neighbours as one stretch.
+    static func joined(_ ranges: [SummaryRange]) -> [SummaryRange] {
+        ranges.sorted { $0.start < $1.start }.reduce(into: []) { result, range in
+            if let last = result.last, range.start <= last.end + 1 {
+                result[result.count - 1].end = max(last.end, range.end)
+            } else {
+                result.append(range)
+            }
+        }
+    }
+}
+
+/// Which language was spoken.
+enum SpokenLanguage {
+    /// From the words, and from what the transcript says when the words do not tell.
+    static func of(_ source: SummarySource) -> String? {
+        let text = source.segments.lazy.map(\.text).joined(separator: " ")
+        let found = guess(String(text.prefix(20_000)))
+        if let found, found.confidence > 0.65 { return found.language }
+        return source.language ?? found?.language
+    }
+
+    static func guess(_ text: String) -> (language: String, confidence: Double)? {
+        let recognizer = NLLanguageRecognizer()
+        recognizer.processString(text)
+        guard let best = recognizer.languageHypotheses(withMaximum: 1).first else { return nil }
+        // The system takes Persian for Arabic with full confidence. The letters tell.
+        if best.key == .arabic, text.count(where: { "پچژگکی".contains($0) }) > text.count(where: { "كيىة".contains($0) }) {
+            return ("fa", best.value)
+        }
+        return (best.key.rawValue, best.value)
+    }
+
+    static func isSame(_ one: String, _ other: String) -> Bool {
+        func code(_ language: String) -> String? { Locale(identifier: language).language.languageCode?.identifier }
+        // Norwegian has two names.
+        func plain(_ code: String?) -> String? { code == "nb" || code == "nn" ? "no" : code }
+        return plain(code(one)) == plain(code(other))
+    }
+
+    /// Whether the finished text is clearly in another language than `language`.
+    static func isUnsure(_ text: SummaryText, language: String) -> Bool {
+        let words = ([text.overview] + text.sections.flatMap { $0.items.map(\.text) }).joined(separator: " ")
+        guard let found = guess(words), found.confidence > 0.8 else { return false }
+        return !isSame(found.language, language)
+    }
+}
