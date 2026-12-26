@@ -49,6 +49,13 @@ enum ImportFailures {
         }
     }
 
+    /// iOS opens fewer kinds than macOS. It reports Ogg Vorbis and AMR as an unknown error, with
+    /// this one inside.
+    private static func hasNoDecoder(_ error: any Error) -> Bool {
+        let underlying = (error as NSError).userInfo[NSUnderlyingErrorKey] as? NSError
+        return underlying?.domain == NSOSStatusErrorDomain && underlying?.code == Int(kAudioFormatUnsupportedDataFormatError)
+    }
+
     static func writing(_ error: any Error) -> ImportError {
         let isFull = [ENOSPC, EDQUOT].contains((error as? any SystemErrorCarrying)?.systemErrorCode) || isOutOfSpace(error)
         return isFull ? .notEnoughSpace(needed: nil) : .saveFailed(reason: ErrorReason.text(error))
@@ -57,6 +64,7 @@ enum ImportFailures {
     private static func reading(_ error: any Error) -> ImportError {
         // It was tried again, more than once.
         if isInterruption(error) { return .stalled }
+        if hasNoDecoder(error) { return .unsupported }
         if let error = error as? AVError {
             switch error.code {
             case .contentIsProtected, .contentIsNotAuthorized, .applicationIsNotAuthorized: return .protected

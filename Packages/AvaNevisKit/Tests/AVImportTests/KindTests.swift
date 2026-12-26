@@ -4,6 +4,17 @@ import AVFAudio
 import Foundation
 import Testing
 
+/// Kinds that macOS opens and iOS 27.3 in the simulator does not. A real device has not been asked.
+let unknownToTheSimulator: [String] = {
+    #if targetEnvironment(simulator)
+    ["vorbis.ogg", "speech.amr", "stream.ts"]
+    #else
+    []
+    #endif
+}()
+
+private let highestRate = unknownToTheSimulator.isEmpty ? 384_000 : 192_000
+
 /// Which files are taken, whatever they are called.
 @Suite struct KindTests {
     let app = try! TestApp()
@@ -40,9 +51,13 @@ import Testing
 
     @Test(arguments: [
         ("xing.mp3", 3.1, true), ("plain.mp3", 3.1, false), ("vorbis.ogg", 1, false), ("speech.amr", 3, false), ("stream.ts", 1, true),
-    ], [nil, "movie.mp4", "sound"])
+    ].filter { !unknownToTheSimulator.contains($0.0) }, [nil, "movie.mp4", "sound"])
     func soundInCommittedFiles(_ fixture: (String, Double, Bool), named name: String?) async throws {
         try await check(try app.pick(fixture: fixture.0, as: name), seconds: fixture.1, claimed: fixture.2)
+    }
+
+    @Test(arguments: unknownToTheSimulator) func whatTheSystemCannotOpenIsNotCalledDamaged(_ fixture: String) async throws {
+        #expect(await app.failure(try app.pick(fixture: fixture)) == .unsupported)
     }
 
     @Test(arguments: [nil, "sound.mp3"]) func rawAACAndAU(named name: String?) async throws {
@@ -64,6 +79,20 @@ import Testing
         let file = app.picked("old.wav")
         try Movie(sound: Made.tone(seconds: 2, rate: Movie.rate), brand: brand).write(to: file)
         try await check(file, seconds: 2)
+    }
+
+    /// The headers of a whole file can count more time than there is sound.
+    @Test func aTrackThatIsLongerThanItsSound() async throws {
+        let file = app.picked("Edited.mov")
+        try Movie(sound: Made.tone(seconds: 2, rate: Movie.rate), emptyEnd: 5).write(to: file)
+        let result = try await app.run(file)
+        #expect(result.duration > 1.9 && result.duration < 7.1)
+        #expect(!result.isSilent)
+    }
+
+    @Test func aLongWAV() async throws {
+        let sound = Made.tone(seconds: 2)
+        try await check(try app.pick(Made.longWAV(sound, claiming: UInt64(sound.count * 2)), as: "a.wav"), seconds: 2)
     }
 
     @Test func oggOpusGoesThroughTheAppsOwnDecoder() async throws {
@@ -125,7 +154,7 @@ import Testing
         #expect(amplitude(of: 2_000, in: sound, 0.2..<0.8) < 0.003)
     }
 
-    @Test(arguments: [(500, false), (999, false), (1_000, true), (192_000, true), (384_000, true), (384_001, false), (500_000, false), (0, false)])
+    @Test(arguments: [(500, false), (999, false), (1_000, true), (192_000, true), (highestRate, true), (384_001, false), (500_000, false), (0, false)])
     func sampleRates(rate: Int, isTaken: Bool) async throws {
         let file = try app.pick(Made.wav([Made.tone(100, seconds: 1, rate: max(rate, 500))], rate: rate), as: "a.wav")
         if isTaken {

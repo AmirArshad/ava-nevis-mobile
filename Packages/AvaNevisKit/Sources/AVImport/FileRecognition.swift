@@ -62,10 +62,9 @@ struct RecognizedFile: Hashable, Sendable {
     }
 
     enum Length: Hashable, Sendable {
-        /// As the system reads it from the file. Less sound than that means a damaged file.
+        /// As the system reads it from the file, or works it out from the time stamps of a
+        /// stream. Good enough to show, and no proof that something is missing.
         case bySystem
-        /// As the system works it out from the time stamps of a stream. Good enough to show.
-        case bySystemRoughly
         case stated(TimeInterval)
         /// The file does not say.
         case unknown
@@ -114,7 +113,7 @@ extension RecognizedFile {
             // A QuickTime file from before there was an `ftyp`.
             self.init(reader: .system(mimeType: "video/quicktime"))
         } else if start.first == 0x47, try file.read(1, at: 188) == [0x47], try file.read(1, at: 376) == [0x47] {
-            self.init(reader: .system(mimeType: "video/mp2t"), length: .bySystemRoughly)
+            self.init(reader: .system(mimeType: "video/mp2t"))
         } else {
             try self.init(tagged: file, start: start)
         }
@@ -134,7 +133,10 @@ extension RecognizedFile {
             let body = offset + 8
             switch String(decoding: header[0..<4], as: UTF8.self) {
             case "ds64":
-                longSize = try Int64(bitPattern: littleEndian(file.read(16, at: body).dropFirst(8)))
+                let stated = try Int64(bitPattern: littleEndian(file.read(16, at: body).dropFirst(8)))
+                // More than a disk can hold: the header is wrong.
+                guard stated >= 0 else { return true }
+                longSize = stated
             case "fmt ":
                 let format = try file.read(12, at: body)
                 guard format.count == 12 else { return true }

@@ -461,6 +461,17 @@ private actor Gate {
         #expect(await app.importer().removeLeftovers() == ["Talk"])
     }
 
+    /// As before the first unlock after a restart.
+    @Test func aNoteThatCannotBeReadNowIsKept() async throws {
+        let id = ImportID(), staging = StagingFolder(url: app.directories.importStaging)
+        let note = try staging.make(.init(id: id, title: "Talk")).appendingPathComponent(StagingFolder.noteName).path
+        chmod(note, 0)
+        #expect(await app.importer().removeLeftovers() == [])
+        chmod(note, 0o600)
+        #expect(await app.importer().removeLeftovers() == ["Talk"])
+        #expect(app.staged == [])
+    }
+
     @Test func aSaveThatFails() async throws {
         let importer = app.importer(library: BrokenLibrary()) { $0.open = { _ in .made(pieces: 2) } }
         guard case .saveFailed = await app.failure(try file(), with: importer) else { return #expect(Bool(false)) }

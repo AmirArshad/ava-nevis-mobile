@@ -138,7 +138,7 @@ private final class Listener: @unchecked Sendable {
     }
 
     /// These say nowhere how long they are. Written down here, so that a change is noticed.
-    @Test(arguments: ["plain.mp3", "stream.ts", "speech.amr"]) func aStreamCutShortCannotBeTold(_ fixture: String) async throws {
+    @Test(arguments: ["plain.mp3", "stream.ts", "speech.amr"].filter { !unknownToTheSimulator.contains($0) }) func aStreamCutShortCannotBeTold(_ fixture: String) async throws {
         let data = try Data(contentsOf: app.pick(fixture: fixture))
         let result = try await app.run(app.pick(data.prefix(data.count * 3 / 5), as: "cut"))
         #expect(result.duration > 0.2)
@@ -149,11 +149,17 @@ private final class Listener: @unchecked Sendable {
         #expect(await app.failure(file) == .damaged)
     }
 
+    @Test(arguments: [0x8000_0000_0000_0000, 0xFFFF_FFFF_FFFF_FFFF, 0x7FFF_FFFF_FFFF_FFFF] as [UInt64])
+    func aLongWAVWithAnImpossibleSize(_ size: UInt64) async throws {
+        #expect(await app.failure(try app.pick(Made.longWAV(Made.tone(seconds: 2), claiming: size), as: "a.wav")) == .damaged)
+    }
+
     /// Any bytes may come, and none of them may crash the app or be saved as nothing.
     @Test func damagedBytesNeverCrash() async throws {
         var random = SystemRandomNumberGenerator()
-        for fixture in ["xing.mp3", "vorbis.ogg", "video.mp4", "stream.ts", "speech.amr"] {
-            let original = try Data(contentsOf: app.pick(fixture: fixture))
+        let committed = try ["xing.mp3", "vorbis.ogg", "video.mp4", "stream.ts", "speech.amr"].map { try Data(contentsOf: app.pick(fixture: $0)) }
+        let sound = Made.tone(seconds: 1)
+        for original in committed + [Made.wav([sound]), Made.longWAV(sound, claiming: UInt64(sound.count * 2))] {
             for round in 0..<6 {
                 var data = original
                 for _ in 0..<20 { data[Int.random(in: 0..<(round < 3 ? 64 : data.count), using: &random)] = .random(in: 0...255, using: &random) }

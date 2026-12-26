@@ -36,6 +36,13 @@ enum Made {
             + Data("data".utf8) + size.little + audio
     }
 
+    /// A WAV for more than 4 GB, which states the size of its sound in a chunk of its own.
+    static func longWAV(_ channel: [Float], claiming: UInt64) -> Data {
+        let short = wav([channel], claiming: .max)
+        return Data("RF64".utf8) + UInt32.max.little + Data("WAVEds64".utf8) + UInt32(28).little
+            + UInt64(short.count + 28).little + claiming.little + UInt64(channel.count).little + UInt32(0).little + short.dropFirst(12)
+    }
+
     /// Written by the system.
     static func write(_ channels: [[Float]], rate: Double = 48_000, as type: AudioFormatID, to url: URL, layout: AudioChannelLayoutTag? = nil) throws {
         var settings: [String: Any] = [AVFormatIDKey: type, AVSampleRateKey: rate, AVNumberOfChannelsKey: channels.count]
@@ -71,6 +78,8 @@ struct Movie {
     var unusedReference: String?
     /// Seconds before the sound starts, by an edit list.
     var start = 0
+    /// Seconds without sound that an edit list adds at the end.
+    var emptyEnd = 0
     /// What the headers claim, in seconds.
     var claimed: Int?
     var codec = "sowt"
@@ -87,7 +96,7 @@ struct Movie {
 
     private func moov(soundAt offset: Int64) -> Data {
         let rate = UInt32(Self.rate), frames = UInt32(sound.count)
-        let length = claimed.map { UInt32($0) * rate } ?? frames, total = length + UInt32(start) * rate
+        let length = claimed.map { UInt32($0) * rate } ?? frames, total = length + UInt32(start + emptyEnd) * rate
         let matrix = [0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x4000_0000].map { UInt32($0).big }.reduce(Data(), +)
         var entries = [Data]()
         switch reference {
@@ -105,9 +114,11 @@ struct Movie {
             "mdia", full("mdhd", Data(count: 8), rate.big, length.big, Data(count: 4)), full("hdlr", Data("mhlrsoun".utf8), Data(count: 13)),
             box("minf", full("smhd", Data(count: 4)), box("dinf", full("dref", UInt32(entries.count).big, entries.reduce(Data(), +))), table)
         )
-        let edits = start == 0 ? Data() : box("edts", full(
-            "elst", UInt32(2).big, (UInt32(start) * rate).big + UInt32.max.big + UInt32(0x10000).big, length.big + UInt32(0).big + UInt32(0x10000).big
-        ))
+        func edit(_ length: UInt32, from start: UInt32) -> Data { length.big + start.big + UInt32(0x10000).big }
+        var list = [edit(length, from: 0)]
+        if start > 0 { list.insert(edit(UInt32(start) * rate, from: .max), at: 0) }
+        if emptyEnd > 0 { list.append(edit(UInt32(emptyEnd) * rate, from: .max)) }
+        let edits = list.count == 1 ? Data() : box("edts", full("elst", UInt32(list.count).big, list.reduce(Data(), +)))
         return box(
             "moov",
             full("mvhd", Data(count: 8), rate.big, total.big, UInt32(0x10000).big, UInt16(0x100).big, Data(count: 10), matrix, Data(count: 24), UInt32(2).big),

@@ -61,9 +61,9 @@ struct OpenedSound: Sendable {
             AVURLAssetOverrideMIMETypeKey: mimeType,
             // The header documents another default than the one that was found.
             AVURLAssetReferenceRestrictionsKey: NSNumber(value: AVAssetReferenceRestrictions.forbidAll.rawValue),
-            // An exact length can cost a look at the whole file.
-            AVURLAssetPreferPreciseDurationAndTimingKey: false,
         ])
+        // Not `AVURLAssetPreferPreciseDurationAndTimingKey: false`, although that is the documented
+        // default: with it iOS 27.3 (simulator) opened no WAV, AIFF or CAF file (-17770).
         let (tracks, isProtected) = try await asset.load(.tracks, .hasProtectedContent)
         guard !isProtected else { throw ImportError.protected }
         let audio = tracks.filter { $0.mediaType == .audio }
@@ -94,10 +94,9 @@ struct OpenedSound: Sendable {
             OpenedSound(kind: kind, trackCount: audio.count, claimed: claimed, expected: expected, longest: longest, start: start)
         }
         return switch length {
-        // The system fails by itself on such a file that was cut short. A length that the size
-        // cannot hold is only wrong.
-        case .bySystem: opened(end, end <= longest ? end : nil)
-        case .bySystemRoughly: opened(end, nil)
+        // The system fails by itself on such a file that was cut short. Its length is only shown:
+        // edits and gaps can make it longer than the sound that a whole file gives.
+        case .bySystem: opened(end, nil)
         case .stated(let seconds): opened(seconds, seconds)
         case .unknown: opened(nil, nil)
         }
@@ -137,8 +136,10 @@ private final class AssetSource: SoundSource, @unchecked Sendable {
     func close() { reader.cancelReading() }
 }
 
-/// One audio track as mono, with silence where it has none, so that every position in it is
-/// the position in the file.
+/// One audio track as mono, with silence where its time stamps leave a gap, so that a position
+/// in it is the position in the file. In rare files the system closes a gap and says nothing:
+/// a compressed sample that lasts for seconds, an edit longer than the sound. What follows is
+/// early then.
 private final class TrackSound {
     let output: AVAssetReaderTrackOutput
     /// Frames handed out or waiting in `silence` and `held`.
@@ -189,7 +190,7 @@ private final class TrackSound {
         // is filled here. The importer ends the silence that a wrong time stamp asks for.
         let start = buffer.presentationTimeStamp
         if start.isNumeric {
-            let frame = Int64(min(start.seconds, ImportLimits.maxDuration + 1) * Double(PCMFormat.capture.sampleRate))
+            let frame = Int64(min(max(0, start.seconds), ImportLimits.maxDuration + 1) * Double(PCMFormat.capture.sampleRate))
             if frame - position > Self.smallestGap {
                 silence = Int(frame - position)
                 position = frame

@@ -57,13 +57,15 @@ struct StagingFolder: Sendable {
         remove(name)
     }
 
-    /// Everything that is there, with the notes that can be read.
+    /// Everything that is there, with the notes. Leaves out a folder whose note cannot be read
+    /// now, as before the first unlock: a later launch can still tell about it.
     func leftovers() -> [(name: String, note: Note?)] {
         guard Self.type(of: url) == S_IFDIR else { return [] }
-        return ((try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []).sorted().map { name in
+        return ((try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []).sorted().compactMap { name in
             let file = url.appendingPathComponent(name, isDirectory: true).appendingPathComponent(Self.noteName, isDirectory: false)
             guard Self.type(of: url.appendingPathComponent(name, isDirectory: false)) == S_IFDIR, Self.type(of: file) == S_IFREG else { return (name, nil) }
-            return (name, (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(Note.self, from: $0) })
+            guard let data = try? Data(contentsOf: file) else { return nil }
+            return (name, try? JSONDecoder().decode(Note.self, from: data))
         }
     }
 
