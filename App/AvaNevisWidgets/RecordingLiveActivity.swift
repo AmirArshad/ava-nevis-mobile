@@ -32,14 +32,12 @@ struct RecordingLiveActivity: Widget {
                         .padding(.trailing, 4)
                 }
                 DynamicIslandExpandedRegion(.center) {
-                    StatusWords(display: display)
+                    // The second line has no room between the symbol and the time.
+                    StatusWords(display: display, showsDetail: display.controls.isEmpty)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    HStack(spacing: 12) {
-                        if display.isLive { LevelBars(levels: display.levels).frame(height: 28) }
-                        ActivityControls(display: display, fillsWidth: !display.isLive)
-                    }
+                    IslandControls(display: display)
                 }
             } compactLeading: {
                 StatusSymbol(display: display)
@@ -59,6 +57,34 @@ struct RecordingLiveActivity: Widget {
                     .accessibilityLabel(Text(display.title))
             }
             .keylineTint(display.tone.color)
+        }
+    }
+}
+
+/// What stands below the title in the expanded island.
+private struct IslandControls: View {
+    let display: RecordingActivityDisplay
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        VStack(spacing: 6) {
+            if let detail = display.detail, !display.controls.isEmpty, typeSize < .xxLarge {
+                Text(detail)
+                    .font(.subheadline)
+                    .foregroundStyle(Color(.textSecondary))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    // The title above says it to VoiceOver.
+                    .accessibilityHidden(true)
+            }
+            HStack(spacing: 12) {
+                // As on the Lock Screen, the buttons matter more than the level when the
+                // text is large.
+                if display.isLive, typeSize < .xxLarge {
+                    LevelBars(levels: display.levels).frame(height: 28)
+                }
+                ActivityControls(display: display, fillsWidth: !display.isLive || typeSize >= .xxLarge)
+            }
         }
     }
 }
@@ -110,6 +136,7 @@ private struct StatusSymbol: View {
 
 private struct StatusWords: View {
     let display: RecordingActivityDisplay
+    var showsDetail = true
     @Environment(\.dynamicTypeSize) private var typeSize
 
     /// The system cuts off what is taller than 160 points, and at the bottom are the
@@ -123,7 +150,7 @@ private struct StatusWords: View {
             Text(display.title)
                 .font(longNotice ? .subheadline.bold() : .headline)
                 .foregroundStyle(Color(.textPrimary))
-            if let detail = display.detail, !isTight {
+            if let detail = display.detail, showsDetail, !isTight {
                 Text(detail)
                     .font(longNotice ? .footnote : .subheadline)
                     .foregroundStyle(Color(.textSecondary))
