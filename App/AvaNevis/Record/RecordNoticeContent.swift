@@ -1,6 +1,7 @@
 import AVCore
 
 /// What a notice shows, and where. Pure, so that every result is covered by a test.
+/// Import says its results with it too, see `ImportResult`.
 struct RecordNoticeContent: Equatable {
     enum Place {
         /// A low banner in the room above the status, where it moves nothing: the audio is
@@ -26,7 +27,9 @@ struct RecordNoticeContent: Equatable {
     /// What became of the transcription, once that is known.
     var outcome: Outcome?
     var actions: [Action]
+}
 
+extension RecordNoticeContent {
     init(_ notice: RecordNotice, device: String, canOpenHistory: Bool) {
         switch notice {
         case .problem(let problem):
@@ -68,6 +71,7 @@ extension RecordNoticeContent.Outcome {
         case .audioOnly: "waveform"
         case .queued(_, .waiting): "clock"
         case .queued(_, .preparing), .queued(_, .running): "hourglass"
+        case .noSpeech: "text.bubble"
         default: nil
         }
     }

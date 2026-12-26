@@ -36,6 +36,49 @@ struct TranscriptionHandoff: Sendable {
         return .queued(engine: name, state: await transcription.jobState(for: id) ?? .waiting(.queued))
     }
 
+    /// Queues the recording and shows what becomes of it: first the answer of the queue, then
+    /// each new state of its job until the returned task is cancelled. `nil` when no job
+    /// was queued.
+    @MainActor func follow(
+        _ id: RecordingID, options: RecordingOptions?, show: @escaping @MainActor (TranscriptionOutcome) -> Void
+    ) async -> Task<Void, Never>? {
+        // Before the job exists, so that none of its states is missed.
+        let updates = await transcription.jobUpdates()
+        let first = await run(id, options: options)
+        guard case .queued(let engine, let state) = first else {
+            show(first)
+            return nil
+        }
+        show(await outcome(engine: engine, state: state, of: id))
+        return Task {
+            for await update in updates where update.recordingID == id {
+                let outcome = await outcome(engine: engine, state: update.state, of: id)
+                guard !Task.isCancelled else { return }
+                show(outcome)
+            }
+        }
+    }
+
+    /// A job can complete without a word, and that is not a transcript to look forward to.
+    private func outcome(engine: String, state: TranscriptionJobState, of id: RecordingID) async -> TranscriptionOutcome {
+        if state == .completed, let transcript = try? await library.transcript(for: id), transcript.segments.isEmpty {
+            return .noSpeech
+        }
+        return .queued(engine: engine, state: state)
+    }
+
+    /// What will happen to a recording that is saved with this request.
+    func plan(for request: TranscriptionRequest?) async -> AfterStopPlan {
+        guard let request else { return .noEngine }
+        let name = await engineName(request.engine)
+        return switch await transcription.availability(of: request.engine, language: request.language) {
+        case .ready: .transcribe(engine: name)
+        case .needsSetup: .needsSetup(engine: name)
+        case .unsupportedLanguage: .unsupportedLanguage(engine: name)
+        case .unsupportedDevice(let reason): .unsupportedDevice(engine: name, reason: reason)
+        }
+    }
+
     func engineName(_ id: EngineID) async -> String {
         await transcription.engines().first { $0.id == id }?.name ?? id.rawValue
     }

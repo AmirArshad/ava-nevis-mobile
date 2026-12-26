@@ -59,4 +59,25 @@ import Testing
         #expect(await run(sample("a", request: parakeet)) == outcome)
         #expect(await queue.enqueued.isEmpty)
     }
+
+    /// What Record and Import show below a saved recording.
+    @MainActor @Test func aTranscriptWithoutWordsIsNotASuccess() async {
+        final class Shown { var outcomes: [TranscriptionOutcome] = [] }
+        let run = EngineRun(engine: .parakeetV3, engineLabel: "P", model: "m", requestedCompute: "all", deviceModel: "",
+                            osVersion: "", appVersion: "", completedAt: .now)
+        let spoken = TranscriptSegment(start: 0, end: 1, text: "Hello", speaker: nil)
+        for (segments, expected) in [([], TranscriptionOutcome.noSpeech), ([spoken], .queued(engine: "Parakeet v3", state: .completed))] {
+            let library = LibraryDouble([sample("a", request: parakeet)])
+            await library.set(Transcript(segments: segments, language: nil, duration: 1, engineRun: run), for: id)
+            let shown = Shown()
+            let watch = await TranscriptionHandoff(library: library, transcription: queue)
+                .follow(id, options: nil) { shown.outcomes.append($0) }
+            #expect(shown.outcomes == [.queued(engine: "Parakeet v3", state: .waiting(.queued))])
+            queue.updates.send(.init(recordingID: RecordingID("b"), engine: .parakeetV3, state: .completed))
+            queue.updates.send(.init(recordingID: id, engine: .parakeetV3, state: .completed))
+            #expect(await eventually { shown.outcomes.last == expected })
+            #expect(shown.outcomes.count == 2)
+            watch?.cancel()
+        }
+    }
 }

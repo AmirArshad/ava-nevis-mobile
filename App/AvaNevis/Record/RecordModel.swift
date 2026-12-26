@@ -245,16 +245,10 @@ final class RecordModel {
     func refreshPlan() async {
         guard !preferences.recordAudioOnly else { return plan = .audioOnly }
         guard let request = preferences.transcriptionRequest else { return plan = .noEngine }
-        let name = await handoff.engineName(request.engine)
-        let availability = await services.transcription.availability(of: request.engine, language: request.language)
+        let found = await handoff.plan(for: request)
         // The user may have changed the choice meanwhile.
         guard preferences.transcriptionRequest == request else { return }
-        plan = switch availability {
-        case .ready: .transcribe(engine: name)
-        case .needsSetup: .needsSetup(engine: name)
-        case .unsupportedLanguage: .unsupportedLanguage(engine: name)
-        case .unsupportedDevice(let reason): .unsupportedDevice(engine: name, reason: reason)
-        }
+        plan = found
     }
 
     private func receive(_ new: RecorderStatus) {
@@ -531,16 +525,10 @@ final class RecordModel {
         self.options = nil
         canAskForNotifications = await system.canAskForNotifications()
 
-        let updates = await services.transcription.jobUpdates()
-        let outcome = await handoff.run(recording.recordingID, options: options)
-        setOutcome(outcome, for: recording.recordingID)
-        guard case .queued(let engine, _) = outcome, isShowing(recording.recordingID) else { return }
-        jobWatch = Task { [weak self, id = recording.recordingID] in
-            for await update in updates where update.recordingID == id {
-                guard let self, !Task.isCancelled else { return }
-                self.setOutcome(.queued(engine: engine, state: update.state), for: id)
-            }
-        }
+        let id = recording.recordingID
+        let watch = await handoff.follow(id, options: options) { [weak self] in self?.setOutcome($0, for: id) }
+        // The notice can be gone by now.
+        if isShowing(id) { jobWatch = watch } else { watch?.cancel() }
     }
 
     private func setOutcome(_ outcome: TranscriptionOutcome, for id: RecordingID) {

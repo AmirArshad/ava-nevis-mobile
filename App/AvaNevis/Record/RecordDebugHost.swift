@@ -45,6 +45,7 @@ struct RecordDebugHost: View {
                     Tab("Record", systemImage: "mic", value: 0) {
                         RecordScreen(model: stage.model)
                     }
+                    Tab("Import", systemImage: "tray.and.arrow.down", value: 3) { Text(verbatim: "Debug host") }
                     Tab("History", systemImage: "clock.arrow.circlepath", value: 1) { Text(verbatim: "Debug host") }
                     Tab("Settings", systemImage: "gearshape", value: 2) { Text(verbatim: "Debug host") }
                 }
