@@ -373,6 +373,13 @@ private struct ModelRow<Status: View>: View {
                         Spacer(minLength: AvaTheme.gap)
                         status()
                     }
+                    // A long name wraps, and the status keeps its column.
+                    HStack(spacing: AvaTheme.gap) {
+                        Text(name)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(idealWidth: 150, maxWidth: .infinity, alignment: .leading)
+                        status().fixedSize(horizontal: true, vertical: false)
+                    }
                     stacked
                 }
             }

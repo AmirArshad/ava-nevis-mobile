@@ -119,7 +119,7 @@ private struct DeletedRecordingRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: AvaTheme.gap) {
             VStack(alignment: .leading, spacing: AvaTheme.small) {
-                Text(verbatim: entry.recording.title).font(.headline).foregroundStyle(AvaTheme.ink)
+                Text(verbatim: entry.recording.title).font(AvaTheme.recordingName(entry.recording.title)).foregroundStyle(AvaTheme.ink)
                 RecordingFacts(recording: entry.recording)
             }
             ViewThatFits(in: .horizontal) {

@@ -190,8 +190,9 @@ private func makeChoice(_ script: SettingsScript, deviceLanguages: [String] = ["
     @Test @MainActor func everyNoticeIsInTheBuild() async throws {
         let entries = try LicenceEntry.all(models: await ScriptedModelStore().models())
         #expect(entries.map(\.name).prefix(4) == ["AvaNevis", "FluidAudio", "fastcluster", "Parakeet v3"])
-        #expect(entries.count == 9)
+        #expect(entries.count == 10)
         #expect(entries.first { $0.name == "Cascadia Mono" }?.text?.contains("SIL OPEN FONT LICENSE Version 1.1") == true)
+        #expect(entries.first { $0.name == "Vazirmatn" }?.text?.contains("SIL OPEN FONT LICENSE Version 1.1") == true)
         #expect(entries.first { $0.name == "Parakeet v3" }?.credit?.contains("NVIDIA") == true)
         for entry in entries where entry.name != "Parakeet v3" { #expect((entry.text ?? "").count > 500, "\(entry.name)") }
     }

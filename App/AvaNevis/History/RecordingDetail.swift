@@ -159,7 +159,7 @@ private struct RecordingDetailContent: View {
         .toolbar {
             // The name is in the page. The bar repeats it once the page has scrolled away.
             ToolbarItem(placement: .principal) {
-                Text(verbatim: row.recording.title).font(.headline).lineLimit(1)
+                Text(verbatim: row.recording.title).font(AvaTheme.recordingName(row.recording.title)).lineLimit(1)
                     .opacity(titleHidden ? 1 : 0).accessibilityHidden(!titleHidden)
             }
             ToolbarItem(placement: .primaryAction) {
@@ -213,7 +213,7 @@ private struct RecordingHeader: View {
     var body: some View {
         VStack(alignment: .leading, spacing: AvaTheme.gap) {
             TextField("Recording name", text: $title, axis: .vertical)
-                .font(.largeTitle.bold())
+                .font(AvaTheme.recordingName(title, isPageTitle: true))
                 .foregroundStyle(AvaTheme.ink)
                 .focused(editing)
                 .submitLabel(.done)

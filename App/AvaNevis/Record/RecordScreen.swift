@@ -170,9 +170,9 @@ private struct RecordContent: View {
     /// The room above the timer, the same in every state: for the status, and above it the
     /// banner of a saved recording or the sentence of a warning. The timer and all below it
     /// stay where they are when a recording starts, pauses or is saved.
-    @ScaledMetric private var headHeight: CGFloat = 158
+    @ScaledMetric private var headHeight: CGFloat = 174
     /// What the page and its controls take on a phone without the trace.
-    @ScaledMetric private var heightWithoutTrace: CGFloat = 456
+    @ScaledMetric private var heightWithoutTrace: CGFloat = 472
 
     private static let tallestTrace: CGFloat = 168
 
@@ -195,7 +195,8 @@ private struct RecordContent: View {
 
     /// The status, close to the timer, and above it what the last recording came to.
     private func head(_ display: RecordDisplay, _ notice: RecordNoticeContent?) -> some View {
-        VStack(spacing: isLarge ? AvaTheme.gap : AvaTheme.inset) {
+        // A banner with a reason is taller, and takes some of the room below it.
+        VStack(spacing: isLarge ? AvaTheme.inset : notice?.detail == nil ? 28 : 20) {
             if let notice { noticeView(notice) }
             RecordStatusBlock(line: display.line)
         }
@@ -409,6 +410,12 @@ struct SettingsButton: View {
     }
 }
 
+private struct BannerButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.7 : 1)
+    }
+}
+
 /// A result, in the place its content asks for.
 private struct RecordNoticeView: View {
     let model: RecordModel
@@ -435,8 +442,27 @@ private struct RecordNoticeView: View {
     }
 
     /// Flat and low: the audio is saved. Lilac, and yellow when it ended early.
+    /// All of it opens the recording; only the cross does not.
     private var banner: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        Group {
+            if content.actions.contains(.openInHistory) {
+                Button { if let recordingID { openRecording?(recordingID) } } label: { bannerContent }
+                    .buttonStyle(BannerButtonStyle())
+            } else {
+                bannerContent.accessibilityElement(children: .combine)
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            Button("Dismiss", systemImage: "xmark") { model.dismissNotice() }
+                .labelStyle(.iconOnly)
+                .contentButton(.quietest)
+                .font(.footnote)
+        }
+        .frame(maxWidth: typeSize.isAccessibilitySize ? nil : 400)
+    }
+
+    private var bannerContent: some View {
+        VStack(alignment: .leading, spacing: AvaTheme.gap) {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: AvaTheme.gap) {
                     RowSymbol(name: content.tone.symbol).foregroundStyle(content.tone.color)
@@ -450,46 +476,37 @@ private struct RecordNoticeView: View {
                 }
                 outcome
             }
-            .accessibilityElement(children: .combine)
             if content.actions.contains(.openInHistory) {
-                openInHistory.contentButton(.quiet).font(.subheadline).besideRowSymbol()
+                // The accent is too faint on the banner in light.
+                Text("Open in History")
+                    .font(.subheadline.weight(.medium)).foregroundStyle(AvaTheme.strong).besideRowSymbol()
             }
         }
         .font(.footnote)
         .fixedSize(horizontal: false, vertical: true)
-        .padding(.top, AvaTheme.groupGap)
-        .padding(.bottom, content.actions.contains(.openInHistory) ? 0 : AvaTheme.groupGap)
-        .padding(.horizontal, AvaTheme.groupGap)
+        .padding(AvaTheme.groupGap)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(isWarning ? AvaTheme.warningBannerFill : AvaTheme.bannerFill, in: .rect(cornerRadius: AvaTheme.contentRadius))
         .overlay {
             RoundedRectangle(cornerRadius: AvaTheme.contentRadius).strokeBorder(isWarning ? AvaTheme.warningBannerEdge : AvaTheme.bannerEdge, lineWidth: 1)
         }
-        .overlay(alignment: .topTrailing) {
-            Button("Dismiss", systemImage: "xmark") { model.dismissNotice() }
-                .labelStyle(.iconOnly)
-                .contentButton(.quietest)
-                .font(.footnote)
-        }
-        .frame(maxWidth: typeSize.isAccessibilitySize ? nil : 400)
+        .contentShape(.rect)
     }
 
     private var isWarning: Bool { content.tone == .warning }
 
     @ViewBuilder private var outcome: some View {
         if let outcome = content.outcome {
-            HStack(alignment: .firstTextBaseline, spacing: AvaTheme.gap) {
-                RowSymbol(name: outcome.symbol ?? outcome.tone.symbol).foregroundStyle(outcome.tone.color)
-                Text(outcome.text).foregroundStyle(AvaTheme.secondary)
+            let words = Text(outcome.text).foregroundStyle(AvaTheme.secondary)
+            if outcome.tone == .success {
+                // The title has the tick already.
+                words.besideRowSymbol()
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: AvaTheme.gap) {
+                    RowSymbol(name: outcome.symbol ?? outcome.tone.symbol).foregroundStyle(outcome.tone.color)
+                    words
+                }
             }
-        }
-    }
-
-    private var openInHistory: some View {
-        Button { if let recordingID { openRecording?(recordingID) } } label: {
-            // On the label itself, where it wins over the style's: the accent is too faint on
-            // the banner in light.
-            Text("Open in History").foregroundStyle(AvaTheme.strong).multilineTextAlignment(.leading)
         }
     }
 

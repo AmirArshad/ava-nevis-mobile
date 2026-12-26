@@ -50,7 +50,6 @@ struct TranscriptLine: View {
     let state: TimestampChip.State
     var speakerColor: Color = AvaTheme.companion
     let seek: () -> Void
-    @ScaledMetric(relativeTo: .body) private var spacing = 5
 
     @Environment(\.layoutDirection) private var layout
 
@@ -67,9 +66,7 @@ struct TranscriptLine: View {
                 HStack { metadata }
                 VStack(alignment: .leading) { metadata }
             }
-            Text(verbatim: segment.text)
-                .font(AvaTheme.transcript)
-                .lineSpacing(spacing)
+            SpokenText(text: segment.text)
                 .writingDirection(strategy: .contentBased)
                 .multilineTextAlignment(strategy: .writingDirectionBased)
                 .foregroundStyle(AvaTheme.ink)
@@ -113,7 +110,7 @@ struct GapMarker: View {
                 .accessibilityLabel(gap.spokenText)
             Hairline()
         }
-        .padding(.horizontal, AvaTheme.gap)
+        .padding(AvaTheme.gap)
     }
 }
 

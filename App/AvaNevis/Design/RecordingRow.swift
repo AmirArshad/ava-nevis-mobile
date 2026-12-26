@@ -10,7 +10,7 @@ struct RecordingRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: AvaTheme.gap) {
             VStack(alignment: .leading, spacing: AvaTheme.small) {
-                Text(recording.title).font(.headline).foregroundStyle(AvaTheme.ink)
+                Text(recording.title).font(AvaTheme.recordingName(recording.title)).foregroundStyle(AvaTheme.ink)
                 RecordingFacts(recording: recording)
             }
             if let reason = recording.endReason?.earlyEndText {

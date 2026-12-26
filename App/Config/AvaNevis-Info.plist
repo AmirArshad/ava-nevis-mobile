@@ -13,6 +13,7 @@
 	<key>UIAppFonts</key>
 	<array>
 		<string>CascadiaMono.ttf</string>
+		<string>Vazirmatn.ttf</string>
 	</array>
 	<key>UIBackgroundModes</key>
 	<array>

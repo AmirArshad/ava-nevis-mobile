@@ -77,7 +77,7 @@ private struct BrandedTitle: View {
         HStack(spacing: isLarge ? 10 : 6) {
             BrandMark(size: isLarge ? 34 : 20, limit: isLarge ? 44 : 24, relativeTo: isLarge ? .largeTitle : .headline)
             Text(title)
-                .font(isLarge ? .largeTitle.bold() : .headline)
+                .font(isLarge ? AvaTheme.pageTitle : AvaTheme.smallPageTitle)
                 .foregroundStyle(AvaTheme.ink)
                 .lineLimit(1)
         }

@@ -21,6 +21,10 @@ struct RootView: View {
     @Environment(NeedsAttentionModel.self) private var attention
     @Environment(RecordingStartRequests.self) private var startRequests: RecordingStartRequests?
 
+    /// Not earlier: asked for in the app's own `init`, UIKit starts without the accent colour
+    /// and the tab bar turns blue.
+    init() { AvaTheme.setUpBarTitles() }
+
     var body: some View {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-DesignGallery") {

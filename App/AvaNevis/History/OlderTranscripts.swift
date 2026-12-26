@@ -269,7 +269,7 @@ private struct OlderTranscriptReader: View {
                 StatusLine(text: String(localized: "Not the current transcript"), symbol: "clock.arrow.circlepath")
                     .font(.headline)
                     .accessibilityAddTraits(.isHeader)
-                Text(verbatim: recording.title).foregroundStyle(AvaTheme.ink)
+                Text(verbatim: recording.title).font(AvaTheme.recordingName(recording.title)).foregroundStyle(AvaTheme.ink)
                 OlderTranscriptFacts(version: version)
                 Button { sheet = .engine(version.engineRun) } label: {
                     HStack(spacing: AvaTheme.gap) {

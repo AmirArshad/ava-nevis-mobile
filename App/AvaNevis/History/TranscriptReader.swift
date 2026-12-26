@@ -29,7 +29,8 @@ struct TranscriptReader<Header: View>: View {
                 VStack(alignment: .leading, spacing: AvaTheme.inset) {
                     // Outside the lazy column, so that it exists while scrolled away.
                     header
-                    LazyVStack(alignment: .leading, spacing: AvaTheme.inset) {
+                    // Each line brings its own room, for its background while it plays.
+                    LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(timeline.entries) { entry in
                             switch entry {
                             case .line(let index, let segment, let isRightToLeft):

@@ -35,6 +35,11 @@ struct LicenceEntry: Hashable, Identifiable {
             credit: "Copyright (c) 2019 - Present, Microsoft Corporation, with Reserved Font Name Cascadia Code.",
             text: try bundled("licence-cascadiamono")
         ))
+        entries.append(LicenceEntry(
+            name: "Vazirmatn", license: "SIL Open Font License 1.1",
+            credit: "Copyright 2015 The Vazirmatn Project Authors (https://github.com/rastikerdar/vazirmatn)",
+            text: try bundled("licence-vazirmatn")
+        ))
         return entries
     }
 

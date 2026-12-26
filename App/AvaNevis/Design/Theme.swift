@@ -63,10 +63,34 @@ enum AvaTheme {
     static let playerTime = MonoFont.font(.subheadline)
     /// The name of a category above its value. Not for states, model names or prose.
     static let instrumentLabel = MonoFont.font(.caption, weight: .medium)
-    /// Headings the app draws in its content. Navigation, lists and sheets keep the system's.
+    /// The titles of pages. The face is wide, so a large one is a step smaller than the system's.
+    static let pageTitle = MonoFont.font(.largeTitle, scale: pageTitleScale, weight: .semibold)
+    static let smallPageTitle = MonoFont.font(.body, weight: .semibold)
+    private static let pageTitleScale: CGFloat = 28 / 34
+
+    /// Gives the titles the system draws in its bars the same face. Before the first bar exists.
+    @MainActor static func setUpBarTitles() {
+        guard MonoFont.isAvailable else { return }
+        let bar = UINavigationBar.appearance()
+        bar.largeTitleTextAttributes = [.font: MonoFont.uiFont(.largeTitle, scale: pageTitleScale, weight: .semibold)]
+        bar.titleTextAttributes = [.font: MonoFont.uiFont(.body, weight: .semibold)]
+    }
+
+    /// Headings the app draws in its content. Lists keep the system's.
     static let coverHeading = Font.title2.weight(.semibold)
     static let heading = Font.title3.weight(.semibold)
-    static let transcript = Font.body
+    /// What was said, drawn by `SpokenText`. The scale evens out the face's tall letters.
+    static let transcript = MonoFont.font(.body, scale: 0.92)
+    static let arabicTranscript = ArabicFont.font(.body)
+
+    /// The name of a recording, in the face of its transcript.
+    static func recordingName(_ name: String, isPageTitle: Bool = false) -> Font {
+        if name.isInArabicScript {
+            return isPageTitle ? ArabicFont.font(.largeTitle, scale: pageTitleScale, bold: true) : ArabicFont.font(.body, bold: true)
+        }
+        return isPageTitle ? pageTitle : smallPageTitle
+    }
+
     static let metadata = Font.subheadline.monospacedDigit()
 
     // Space between things, from the closest to the most apart.

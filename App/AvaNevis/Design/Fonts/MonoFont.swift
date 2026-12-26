@@ -26,13 +26,20 @@ enum MonoFont {
         return .custom(name(weight), size: defaultSize(of: style) * scale, relativeTo: style)
     }
 
+    /// For what UIKit draws. At the text size of the moment.
+    static func uiFont(_ style: Font.TextStyle, scale: CGFloat = 1, weight: Weight = .regular) -> UIFont {
+        let size = defaultSize(of: style) * scale
+        let font = UIFont(name: name(weight), size: size) ?? .monospacedSystemFont(ofSize: size, weight: .semibold)
+        return UIFontMetrics(forTextStyle: style == .largeTitle ? .largeTitle : .body).scaledFont(for: font)
+    }
+
     /// The font names no medium, and asking for one with `Font.weight` gives its semibold.
     /// This is the system's own name for any other place on the axis: the value in 16.16.
     static func name(_ weight: Weight) -> String {
         weight == .regular ? "CascadiaMono-Regular" : "CascadiaMono-Regular_wght" + String(weight.rawValue << 16, radix: 16, uppercase: true)
     }
 
-    private static func defaultSize(of style: Font.TextStyle) -> CGFloat {
+    static func defaultSize(of style: Font.TextStyle) -> CGFloat {
         let style: UIFont.TextStyle = switch style {
         case .largeTitle: .largeTitle
         case .title2: .title2
