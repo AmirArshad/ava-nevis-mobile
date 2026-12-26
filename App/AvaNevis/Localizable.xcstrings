@@ -934,6 +934,9 @@
     "Garden interview" : {
 
     },
+    "Hide recording details" : {
+
+    },
     "History" : {
 
     },
@@ -1879,6 +1882,9 @@
 
     },
     "Share transcript" : {
+
+    },
+    "Show recording details" : {
 
     },
     "Shows the transcripts that were kept when this recording was transcribed again" : {

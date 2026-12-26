@@ -207,55 +207,41 @@ private struct RecordingHeader: View {
     let player: PlayerModel
     let editing: FocusState<Bool>.Binding
     @State private var title = ""
+    @State private var expanded = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var recording: Recording { row.recording }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: AvaTheme.gap) {
-            TextField("Recording name", text: $title, axis: .vertical)
-                .font(AvaTheme.recordingName(title, isPageTitle: true))
-                .foregroundStyle(AvaTheme.ink)
-                .focused(editing)
-                .submitLabel(.done)
-                .accessibilityLabel("Recording name")
-                .accessibilityAddTraits(.isHeader)
-                .accessibilityHint("Edits the name of this recording")
-                // Return ends the edit; a name has one line, however it wraps.
-                .onChange(of: title) {
-                    guard title.contains(where: \.isNewline) else { return }
-                    title = title.split(whereSeparator: \.isNewline).joined(separator: " ")
-                    editing.wrappedValue = false
-                }
-                .onChange(of: recording.title, initial: true) { if !editing.wrappedValue { title = recording.title } }
-                .onChange(of: editing.wrappedValue) { if !editing.wrappedValue { commit() } }
-                // A page that goes away does not report that the field lost the focus.
-                .onDisappear { commit() }
-            VStack(alignment: .leading, spacing: AvaTheme.small) {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: AvaTheme.inset) { date; length }
-                    VStack(alignment: .leading, spacing: AvaTheme.gap) { date; length }
-                }
-                if let input = recording.inputName, !input.isEmpty {
-                    Label { Text(verbatim: input) } icon: { Image(systemName: "mic") }
-                        .accessibilityLabel("Recorded with \(input)")
-                }
-                if let reason = recording.endReason?.earlyEndText {
-                    StatusLine(text: reason, tone: .warning)
-                }
-            }
-            .font(AvaTheme.metadata)
-            .foregroundStyle(AvaTheme.secondary)
-            if let run = recording.engineRun {
-                Button { actions.sheet = .engine(run) } label: {
-                    HStack(spacing: AvaTheme.gap) {
-                        EngineBadge(name: run.engineLabel)
-                        Image(systemName: "info.circle").foregroundStyle(AvaTheme.secondary).accessibilityHidden(true)
-                    }
+        VStack(alignment: .leading, spacing: AvaTheme.small) {
+            HStack(spacing: 0) {
+                name
                     .frame(minHeight: AvaTheme.target)
-                    .contentShape(.rect)
+                if let run = recording.engineRun {
+                    Button { actions.sheet = .engine(run) } label: {
+                        Image(systemName: "info.circle")
+                            .frame(minWidth: AvaTheme.target, minHeight: AvaTheme.target)
+                            .contentShape(.rect)
+                    }
+                    .accessibilityLabel("Transcript details")
+                    .accessibilityHint("Shows what made this transcript")
                 }
-                .buttonStyle(.plain)
-                .accessibilityHint("Shows what made this transcript")
+                Button {
+                    withAnimation(reduceMotion ? nil : .snappy) { expanded.toggle() }
+                } label: {
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minWidth: AvaTheme.target, minHeight: AvaTheme.target)
+                        .contentShape(.rect)
+                }
+                .accessibilityLabel(expanded ? Text("Hide recording details") : Text("Show recording details"))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(AvaTheme.accent)
+            if expanded { facts }
+            if let reason = recording.endReason?.earlyEndText {
+                StatusLine(text: reason, tone: .warning)
+                    .font(AvaTheme.metadata)
             }
         }
         .labelStyle(RowLabelStyle())
@@ -263,12 +249,65 @@ private struct RecordingHeader: View {
         .padding(.horizontal, AvaTheme.gap)
     }
 
+    private var name: some View {
+        TextField("Recording name", text: $title, axis: .vertical)
+            .font(AvaTheme.recordingName(title))
+            .foregroundStyle(AvaTheme.ink)
+            .focused(editing)
+            .submitLabel(.done)
+            .accessibilityLabel("Recording name")
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityHint("Edits the name of this recording")
+            // Return ends the edit; a name has one line, however it wraps.
+            .onChange(of: title) {
+                guard title.contains(where: \.isNewline) else { return }
+                title = title.split(whereSeparator: \.isNewline).joined(separator: " ")
+                editing.wrappedValue = false
+            }
+            .onChange(of: recording.title, initial: true) { if !editing.wrappedValue { title = recording.title } }
+            .onChange(of: editing.wrappedValue) { if !editing.wrappedValue { commit() } }
+            // A page that goes away does not report that the field lost the focus.
+            .onDisappear { commit() }
+    }
+
+    private var facts: some View {
+        ViewThatFits(in: .horizontal) {
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: AvaTheme.inset, verticalSpacing: AvaTheme.small) {
+                GridRow { date; length }
+                GridRow { microphone; engine }
+            }
+            VStack(alignment: .leading, spacing: AvaTheme.small) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: AvaTheme.inset) { date; length }
+                    VStack(alignment: .leading, spacing: AvaTheme.small) { date; length }
+                }
+                microphone
+                engine
+            }
+        }
+        .font(AvaTheme.metadata)
+        .foregroundStyle(AvaTheme.secondary)
+    }
+
     private var date: some View {
-        Text(recording.date, format: .dateTime.month().day().year().hour().minute())
+        Label {
+            Text(recording.date, format: .dateTime.month().day().year().hour().minute())
+        } icon: { Image(systemName: "calendar") }
     }
 
     private var length: some View {
-        DurationText(seconds: recording.duration)
+        Label { DurationText(seconds: recording.duration) } icon: { Image(systemName: "clock") }
+    }
+
+    @ViewBuilder private var microphone: some View {
+        if let input = recording.inputName, !input.isEmpty {
+            Label { Text(verbatim: input) } icon: { Image(systemName: "mic") }
+                .accessibilityLabel("Recorded with \(input)")
+        }
+    }
+
+    @ViewBuilder private var engine: some View {
+        if let run = recording.engineRun { EngineBadge(name: run.engineLabel) }
     }
 
     private func commit() {
