@@ -123,18 +123,12 @@ private struct SettingsForm: View {
                 }
             }
             NavigationLink { LanguageScreen(engine: preferences.transcriptionEngine) } label: {
-                LabeledContent("Language") { Text(languageValue).foregroundStyle(AvaTheme.secondary) }
+                LabeledContent("Language") { Text(LanguageNames.value(of: preferences)).foregroundStyle(AvaTheme.secondary) }
             }
             if let message = engines.unsupportedLanguageMessage { StatusLine(text: message, tone: .warning) }
         } header: { Text("Transcription").foregroundStyle(AvaTheme.secondary) } footer: {
             Text(engines.summary).foregroundStyle(AvaTheme.secondary)
         }
-    }
-
-    private var languageValue: String {
-        if let language = preferences.transcriptionLanguage { return LanguageNames.name(language) }
-        return preferences.transcriptionEngine == .parakeetV3
-            ? String(localized: "Detected automatically") : String(localized: "Not chosen")
     }
 
     // MARK: Models
