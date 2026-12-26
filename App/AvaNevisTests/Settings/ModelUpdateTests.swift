@@ -26,8 +26,8 @@ import Testing
     }
 
     @Test(arguments: [
-        (ModelSetupError.downloadFailed("the server answered 500"),
-         "Download stopped: the server answered 500. Progress is kept; try again to continue."),
+        (ModelSetupError.downloadFailed("the server returned an error (500)"),
+         "Download stopped: the server returned an error (500). Progress is kept. Try again to continue."),
         (.verificationFailed(file: "a"),
          "A downloaded file was damaged and deleted. Nothing was installed. Try again."),
         (.notEnoughStorage(neededBytes: 1_464_339_458, freeBytes: 640_000_000),

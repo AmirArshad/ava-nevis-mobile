@@ -899,8 +899,8 @@ public actor TranscriptionQueue: TranscriptionService {
 
     private static func notConfirmed(_ request: TranscriptionRequest) -> String {
         request.replacement == nil
-            ? "Not transcribed again. The transcript has changes you made, and there is no answer about them. It was kept as it is. Start again to choose."
-            : "Not transcribed again. The transcript has changes you made, and they changed after you answered. Start again to choose."
+            ? "Your edited transcript was kept. Start again to choose whether to keep or replace it."
+            : "Your edited transcript changed after you answered, so it was kept. Start again to choose whether to keep or replace it."
     }
 
     /// Ends the jobs that would replace hand-made things without an answer for them as they

@@ -39,7 +39,7 @@ struct SpeechSetup: View {
             if !model.isDeviceSupported {
                 InfoCard(
                     title: String(localized: "Apple Speech"),
-                    purpose: String(localized: "This \(model.deviceName) can’t run Apple’s on-device speech model. Recordings are unaffected.")
+                    purpose: String(localized: "Recordings on this \(model.deviceName) are unaffected.")
                 ) { StatusLine(text: String(localized: "Not available on this \(model.deviceName)"), tone: .warning) }
             } else {
                 languageCard
@@ -53,7 +53,7 @@ struct SpeechSetup: View {
                             model: descriptor, buttonTitle: action.title, status: presentation.row,
                             download: { onAgree(); run(action) }
                         ) {
-                            Text("Stays on this \(model.deviceName); transcribes only here.")
+                            Text("The pack stays on this \(model.deviceName).")
                                 .font(.footnote).foregroundStyle(AvaTheme.secondary)
                         }
                     }

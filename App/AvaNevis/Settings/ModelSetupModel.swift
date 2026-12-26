@@ -103,7 +103,7 @@ struct ModelSetupPresentation: Hashable {
             row = state
             notes = [
                 reason == .waitingForWiFi
-                    ? String(localized: "On mobile data, hotspot, or Low Data Mode. Waiting for Wi-Fi.")
+                    ? String(localized: "On mobile data, hotspot, or Low Data Mode.")
                     : String(localized: "Starts when this \(deviceName) is online."),
                 openNote, keptNote,
             ]
@@ -122,7 +122,7 @@ struct ModelSetupPresentation: Hashable {
             notes = [String(localized: "Checking file sizes and fingerprints before use.")]
         case .preparing:
             row = state
-            notes = [String(localized: "Loading on this \(deviceName) for the first time; may take over a minute.")]
+            notes = [String(localized: "Loading on this \(deviceName) for the first time. This may take over a minute.")]
         case .ready:
             row = state
             notes = [String(localized: "Installed and verified. Works offline.")]
@@ -131,7 +131,7 @@ struct ModelSetupPresentation: Hashable {
             title = String(localized: "Update required")
             problem = updateProblem
             notes = [
-                String(localized: "Update required before transcribing. The installed files have a fault that can garble words and are no longer used."),
+                String(localized: "The installed files have a fault that can garble words and are no longer used. Update before transcribing."),
                 String(localized: "Current files stay on this \(deviceName) until the update is verified."),
             ]
             if staged > 0, let details {
@@ -170,7 +170,7 @@ struct ModelSetupPresentation: Hashable {
         case .verificationFailed:
             String(localized: "A downloaded file was damaged and deleted. Nothing was installed. Try again.")
         case .downloadFailed(let reason):
-            String(localized: "Download stopped: \(reason). Progress is kept; try again to continue.")
+            String(localized: "Download stopped: \(reason). Progress is kept. Try again to continue.")
         case .cancelled, .busy, .unknownModel, nil: nil
         }
     }

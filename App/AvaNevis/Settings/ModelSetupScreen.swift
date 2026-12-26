@@ -216,7 +216,7 @@ private struct DownloadFacts: View {
             fact("Licence", facts.license)
             if let details { fact("Free space needed", ModelSetupPresentation.bytes(details.neededBytes)) }
             fact("Free space available", freeBytes.map(ModelSetupPresentation.bytes) ?? String(localized: "Not reported by the system"))
-            Text("Stays on this \(deviceName); used only here.")
+            Text("Stays on this \(deviceName) and is used only here.")
         }
         .font(.subheadline.monospacedDigit())
         .foregroundStyle(AvaTheme.secondary)

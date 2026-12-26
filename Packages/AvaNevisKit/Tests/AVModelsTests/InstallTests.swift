@@ -149,7 +149,7 @@ import Testing
         let rig = try await Rig()
         let model = try rig.publish()
         rig.server.plan([.status(404)], for: Rig.address("vocab.json"))
-        await #expect(throws: ModelSetupError.downloadFailed("the server answered 404")) {
+        await #expect(throws: ModelSetupError.downloadFailed("the server returned an error (404)")) {
             try await rig.store(model, retries: 3).install(Rig.id)
         }
         #expect(rig.server.requests(for: Rig.address("vocab.json")).count == 1)

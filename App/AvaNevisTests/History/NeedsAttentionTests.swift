@@ -62,7 +62,7 @@ private struct AttentionBench {
     func withoutTheLibraryThereIsNoDeleteAndAReason(_ condition: KeptCapture.Condition) {
         let entry = entry(kept("a", condition, recover: false, export: false, deletion: .libraryUnavailable))
         #expect(!entry.actions.contains(.deleteCapture))
-        #expect(entry.reason.localizedCaseInsensitiveContains("can’t delete until the library is readable") || entry.reason.contains("can’t be deleted yet"))
+        #expect(entry.reason.localizedCaseInsensitiveContains("can’t be deleted until the library is readable") || entry.reason.contains("can’t be deleted yet"))
     }
 
     @Test func factsAreNeverInvented() {
@@ -127,7 +127,7 @@ private struct AttentionBench {
         #expect(known == "Its audio (12 minutes) will be deleted from this iPhone. Not moved to Recently Deleted. Cannot be recovered.")
         for capture in [kept(duration: nil), kept("a", .noAudioFound, duration: 0, recover: false)] {
             let text = AttentionWording.deleteMessage(for: capture, device: "iPhone")
-            #expect(text.contains("Deletes everything in this capture from this iPhone") || text.contains("will be deleted from this iPhone"))
+            #expect(text.contains("Deletes everything in this recording from this iPhone") || text.contains("will be deleted from this iPhone"))
             #expect(text.hasSuffix("Not moved to Recently Deleted. Cannot be recovered."))
         }
         #expect(AttentionWording.deleteMessage(for: kept(duration: nil), device: "iPhone").contains("Audio length is unknown."))
@@ -190,7 +190,7 @@ private struct AttentionBench {
         #expect(await bench.recorder.calls == ["discardRecoverable"])
         #expect(bench.model.captures.isEmpty)
         let notice = try #require(bench.model.notices.first)
-        #expect(bench.notice == "Deleted for good.")
+        #expect(bench.notice == "Deleted permanently.")
         #expect(bench.subject(notice).contains("12 minutes") && bench.subject(notice).contains("2023"))
         #expect(!bench.bench.spoken.texts.joined().contains("12 minutes"), "the app may be locked")
     }
@@ -209,17 +209,17 @@ private struct AttentionBench {
         // The library stopped answering while the question was open.
         await bench.recorder.leave([kept("a", .libraryUnavailable, recover: false, deletion: .libraryUnavailable)])
         await bench.model.delete(kept())
-        #expect(bench.failure?.detail.contains("Library unreadable") == true)
+        #expect(bench.failure?.detail.contains("until the library is readable") == true)
         // It holds more than the question said.
         await bench.recorder.leave([kept(duration: 900)])
         await bench.model.delete(kept())
-        #expect(bench.failure?.detail.contains("Capture changed") == true)
+        #expect(bench.failure?.detail.contains("This recording changed") == true)
         #expect(await bench.recorder.calls.isEmpty)
         // Saved meanwhile.
         await bench.recorder.settle(kept().id, .saved(.init("r")))
         await bench.model.delete(kept())
         #expect(await bench.recorder.calls.isEmpty)
-        #expect(bench.notice == "Not deleted; already saved in History.")
+        #expect(bench.notice == "Not deleted. Already saved in History.")
     }
 
     @Test func aSupersededDeleteDeletesNothingAndSaysWhy() async {
@@ -235,7 +235,7 @@ private struct AttentionBench {
         await bench.recorder.settle(kept().id, .saved(.init("r")))
         await bench.recorder.release()
         await work.value
-        #expect(bench.notice == "Not deleted; already saved in History.")
+        #expect(bench.notice == "Not deleted. Already saved in History.")
         #expect(bench.model.notices.first?.recordingID == RecordingID("r"))
     }
 
@@ -246,19 +246,19 @@ private struct AttentionBench {
         #expect(bench.model.captures.count == 1)
         #expect(bench.model.notices.isEmpty)
         #expect(bench.failure?.title == "Nothing was deleted")
-        #expect(bench.failure?.detail == "The capture is still on this iPhone. Not at captures/a.capture.", "never an absolute path")
+        #expect(bench.failure?.detail == "The recording is still on this iPhone. Not at captures/a.capture.", "never an absolute path")
         // Told until something changes.
         await bench.model.load()
         #expect(bench.failure != nil)
         await bench.recorder.fail(commands: nil)
         await bench.model.delete(kept())
-        #expect(bench.notice == "Deleted for good.")
+        #expect(bench.notice == "Deleted permanently.")
     }
 
     @Test(arguments: [
         (SettledCapture.Outcome.saved(RecordingID("r")), "Already saved in History."),
-        (.recordingDeleted, "Capture removed; its recording was deleted earlier."),
-        (.discarded, "Deleted for good."), (.empty, "It held no audio and was removed."),
+        (.recordingDeleted, "Removed. Its recording was deleted earlier."),
+        (.discarded, "Deleted permanently."), (.empty, "It held no audio and was removed."),
     ])
     func aCaptureThatLeavesSaysWhy(outcome: SettledCapture.Outcome, text: String) async {
         let bench = await AttentionBench([kept("a"), kept("b")])
@@ -370,7 +370,7 @@ private struct AttentionBench {
         await bench.recorder.release()
         await work.value
         #expect(bench.model.captures.map(\.capture) == [kept()])
-        #expect(bench.failure == .init(title: "Nothing was deleted", detail: "Audio found; this capture can now be recovered. Decide again."))
+        #expect(bench.failure == .init(title: "Nothing was deleted", detail: "Audio found. This recording can now be recovered. Decide again."))
     }
 
     @Test func nothingElseCanBeStartedDuringAnExport() async {
@@ -399,7 +399,7 @@ private struct AttentionBench {
         await bench.model.removeUnreadable(unread("y"))
         #expect(await bench.library.calls == ["remove anyway y"])
         #expect(bench.model.findings.map(\.unreadable) == [unread("x")])
-        #expect(bench.notice == "Removed for good.")
+        #expect(bench.notice == "Removed permanently.")
     }
 
     @Test func aRefusedRemovalSaysWhatIsTheCase() async {
@@ -410,9 +410,9 @@ private struct AttentionBench {
         await bench.library.set(entries: [deletedSample("a")])
         await bench.library.set(unreadableEntries: [unread("z")])
         await bench.model.removeUnreadable(unread("entry-a"))
-        #expect(bench.model.notices.contains { AttentionWording.text(for: $0) == "Not removed; readable again in Recently Deleted." })
+        #expect(bench.model.notices.contains { AttentionWording.text(for: $0) == "Not removed. Readable again in Recently Deleted." })
         await bench.model.removeUnreadable(unread("y"))
-        #expect(bench.notice == "Not removed; already gone from Recently Deleted.")
+        #expect(bench.notice == "Not removed. Already gone from Recently Deleted.")
         #expect(bench.model.count == 1)
         #expect(await bench.library.entries.count == 1)
 

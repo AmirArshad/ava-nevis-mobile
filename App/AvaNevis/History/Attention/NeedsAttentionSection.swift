@@ -185,7 +185,7 @@ struct AttentionProgressOrFailure: View {
         switch state {
         case .idle: EmptyView()
         case .recovering:
-            AttentionProgress(text: String(localized: "Saving audio. Long recordings can take minutes. You can close this; keep AvaNevis open."))
+            AttentionProgress(text: String(localized: "Saving audio. Long recordings can take minutes. You can close this, but keep AvaNevis open."))
         case .exporting: AttentionProgress(text: String(localized: "Preparing the audio"))
         case .deleting: AttentionProgress(text: String(localized: "Deleting"))
         case .failed(let message):
@@ -269,11 +269,11 @@ private struct AttentionQuestionsPresenter: ViewModifier {
     func body(content: Content) -> some View {
         content
             .alert(
-                "Delete this capture for good?",
+                "Delete this recording permanently?",
                 isPresented: Binding { questions.deleting != nil } set: { if !$0 { questions.deleting = nil } },
                 presenting: questions.deleting
             ) { capture in
-                Button("Delete for good", role: .destructive) {
+                Button("Delete permanently", role: .destructive) {
                     deletions += 1
                     Task { await model.delete(capture) }
                 }

@@ -79,7 +79,7 @@ private final class Gate: FreeStorageProvider, @unchecked Sendable {
         await sheet.discard(asked)
         #expect(model.captures.isEmpty)
         #expect(model.notices.map { AttentionWording.text(for: $0) }
-            == [recovers ? "Recovered to History (ended early)." : "Deleted for good."])
+            == [recovers ? "Recovered to History (ended early)." : "Deleted permanently."])
         #expect(try await FileRecordingLibrary(directories: directories).recordings().count == (recovers ? 1 : 0))
     }
 

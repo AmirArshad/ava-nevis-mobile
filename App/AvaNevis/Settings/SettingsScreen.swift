@@ -211,7 +211,7 @@ private struct SettingsForm: View {
             }
             VStack(alignment: .leading, spacing: AvaTheme.small) {
                 size("Downloaded models", usage?.models)
-                explanation(Text("The system stores Apple Speech packs; they aren’t counted here."))
+                explanation(Text("The system stores Apple Speech packs, so they aren’t counted here."))
             }
             DisclosureGroup(isExpanded: $showsExports) { exportsContent } label: {
                 // Who can open them is said here, so that it is read without unfolding anything.

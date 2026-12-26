@@ -205,7 +205,7 @@ private struct ShareRecordingContent: View {
                 if !audioOnly, isOlder || recording.engineRun != nil {
                     Section {
                         ForEach(ShareFormat.transcripts) { row($0) }
-                    } header: { Text(isOlder ? "Older transcript" : "Transcript") } footer: { Text("Also saved to Exports in Files. Not covered by app lock; follows this \(HistoryText.device)’s backup.") }
+                    } header: { Text(isOlder ? "Older transcript" : "Transcript") } footer: { Text("Also saved to Exports in Files. Not covered by app lock, and follows this \(HistoryText.device)’s backup.") }
                 }
                 if !isOlder {
                     Section {

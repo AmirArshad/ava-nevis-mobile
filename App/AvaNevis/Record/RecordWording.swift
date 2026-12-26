@@ -76,11 +76,11 @@ enum RecordWording {
             return action == .resume
                 ? Message(
                     title: String(localized: "Recording did not continue"),
-                    detail: String(localized: "Could not open the microphone: \(reason) Audio so far is on this \(device).")
+                    detail: String(localized: "\(reason) Audio so far is on this \(device).")
                 )
                 : Message(
                     title: String(localized: "Recording did not start"),
-                    detail: String(localized: "Nothing was recorded. Could not open the microphone: \(reason)")
+                    detail: String(localized: "Nothing was recorded. \(reason)")
                 )
         case .invalidState(let phase):
             if action == .start {
@@ -100,7 +100,7 @@ enum RecordWording {
             case .discardRecovered:
                 return Message(
                     title: String(localized: "Nothing was deleted"),
-                    detail: String(localized: "The capture is still on this \(device). \(reason)")
+                    detail: String(localized: "The recording is still on this \(device). \(reason)")
                 )
             case .discard:
                 return Message(
@@ -110,7 +110,7 @@ enum RecordWording {
             case .recover:
                 return Message(
                     title: String(localized: "Recording not saved"),
-                    detail: String(localized: "Audio is still on this \(device); try again. \(reason)")
+                    detail: String(localized: "Audio is still on this \(device). Try again. \(reason)")
                 )
             default:
                 return Message(
@@ -126,7 +126,7 @@ enum RecordWording {
                 )
                 : Message(
                     title: String(localized: "No recording saved"),
-                    detail: String(localized: "No audio arrived. Nothing was saved.")
+                    detail: String(localized: "No audio arrived.")
                 )
         }
     }

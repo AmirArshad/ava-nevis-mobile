@@ -379,14 +379,14 @@ enum TranscriptState: Hashable {
         let earlier = hasTranscript ? String(localized: "The earlier transcript is shown below.") : nil
         return switch self {
         case .complete, .noSpeech, .notStarted, .deviceBusy: earlier.flatMap { self == .complete || self == .noSpeech ? nil : $0 }
-        case .audioOnly: String(localized: "Saved as audio only. You can transcribe it now on this \(HistoryText.device).")
+        case .audioOnly: String(localized: "You can transcribe it now on this \(HistoryText.device).")
         case .queued: earlier ?? String(localized: "Queued behind another recording, or starting shortly.")
         case .paused: String(localized: "Continues when AvaNevis is open.")
         case .needsSetup: String(localized: "Download or update the chosen engine’s model to start.")
         case .preparing: String(localized: "Loading model. First time can take over a minute.")
-        case .running: earlier ?? String(localized: "Transcribing on this \(HistoryText.device). Keep AvaNevis on screen.")
+        case .running: earlier ?? String(localized: "Runs on this \(HistoryText.device). Keep AvaNevis on screen.")
         case .failed(let message): [message, earlier].compactMap(\.self).joined(separator: "\n").nilIfEmpty
-        case .needsAnswer: String(localized: "Manual edits were kept; no new transcript was saved. Retry to keep or replace it.")
+        case .needsAnswer: String(localized: "Your edits were kept and no new transcript was saved. Retry to keep or replace the old one.")
         case .unreadable(let message): message
         }
     }

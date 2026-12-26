@@ -78,7 +78,7 @@ extension HistoryText {
     static let replacementNotConfirmedCode = "REPLACEMENT_NOT_CONFIRMED"
 
     fileprivate static var replacementUnanswered: String {
-        String(localized: "This transcript has manual edits. Nothing was changed; choose whether to keep or replace it.")
+        String(localized: "This transcript has manual edits. Nothing was changed. Choose whether to keep or replace it.")
     }
 
     /// Why a transcription failed, for one line in a list. The queue's own words, except
@@ -141,7 +141,7 @@ extension HistoryText {
     }
 
     static func deleteAllMessage(count: Int) -> String {
-        String(localized: "This deletes \(count) recordings for good. This cannot be undone.")
+        String(localized: "Deletes \(count) recordings permanently. This cannot be undone.")
     }
 
     /// Entries that are neither shown nor ever removed.

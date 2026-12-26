@@ -175,7 +175,7 @@ import Testing
         await #expect(throws: ModelSetupError.cancelled) { try await install.value }
         try await rig.expectUpdateRequired(store)
 
-        await #expect(throws: ModelSetupError.downloadFailed("the server answered 404")) { try await store.install(Rig.id) }
+        await #expect(throws: ModelSetupError.downloadFailed("the server returned an error (404)")) { try await store.install(Rig.id) }
         try await rig.expectUpdateRequired(store)
         await #expect(throws: ModelSetupError.verificationFailed(file: "vocab.json")) { try await store.install(Rig.id) }
         try await rig.expectUpdateRequired(store)

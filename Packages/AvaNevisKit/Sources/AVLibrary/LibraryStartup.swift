@@ -37,7 +37,7 @@ extension FileRecordingLibrary {
             if damage?.backupName != nil, report.imported.isEmpty { try save(rows) }
         } catch {
             let reason = (error as? SaveFailure)?.reported ?? error
-            report.problems.append("Unfinished work could not be settled: \(Self.text(reason))")
+            report.problems.append("Unfinished work could not be settled: \(ErrorReason.text(reason))")
         }
     }
 

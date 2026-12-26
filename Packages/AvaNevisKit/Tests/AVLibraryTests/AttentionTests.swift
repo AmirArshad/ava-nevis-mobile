@@ -217,7 +217,7 @@ private extension TestLibrary {
         let library = files.open()
         try await library.deleteAllRecentlyDeleted()
         #expect(try await files.attention(library).items
-            == [.unfinishedWork(["Files of 1 recordings removed for good could not be removed yet."])])
+            == [.unfinishedWork(["Files of 1 permanently deleted recording could not be removed yet."])])
         chflags(removing.appendingPathComponent(audio.lastPathComponent).path, 0)
         try await library.purgeExpiredRecentlyDeleted()
         #expect(try await files.attention(library).items.isEmpty)

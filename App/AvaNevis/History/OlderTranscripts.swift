@@ -87,7 +87,7 @@ private struct OlderTranscriptsContent: View {
                 Section {
                     ForEach(model.versions) { row($0).listRowBackground(AvaTheme.surface) }
                 } header: {
-                    Text("Kept when “\(recording.title)” was re-transcribed. Current transcript not listed.")
+                    Text("Kept when “\(recording.title)” was transcribed again. Current transcript not listed.")
                         .font(.subheadline)
                         .foregroundStyle(AvaTheme.secondary)
                         .textCase(nil)
@@ -176,7 +176,7 @@ private struct OlderTranscriptFacts: View {
             Text("Made \(HistoryText.date(version.engineRun.completedAt))")
             Text("Set aside \(HistoryText.date(version.keptAt))")
             if !version.speakerNames.isEmpty { Text("Speaker names: \(HistoryText.list(version.speakerNames))") }
-            if version.textEdited { Text("Text changed by hand") }
+            if version.textEdited { Text("Text edited") }
         }
         .font(AvaTheme.metadata)
         .foregroundStyle(AvaTheme.secondary)
@@ -266,7 +266,7 @@ private struct OlderTranscriptReader: View {
 
         private var header: some View {
             VStack(alignment: .leading, spacing: AvaTheme.gap) {
-                StatusLine(text: String(localized: "Older transcript (not current)"), symbol: "clock.arrow.circlepath")
+                StatusLine(text: String(localized: "Not the current transcript"), symbol: "clock.arrow.circlepath")
                     .font(.headline)
                     .accessibilityAddTraits(.isHeader)
                 Text(verbatim: recording.title).foregroundStyle(AvaTheme.ink)

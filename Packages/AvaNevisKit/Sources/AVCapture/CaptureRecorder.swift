@@ -222,10 +222,11 @@ public actor CaptureRecorder: Recorder {
         switch claimCaptures() {
         case .held: break
         case .inUse, .gone:
-            throw .startFailed("Another recorder is using the captures folder.")
+            throw .startFailed("Another recording is already using AvaNevis’s storage.")
         case .failed(let error):
+            log.error("Captures folder not locked: \(error)")
             if isOutOfSpace(error) { throw .storageFull }
-            throw .startFailed("The captures folder could not be locked: \(error)")
+            throw .startFailed("AvaNevis’s recording storage could not be opened. \(Self.reason(error))")
         }
         // The part of the housekeeping that needs no answer from the library: a start
         // does not wait for that.
@@ -252,8 +253,9 @@ public actor CaptureRecorder: Recorder {
         } catch {
             try? folder.delete()
             locks.release(id)
+            log.error("Capture folder not made: \(error)")
             if isOutOfSpace(error) { throw .storageFull }
-            throw .startFailed("The capture folder could not be made: \(error)")
+            throw .startFailed("Storage for the recording could not be created. \(Self.reason(error))")
         }
 
         let inbox = AudioInbox(clock: clock, sampleLimit: Int(PCMFormat.capture.frames(in: configuration.memoryLimit)))
@@ -502,12 +504,24 @@ public actor CaptureRecorder: Recorder {
         if !running, !isForgotten, let markerFailure { return Self.notDiscarded(markerFailure) }
         // Deleting outright also makes the capture impossible to bring back: the
         // library does not import a copy whose capture is gone.
-        do { try folder.delete() } catch { return Self.notDiscarded(error) }
-        return isForgotten ? .success(()) : .failure(.saveFailed("The capture was removed, but not its copy in the library."))
+        do { try folder.delete() } catch {
+            log.error("Capture not discarded: \(error)")
+            return Self.notDiscarded(error)
+        }
+        return isForgotten ? .success(()) : .failure(.saveFailed("The temporary recording was removed, but not its copy in the library."))
+    }
+
+    /// For people. The log has the error itself.
+    private static func reason(_ error: any Error) -> String {
+        switch error {
+        case CaptureFolder.EncodingProblem.noReadableAudio: "None of its audio could be read."
+        case CaptureFolder.EncodingProblem.incomplete: "Part of its audio could not be read."
+        default: ErrorReason.text(error)
+        }
     }
 
     private static func notDiscarded(_ error: any Error) -> Result<Void, RecorderError> {
-        .failure(.saveFailed("The capture could not be discarded: \(error)"))
+        .failure(.saveFailed(Self.reason(error)))
     }
 
     /// Ends a recording without the user.
@@ -576,7 +590,7 @@ public actor CaptureRecorder: Recorder {
             result = .success(try await save(s.writer.folder, manifest, file: file!, reason: reason))
         } catch {
             log.error("Capture kept for recovery: \(error)")
-            result = .failure(.saveFailed("\(error)"))
+            result = .failure(.saveFailed(Self.reason(error)))
         }
         end(s)
         return result
@@ -939,7 +953,9 @@ public actor CaptureRecorder: Recorder {
         case .held: break
         case .gone: return nil
         case .inUse: throw .superseded
-        case .failed(let error): throw .saveFailed("The capture could not be locked: \(error)")
+        case .failed(let error):
+            log.error("Capture not locked: \(error)")
+            throw .saveFailed("This recording could not be opened. \(Self.reason(error))")
         }
         busy.insert(id)
         return folder
@@ -955,7 +971,10 @@ public actor CaptureRecorder: Recorder {
         if let saved = savedCaptures[id], ownsCaptures, isIdle(id) {
             // Saved already, perhaps from another window. The user may have deleted it since.
             let recording: CaptureSaveState
-            do { recording = try await library.recordingID(forCapture: id) } catch { throw .saveFailed("\(error)") }
+            do { recording = try await library.recordingID(forCapture: id) } catch {
+                log.error("The library could not be asked about a saved capture: \(error)")
+                throw .saveFailed(Self.reason(error))
+            }
             guard case .saved(saved.recordingID) = recording else { throw .noAudio }
             settle(id, .saved(saved.recordingID))
             return saved
@@ -983,7 +1002,7 @@ public actor CaptureRecorder: Recorder {
             return try await save(folder, manifest, file: file!, reason: reason)
         } catch {
             log.error("Recovery failed, capture kept: \(error)")
-            throw .saveFailed("\(error)")
+            throw .saveFailed(Self.reason(error))
         }
     }
 
@@ -1003,7 +1022,7 @@ public actor CaptureRecorder: Recorder {
              .damaged(_, mayBeSaved: true) where !unsavedCaptures.contains(id):
             throw Self.libraryDidNotAnswer
         case .recoverable where shown[id] == .unreadable || shown[id] == .noAudioFound:
-            throw .saveFailed("The audio of this capture can be read again, so it was not discarded.")
+            throw .saveFailed("The audio of this recording can be read again, so it was not discarded.")
         case .recoverable(let found, _, _):
             manifest = found
         default:
@@ -1022,7 +1041,7 @@ public actor CaptureRecorder: Recorder {
         let directory = directory.standardizedFileURL
         // Nothing may ever be added to a capture, or look like one.
         guard !CaptureFolder.isInside(directory, captures) else {
-            throw .failed("The audio cannot be exported into the captures folder.")
+            throw .failed("The audio cannot be exported into AvaNevis’s recording folder.")
         }
         // A question to the library about this capture would find it in use, and its
         // answer would be lost.
@@ -1076,7 +1095,7 @@ public actor CaptureRecorder: Recorder {
             if case CaptureFolder.EncodingProblem.noReadableAudio = error { throw .noReadableAudio }
             if error is CancellationError { throw .failed("The export was cancelled.") }
             if isOutOfSpace(error) { throw .storageFull(needed: size) }
-            throw .failed((error as NSError).localizedDescription)
+            throw .failed(Self.reason(error))
         }
     }
 

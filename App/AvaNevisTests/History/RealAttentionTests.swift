@@ -90,7 +90,7 @@ import Testing
         let (real, capture) = try await cutOff(in: directories)
         await real.model.delete(capture)
         #expect(real.model.count == 0)
-        #expect(real.notices == ["Deleted for good."])
+        #expect(real.notices == ["Deleted permanently."])
         #expect(!FileManager.default.fileExists(atPath: directories.root.appending(path: capture.location).path))
         #expect(try await real.library.recordings().isEmpty)
         #expect(try await real.library.recentlyDeleted().isEmpty)
@@ -103,7 +103,7 @@ import Testing
         let (real, capture) = try await cutOff(in: directories)
         let saved = try await real.recorder.recover(capture.id)
         await real.model.delete(capture)
-        #expect(real.notices == ["Not deleted; already saved in History."])
+        #expect(real.notices == ["Not deleted. Already saved in History."])
         #expect(real.model.notices.first?.recordingID == saved.recordingID)
         #expect(try await real.library.recordings().map(\.id) == [saved.recordingID])
     }
@@ -146,7 +146,7 @@ import Testing
 
         await real.model.removeUnreadable(unreadable)
         #expect(real.model.count == 0)
-        #expect(real.notices == ["Removed for good."])
+        #expect(real.notices == ["Removed permanently."])
         #expect(!FileManager.default.fileExists(atPath: folder.path))
     }
 

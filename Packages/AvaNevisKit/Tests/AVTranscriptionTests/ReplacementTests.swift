@@ -137,7 +137,7 @@ import Testing
         try await queue.enqueue(World.id, request: Self.answered())
         try await expectNotConfirmed(world, queue)
         guard case .failed(_, let message?)? = await library.status(World.id) else { return }
-        #expect(message.contains("they changed after you answered"))
+        #expect(message.contains("changed after you answered"))
     }
 
     @Test func namesThatChangeWhileAJobWaits() async throws {

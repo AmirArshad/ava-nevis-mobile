@@ -115,7 +115,7 @@ private let total: Int64 = 632_169_729
         #expect(shown.row == nil && shown.problem == nil)
         #expect(shown.showsMobileData && shown.showsFacts)
         #expect(shown.notes.count == 2)
-        #expect(shown.notes.first?.contains("Update required before transcribing") == true)
+        #expect(shown.notes.first?.contains("Update before transcribing") == true)
         #expect(shown.notes.first?.contains("no longer used") == true)
         #expect(shown.notes.last == "Current files stay on this iPhone until the update is verified.")
         let partly = show(.updateRequired, staged: 187_400_000)
@@ -131,7 +131,7 @@ private let total: Int64 = 632_169_729
     }
 
     @Test func theTwoWaitsAreWordedDifferently() {
-        #expect(show(.waiting(.waitingForWiFi)).notes.first?.contains("Wi-Fi") == true)
+        #expect(show(.waiting(.waitingForWiFi)).notes.first?.contains("mobile data") == true)
         #expect(show(.waiting(.waitingForConnection)).notes.first?.contains("is online") == true)
     }
 

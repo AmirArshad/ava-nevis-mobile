@@ -575,7 +575,7 @@ extension FileRecordingLibrary {
                 token: token, clock: .init(deletedAt: isBehind ? latest : now, wasBehind: isBehind), row: row,
                 files: files(names), sharedFiles: files(shared)
             )
-            guard canBeReadBack(entry) else { throw LibraryError.writeFailed("The recording could not be deleted: its record could not be read back.") }
+            guard canBeReadBack(entry) else { throw LibraryError.writeFailed("The recording could not be moved to Recently Deleted, so nothing was changed. Try again.") }
             try makeFolder(directories.recentlyDeleted)
             repeatBackupChoice(directories.recentlyDeleted)
             try writeMoveNote(token, names)
@@ -1038,7 +1038,7 @@ extension FileRecordingLibrary {
         // What kept it from being read has passed since.
         if let record, DeletedEntry(token: token, data: record, naming: naming) != nil { throw LibraryError.notInRecentlyDeleted(id) }
         guard !isPassing else {
-            throw LibraryError.writeFailed("The entry could not be looked at just now, so it was not removed.")
+            throw LibraryError.writeFailed("This entry could not be checked right now, so it was not removed.")
         }
         let names: [String]
         do { names = try place.names() } catch {

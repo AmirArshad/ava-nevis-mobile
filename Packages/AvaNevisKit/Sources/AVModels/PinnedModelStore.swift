@@ -433,7 +433,7 @@ public actor PinnedModelStore: ModelSetupService {
                 throw SetupFailure.download(reason)
             case .server(let status):
                 guard DownloadRules.isTransient(httpStatus: status), !delays.isEmpty else {
-                    let failure = SetupFailure.download("the server answered \(status)")
+                    let failure = SetupFailure.download("the server returned an error (\(status))")
                     guard DownloadRules.meansUnavailable(httpStatus: status) else { throw failure }
                     throw SourceUnavailable(failure: failure, isForAllFiles: status >= 500)
                 }
@@ -703,7 +703,7 @@ struct SetupFailure: Error, Hashable {
         SetupFailure(
             error: .downloadFailed(reason),
             code: "MODEL_DOWNLOAD_FAILED",
-            message: "Download stopped: \(reason). Progress is kept; try again to continue."
+            message: "Download stopped: \(reason). Progress is kept. Try again to continue."
         )
     }
 

@@ -29,7 +29,7 @@ struct AvailabilityWording: Hashable {
             symbol = "hourglass"
         case _ where engine == .appleSpeech && language == nil && !Self.isDeviceProblem(availability):
             // Without a choice the engine would use the device's language.
-            text = String(localized: "Choose a language first.")
+            text = String(localized: "Choose a language first")
             tone = .neutral
             symbol = "globe"
         case .ready:

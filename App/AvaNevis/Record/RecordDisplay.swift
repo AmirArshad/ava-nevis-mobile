@@ -93,7 +93,6 @@ struct RecordDisplay: Equatable {
             controls = .finishing
             line = Line(
                 text: String(localized: "Saving"),
-                detail: String(localized: "Saving to this \(device)."),
                 tone: .neutral, symbol: "hourglass"
             )
         case .cancelling:
@@ -108,7 +107,7 @@ struct RecordDisplay: Equatable {
         case .interrupted:
             return Line(
                 text: String(localized: "Interrupted"),
-                detail: String(localized: "Paused by the system. Resumes when the microphone is free; the gap is marked."),
+                detail: String(localized: "Paused by the system. Resumes when the microphone is free. The gap is marked."),
                 tone: .warning
             )
         case .noAudio:
@@ -128,7 +127,7 @@ struct RecordDisplay: Equatable {
         case .storageSlow:
             return Line(
                 text: String(localized: "Storage is not keeping up"),
-                detail: String(localized: "This \(device) is writing too slowly. Audio is held in memory and some may be lost; any lost part is marked as a gap."),
+                detail: String(localized: "This \(device) is writing too slowly. Audio is held in memory and some may be lost. Any lost part is marked as a gap."),
                 tone: .warning
             )
         case .writeFailed:
@@ -151,7 +150,7 @@ struct RecordDisplay: Equatable {
             )
         case .liveEncodingFailed:
             var line = plainLine(paused)
-            line.detail = String(localized: "No audio lost; saving will take longer when you stop.")
+            line.detail = String(localized: "No audio lost. Saving will take longer when you stop.")
             return line
         case nil:
             return plainLine(paused)

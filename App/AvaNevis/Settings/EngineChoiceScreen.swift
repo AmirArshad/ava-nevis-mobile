@@ -143,7 +143,7 @@ private struct LanguageList: View {
                             dismiss()
                         }
                     } footer: {
-                        Text("Parakeet v3 detects the language automatically; choosing one only labels it.")
+                        Text("Parakeet v3 detects the language automatically. Choosing one only labels it.")
                     }
                 }
                 if let lists {

@@ -44,7 +44,7 @@ extension FileRecordingLibrary {
             (rows, damage) = try peek()
             names = try folder.names()
         } catch {
-            result.items = [.libraryUnreadable(reason: Self.text(error))]
+            result.items = [.libraryUnreadable(reason: ErrorReason.text(error))]
             return result
         }
         let listed = Set(rows.map(RecordMapping.id))
@@ -63,10 +63,10 @@ extension FileRecordingLibrary {
             held = unreadable.held
             if !unreadable.entries.isEmpty { result.items.append(.unreadableDeletedRecordings(unreadable.entries)) }
             if unreadable.beingRemoved > 0 {
-                problems.append("Files of \(unreadable.beingRemoved) recordings removed for good could not be removed yet.")
+                problems.append("Files of \(unreadable.beingRemoved) permanently deleted recording\(unreadable.beingRemoved == 1 ? "" : "s") could not be removed yet.")
             }
         } catch {
-            let problem = "Recently Deleted could not be read: \(Self.text(error))"
+            let problem = "Recently Deleted could not be read: \(ErrorReason.text(error))"
             if !problems.contains(problem) { problems.append(problem) }
         }
 
@@ -104,14 +104,5 @@ extension FileRecordingLibrary {
     private func isNoteBlocked(_ audio: String) -> Bool {
         let note = "\(DesktopNaming.stem(audio)).md"
         return folder.exists(note) && folder.info(note) == nil
-    }
-
-    /// For people, and without the path that the description of a system error has.
-    static func text(_ error: any Error) -> String {
-        switch error {
-        case LibraryError.damaged(let reason), LibraryError.writeFailed(let reason): reason
-        case let error as LibraryError: "\(error)"
-        default: error.localizedDescription
-        }
     }
 }

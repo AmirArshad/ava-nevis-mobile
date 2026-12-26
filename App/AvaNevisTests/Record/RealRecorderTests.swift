@@ -148,7 +148,7 @@ func abandonedCapture(in directories: AppDirectories, request: TranscriptionRequ
         await model.recover(capture.id)
         guard case .failed(let message) = model.items.first?.state else { Issue.record("no failure shown"); return }
         #expect(message.title == "Recording not saved")
-        #expect(message.detail.contains("try again"))
+        #expect(message.detail.contains("Try again"))
         await bench.recorder.answer(recover: .success(.init(recordingID: .init("1"), duration: 90, endReason: .recoveredAfterInterruption)))
         await model.recover(capture.id)
         #expect(model.items.isEmpty)

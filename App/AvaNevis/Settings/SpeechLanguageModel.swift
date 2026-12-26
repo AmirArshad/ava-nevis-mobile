@@ -93,7 +93,7 @@ final class SpeechLanguageModel {
         guard !Task.isCancelled else { return }
         if var found {
             // The system's sentence repeats what the card says about the size.
-            found.purpose = String(localized: "Transcribes \(LanguageNames.name(language)) on this \(deviceName). The system downloads the pack from Apple.")
+            found.purpose = String(localized: "Transcribes \(LanguageNames.name(language)) on this \(deviceName).")
             descriptor = found
         }
         hasLoaded = true
@@ -116,7 +116,7 @@ final class SpeechLanguageModel {
             await speech.cancel(language: language)
         case .release:
             await speech.release(language: language)
-            notice = String(localized: "Pack released. The system deletes it once no other app needs it.")
+            notice = String(localized: "Language pack removed from AvaNevis. The system deletes it once no other app needs it.")
         }
     }
 }
