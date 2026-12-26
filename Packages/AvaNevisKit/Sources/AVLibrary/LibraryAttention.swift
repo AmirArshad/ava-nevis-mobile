@@ -86,17 +86,17 @@ extension FileRecordingLibrary {
     /// known none is named: each could belong to an entry of Recently Deleted.
     private func strayFiles(_ names: [String], _ rows: [JSONObject], held: Set<String>?) -> [String] {
         guard let held else { return [] }
-        let references = FileReferences(rows)
+        let references = FileReferences(rows), stems = Self.audioStems(rows)
         let copies = unfinishedCopies(rows)
         // The next start adds these, with what carries their name.
         let coming = Set(names.filter { isImportable($0) && !copies.abandoned.contains($0) && !isNoteBlocked($0) }.map { DesktopNaming.stem($0).lowercased() })
             .subtracting(Self.listedStems(rows))
         return names.filter { name in
             guard !name.hasPrefix("."), !Self.isLibraryFile(name), let size = folder.info(name)?.size, size > 0,
-                  !references.contains(name), !isAttachedToListedAudio(name, rows),
+                  !references.contains(name), !Self.isAttached(name, to: stems),
                   !held.contains(name), !copies.ofCaptures.contains(name)
             else { return false }
-            return copies.abandoned.contains(name) || !coming.contains { name.lowercased().hasPrefix("\($0).") }
+            return copies.abandoned.contains(name) || !Self.isAttached(name, to: coming)
         }
     }
 

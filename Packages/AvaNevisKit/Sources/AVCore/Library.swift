@@ -327,6 +327,9 @@ public protocol RecordingLibrary: FinishedCaptureSink {
     /// The older transcripts that were kept, most recently kept first.
     func transcriptVersions(for id: RecordingID) async throws -> [TranscriptVersion]
 
+    /// How many those are, without reading their files.
+    func transcriptVersionCount(for id: RecordingID) async throws -> Int
+
     /// An older transcript with its timings and its own speaker names.
     func transcript(for id: RecordingID, version: TranscriptVersionID) async throws -> Transcript
 
@@ -382,6 +385,7 @@ public extension RecordingLibrary {
     }
 
     func transcriptVersions(for id: RecordingID) async throws -> [TranscriptVersion] { [] }
+    func transcriptVersionCount(for id: RecordingID) async throws -> Int { try await transcriptVersions(for: id).count }
 
     func transcript(for id: RecordingID, version: TranscriptVersionID) async throws -> Transcript {
         throw LibraryError.versionNotFound(id, version)

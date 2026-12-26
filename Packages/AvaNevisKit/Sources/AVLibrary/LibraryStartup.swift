@@ -173,7 +173,7 @@ extension FileRecordingLibrary {
     private func settleInterruptedDeletes(
         _ rows: [JSONObject], canRemove: Bool, deleted: Set<String>?, _ report: inout LibraryStartupReport
     ) -> Set<String> {
-        let references = FileReferences(rows)
+        let references = FileReferences(rows), stems = Self.audioStems(rows)
         let doubt = leftoversInDoubt()
         let names = (try? folder.names()) ?? []
         var changed = false
@@ -181,7 +181,7 @@ extension FileRecordingLibrary {
         for name in names {
             guard let original = LibraryFolder.originalName(ofTombstone: name), folder.info(name) != nil else { continue }
             do {
-                if references.contains(original) || isAttachedToListedAudio(original, rows) {
+                if references.contains(original) || Self.isAttached(original, to: stems) {
                     // Never over an existing file.
                     guard !folder.exists(original) else { continue }
                     try folder.rename(name, to: original)
@@ -211,10 +211,16 @@ extension FileRecordingLibrary {
 
     /// A file that carries the ID of a listed recording was set aside with it,
     /// although the record does not name it.
-    func isAttachedToListedAudio(_ name: String, _ rows: [JSONObject]) -> Bool {
-        rows.contains { row in
-            RecordMapping.fileName(row, "audioPath").map { name.lowercased().hasPrefix(DesktopNaming.stem($0).lowercased() + ".") } ?? false
-        }
+    ///
+    /// - Parameter stems: `audioStems` of the list.
+    static func isAttached(_ name: String, to stems: Set<String>) -> Bool {
+        let name = name.lowercased()
+        return name.indices.contains { name[$0] == "." && stems.contains(String(name[..<$0])) }
+    }
+
+    /// The names of the listed audio files without their endings, in lower case.
+    static func audioStems(_ rows: [JSONObject]) -> Set<String> {
+        Set(rows.compactMap { RecordMapping.fileName($0, "audioPath").map { DesktopNaming.stem($0).lowercased() } })
     }
 
     // MARK: Kept leftovers
@@ -225,14 +231,14 @@ extension FileRecordingLibrary {
     ///
     /// - Parameter isDamaged: also when nobody has loaded the damaged list yet.
     func leftoversKept(_ rows: [JSONObject], isDamaged: Bool) -> [String] {
-        let references = FileReferences(rows)
+        let references = FileReferences(rows), stems = Self.audioStems(rows)
         let doubt = leftoversInDoubt()
         let deleted = filesOfACompletedDelete() ?? []
         let canRemove = !isDamaged && folder.exists(LibraryFolder.libraryName) && canJudgeLeftovers(by: rows)
         return ((try? folder.names()) ?? []).filter { name in
             guard let original = LibraryFolder.originalName(ofTombstone: name), folder.info(name) != nil else { return false }
             // It belongs to a listed recording and goes back, unless its place is taken.
-            if references.contains(original) || isAttachedToListedAudio(original, rows) { return folder.exists(original) }
+            if references.contains(original) || Self.isAttached(original, to: stems) { return folder.exists(original) }
             guard let doubt else { return true }
             return doubt.contains(name) || !(canRemove || deleted.contains(name))
         }
@@ -326,7 +332,7 @@ extension FileRecordingLibrary {
                 id = try freeID(base, taken: taken)
             }
             taken.insert(id)
-            guard let row = try importedRow(id: id, scanned: scanned, stem: stem, audioName: audioName, notes: &notes) else { continue }
+            guard let row = try importedRow(id: id, scanned: scanned, stem: stem, audioName: audioName, notes: &notes, &report) else { continue }
             added.append(row)
         }
         guard !added.isEmpty else { return }
@@ -351,11 +357,20 @@ extension FileRecordingLibrary {
     }
 
     private func importedRow(
-        id: String, scanned: DesktopNaming.ScannedName, stem: String, audioName: String, notes: inout [String]
+        id: String, scanned: DesktopNaming.ScannedName, stem: String, audioName: String, notes: inout [String],
+        _ report: inout LibraryStartupReport
     ) throws -> JSONObject? {
         let transcriptName = "\(stem).md"
-        if folder.exists(transcriptName), folder.info(transcriptName) == nil { return nil }
-        let existing = folder.text(transcriptName)
+        var existing: String?
+        if folder.exists(transcriptName) {
+            guard folder.info(transcriptName) != nil else { return nil }
+            // One that cannot be read now is not a missing one: the note would take its place.
+            // The audio waits for a start that can read it.
+            do throws(POSIXError) { existing = String(decoding: try folder.contents(transcriptName), as: UTF8.self) } catch {
+                report.problems.append("\(audioName) was not added, because its transcript could not be read: \(ErrorReason.text(error))")
+                return nil
+            }
+        }
         let note = existing.flatMap(TranscriptMarkdown.note(in:))
         let audioOnly = note == .audioOnly || hasAudioOnlyHandoff(stem: stem, audioName: audioName)
         let isTranscript = existing != nil && note == nil && !audioOnly

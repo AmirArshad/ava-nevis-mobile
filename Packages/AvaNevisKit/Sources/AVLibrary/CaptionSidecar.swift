@@ -67,7 +67,12 @@ struct CaptionSidecar: Hashable, Sendable {
     /// Reads a timing file, by the desktop's rules, and checks that it belongs
     /// to this transcript. Unlike the desktop, any engine name is accepted.
     init(data: Data, transcriptHash: String) throws(Problem) {
-        guard let object = (try? JSONValue.parse(data))?.value.objectValue,
+        try self.init((try? JSONValue.parse(data))?.value.objectValue, transcriptHash: transcriptHash)
+    }
+
+    /// Of a file that is parsed already.
+    init(_ object: JSONObject?, transcriptHash: String) throws(Problem) {
+        guard let object,
               object["schemaVersion"]?.intValue == Self.schemaVersion,
               let hash = object["sourceTranscriptHash"]?.stringValue,
               let engine = object["engine"]?.stringValue, !engine.isEmpty,

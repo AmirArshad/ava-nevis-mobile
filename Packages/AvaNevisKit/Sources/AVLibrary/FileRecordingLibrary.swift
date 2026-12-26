@@ -62,6 +62,7 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
     /// Makes the first index. Every search that comes in the meantime waits for it.
     private var building: Task<Void, Never>?
     var includedInBackup: Bool?
+    private var lastRead: ReadTranscript?
 
     public init(directories: AppDirectories) {
         self.init(directories: directories, hooks: LibraryHooks())
@@ -337,19 +338,54 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
         }
     }
 
-    /// With the labels of the engine as speakers.
-    func labelledSegments(_ row: JSONObject, markdown: String) -> [TranscriptSegment] {
-        Self.labelledSegments(markdown, captions: captionsData(row))
+    /// What a transcript and its timing file say together.
+    struct ReadTranscript {
+        /// With the labels of the engine as speakers.
+        var segments: [TranscriptSegment]
+        /// The hash in the timing file, also when it is that of another text.
+        var timedHash: String?
+        /// Its lines can be written again with other labels. `nil`: nobody has asked yet.
+        fileprivate var canBeLabelled: Bool?
+        fileprivate var markdown: String
+        fileprivate var captions: String?
+        fileprivate var state: LibraryFolder.Info?
     }
 
-    private static func labelledSegments(_ markdown: String, captions data: Data?) -> [TranscriptSegment] {
-        let segments = (try? captions(data, for: markdown))?.transcriptSegments ?? []
+    /// The last one is kept. A page asks for the same transcript about five times in a row,
+    /// a summary before every piece, and for a long recording that is megabytes each time.
+    /// It counts as long as the text is the same and the timing file is the very same file:
+    /// every change of one makes a new file.
+    func read(_ row: JSONObject, markdown: String) -> ReadTranscript {
+        let name = captionsName(row)
+        let state = name.flatMap(folder.info)
+        if let lastRead, lastRead.captions == name, lastRead.state == state, lastRead.markdown == markdown { return lastRead }
+        let data = captionsData(row)
+        let object = data.flatMap { (try? JSONValue.parse($0))?.value.objectValue }
+        let read = ReadTranscript(
+            segments: Self.labelledSegments(markdown, captions: object), timedHash: object?["sourceTranscriptHash"]?.stringValue,
+            markdown: markdown, captions: name, state: state
+        )
+        // A file that is there and could not be read now can be read the next time.
+        lastRead = state != nil && data == nil ? nil : read
+        return read
+    }
+
+    func canBeLabelled(_ row: JSONObject, markdown: String) -> Bool {
+        let read = read(row, markdown: markdown)
+        if let known = read.canBeLabelled { return known }
+        let can = TranscriptMarkdown.parse(markdown).isEmpty || TranscriptMarkdown.replacingLines(of: markdown, with: []) != nil
+        lastRead?.canBeLabelled = can
+        return can
+    }
+
+    private static func labelledSegments(_ markdown: String, captions object: JSONObject?) -> [TranscriptSegment] {
+        let segments = (try? CaptionSidecar(object, transcriptHash: TextRules.transcriptHash(markdown)))?.transcriptSegments ?? []
         return segments.isEmpty ? TranscriptMarkdown.segments(markdown) : segments
     }
 
     private func segments(_ row: JSONObject, markdown: String) -> [TranscriptSegment] {
         let names = SpeakerNames(record: row)
-        return labelledSegments(row, markdown: markdown).map { segment in
+        return read(row, markdown: markdown).segments.map { segment in
             var named = segment
             named.speaker = names.display(segment.speaker)
             return named
@@ -653,17 +689,20 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
 
     /// The ID itself or the next free `_N`. A number is also taken when any file
     /// carries it, listed or not, and while it is in Recently Deleted: a new recording
-    /// must not take the place that a restore gives back.
+    /// must not take the place that a restore gives back. Upper and lower case are the same:
+    /// for the desktop's file systems they name one file.
     func freeID(_ base: String, taken: Set<String>) throws -> String {
         let deleted = storedEntries()
-        let taken = taken.union(deleted.flatMap { [RecordMapping.id($0.row), $0.plan?.id].compactMap(\.self) })
         let names = try folder.names().map { name in
             LibraryFolder.originalName(ofTombstone: name) ?? name
         } + deleted.flatMap { $0.files.map(\.name) }
         let intents = names.filter { $0.hasPrefix(CommitIntent.prefix) }.compactMap { intent($0)?.recordingID }
+        let used = Set((taken + intents + deleted.flatMap { [RecordMapping.id($0.row), $0.plan?.id].compactMap(\.self) }).map { $0.lowercased() })
+        let usedNames = names.map { $0.lowercased() }
+        func isTaken(_ id: String) -> Bool { used.contains(id) || usedNames.contains { $0.hasPrefix("meeting_\(id).") } }
         var candidate = base
         var counter = 1
-        while taken.contains(candidate) || intents.contains(candidate) || names.contains(where: { $0.hasPrefix("meeting_\(candidate).") }) {
+        while isTaken(candidate.lowercased()) {
             candidate = "\(base)_\(counter)"
             counter += 1
         }
@@ -872,7 +911,8 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
         var lines: [SearchableLine] {
             let title = SearchableLine(position: nil, text: title)
             guard let text, FileRecordingLibrary.isTranscript(text) else { return [title] }
-            return [title] + FileRecordingLibrary.labelledSegments(text, captions: captions).map { SearchableLine(position: $0.start, text: $0.text) }
+            let timings = captions.flatMap { (try? JSONValue.parse($0))?.value.objectValue }
+            return [title] + FileRecordingLibrary.labelledSegments(text, captions: timings).map { SearchableLine(position: $0.start, text: $0.text) }
         }
     }
 

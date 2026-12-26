@@ -15,7 +15,7 @@ extension FileRecordingLibrary: SpeakerLibrary {
         let row = try row(id)
         guard let markdown = transcriptText(row), let handwork = try handwork(row) else { return nil }
         let names = SpeakerNames(record: row)
-        let segments = labelledSegments(row, markdown: markdown)
+        let segments = read(row, markdown: markdown).segments
         var labels: [String] = []
         for case let label? in segments.map(\.speaker) where !labels.contains(label) { labels.append(label) }
         let stored = row["ai"]?.objectValue?["diarization"]?.objectValue
@@ -51,12 +51,8 @@ extension FileRecordingLibrary: SpeakerLibrary {
         let row = try row(id)
         guard let markdown = transcriptText(row) else { return nil }
         try checkIsStaying(row)
-        guard Self.canBeLabelled(markdown) else { throw SpeakerSaveError.notLabelable }
+        guard canBeLabelled(row, markdown: markdown) else { throw SpeakerSaveError.notLabelable }
         return SpeakerSource(audio: try audioURL(for: id), hash: TextRules.transcriptHash(markdown))
-    }
-
-    private static func canBeLabelled(_ markdown: String) -> Bool {
-        TranscriptMarkdown.parse(markdown).isEmpty || TranscriptMarkdown.replacingLines(of: markdown, with: []) != nil
     }
 
     /// A transcript that is about to be replaced stays as the user answered about it.
@@ -235,7 +231,7 @@ extension FileRecordingLibrary: SpeakerLibrary {
     public func nameSpeaker(_ label: String, _ name: String, transcriptHash hash: String, for id: RecordingID) async throws {
         let row = try row(id)
         guard let markdown = transcriptText(row), TextRules.transcriptHash(markdown) == hash else { throw SpeakerSaveError.transcriptChanged }
-        guard SpeakerNames.key.wholeMatch(in: label) != nil, labelledSegments(row, markdown: markdown).contains(where: { $0.speaker == label }) else {
+        guard SpeakerNames.key.wholeMatch(in: label) != nil, read(row, markdown: markdown).segments.contains(where: { $0.speaker == label }) else {
             throw SpeakerSaveError.noSuchSpeaker
         }
         let clean = SpeakerNames.clean(name)
