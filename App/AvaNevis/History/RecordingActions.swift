@@ -25,7 +25,7 @@ final class RecordingActions {
 
     enum Sheet: Hashable, Identifiable {
         case share(Recording, audioOnly: Bool)
-        case engine(EngineRun)
+        case engine(EngineRun, RecordingSpeakers.Result? = nil)
         case olderTranscripts(Recording)
         var id: Self { self }
     }
@@ -197,7 +197,7 @@ private struct RecordingActionsPresenter: ViewModifier {
             .sheet(item: $actions.sheet) { sheet in
                 switch sheet {
                 case .share(let recording, let audioOnly): ShareRecordingSheet(recording: recording, audioOnly: audioOnly)
-                case .engine(let run): EngineInfoSheet(run: run)
+                case .engine(let run, let speakers): EngineInfoSheet(run: run, speakers: speakers)
                 case .olderTranscripts(let recording): OlderTranscriptsSheet(recording: recording)
                 }
             }

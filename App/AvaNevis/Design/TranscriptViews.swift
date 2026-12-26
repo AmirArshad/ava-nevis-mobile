@@ -46,6 +46,8 @@ struct TranscriptLine: View {
     let isRightToLeft: Bool?
     let state: TimestampChip.State
     var speakerColor: Color = AvaTheme.companion
+    /// For a speaker who can be named.
+    var rename: (() -> Void)?
     let seek: () -> Void
 
     @Environment(\.layoutDirection) private var layout
@@ -80,8 +82,19 @@ struct TranscriptLine: View {
     @ViewBuilder private var metadata: some View {
         TimestampChip(seconds: segment.start, state: state, seek: seek)
         if let speaker = segment.speaker {
-            Text(speaker).font(.subheadline.weight(.semibold)).foregroundStyle(speakerColor)
+            let name = Text(verbatim: speaker).font(.subheadline.weight(.semibold)).foregroundStyle(speakerColor)
+            if let rename {
+                Button(action: rename) {
+                    name.multilineTextAlignment(.leading)
+                        .frame(minWidth: AvaTheme.target, minHeight: AvaTheme.target, alignment: .leading)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
                 .accessibilityLabel("Speaker, \(speaker)")
+                .accessibilityHint("Changes the name")
+            } else {
+                name.accessibilityLabel("Speaker, \(speaker)")
+            }
         }
     }
 }

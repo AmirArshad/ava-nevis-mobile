@@ -81,9 +81,11 @@ struct ModelSetupPresentation: Hashable {
 
     static let removeFailedCode = "MODEL_REMOVE_FAILED"
 
-    /// - Parameter updateProblem: Why the last update failed. The state does not
-    ///   say it: after a failed update it is `updateRequired` again.
-    init(state: ModelSetupState, details: ModelProgressDetails?, deviceName: String, updateProblem: String? = nil) {
+    /// - Parameters:
+    ///   - findsSpeakers: the model finds speakers and does not write words down.
+    ///   - updateProblem: Why the last update failed. The state does not
+    ///     say it: after a failed update it is `updateRequired` again.
+    init(state: ModelSetupState, details: ModelProgressDetails?, deviceName: String, findsSpeakers: Bool = false, updateProblem: String? = nil) {
         let staged = details?.stagedBytes ?? 0
         let keptNote = String(localized: "Cancelling keeps downloaded files.")
         let openNote = String(localized: "Downloads only while AvaNevis is open. You can continue later.")
@@ -131,7 +133,9 @@ struct ModelSetupPresentation: Hashable {
             title = String(localized: "Update required")
             problem = updateProblem
             notes = [
-                String(localized: "The installed files have a fault that can garble words and are no longer used. Update before transcribing."),
+                findsSpeakers
+                    ? String(localized: "The installed files are no longer used. Update before finding speakers.")
+                    : String(localized: "The installed files have a fault that can garble words and are no longer used. Update before transcribing."),
                 String(localized: "Current files stay on this \(deviceName) until the update is verified."),
             ]
             if staged > 0, let details {
@@ -194,6 +198,8 @@ final class ModelDownloadProblems {
 @MainActor
 @Observable
 final class ModelSetupModel {
+    static let speakers = ModelCatalogue.speakers
+
     let model: ModelID
     let deviceName: String
     private let setup: any ModelSetupService
@@ -234,21 +240,27 @@ final class ModelSetupModel {
         self.isInUse = isInUse
     }
 
-    convenience init(services: AppServices, dependencies: SettingsDependencies, preferences: AppPreferences) {
+    convenience init(
+        model: ModelID = ModelCatalogue.parakeetV3, services: AppServices, dependencies: SettingsDependencies, preferences: AppPreferences
+    ) {
         self.init(
-            setup: services.models, details: dependencies.modelDetails, storage: dependencies.storage,
+            model: model, setup: services.models, details: dependencies.modelDetails, storage: dependencies.storage,
             preferences: preferences, deviceName: SettingsDependencies.deviceName,
             problems: dependencies.downloadProblems,
-            isInUse: { await Self.isTranscribing(.parakeetV3, services: services) }
+            isInUse: {
+                model == Self.speakers ? await Self.isFindingSpeakers(services: services) : await Self.isTranscribing(.parakeetV3, services: services)
+            }
         )
     }
+
+    var findsSpeakers: Bool { model == Self.speakers }
 
     var gate: DownloadGate { DownloadGate(facts: facts, details: details, freeBytes: freeBytes) }
 
     var presentation: ModelSetupPresentation? {
         state.map {
             ModelSetupPresentation(
-                state: $0, details: details, deviceName: deviceName,
+                state: $0, details: details, deviceName: deviceName, findsSpeakers: findsSpeakers,
                 updateProblem: ModelSetupPresentation.problem(for: problems.errors[model])
             )
         }
@@ -257,6 +269,9 @@ final class ModelSetupModel {
     /// What removing deletes. The size of an older set is not known here, so no
     /// size is claimed for it.
     var removalMessage: String {
+        if findsSpeakers {
+            return String(localized: "Deletes the speaker models from this \(deviceName). Existing speaker labels and names stay. To find speakers again, download them again.")
+        }
         if state == .updateRequired {
             return String(localized: "Deletes the installed model and partial update from this \(deviceName). Recordings and transcripts stay. To use it again, download it again.")
         }
@@ -304,7 +319,9 @@ final class ModelSetupModel {
             } catch { report(error) }
         case .remove, .deletePartial, .tryRemovingAgain:
             if action != .deletePartial, await isInUse() {
-                notice = String(localized: "Model is transcribing. Wait until it finishes to remove it.")
+                notice = findsSpeakers
+                    ? String(localized: "Speakers are being found. Wait until it finishes to remove the models.")
+                    : String(localized: "Model is transcribing. Wait until it finishes to remove it.")
                 return
             }
             do { try await setup.remove(model) } catch { report(error) }
@@ -351,6 +368,17 @@ final class ModelSetupModel {
         case .unknownModel: notice = String(localized: "This version of AvaNevis does not know this model.")
         case .notEnoughStorage, .verificationFailed, .downloadFailed, .cancelled: break
         }
+    }
+
+    static func isFindingSpeakers(services: AppServices) async -> Bool {
+        guard let recordings = try? await services.library.recordings() else { return false }
+        for recording in recordings {
+            switch await services.speakerService.jobState(for: recording.id) {
+            case .preparing, .running: return true
+            default: continue
+            }
+        }
+        return false
     }
 
     /// Whether the queue is using `engine` right now.

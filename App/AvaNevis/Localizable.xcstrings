@@ -1,282 +1,6 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "Tap to import the shared file." : {
-
-    },
-    "Apple Intelligence didn’t return a usable summary." : {
-
-    },
-    "Choose a summary" : {
-
-    },
-    "Due: %@" : {
-
-    },
-    "Left out of this summary: %@" : {
-
-    },
-    "Make a summary on this %@" : {
-
-    },
-    "Notify me when a shared file is ready to import" : {
-
-    },
-    "Ready to import. %@. Open AvaNevis to import this file." : {
-
-    },
-    "Switches between summaries" : {
-
-    },
-    "%@ to %@" : {
-
-    },
-    "Apple Intelligence can’t summarise %@ on this %@." : {
-
-    },
-    "Apple Intelligence declined to summarise this recording." : {
-
-    },
-    "Apple Intelligence is busy. Try again later." : {
-
-    },
-    "Apple Intelligence is still getting ready. Try again later." : {
-
-    },
-    "Cancel summary" : {
-
-    },
-    "Couldn’t make a summary" : {
-
-    },
-    "Delete this summary" : {
-
-    },
-    "Delete this summary?" : {
-
-    },
-    "Details may be wrong. Check the recording." : {
-
-    },
-    "Key points" : {
-
-    },
-    "Key questions and answers" : {
-
-    },
-    "Made on another %@" : {
-
-    },
-    "Made on this %@" : {
-
-    },
-    "Made on your computer" : {
-
-    },
-    "Make a summary" : {
-
-    },
-    "Make again" : {
-
-    },
-    "Make another summary?" : {
-
-    },
-    "Make the summary again?" : {
-
-    },
-    "Making summary" : {
-
-    },
-    "Making summary · Part %lld of %lld" : {
-
-    },
-    "Next steps" : {
-
-    },
-    "Open questions" : {
-
-    },
-    "Outcomes and takeaways" : {
-
-    },
-    "Part %lld of %lld" : {
-
-    },
-    "Pauses when you leave the app and continues when you return." : {
-
-    },
-    "Permanently deletes the summary made in this app. The recording and transcript stay." : {
-
-    },
-    "Permanently deletes the summary made on your computer. The recording and transcript stay." : {
-
-    },
-    "Preparing summary" : {
-
-    },
-    "Replaces the summary made in this app once the new one is saved." : {
-
-    },
-    "Saving summary" : {
-
-    },
-    "Show" : {
-
-    },
-    "Summary" : {
-
-    },
-    "Summary actions" : {
-
-    },
-    "Summary cancelled" : {
-
-    },
-    "Summary paused" : {
-
-    },
-    "Summary ready" : {
-
-    },
-    "The summary was not deleted" : {
-
-    },
-    "The summary was not shared" : {
-
-    },
-    "The transcript changed while the summary was being made." : {
-
-    },
-    "The transcript has changed since this summary was made." : {
-
-    },
-    "There isn’t enough speech to summarise." : {
-
-    },
-    "This %@ can’t run Apple Intelligence." : {
-
-    },
-    "This summary could not be read." : {
-
-    },
-    "This summary is no longer in the library." : {
-
-    },
-    "This summary may be in the wrong language." : {
-
-    },
-    "Try again." : {
-
-    },
-    "Turn on Apple Intelligence in Settings to make a summary." : {
-
-    },
-    "Uses Apple Intelligence on this %@. %@" : {
-
-    },
-    "Waiting for another transcription or summary" : {
-
-    },
-    "Who: %@" : {
-
-    },
-    "Your computer’s summary is kept. You can switch between the two." : {
-
-    },
-    "this language" : {
-
-    },
-    "%lld other files waiting" : {
-
-    },
-    "1 other file waiting" : {
-
-    },
-    "Already imported" : {
-
-    },
-    "AvaNevis can’t import this item. Share an audio or video file instead." : {
-
-    },
-    "AvaNevis can’t tell whether these files have already been imported. Importing is unavailable until it can." : {
-
-    },
-    "AvaNevis couldn’t load the shared files. Try again in a moment." : {
-
-    },
-    "AvaNevis couldn’t save a copy of this file. Try again." : {
-
-    },
-    "AvaNevis still has this copy. Try again." : {
-
-    },
-    "Can’t check History" : {
-
-    },
-    "Can’t check waiting files" : {
-
-    },
-    "Copying file" : {
-
-    },
-    "Couldn’t copy file" : {
-
-    },
-    "Couldn’t copy file. %@" : {
-
-    },
-    "Couldn’t remove “%@”" : {
-
-    },
-    "Import %@" : {
-
-    },
-    "Last known files" : {
-
-    },
-    "Not enough storage to copy this file. Free some space, then try again." : {
-
-    },
-    "Not enough storage. Copying this file needs about %@. Free some space, then try again." : {
-
-    },
-    "Open AvaNevis to import this file." : {
-
-    },
-    "The list below may be out of date. Try again in a moment." : {
-
-    },
-    "Remove" : {
-
-    },
-    "Remove %@" : {
-
-    },
-    "Remove “%@”?" : {
-
-    },
-    "Retry" : {
-
-    },
-    "The other app didn’t send this file. Try again." : {
-
-    },
-    "This permanently deletes the waiting copy. It doesn’t delete a recording in History." : {
-
-    },
-    "This permanently deletes AvaNevis’s copy. It doesn’t delete anything in the other app." : {
-
-    },
-    "Today, %@" : {
-
-    },
-    "Waiting to import" : {
-
-    },
-    "Waiting to import (%lld)" : {
-
-    },
     "“%@” has no complete audio file" : {
 
     },
@@ -430,6 +154,9 @@
     "%@ There will be no transcript." : {
 
     },
+    "%@ to %@" : {
+
+    },
     "%@, %@" : {
       "localizations" : {
         "en" : {
@@ -544,6 +271,9 @@
         }
       }
     },
+    "%lld other files waiting" : {
+
+    },
     "%lld parts could not be read. They are missing from the file or cut short." : {
       "localizations" : {
         "en" : {
@@ -632,6 +362,31 @@
         }
       }
     },
+    "%lld speakers" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld speaker"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld speakers"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld speakers found" : {
+
+    },
     "%lld unfinished tasks" : {
       "localizations" : {
         "en" : {
@@ -653,6 +408,9 @@
           }
         }
       }
+    },
+    "1 other file waiting" : {
+
     },
     "A downloaded file was damaged and deleted. Nothing was installed. Try again." : {
 
@@ -685,6 +443,9 @@
 
     },
     "Allow the microphone" : {
+
+    },
+    "Already imported" : {
 
     },
     "Already saved in History." : {
@@ -721,6 +482,21 @@
     "Apple doesn’t report the download size. Once installed, the system updates this pack automatically." : {
 
     },
+    "Apple Intelligence can’t summarise %@ on this %@." : {
+
+    },
+    "Apple Intelligence declined to summarise this recording." : {
+
+    },
+    "Apple Intelligence didn’t return a usable summary." : {
+
+    },
+    "Apple Intelligence is busy. Try again later." : {
+
+    },
+    "Apple Intelligence is still getting ready. Try again later." : {
+
+    },
     "Apple Speech" : {
 
     },
@@ -740,9 +516,6 @@
 
     },
     "Audio file is damaged or unreadable." : {
-
-    },
-    "Audio found; this capture can now be recovered. Decide again." : {
 
     },
     "Audio found. This recording can now be recovered. Decide again." : {
@@ -792,16 +565,31 @@
     "Audio so far is on this %@. Allow the microphone in Settings to continue, or stop to save." : {
 
     },
+    "Automatic" : {
+
+    },
     "Available on this %@" : {
 
     },
     "AvaNevis" : {
 
     },
+    "AvaNevis can’t import this item. Share an audio or video file instead." : {
+
+    },
     "AvaNevis can’t tell whether its audio can be recovered. It can’t be repaired in the app." : {
 
     },
+    "AvaNevis can’t tell whether these files have already been imported. Importing is unavailable until it can." : {
+
+    },
     "AvaNevis cannot open its storage" : {
+
+    },
+    "AvaNevis couldn’t load the shared files. Try again in a moment." : {
+
+    },
+    "AvaNevis couldn’t save a copy of this file. Try again." : {
 
     },
     "AvaNevis is locked" : {
@@ -813,6 +601,9 @@
     "AvaNevis needs the microphone. Your %@ will ask next." : {
 
     },
+    "AvaNevis still has this copy. Try again." : {
+
+    },
     "Back 15 seconds" : {
 
     },
@@ -820,6 +611,12 @@
 
     },
     "Before you record" : {
+
+    },
+    "Can’t check History" : {
+
+    },
+    "Can’t check waiting files" : {
 
     },
     "Can’t read this entry to see which recording it holds." : {
@@ -831,6 +628,12 @@
     "Cancel download" : {
 
     },
+    "Cancel finding speakers" : {
+
+    },
+    "Cancel summary" : {
+
+    },
     "Cancelling" : {
 
     },
@@ -840,10 +643,10 @@
     "Cancelling may not stop a download the system shares with other apps." : {
 
     },
-    "Capture removed; its recording was deleted earlier." : {
+    "Change this anytime in Settings. If you skip, the system includes recordings in backups." : {
 
     },
-    "Change this anytime in Settings. If you skip, the system includes recordings in backups." : {
+    "Changes the name" : {
 
     },
     "Check again" : {
@@ -876,10 +679,10 @@
     "Choose a language first" : {
 
     },
-    "Choose a language first." : {
+    "Choose a recording to read or listen." : {
 
     },
-    "Choose a recording to read or listen." : {
+    "Choose a summary" : {
 
     },
     "Choose each file again to import it." : {
@@ -924,10 +727,22 @@
     "Copy of the damaged file kept: %@. Nothing more can be done in the app." : {
 
     },
+    "Copying file" : {
+
+    },
     "Could not be measured" : {
 
     },
     "Could not create Exports folder. It appears on your first export." : {
+
+    },
+    "Could not get the file from iCloud. %@" : {
+
+    },
+    "Could not get the file. %@" : {
+
+    },
+    "Could not get the video from Photos. %@" : {
 
     },
     "Could not read the saved recording. Try again in History." : {
@@ -940,6 +755,24 @@
 
     },
     "Could not write more audio to this %@’s storage." : {
+
+    },
+    "Couldn’t copy file" : {
+
+    },
+    "Couldn’t copy file. %@" : {
+
+    },
+    "Couldn’t find speakers" : {
+
+    },
+    "Couldn’t make a summary" : {
+
+    },
+    "Couldn’t remove “%@”" : {
+
+    },
+    "Couldn’t save the name." : {
 
     },
     "Current files stay on this %@ until the update is verified." : {
@@ -1002,7 +835,10 @@
     "Delete this recording permanently?" : {
 
     },
-    "Deleted for good." : {
+    "Delete this summary" : {
+
+    },
+    "Delete this summary?" : {
 
     },
     "Deleted permanently." : {
@@ -1090,10 +926,16 @@
         }
       }
     },
+    "Deletes the speaker models from this %@. Existing speaker labels and names stay. To find speakers again, download them again." : {
+
+    },
     "Deleting" : {
 
     },
     "Design gallery" : {
+
+    },
+    "Details may be wrong. Check the recording." : {
 
     },
     "Detect automatically" : {
@@ -1124,6 +966,9 @@
 
     },
     "Dismiss" : {
+
+    },
+    "Dismiss speaker suggestion permanently" : {
 
     },
     "Doesn’t support %@" : {
@@ -1160,6 +1005,9 @@
 
     },
     "Due to be deleted" : {
+
+    },
+    "Due: %@" : {
 
     },
     "Earlier damaged recording lists" : {
@@ -1210,7 +1058,31 @@
     "Files that match no recording" : {
 
     },
+    "Find and keep old" : {
+
+    },
+    "Find and replace old" : {
+
+    },
+    "Find speakers" : {
+
+    },
+    "Find speakers again" : {
+
+    },
+    "Find speakers again?" : {
+
+    },
     "Find your exports" : {
+
+    },
+    "Finding speakers" : {
+
+    },
+    "Finding speakers cancelled" : {
+
+    },
+    "Finding speakers paused" : {
 
     },
     "Finish recording before importing" : {
@@ -1281,6 +1153,9 @@
 
     },
     "Import" : {
+
+    },
+    "Import %@" : {
 
     },
     "Import and transcribe" : {
@@ -1415,6 +1290,12 @@
     "Kept when “%@” was transcribed again. Current transcript not listed." : {
 
     },
+    "Key points" : {
+
+    },
+    "Key questions and answers" : {
+
+    },
     "Language" : {
 
     },
@@ -1430,7 +1311,16 @@
     "Last checked at %@." : {
 
     },
+    "Last known files" : {
+
+    },
     "Later" : {
+
+    },
+    "Leave blank to use %@." : {
+
+    },
+    "Left out of this summary: %@" : {
 
     },
     "Length" : {
@@ -1452,6 +1342,12 @@
 
     },
     "Licences and credits" : {
+
+    },
+    "Listen" : {
+
+    },
+    "Listen to %@" : {
 
     },
     "Loading languages" : {
@@ -1487,6 +1383,15 @@
     "Made %@" : {
 
     },
+    "Made on another %@" : {
+
+    },
+    "Made on this %@" : {
+
+    },
+    "Made on your computer" : {
+
+    },
     "Main processor" : {
 
     },
@@ -1496,7 +1401,28 @@
     "Main processor and Neural Engine" : {
 
     },
+    "Make a summary" : {
+
+    },
+    "Make a summary on this %@" : {
+
+    },
+    "Make again" : {
+
+    },
+    "Make another summary?" : {
+
+    },
+    "Make the summary again?" : {
+
+    },
     "Making a copy" : {
+
+    },
+    "Making summary" : {
+
+    },
+    "Making summary · Part %lld of %lld" : {
 
     },
     "Mark this moment" : {
@@ -1568,6 +1494,12 @@
     "Moves to Recently Deleted for %lld days, using storage until deleted permanently." : {
 
     },
+    "Name" : {
+
+    },
+    "Name %@" : {
+
+    },
     "Needs a device passcode. Set one in Settings first." : {
 
     },
@@ -1604,6 +1536,9 @@
           }
         }
       }
+    },
+    "Next steps" : {
+
     },
     "No analytics, no telemetry and no background uploads." : {
 
@@ -1671,6 +1606,9 @@
     "No recoverable audio was found." : {
 
     },
+    "No speakers found" : {
+
+    },
     "No speech transcribed" : {
 
     },
@@ -1689,9 +1627,6 @@
     "Not chosen yet. Until you choose, the system includes recordings in backups." : {
 
     },
-    "Not deleted; already saved in History." : {
-
-    },
     "Not deleted. Already saved in History." : {
 
     },
@@ -1708,6 +1643,9 @@
         }
       }
     },
+    "Not enough storage to copy this file. Free some space, then try again." : {
+
+    },
     "Not enough storage to record" : {
 
     },
@@ -1722,6 +1660,9 @@
       }
     },
     "Not enough storage. %@ more needed." : {
+
+    },
+    "Not enough storage. Copying this file needs about %@. Free some space, then try again." : {
 
     },
     "Not enough storage. Needs %@." : {
@@ -1753,12 +1694,6 @@
 
     },
     "Not recorded" : {
-
-    },
-    "Not removed; already gone from Recently Deleted." : {
-
-    },
-    "Not removed; readable again in Recently Deleted." : {
 
     },
     "Not removed. Already gone from Recently Deleted." : {
@@ -1833,7 +1768,10 @@
     "Notify me if a recording is interrupted" : {
 
     },
-    "Tap the notification or open AvaNevis to import this file." : {
+    "Notify me when a shared file is ready to import" : {
+
+    },
+    "Number of speakers" : {
 
     },
     "OK" : {
@@ -1851,6 +1789,12 @@
     "On mobile data, hotspot, or Low Data Mode." : {
 
     },
+    "Once set up, speakers are found on this %@ after each new transcription." : {
+
+    },
+    "One speaker found" : {
+
+    },
     "Only the audio is saved. The original stays where it is." : {
 
     },
@@ -1860,10 +1804,16 @@
     "Open AvaNevis" : {
 
     },
+    "Open AvaNevis to import this file." : {
+
+    },
     "Open Files, then On My %@, AvaNevis, Exports." : {
 
     },
     "Open in History" : {
+
+    },
+    "Open questions" : {
 
     },
     "Open Settings" : {
@@ -1884,7 +1834,7 @@
     "Original" : {
 
     },
-    "Pack released. The system deletes it once no other app needs it." : {
+    "Outcomes and takeaways" : {
 
     },
     "Parakeet v3" : {
@@ -1894,6 +1844,9 @@
 
     },
     "Parakeet v3 is chosen for new recordings." : {
+
+    },
+    "Part %lld of %lld" : {
 
     },
     "Part of FluidAudio" : {
@@ -1929,6 +1882,18 @@
     "Paused, storage is low" : {
 
     },
+    "Pauses when you leave the app and continues when you return." : {
+
+    },
+    "Permanently deletes the summary made in this app. The recording and transcript stay." : {
+
+    },
+    "Permanently deletes the summary made on your computer. The recording and transcript stay." : {
+
+    },
+    "Permanently removes speaker labels and names from this transcript. The words and audio stay." : {
+
+    },
     "Photos didn’t provide a video." : {
 
     },
@@ -1950,7 +1915,13 @@
     "Played" : {
 
     },
+    "Preparing summary" : {
+
+    },
     "Preparing the audio" : {
+
+    },
+    "Preparing to find speakers" : {
 
     },
     "Preparing to transcribe" : {
@@ -1987,6 +1958,9 @@
 
     },
     "Ready to import" : {
+
+    },
+    "Ready to import. %@. Open AvaNevis to import this file." : {
 
     },
     "Ready to record" : {
@@ -2145,6 +2119,15 @@
     "Remaining: %@" : {
 
     },
+    "Remove" : {
+
+    },
+    "Remove “%@”?" : {
+
+    },
+    "Remove %@" : {
+
+    },
     "Remove %@?" : {
 
     },
@@ -2157,13 +2140,16 @@
     "Remove model" : {
 
     },
+    "Remove speakers" : {
+
+    },
+    "Remove speakers?" : {
+
+    },
     "Remove this entry anyway?" : {
 
     },
     "Remove this language pack?" : {
-
-    },
-    "Removed for good." : {
 
     },
     "Removed permanently." : {
@@ -2175,10 +2161,23 @@
     "Rename" : {
 
     },
+    "Rename %@, %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Rename %1$@, %2$@"
+          }
+        }
+      }
+    },
     "Rename recording" : {
 
     },
     "Replaces the current transcript once saved. Audio is transcribed on this %@ and stays here." : {
+
+    },
+    "Replaces the summary made in this app once the new one is saved." : {
 
     },
     "Restore" : {
@@ -2193,6 +2192,9 @@
     "Resume the recording" : {
 
     },
+    "Retry" : {
+
+    },
     "Retry transcription" : {
 
     },
@@ -2200,6 +2202,9 @@
 
     },
     "Runs on this %@. Keep AvaNevis on screen." : {
+
+    },
+    "Save" : {
 
     },
     "Save raw audio" : {
@@ -2262,6 +2267,12 @@
     "Saving audio. Long recordings can take minutes. You can close this, but keep AvaNevis open." : {
 
     },
+    "Saving speakers" : {
+
+    },
+    "Saving summary" : {
+
+    },
     "Saving the recording" : {
 
     },
@@ -2271,7 +2282,13 @@
     "Search languages" : {
 
     },
+    "See who spoke when, found on this %@." : {
+
+    },
     "Set aside %@" : {
+
+    },
+    "Set up" : {
 
     },
     "Set up %@" : {
@@ -2304,6 +2321,15 @@
     "Share transcript" : {
 
     },
+    "Show" : {
+
+    },
+    "Show %lld more" : {
+
+    },
+    "Show fewer" : {
+
+    },
     "Show recording details" : {
 
     },
@@ -2334,10 +2360,34 @@
     "Space needed" : {
 
     },
+    "Speaker actions" : {
+
+    },
+    "Speaker models" : {
+
+    },
     "Speaker names: %@" : {
 
     },
     "Speaker, %@" : {
+
+    },
+    "Speakers" : {
+
+    },
+    "Speakers are being found. Wait until it finishes to remove the models." : {
+
+    },
+    "Speakers can be mixed up." : {
+
+    },
+    "Speakers can’t be added to this transcript. It has no times or was written differently." : {
+
+    },
+    "Speakers found by %@." : {
+
+    },
+    "Speakers found on your computer." : {
 
     },
     "Start in Record. Audio and transcripts appear here." : {
@@ -2361,6 +2411,12 @@
     "Starting a recording" : {
 
     },
+    "Starts over if you leave the app or record." : {
+
+    },
+    "Starts over when AvaNevis is back on screen." : {
+
+    },
     "Starts when this %@ is online." : {
 
     },
@@ -2368,6 +2424,9 @@
 
     },
     "Stays on this %@ and is used only here." : {
+
+    },
+    "Stop" : {
 
     },
     "Stop and save" : {
@@ -2404,7 +2463,31 @@
     "Subtitles, WebVTT" : {
 
     },
+    "Summary" : {
+
+    },
+    "Summary actions" : {
+
+    },
+    "Summary cancelled" : {
+
+    },
+    "Summary paused" : {
+
+    },
+    "Summary ready" : {
+
+    },
+    "Switches between summaries" : {
+
+    },
     "System" : {
+
+    },
+    "Tap the notification or open AvaNevis to import this file." : {
+
+    },
+    "Tap to import the shared file." : {
 
     },
     "Text edited" : {
@@ -2462,12 +2545,6 @@
     "The entry is still in Recently Deleted." : {
 
     },
-    "Could not get the file from iCloud. %@" : {
-
-    },
-    "Could not get the file. %@" : {
-
-    },
     "The file could not be written. %@" : {
 
     },
@@ -2486,6 +2563,9 @@
     "The imports of %@ did not finish." : {
 
     },
+    "The installed files are no longer used. Update before finding speakers." : {
+
+    },
     "The installed files have a fault that can garble words and are no longer used. Update before transcribing." : {
 
     },
@@ -2496,6 +2576,9 @@
 
     },
     "The library file is damaged. A copy was kept. %@" : {
+
+    },
+    "The list below may be out of date. Try again in a moment." : {
 
     },
     "The list of recordings is damaged" : {
@@ -2520,6 +2603,9 @@
 
     },
     "The older transcript was not deleted" : {
+
+    },
+    "The other app didn’t send this file. Try again." : {
 
     },
     "The pack stays on this %@." : {
@@ -2565,6 +2651,18 @@
     "The service that holds it can’t be reached." : {
 
     },
+    "The speaker models are not installed." : {
+
+    },
+    "The speakers were not removed" : {
+
+    },
+    "The summary was not deleted" : {
+
+    },
+    "The summary was not shared" : {
+
+    },
     "The system can’t open this kind of file." : {
 
     },
@@ -2580,10 +2678,19 @@
     "The system stores Apple Speech packs, so they aren’t counted here." : {
 
     },
+    "The transcript changed while the summary was being made." : {
+
+    },
     "The transcript file is missing." : {
 
     },
-    "Could not get the video from Photos. %@" : {
+    "The transcript has changed since this summary was made." : {
+
+    },
+    "The transcript has changed. Try again." : {
+
+    },
+    "The transcript or its names changed while speakers were being found." : {
 
     },
     "The whole download is %@. When off, it waits for Wi-Fi." : {
@@ -2595,7 +2702,13 @@
     "There is not enough free storage." : {
 
     },
+    "There isn’t enough speech to summarise." : {
+
+    },
     "There will be no transcript." : {
+
+    },
+    "This %@ can’t run Apple Intelligence." : {
 
     },
     "This %@ is writing too slowly. Audio is held in memory and some may be lost. Any lost part is marked as a gap." : {
@@ -2637,10 +2750,19 @@
     "This is a proof of concept, not a release. Keep a copy of recordings you can’t lose." : {
 
     },
+    "this language" : {
+
+    },
     "This language isn’t available yet" : {
 
     },
     "This older transcript is no longer in the library." : {
+
+    },
+    "This permanently deletes AvaNevis’s copy. It doesn’t delete anything in the other app." : {
+
+    },
+    "This permanently deletes the waiting copy. It doesn’t delete a recording in History." : {
 
     },
     "This recording cannot be transcribed here" : {
@@ -2670,6 +2792,18 @@
     "This recording was saved as audio only." : {
 
     },
+    "This speaker is no longer in the transcript." : {
+
+    },
+    "This summary could not be read." : {
+
+    },
+    "This summary is no longer in the library." : {
+
+    },
+    "This summary may be in the wrong language." : {
+
+    },
     "This transcript has manual edits. Nothing was changed. Choose whether to keep or replace it." : {
 
     },
@@ -2683,6 +2817,9 @@
 
     },
     "Titles and transcripts" : {
+
+    },
+    "Today, %@" : {
 
     },
     "Transcribe" : {
@@ -2784,10 +2921,16 @@
     "Try again" : {
 
     },
+    "Try again." : {
+
+    },
     "Try removing again" : {
 
     },
     "Try to continue now" : {
+
+    },
+    "Turn on Apple Intelligence in Settings to make a summary." : {
 
     },
     "Turn on the app lock" : {
@@ -2823,16 +2966,31 @@
     "Use %@ after setup" : {
 
     },
+    "Use %lld characters or fewer." : {
+
+    },
     "Use for new recordings" : {
 
     },
     "Use mobile data" : {
 
     },
+    "Uses Apple Intelligence on this %@. %@" : {
+
+    },
     "Version" : {
 
     },
     "Video" : {
+
+    },
+    "Waiting for a summary" : {
+
+    },
+    "Waiting for another recording’s speakers" : {
+
+    },
+    "Waiting for another transcription" : {
 
     },
     "Waiting for audio" : {
@@ -2844,13 +3002,19 @@
     "Waiting for model setup" : {
 
     },
+    "Waiting for other work on this %@" : {
+
+    },
     "Waiting for the recording to finish" : {
 
     },
     "Waiting to be transcribed. Set up %@ in Settings first." : {
 
     },
-    "You can remove these copies." : {
+    "Waiting to import" : {
+
+    },
+    "Waiting to import (%lld)" : {
 
     },
     "Waiting to transcribe" : {
@@ -2878,6 +3042,9 @@
     "When the lock is on, AvaNevis locks after %lld seconds away. Recording continues while locked." : {
 
     },
+    "Who: %@" : {
+
+    },
     "With title and timestamps" : {
 
     },
@@ -2890,7 +3057,13 @@
     "You can change this in Settings." : {
 
     },
+    "You can keep the old transcript as an older version. Replacing deletes it and its names permanently." : {
+
+    },
     "You can keep the old transcript as an older version. Replacing deletes it and these edits permanently (not moved to Recently Deleted)." : {
+
+    },
+    "You can remove these copies." : {
 
     },
     "You can transcribe it now on this %@." : {
@@ -2899,10 +3072,19 @@
     "You can’t recover the audio after discarding it." : {
 
     },
+    "Your computer’s summary is kept. You can switch between the two." : {
+
+    },
     "Your edits were kept and no new transcript was saved. Retry to keep or replace the old one." : {
 
     },
+    "Your names won’t be carried over: %@." : {
+
+    },
     "Your recordings stay on this %@" : {
+
+    },
+    "Your transcript hasn’t changed." : {
 
     }
   },

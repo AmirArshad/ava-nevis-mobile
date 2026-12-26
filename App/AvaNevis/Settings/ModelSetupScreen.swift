@@ -41,15 +41,36 @@ struct ParakeetSetupScreen: View {
 
     var body: some View {
         SetupPage {
-            ParakeetSetup(model: ModelSetupModel(services: services, dependencies: dependencies, preferences: preferences))
+            DownloadSetup(model: ModelSetupModel(services: services, dependencies: dependencies, preferences: preferences))
         }
         .navigationTitle("Parakeet v3")
         .navigationBarTitleDisplayMode(.inline)
     }
 }
 
-/// The cards for every state of the downloadable model.
-struct ParakeetSetup: View {
+/// The models that find speakers. In Settings, and in a sheet from a transcript.
+struct SpeakerSetupScreen: View {
+    @Environment(AppServices.self) private var services
+    @Environment(SettingsDependencies.self) private var dependencies: SettingsDependencies?
+    @Environment(AppPreferences.self) private var preferences: AppPreferences?
+
+    var body: some View {
+        SetupPage {
+            if let dependencies, let preferences {
+                Text("Once set up, speakers are found on this \(SettingsDependencies.deviceName) after each new transcription.")
+                    .foregroundStyle(AvaTheme.secondary)
+                DownloadSetup(model: ModelSetupModel(
+                    model: ModelSetupModel.speakers, services: services, dependencies: dependencies, preferences: preferences
+                ))
+            }
+        }
+        .navigationTitle("Find speakers")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// The cards for every state of a downloadable model.
+struct DownloadSetup: View {
     @State private var model: ModelSetupModel
     /// Called when a download the user agreed to starts. Not when there turns out to
     /// be no room for it.
@@ -72,7 +93,7 @@ struct ParakeetSetup: View {
                 let maintenance = presentation.actions.filter(\.isMaintenance)
                 if model.state == .ready || !maintenance.isEmpty {
                     VStack(alignment: .leading, spacing: AvaTheme.groupGap) {
-                        if model.state == .ready { EngineUse(engine: .parakeetV3) }
+                        if model.state == .ready, !model.findsSpeakers { EngineUse(engine: .parakeetV3) }
                         buttons(maintenance)
                     }
                 }
@@ -95,7 +116,7 @@ struct ParakeetSetup: View {
         }
     }
 
-    private var name: String { model.facts?.name ?? "Parakeet v3" }
+    private var name: String { model.facts?.name ?? (model.findsSpeakers ? String(localized: "Speaker models") : "Parakeet v3") }
 
     private func stateCard(_ presentation: ModelSetupPresentation) -> some View {
         InfoCard(

@@ -28,6 +28,10 @@ final class RecordingDetailModel {
     private(set) var phase = Phase.loading
     private(set) var recording: Recording?
     private(set) var transcript: Transcript?
+    /// What the transcript says about its speakers.
+    private(set) var speakers: RecordingSpeakers?
+    /// Speakers can be looked for: there are times, and nothing is about to replace the transcript.
+    private(set) var canFindSpeakers = false
     /// Why a transcript that should be there cannot be read.
     private(set) var transcriptProblem: String?
     /// How many older transcripts are kept. `nil` when that could not be read; the way
@@ -38,11 +42,13 @@ final class RecordingDetailModel {
 
     @ObservationIgnored private let library: any RecordingLibrary
     @ObservationIgnored private let transcription: any TranscriptionService
+    @ObservationIgnored private let speakerLibrary: any SpeakerLibrary
 
-    init(id: RecordingID, library: any RecordingLibrary, transcription: any TranscriptionService) {
+    init(id: RecordingID, library: any RecordingLibrary, transcription: any TranscriptionService, speakers: any SpeakerLibrary = NoSpeakers()) {
         self.id = id
         self.library = library
         self.transcription = transcription
+        speakerLibrary = speakers
     }
 
     var row: HistoryRow? { recording.map { HistoryRow(recording: $0, job: job) } }
@@ -78,12 +84,16 @@ final class RecordingDetailModel {
             var text: Transcript?
             var problem: String?
             do { text = try await library.transcript(for: id) } catch { problem = HistoryText.message(for: error) }
+            let found = text == nil ? nil : try? await speakerLibrary.speakers(for: id)
+            let canFind = text?.segments.isEmpty == false ? (try? await speakerLibrary.speakerSource(for: id)) != nil : false
             let older = try? await library.transcriptVersions(for: id).count
             recording = loaded
             if olderCount != older { olderCount = older }
             if transcript != text { transcript = text }
+            if speakers != found { speakers = found }
+            if canFindSpeakers != canFind { canFindSpeakers = canFind }
             transcriptProblem = problem
-            let next = ReadingTimeline(segments: text?.segments ?? [], gaps: loaded.gaps, markers: loaded.markers)
+            let next = ReadingTimeline(segments: text?.segments ?? [], gaps: loaded.gaps, markers: loaded.markers, labels: found?.lines ?? [])
             if timeline != next { timeline = next }
             phase = .ready
         } catch {
@@ -98,11 +108,13 @@ private struct RecordingDetailContent: View {
     private let library: any RecordingLibrary
     #if DEBUG
     private let debugSummaries: SummaryFixture?
+    private let debugSpeakers: SpeakerFixture?
     #endif
     @State private var model: RecordingDetailModel
     @State private var player: PlayerModel
     @State private var actions: RecordingActions
     @State private var summary: RecordingSummaryModel
+    @State private var speakers: RecordingSpeakersModel
     @State private var page = DetailPage.first
     /// The transcript was left for the summary and comes back at the place that plays.
     @State private var hasLeftTranscript = false
@@ -116,11 +128,16 @@ private struct RecordingDetailContent: View {
         self.id = id
         self.position = position
         library = services.library
-        _model = State(initialValue: RecordingDetailModel(id: id, library: services.library, transcription: services.transcription))
+        let model = RecordingDetailModel(
+            id: id, library: services.library, transcription: services.transcription, speakers: services.speakers
+        )
+        _model = State(initialValue: model)
+        _speakers = State(initialValue: RecordingSpeakersModel(page: model, services: services))
         _player = State(initialValue: PlayerModel(services: services))
         _actions = State(initialValue: RecordingActions(library: services.library, transcription: services.transcription))
         #if DEBUG
         debugSummaries = services.summaries as? SummaryFixture
+        debugSpeakers = services.speakerService as? SpeakerFixture
         #endif
         _summary = State(initialValue: RecordingSummaryModel(id: id, services: services))
     }
@@ -153,6 +170,10 @@ private struct RecordingDetailContent: View {
             summary.isLocked = { [settings] in settings?.appLock.isLocked ?? false }
             await summary.run()
         }
+        .task {
+            speakers.isLocked = { [settings] in settings?.appLock.isLocked ?? false }
+            await speakers.run()
+        }
         // Another search hit in this recording is a place in its transcript.
         .onChange(of: position) {
             hasLeftTranscript = false
@@ -162,11 +183,20 @@ private struct RecordingDetailContent: View {
         .onChange(of: model.phase) { if model.phase == .gone, isPresented { dismiss() } }
         .recordingActions(actions)
         .summaryQuestions(summary)
+        .speakerQuestions(speakers, player: player)
         #if DEBUG
         .task(id: summary.summaries) {
             // Not while the page is still coming in.
             try? await Task.sleep(for: .milliseconds(700))
             if !Task.isCancelled, let fixture = debugSummaries, let question = fixture.question(for: summary.shown) { summary.question = question }
+        }
+        .task(id: model.phase) {
+            try? await Task.sleep(for: .milliseconds(700))
+            guard !Task.isCancelled, model.phase == .ready, let debugSpeakers else { return }
+            await debugSpeakers.show(on: speakers)
+            if debugSpeakers.state == .speakersdetails, let run = model.recording?.engineRun {
+                actions.sheet = .engine(run, model.speakers?.result)
+            }
         }
         #endif
     }
@@ -179,7 +209,9 @@ private struct RecordingDetailContent: View {
             SummaryPage(model: summary, player: player) { header(row) }
         } else {
             TranscriptReader(timeline: model.timeline, player: player, openAt: hasLeftTranscript ? playingLine : position,
-                             seeksOnOpening: !hasLeftTranscript) {
+                             seeksOnOpening: !hasLeftTranscript,
+                             rename: { label in speakers.canBeNamed(label) ? { speakers.askName(label) } : nil },
+                             news: [speakers.isWorking, speakers.failure != nil, speakers.found?.speakers.isEmpty == false, speakers.outcome != nil]) {
                 header(row)
                 TranscriptStatus(row: row, transcript: model.transcript, problem: model.transcriptProblem, actions: actions)
                 if model.olderCount != 0 {
@@ -189,6 +221,7 @@ private struct RecordingDetailContent: View {
                         actions.sheet = .olderTranscripts(row.recording)
                     }
                 }
+                SpeakersSection(model: speakers) { model.timeline.color(of: $0) }
             }
         }
     }
@@ -199,7 +232,8 @@ private struct RecordingDetailContent: View {
     }
 
     private func header(_ row: HistoryRow) -> some View {
-        RecordingHeader(row: row, timeline: model.timeline, actions: actions, player: player, editing: $editingTitle, makesRoom: page == .summary)
+        RecordingHeader(row: row, timeline: model.timeline, actions: actions, player: player, editing: $editingTitle,
+                        speakers: model.speakers?.result, makesRoom: page == .summary)
             .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).minY < -40 } action: { titleHidden = $0 }
     }
 
@@ -226,7 +260,7 @@ private struct RecordingDetailContent: View {
                 }
             }
             ToolbarItem(placement: .primaryAction) {
-                Menu("More", systemImage: "ellipsis") { DetailMenu(row: row, actions: actions, editing: $editingTitle) }
+                Menu("More", systemImage: "ellipsis") { DetailMenu(row: row, actions: actions, speakers: speakers, editing: $editingTitle) }
             }
         }
         .onChange(of: model.timeline, initial: true) { player.show(model.timeline.lines) }
@@ -243,14 +277,23 @@ private struct RecordingDetailContent: View {
 private struct DetailMenu: View {
     let row: HistoryRow
     let actions: RecordingActions
+    let speakers: RecordingSpeakersModel
     let editing: FocusState<Bool>.Binding
     @Environment(HistoryHost.self) private var host: HistoryHost?
 
     var body: some View {
         Button("Rename", systemImage: "pencil") { editing.wrappedValue = true }
         TranscriptionButton(row: row, actions: actions, host: host)
+        // With speakers in the text, their own menu has it.
+        if speakers.page.canFindSpeakers, !speakers.isWorking, speakers.found?.speakers.isEmpty == true {
+            if speakers.isNew {
+                Button("Find speakers", systemImage: "person.2") { speakers.find() }
+            } else {
+                FindAgainMenu(model: speakers)
+            }
+        }
         if let run = row.recording.engineRun {
-            Button("Transcript details", systemImage: "info.circle") { actions.sheet = .engine(run) }
+            Button("Transcript details", systemImage: "info.circle") { actions.sheet = .engine(run, speakers.found?.result) }
         }
         Divider()
         Button("Delete", systemImage: "trash", role: .destructive) { actions.question = .delete(row.recording) }
@@ -264,6 +307,7 @@ private struct RecordingHeader: View {
     let actions: RecordingActions
     let player: PlayerModel
     let editing: FocusState<Bool>.Binding
+    let speakers: RecordingSpeakers.Result?
     /// At the largest text the facts fill a screen, and the summary would start below it.
     var makesRoom = false
     @State private var title = ""
@@ -282,7 +326,7 @@ private struct RecordingHeader: View {
                 name
                     .frame(minHeight: AvaTheme.target)
                 if let run = recording.engineRun {
-                    Button { actions.sheet = .engine(run) } label: {
+                    Button { actions.sheet = .engine(run, speakers) } label: {
                         Image(systemName: "info.circle")
                             .frame(minWidth: AvaTheme.target, minHeight: AvaTheme.target)
                             .contentShape(.rect)
@@ -505,6 +549,8 @@ private extension String {
 /// The stored facts about what made a transcript.
 struct EngineInfoSheet: View {
     let run: EngineRun
+    /// When somebody looked for speakers.
+    var speakers: RecordingSpeakers.Result?
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.dismiss) private var dismiss
 
@@ -526,6 +572,19 @@ struct EngineInfoSheet: View {
                     Text("Saved with the transcript when it was made.").foregroundStyle(AvaTheme.secondary)
                 }
                 .listRowBackground(AvaTheme.surface)
+                if let speakers {
+                    Section {
+                        Text(verbatim: SpeakerWording.found(speakers.speakerCount)).foregroundStyle(AvaTheme.ink)
+                        if let date = speakers.completedAt {
+                            LabeledContent {
+                                Text(verbatim: HistoryText.date(date)).foregroundStyle(AvaTheme.secondary)
+                            } label: { Text("Finished").foregroundStyle(AvaTheme.ink) }
+                        }
+                    } header: { Text("Speakers").foregroundStyle(AvaTheme.secondary) } footer: {
+                        Text(verbatim: SpeakerWording.source(speakers)).foregroundStyle(AvaTheme.secondary)
+                    }
+                    .listRowBackground(AvaTheme.surface)
+                }
             }
             .settingsForm()
             .navigationTitle("Transcript details")

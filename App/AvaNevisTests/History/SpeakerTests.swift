@@ -1,0 +1,360 @@
+import AVCore
+import Foundation
+import SwiftUI
+import Testing
+@testable import AvaNevis
+
+private actor SpeakersDouble: SpeakerLibrary, SpeakerService {
+    var found: RecordingSpeakers?
+    var isLabelable = true
+    var state = SpeakerAvailability.ready
+    var job: SpeakerJobState?
+    var failure: SpeakerSaveError?
+    private(set) var calls: [String] = []
+    private(set) var requests: [SpeakerRequest] = []
+    private var listeners: [AsyncStream<SpeakerJobUpdate>.Continuation] = []
+
+    func set(found: RecordingSpeakers?) { self.found = found }
+    func set(state: SpeakerAvailability) { self.state = state }
+    func set(failure: SpeakerSaveError?) { self.failure = failure }
+    func set(isLabelable: Bool) { self.isLabelable = isLabelable }
+    func send(_ state: SpeakerJobState?, for id: RecordingID) {
+        job = state == .completed ? nil : state
+        listeners.forEach { $0.yield(SpeakerJobUpdate(recordingID: id, state: state)) }
+    }
+
+    func speakers(for id: RecordingID) -> RecordingSpeakers? { found }
+    func speakerSource(for id: RecordingID) throws -> SpeakerSource? {
+        guard isLabelable else { throw SpeakerSaveError.notLabelable }
+        return SpeakerSource(audio: URL(filePath: "/a.opus"), hash: "hash")
+    }
+    func saveSpeakers(_ found: FoundSpeakers, for id: RecordingID, replacing answer: ReplacementAnswer?) {}
+    func nameSpeaker(_ label: String, _ name: String, transcriptHash hash: String, for id: RecordingID) throws {
+        calls.append("name \(label) \(name) \(hash)")
+        if let failure { throw failure }
+    }
+    func removeSpeakers(from id: RecordingID, stamp: String) throws {
+        calls.append("remove \(stamp)")
+        if let failure { throw failure }
+    }
+    func availability() -> SpeakerAvailability { state }
+    func start(_ id: RecordingID, _ request: SpeakerRequest) { requests.append(request) }
+    func transcriptWasSaved(for id: RecordingID) {}
+    func cancel(_ id: RecordingID) { calls.append("cancel") }
+    func setAppActive(_ active: Bool) {}
+    func setRecording(_ isRecording: Bool) {}
+    func jobState(for id: RecordingID) -> SpeakerJobState? { job }
+    func jobUpdates() -> AsyncStream<SpeakerJobUpdate> {
+        let (stream, continuation) = AsyncStream.makeStream(of: SpeakerJobUpdate.self)
+        listeners.append(continuation)
+        return stream
+    }
+}
+
+private func speakers(_ names: [String?], lines: [String?], count: Int? = nil, model: String = SpeakerEngineName.model) -> RecordingSpeakers {
+    RecordingSpeakers(
+        speakers: names.enumerated().map { RecordingSpeaker(label: "Speaker \($0.offset + 1)", name: $0.element, sample: 0...5) },
+        lines: lines, hash: "hash",
+        handwork: TranscriptHandwork(speakerNames: names.compactMap(\.self), textEdited: false, stamp: "stamp"),
+        result: count.map { RecordingSpeakers.Result(model: model, speakerCount: $0, completedAt: nil) }
+    )
+}
+
+@MainActor @Suite struct RecordingSpeakersModelTests {
+    private let id = RecordingID("1")
+    private let double = SpeakersDouble()
+    private let library = LibraryDouble([sample("1", status: .completed)])
+    private let spoken = RecordBench.Spoken()
+    private let page: RecordingDetailModel
+    private let model: RecordingSpeakersModel
+
+    init() async {
+        let services = AppServices(
+            recorder: RecorderDouble(), library: library, transcription: TranscriptionDouble(), models: ScriptedModelStore(.ready),
+            audioDecoder: NoAudioDecoder(), directories: .temporary(), speakers: double, speakerService: double
+        )
+        page = RecordingDetailModel(id: id, library: library, transcription: services.transcription, speakers: double)
+        model = RecordingSpeakersModel(page: page, services: services) { [spoken] in spoken.texts.append($0) }
+        await library.set(Transcript(segments: [
+            TranscriptSegment(start: 0, end: 5, text: "Secret words", speaker: nil), TranscriptSegment(start: 5, end: 9, text: "More", speaker: nil),
+        ], language: "en", duration: 9, engineRun: HistoryFixture.run), for: id)
+        await double.set(found: speakers([], lines: [nil, nil]))
+        await page.load()
+    }
+
+    private func following(_ body: () async throws -> Void) async throws {
+        let running = Task { await model.run() }
+        defer { running.cancel() }
+        #expect(await eventually { model.availability != nil })
+        try await body()
+    }
+
+    @Test func labelsComeWithTheEndOfTheWork() async throws {
+        #expect(model.isNew && page.canFindSpeakers)
+        try await following {
+            await double.send(.running(fraction: 0.5), for: id)
+            #expect(await eventually { model.isWorking })
+            // Of another recording.
+            await double.send(.failed(.notLabelable), for: RecordingID("2"))
+            await double.set(found: speakers(["Sara", nil], lines: ["Speaker 1", "Speaker 2"], count: 2))
+            await double.send(.completed, for: id)
+            #expect(await eventually { !model.isWorking && spoken.texts == ["2 speakers found"] })
+            #expect(page.timeline.voices == ["Speaker 1", "Speaker 2"])
+            #expect(!model.isNew && model.outcome == nil)
+        }
+    }
+
+    /// Nothing is left to see in the text, so the page says it once where it was asked for.
+    @Test(arguments: [0, 1]) func oneOrNoneIsSaidWhereItWasAsked(count: Int) async throws {
+        try await following {
+            await double.set(found: speakers([], lines: [nil, nil], count: count))
+            await double.send(.completed, for: id)
+            #expect(await eventually { model.found?.result?.speakerCount == count })
+            #expect(model.outcome == nil)
+            model.find()
+            await double.send(.completed, for: id)
+            #expect(await eventually { model.outcome == (count == 1 ? "One speaker found" : "No speakers found") })
+        }
+    }
+
+    @Test func aCancelIsSaidWhenItHappened() async throws {
+        try await following {
+            await double.send(.running(fraction: 0.1), for: id)
+            #expect(await eventually { model.isWorking })
+            model.cancel()
+            #expect(await eventually { await double.calls == ["cancel"] })
+            #expect(spoken.texts.isEmpty)
+            await double.send(nil, for: id)
+            #expect(await eventually { spoken.texts == ["Finding speakers cancelled"] })
+            // One that nobody asked for ended by itself: no news.
+            await double.send(.preparing, for: id)
+            #expect(await eventually { model.isWorking })
+            await double.send(nil, for: id)
+            #expect(await eventually { !model.isWorking })
+            #expect(spoken.texts.count == 1)
+        }
+    }
+
+    @Test func whatIsAskedFirst() async throws {
+        try await following {
+            model.find()
+            #expect(await eventually { await double.requests == [SpeakerRequest()] })
+            await double.set(found: speakers(["Sara", nil], lines: ["Speaker 1", "Speaker 2"], count: 2))
+            await page.load()
+            model.find(4)
+            let handwork = TranscriptHandwork(speakerNames: ["Sara"], textEdited: false, stamp: "stamp")
+            #expect(model.question == .findAgain(4, handwork))
+            #expect(await double.requests.count == 1)
+            model.find(4, replacing: handwork, .keepAlongside)
+            #expect(await eventually {
+                await double.requests.last == SpeakerRequest(speakers: 4, replacement: ReplacementAnswer(choice: .keepAlongside, stamp: "stamp"))
+            })
+        }
+        // Without the models there is nothing to start.
+        await double.set(state: .needsSetup)
+        try await following {
+            #expect(await eventually { model.availability == .needsSetup })
+            model.question = nil
+            model.find()
+            #expect(model.isSettingUp && model.question == nil)
+            #expect(await double.requests.count == 2)
+        }
+    }
+
+    @Test func aNameIsForTheTranscriptItWasGivenIn() async throws {
+        await double.set(found: speakers([nil, nil], lines: ["Speaker 1", "Speaker 2"], count: 2))
+        await page.load()
+        model.askName("Speaker 9")
+        #expect(model.naming == nil)
+        model.askName("Speaker 2")
+        let naming = try #require(model.naming)
+        #expect(await model.save("سارا", for: naming) == nil)
+        #expect(await double.calls == ["name Speaker 2 سارا hash"])
+        await double.set(failure: .transcriptChanged)
+        #expect(await model.save("Sara", for: naming) == "The transcript has changed. Try again.")
+
+        model.askToRemove()
+        await model.remove(try #require(model.found).handwork)
+        #expect(await double.calls.last == "remove stamp")
+        guard case .problem = model.question else { return #expect(Bool(false), "\(String(describing: model.question))") }
+    }
+
+    @Test func nothingIsOfferedWhereNothingCanBeDone() async throws {
+        await double.set(isLabelable: false)
+        await page.load()
+        #expect(!page.canFindSpeakers)
+    }
+
+    @Test func everyReasonHasItsWords() {
+        let failures: [SpeakerFailure] = [.needsSetup, .transcriptChanged, .notLabelable, .engine("Broken."), .storage("Full.")]
+        #expect(Set(failures.map(SpeakerWording.failure)).count == failures.count)
+        let reasons: [SpeakerWaitReason] = [.transcription, .summary, .speakers, .recording, .appNotActive]
+        #expect(Set(reasons.map(SpeakerWording.waiting)).count == reasons.count)
+        // A result of the app and one of the desktop are told apart, and both say they can be wrong.
+        let own = SpeakerWording.source(.init(model: SpeakerEngineName.model, speakerCount: 2, completedAt: nil))
+        let desktop = SpeakerWording.source(.init(model: "speakrs-community1-vbx", speakerCount: 2, completedAt: nil))
+        #expect(own.contains("FluidAudio") && !desktop.contains("FluidAudio"))
+        #expect([own, desktop, SpeakerWording.source(nil)].allSatisfy { $0.contains("Speakers can be mixed up.") })
+    }
+}
+
+@Suite struct SpeakerTimelineTests {
+    /// Two people can have the same name, and the lines are put in order.
+    @Test func voicesFollowTheLabelsAndNotTheNames() {
+        let segments = [(4.0, "Robin"), (0, "Robin"), (8, "Sara")].map { TranscriptSegment(start: $0.0, end: $0.0 + 2, text: "x", speaker: $0.1) }
+        let timeline = ReadingTimeline(segments: segments, gaps: [], markers: [], labels: ["Speaker 2", "Speaker 1", "Speaker 3"])
+        #expect(timeline.voices == ["Speaker 1", "Speaker 2", "Speaker 3"])
+        #expect(timeline.speakers == ["Speaker 1", "Speaker 2", "Speaker 3"])
+        #expect(timeline.color(of: "Speaker 1") != timeline.color(of: "Speaker 2"))
+        // Labels of another transcript are no help.
+        #expect(ReadingTimeline(segments: segments, gaps: [], markers: [], labels: ["Speaker 1"]).speakers == ["Robin", "Sara"])
+    }
+}
+
+@MainActor @Suite struct ExcerptTests {
+    private func ready() async -> (PlayerModel, Task<Void, Never>) {
+        let player = PlayerModel { AudioPlayerEngine(decoder: CountingDecoder(frameCount: 1), recorder: RecorderDouble()) }
+        let running = Task { await player.run { URL(filePath: "/a.opus") } }
+        _ = await eventually { player.isReady }
+        player.apply(PlaybackSnapshot(position: 0, duration: 60, seek: 0))
+        player.show([0.0, 10, 20].map { TranscriptSegment(start: $0, end: $0 + 5, text: "line") })
+        return (player, running)
+    }
+
+    @Test func thePageKeepsItsPlaceMeanwhile() async throws {
+        let (player, running) = await ready()
+        defer { running.cancel() }
+        player.seek(to: 11)
+        let place = player.cursor
+        player.playExcerpt(20...24)
+        #expect(player.isPlayingExcerpt && !player.isPlaying)
+        player.apply(PlaybackSnapshot(phase: .playing, position: 21, duration: 60, seek: 2))
+        #expect(player.isPlayingExcerpt && !player.isPlaying && player.position == 11 && player.cursor == place)
+        player.apply(PlaybackSnapshot(phase: .playing, position: 24.1, duration: 60, seek: 2))
+        #expect(!player.isPlayingExcerpt && !player.isPlaying && player.position == 11 && player.cursor == place)
+        // From before the way back.
+        player.apply(PlaybackSnapshot(phase: .paused, position: 24.2, duration: 60, seek: 2))
+        #expect(player.position == 11)
+    }
+
+    @Test func whatPlayedGoesOn() async throws {
+        let (player, running) = await ready()
+        defer { running.cancel() }
+        player.apply(PlaybackSnapshot(phase: .playing, position: 12, duration: 60, seek: 0))
+        player.playExcerpt(20...24)
+        #expect(player.isPlaying)
+        player.endExcerpt()
+        #expect(player.isPlaying && player.position == 12)
+        // A recording starts while the piece plays: nothing goes on.
+        player.playExcerpt(20...24)
+        player.apply(PlaybackSnapshot(phase: .playing, position: 21, duration: 60, seek: 3))
+        player.apply(PlaybackSnapshot(phase: .paused, position: 21, duration: 60, problem: .recordingInProgress, seek: 3))
+        #expect(!player.isPlayingExcerpt && !player.isPlaying && player.position == 12)
+    }
+}
+
+@MainActor @Suite(.oneAtATimeOnScreen) struct SpeakersOnScreenTests {
+    @MainActor @Observable final class Page {
+        var timeline = Page.timeline(split: false)
+        var extra: CGFloat = 0
+        /// Sixty lines of two sentences; later each is two lines with a speaker.
+        static func timeline(split: Bool) -> ReadingTimeline {
+            let segments = (0..<60).flatMap { index -> [TranscriptSegment] in
+                let start = Double(index) * 10
+                let first = "Sentence \(index) goes on for a while, so that it takes more than one row on the page of a phone."
+                return split
+                    ? [TranscriptSegment(start: start, end: start + 5, text: first, speaker: "Speaker 1"),
+                       TranscriptSegment(start: start + 5, end: start + 9, text: "Yes.", speaker: "Speaker 2")]
+                    : [TranscriptSegment(start: start, end: start + 9, text: first + " Yes.")]
+            }
+            return ReadingTimeline(segments: segments, gaps: [], markers: [])
+        }
+    }
+
+    private struct Reader: View {
+        let page: Page
+        let player: PlayerModel
+        let place: ReadingPlace
+        var body: some View {
+            TranscriptReader(timeline: page.timeline, player: player, openAt: nil, news: page.extra, place: place) {
+                Color.red.frame(height: 200 + page.extra)
+            }
+        }
+    }
+
+    /// Speakers arrive while the person reads: the passage at the top stays there.
+    @Test func thePassageStaysWhereItIs() async throws {
+        let page = Page()
+        let place = ReadingPlace()
+        let player = PlayerModel { AudioPlayerEngine(decoder: CountingDecoder(frameCount: 1), recorder: RecorderDouble()) }
+        let hosted = try Hosted(Reader(page: page, player: player, place: place), takesFocus: false)
+        #expect(await eventually { hosted.first(UIScrollView.self) != nil && place.height > 0 })
+        let scroll = try #require(hosted.first(UIScrollView.self))
+
+        // With the header in view, what is new is meant to be seen.
+        page.extra = 60
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(abs(scroll.contentOffset.y + scroll.adjustedContentInset.top) < 2)
+
+        scroll.contentOffset.y = 1_700
+        #expect(await eventually { place.top != nil })
+        try await Task.sleep(for: .milliseconds(200))
+        let (line, frame) = try #require(place.top)
+        let start = page.timeline.lines[line].start
+
+        page.extra = 0
+        page.timeline = Page.timeline(split: true)
+        try await Task.sleep(for: .milliseconds(600))
+        let (now, moved) = try #require(place.top)
+        #expect(page.timeline.lines[now].start == start)
+        #expect(abs(moved.minY - frame.minY) < 12, "\(frame) \(moved)")
+
+        // The work has ended or failed: only the header changes.
+        page.extra = 120
+        try await Task.sleep(for: .milliseconds(600))
+        let (last, after) = try #require(place.top)
+        #expect(last == now)
+        #expect(abs(after.minY - moved.minY) < 2, "\(moved) \(after)")
+    }
+
+    /// Names, the question about them and the sheet are below the lock's window, and
+    /// nothing is said meanwhile.
+    @Test func theLockCoversSpeakers() async throws {
+        let double = SpeakersDouble()
+        await double.set(found: speakers(["Sara", nil], lines: ["Speaker 1", "Speaker 2"], count: 2))
+        let library = LibraryDouble([sample("a", status: .completed)])
+        await library.set(Transcript(segments: [
+            TranscriptSegment(start: 0, end: 5, text: "One", speaker: "Sara"), TranscriptSegment(start: 5, end: 9, text: "Two", speaker: "Speaker 2"),
+        ], language: "en", duration: 9, engineRun: HistoryFixture.run), for: RecordingID("a"))
+        let script = SettingsScript { $0.appLockEnabled = true }
+        let services = AppServices(
+            recorder: RecorderDouble(), library: library, transcription: TranscriptionDouble(), models: script.models,
+            audioDecoder: NoAudioDecoder(), directories: .temporary(), speakers: double, speakerService: double
+        )
+        let spoken = RecordBench.Spoken()
+        let page = RecordingDetailModel(id: RecordingID("a"), library: library, transcription: services.transcription, speakers: double)
+        let model = RecordingSpeakersModel(page: page, services: services) { spoken.texts.append($0) }
+        model.isLocked = { script.dependencies.appLock.isLocked }
+        let player = PlayerModel(services: services)
+        await page.load()
+        let hosted = try Hosted(
+            SpeakersSection(model: model) { _ in .red }
+                .task { await model.run() }
+                .speakerQuestions(model, player: player)
+                .appLock()
+                .environment(services)
+                .environment(script.dependencies)
+                .environment(script.preferences)
+        )
+        #expect(await eventually { model.availability != nil && hosted.cover != nil })
+        model.askName("Speaker 1")
+        #expect(await eventually { hosted.window.rootViewController?.presentedViewController != nil })
+        #expect(hosted.cover?.isKeyWindow == true && hosted.cover?.isOpaque == true)
+        #expect(hosted.cover?.frame == hosted.window.frame)
+        await double.send(.running(fraction: 0.5), for: RecordingID("a"))
+        #expect(await eventually { model.isWorking })
+        await double.send(.completed, for: RecordingID("a"))
+        #expect(await eventually { !model.isWorking })
+        #expect(spoken.texts.isEmpty)
+    }
+}

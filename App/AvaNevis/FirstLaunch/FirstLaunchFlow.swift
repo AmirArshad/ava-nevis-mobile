@@ -191,7 +191,7 @@ private struct TranscriptionStep: View {
                 preferences.transcriptionEngine = .appleSpeech
             }
             Hairline()
-            ParakeetSetup(model: ModelSetupModel(services: services, dependencies: dependencies, preferences: preferences)) {
+            DownloadSetup(model: ModelSetupModel(services: services, dependencies: dependencies, preferences: preferences)) {
                 preferences.transcriptionEngine = .parakeetV3
             }
         }

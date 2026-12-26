@@ -17,6 +17,7 @@ final class AppPreferences {
         static let audioOnly = "recordAudioOnly"
         static let appLock = "appLockEnabled"
         static let cellularDownloads = "allowCellularModelDownloads"
+        static let speakerOfferDismissed = "speakerOfferDismissed"
     }
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -51,6 +52,9 @@ final class AppPreferences {
     /// Model downloads may use mobile data. Off by default.
     var allowCellularModelDownloads: Bool { didSet { defaults.set(allowCellularModelDownloads, forKey: Key.cellularDownloads) } }
 
+    /// The suggestion to set up finding speakers was put away for good. Settings still has it.
+    var speakerOfferDismissed: Bool { didSet { defaults.set(speakerOfferDismissed, forKey: Key.speakerOfferDismissed) } }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         firstLaunchDone = defaults.bool(forKey: Key.firstLaunchDone)
@@ -61,6 +65,7 @@ final class AppPreferences {
         recordAudioOnly = defaults.bool(forKey: Key.audioOnly)
         appLockEnabled = defaults.bool(forKey: Key.appLock)
         allowCellularModelDownloads = defaults.bool(forKey: Key.cellularDownloads)
+        speakerOfferDismissed = defaults.bool(forKey: Key.speakerOfferDismissed)
     }
 
     /// What a new recording asks the transcription queue for. `nil` means the

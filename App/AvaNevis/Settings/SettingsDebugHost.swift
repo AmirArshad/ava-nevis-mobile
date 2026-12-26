@@ -12,6 +12,8 @@ struct SettingsDebugHost: View {
         /// The end, with everything unfolded.
         case settingsopen
         case consent, storage, waiting, downloading, verifying, preparing, failed, partial, ready, update, updatepartial
+        /// The models that find speakers.
+        case speakers, speakersready
         case speech, speechlanguage, speechprogress, speechready
         case firstlaunch, firstbackup, firstchoice
         case lock, lockrecording
@@ -67,6 +69,7 @@ struct SettingsDebugHost: View {
                     finished = true
                 }
             }
+        case .speakers, .speakersready: NavigationStack { SpeakerSetupScreen() }
         case .lock, .lockrecording: SettingsScreen().appLock()
         case .lockreturn:
             SettingsScreen()
@@ -102,7 +105,7 @@ struct SettingsDebugHost: View {
                 $0.transcriptionEngine = .parakeetV3
                 $0.transcriptionLanguage = "fa"
             }
-        case .consent: return SettingsScript()
+        case .consent, .speakers: return SettingsScript()
         case .storage: return SettingsScript(storage: ScriptedStorage(free: 640_000_000))
         case .waiting: return SettingsScript(models: ScriptedModelStore(.waiting(.waitingForWiFi)))
         case .downloading:
@@ -118,7 +121,7 @@ struct SettingsDebugHost: View {
                 staged: received
             ))
         case .partial: return SettingsScript(models: ScriptedModelStore(staged: received))
-        case .ready: return SettingsScript(models: ScriptedModelStore(.ready))
+        case .ready, .speakersready: return SettingsScript(models: ScriptedModelStore(.ready))
         case .update: return SettingsScript(models: ScriptedModelStore(.updateRequired))
         case .updatepartial: return SettingsScript(models: ScriptedModelStore(.updateRequired, staged: received))
         case .speech: return SettingsScript { $0.transcriptionLanguage = "en-GB" }

@@ -55,7 +55,7 @@ enum SummaryWording {
 
     static func waiting(_ reason: SummaryWaitReason) -> String {
         switch reason {
-        case .deviceBusy: String(localized: "Waiting for another transcription or summary")
+        case .deviceBusy: String(localized: "Waiting for other work on this \(HistoryText.device)")
         case .recording: String(localized: "Waiting for the recording to finish")
         case .appNotActive: String(localized: "Summary paused")
         }

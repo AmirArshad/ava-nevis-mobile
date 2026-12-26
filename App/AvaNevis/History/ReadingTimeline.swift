@@ -58,13 +58,19 @@ struct ReadingTimeline: Hashable, Sendable {
     let lines: [TranscriptSegment]
     let markers: [TimeInterval]
     let entries: [Entry]
-    /// In the order they first speak.
+    /// Who speaks each line: the label in the file, which tells two people with the same
+    /// name apart, or the name where the labels are not known.
+    let voices: [String?]
+    /// The same, each once, in the order they first speak.
     let speakers: [String]
 
-    init(segments: [TranscriptSegment], gaps: [CaptureGap], markers: [TimeInterval]) {
-        lines = segments.enumerated().sorted { ($0.element.start, $0.offset) < ($1.element.start, $1.offset) }.map(\.element)
+    /// - Parameter labels: of the segments, in their order. Ignored when they are of another transcript.
+    init(segments: [TranscriptSegment], gaps: [CaptureGap], markers: [TimeInterval], labels: [String?] = []) {
+        let inOrder = segments.enumerated().sorted { ($0.element.start, $0.offset) < ($1.element.start, $1.offset) }
+        lines = inOrder.map(\.element)
+        voices = inOrder.map { labels.count == segments.count ? labels[$0.offset] : $0.element.speaker }
         var heard = Set<String>()
-        speakers = lines.compactMap(\.speaker).filter { heard.insert($0).inserted }
+        speakers = voices.compactMap(\.self).filter { heard.insert($0).inserted }
         self.markers = markers.sorted()
         // At the same position a gap comes first, then a mark, then what was said after it.
         let ranked = gaps.sorted { $0.position < $1.position }.enumerated().map { (0, Entry.gap($0.offset, $0.element)) }

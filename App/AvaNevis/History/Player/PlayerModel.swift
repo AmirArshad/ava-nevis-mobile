@@ -18,7 +18,21 @@ final class PlayerModel {
     /// that a fresh screen does not claim to be playing its first line.
     private(set) var cursor: LineCursor?
 
-    var isPlaying: Bool { phase == .playing }
+    /// While a short piece is listened to, what it was before.
+    var isPlaying: Bool { excerpt?.wasPlaying ?? (phase == .playing) }
+
+    /// A short piece that is played on its own. The page keeps its place meanwhile, and the
+    /// player goes back to where it was.
+    private struct Excerpt {
+        var end: TimeInterval
+        var returnsTo: TimeInterval
+        var wasPlaying: Bool
+        var wasUsed: Bool
+        /// Its sound has begun.
+        var isHeard = false
+    }
+    private var excerpt: Excerpt?
+    var isPlayingExcerpt: Bool { excerpt != nil }
 
     @ObservationIgnored private var lines: [TranscriptSegment] = []
     @ObservationIgnored private var commands: AsyncStream<PlaybackCommand>.Continuation?
@@ -72,6 +86,12 @@ final class PlayerModel {
         if problem != snapshot.problem { problem = snapshot.problem }
         // From before the last jump: showing it would make the thumb jump back.
         guard snapshot.seek >= seeks else { return }
+        if let excerpt {
+            if phase == .playing { self.excerpt?.isHeard = true }
+            // Also when it stopped by itself: at the end of the file, for a call or for a recording.
+            if snapshot.position >= excerpt.end || problem != nil || (excerpt.isHeard && phase != .playing) { endExcerpt() }
+            return
+        }
         if position != snapshot.position { position = snapshot.position }
         if isPlaying { wasUsed = true }
         updateCursor()
@@ -92,6 +112,33 @@ final class PlayerModel {
         position = duration > 0 ? min(max(seconds, 0), duration) : max(seconds, 0)
         updateCursor()
         commands?.yield(.seek(position, number: seeks))
+    }
+
+    /// Plays only this piece, then goes back.
+    func playExcerpt(_ piece: ClosedRange<TimeInterval>) {
+        endExcerpt()
+        guard isReady else { return }
+        excerpt = Excerpt(end: piece.upperBound, returnsTo: position, wasPlaying: phase == .playing, wasUsed: wasUsed)
+        seeks += 1
+        commands?.yield(.seek(piece.lowerBound, number: seeks))
+        commands?.yield(.play)
+    }
+
+    func endExcerpt() {
+        guard let excerpt else { return }
+        // It goes on by itself only if it was playing and nothing else has stopped it.
+        let goesOn = excerpt.wasPlaying && phase != .paused && problem == nil
+        self.excerpt = nil
+        seeks += 1
+        if !goesOn {
+            commands?.yield(.pause)
+            phase = .paused
+        }
+        commands?.yield(.seek(excerpt.returnsTo, number: seeks))
+        if goesOn { commands?.yield(.play) }
+        position = excerpt.returnsTo
+        wasUsed = excerpt.wasUsed
+        updateCursor()
     }
 
     func setRate(_ rate: Double) {

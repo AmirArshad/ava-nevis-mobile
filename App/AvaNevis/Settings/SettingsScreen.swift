@@ -16,6 +16,9 @@ struct SettingsScreen: View {
             SettingsForm(
                 engines: EngineChoiceModel(transcription: services.transcription, preferences: preferences, deviceName: device),
                 parakeet: ModelSetupModel(services: services, dependencies: dependencies, preferences: preferences),
+                speakers: ModelSetupModel(
+                    model: ModelSetupModel.speakers, services: services, dependencies: dependencies, preferences: preferences
+                ),
                 speech: SpeechLanguageModel(speech: dependencies.speech, deviceName: device),
                 backup: BackupChoiceModel(backup: dependencies.backup, preferences: preferences),
                 exports: ExportsModel(storage: dependencies.storage),
@@ -63,6 +66,7 @@ private struct ReadableForm: ViewModifier {
 private struct SettingsForm: View {
     @State var engines: EngineChoiceModel
     @State var parakeet: ModelSetupModel
+    @State var speakers: ModelSetupModel
     @State var speech: SpeechLanguageModel
     @State var backup: BackupChoiceModel
     @State var exports: ExportsModel
@@ -90,11 +94,13 @@ private struct SettingsForm: View {
         .settingsForm()
         .task(id: [preferences.transcriptionEngine?.rawValue, preferences.transcriptionLanguage]) { await engines.load() }
         .task { await parakeet.observe() }
+        .task { await speakers.observe() }
         .task(id: preferences.transcriptionLanguage) { await speech.observe(preferences.transcriptionLanguage) }
         .onChange(of: exportsProblem || exports.problem != nil) { _, failed in
             if failed { showsExports = true }
         }
         .onChange(of: parakeet.state?.isBusy) { refresh() }
+        .onChange(of: speakers.state?.isBusy) { refresh() }
         .onChange(of: speech.state?.isBusy) { refresh() }
         .task {
             do { try await dependencies.storage.prepareExports() } catch { exportsProblem = true }
@@ -136,17 +142,20 @@ private struct SettingsForm: View {
     private var models: some View {
         Section {
             NavigationLink { ModelSetupScreen(engine: .appleSpeech) } label: { speechRow }
-            NavigationLink { ModelSetupScreen(engine: .parakeetV3) } label: {
-                if parakeet.presentation?.title != nil, parakeet.state == .notInstalled {
-                    statusRow(String(localized: "Parakeet v3"), String(localized: "Partly downloaded"), symbol: "arrow.down.circle.dotted")
-                } else if let state = parakeet.state {
-                    ModelRow(name: String(localized: "Parakeet v3"), state: state)
-                } else {
-                    statusRow(String(localized: "Parakeet v3"), String(localized: "Checking"), symbol: "hourglass")
-                }
-            }
+            NavigationLink { ModelSetupScreen(engine: .parakeetV3) } label: { downloadRow(String(localized: "Parakeet v3"), parakeet) }
+            NavigationLink { SpeakerSetupScreen() } label: { downloadRow(String(localized: "Find speakers"), speakers) }
         } header: { Text("Models").foregroundStyle(AvaTheme.secondary) } footer: {
             Text("Nothing is downloaded until you agree to it.").foregroundStyle(AvaTheme.secondary)
+        }
+    }
+
+    @ViewBuilder private func downloadRow(_ name: String, _ model: ModelSetupModel) -> some View {
+        if model.presentation?.title != nil, model.state == .notInstalled {
+            statusRow(name, String(localized: "Partly downloaded"), symbol: "arrow.down.circle.dotted")
+        } else if let state = model.state {
+            ModelRow(name: name, state: state)
+        } else {
+            statusRow(name, String(localized: "Checking"), symbol: "hourglass")
         }
     }
 

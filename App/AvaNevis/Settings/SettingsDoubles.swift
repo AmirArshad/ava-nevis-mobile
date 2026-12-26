@@ -66,8 +66,23 @@ actor ScriptedModelStore: ModelSetupService, ModelSetupDetailsProviding {
     }
     func installedLocation(of model: ModelID) -> URL? { nil }
 
-    func facts(for model: ModelID, deviceName: String) -> ModelFacts? { facts }
-    func progressDetails(of model: ModelID) -> ModelProgressDetails? { details }
+    /// The script is about Parakeet. Another model has its own facts and shares the states.
+    private func pinned(_ model: ModelID) -> PinnedModel? {
+        model == ModelCatalogue.parakeetV3 ? nil : (try? ModelCatalogue.bundled())?[model]
+    }
+    func facts(for model: ModelID, deviceName: String) -> ModelFacts? {
+        guard let pinned = pinned(model) else { return facts }
+        return ModelFacts(
+            name: pinned.name, purpose: pinned.purpose, downloadBytes: pinned.totalSizeBytes, source: pinned.sourceDescription,
+            revision: String(pinned.revision.prefix(7)), license: pinned.license, attribution: pinned.attribution
+        )
+    }
+    func progressDetails(of model: ModelID) -> ModelProgressDetails? {
+        guard let pinned = pinned(model), var details else { return details }
+        details.totalBytes = pinned.totalSizeBytes
+        details.neededBytes = pinned.totalSizeBytes * 2 + 200_000_000
+        return details
+    }
     func checkFiles(of model: ModelID) async throws(ModelSetupError) -> Bool {
         set(.verifying)
         set(filesAreGood ? .ready : .failed(code: "MODEL_VERIFICATION_FAILED", message: "A file is damaged."))

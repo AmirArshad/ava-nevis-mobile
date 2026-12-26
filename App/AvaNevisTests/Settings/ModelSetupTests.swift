@@ -256,3 +256,31 @@ private let total: Int64 = 632_169_729
         #expect(model.notice == "All files verified.")
     }
 }
+
+/// The same setup for the models that find speakers, which transcribe nothing.
+@Suite @MainActor struct SpeakerSetupTests {
+    private func model(_ script: SettingsScript, isInUse: Bool = false) -> ModelSetupModel {
+        ModelSetupModel(
+            model: ModelSetupModel.speakers, setup: script.models, details: script.models, storage: script.storage,
+            preferences: script.preferences, deviceName: "iPhone", isInUse: { isInUse }
+        )
+    }
+
+    @Test func itSaysItsOwnFactsBeforeTheDownload() async {
+        let model = model(SettingsScript())
+        await model.refresh()
+        #expect(model.facts?.name == "Speaker models" && model.facts?.downloadBytes == 21_599_417)
+        #expect(model.gate == .allowed)
+    }
+
+    @Test func removingItIsNotAboutTranscribing() async {
+        let script = SettingsScript(models: ScriptedModelStore(.ready))
+        let model = model(script, isInUse: true)
+        #expect(model.removalMessage.contains("Existing speaker labels and names stay."))
+        await model.perform(.remove)
+        #expect(await script.models.removeCalls == 0)
+        #expect(model.notice == "Speakers are being found. Wait until it finishes to remove the models.")
+        let update = ModelSetupPresentation(state: .updateRequired, details: nil, deviceName: "iPhone", findsSpeakers: true)
+        #expect(!update.notes.joined().contains("transcribing"))
+    }
+}

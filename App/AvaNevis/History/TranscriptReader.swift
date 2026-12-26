@@ -11,6 +11,11 @@ struct TranscriptReader<Header: View>: View {
     let openAt: TimeInterval?
     /// `false` where the player is at that place already.
     var seeksOnOpening = true
+    /// Of a speaker who can be named, by `ReadingTimeline.voices`.
+    var rename: (String) -> (() -> Void)? = { _ in nil }
+    /// Changes when something above the lines comes or goes by itself.
+    var news: AnyHashable?
+    @State var place = ReadingPlace()
     @ViewBuilder let header: Header
 
     @State private var isFollowing = true
@@ -38,7 +43,10 @@ struct TranscriptReader<Header: View>: View {
                             case .line(let index, let segment, let isRightToLeft):
                                 TranscriptLine(segment: segment, isRightToLeft: isRightToLeft,
                                                state: LineCursor.state(ofLine: index, at: player.cursor),
-                                               speakerColor: color(of: segment.speaker)) { jump(to: segment.start) }
+                                               speakerColor: timeline.color(of: timeline.voices[index]),
+                                               rename: timeline.voices[index].flatMap(rename)) { jump(to: segment.start) }
+                                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .scrollView) } action: { place.frames[index] = $0 }
+                                    .onDisappear { place.frames[index] = nil }
                             case .gap(_, let gap): GapMarker(gap: gap)
                             case .marker(_, let position): MomentMarker(position: position) { jump(to: position) }
                             }
@@ -56,8 +64,10 @@ struct TranscriptReader<Header: View>: View {
             .onScrollPhaseChange { _, phase in
                 if phase == .tracking || phase == .interacting { isFollowing = false }
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { place.height = $0 }
             .onChange(of: player.cursor?.index) { _, index in
-                if isFollowing, player.isPlaying { show(index, on: page) }
+                // Only the numbers of the lines have changed, and not what is playing.
+                if isFollowing, player.isPlaying, !place.isKept { show(index, on: page) }
             }
             .onChange(of: player.isPlaying) { _, isPlaying in
                 guard isPlaying else { return }
@@ -65,6 +75,8 @@ struct TranscriptReader<Header: View>: View {
                 // Starting at the top leaves the name and facts in view.
                 if player.position > 0 { show(player.cursor?.index, on: page) }
             }
+            .onChange(of: timeline) { old, new in keepPlace(from: old, to: new, on: page) }
+            .onChange(of: news) { keepPlace(from: timeline, to: timeline, on: page) }
             .onChange(of: timeline, initial: true) { open(on: page) }
             .onChange(of: openAt) {
                 hasOpened = false
@@ -108,10 +120,44 @@ struct TranscriptReader<Header: View>: View {
         }
     }
 
-    /// Speakers in the order they first speak. Names are always shown beside the colour.
-    private func color(of speaker: String?) -> Color {
+    /// Speakers are found while the person reads. The passage at the top of the page stays
+    /// where it is, also when its line is now two and when the header has grown.
+    private func keepPlace(from old: ReadingTimeline, to new: ReadingTimeline, on page: ScrollViewProxy) {
+        guard !place.isKept, let (index, frame) = place.top, old.lines.indices.contains(index),
+              let line = new.lineIndex(startingNear: old.lines[index].start) else { return }
+        place.isKept = true
+        let room = place.height - frame.height
+        let anchor = UnitPoint(x: 0.5, y: room == 0 ? 0 : frame.minY / room)
+        Task {
+            // Once the new lines are there, and again when they have their heights.
+            for wait in [0, 60, 120] {
+                try? await Task.sleep(for: .milliseconds(wait))
+                page.scrollTo(ReadingTimeline.Entry.lineID(line), anchor: anchor)
+            }
+            place.isKept = false
+        }
+    }
+}
+
+/// Where the lines on screen are. Not observed: it changes with every step of a scroll.
+@MainActor
+final class ReadingPlace {
+    var frames: [Int: CGRect] = [:]
+    var height: CGFloat = 0
+    var isKept = false
+
+    /// The line at the top edge. `nil` while the header is in view: there, what is new is
+    /// meant to be seen.
+    var top: (Int, CGRect)? {
+        frames.filter { $0.value.minY <= 0 && $0.value.maxY > 0 }.min { $0.key < $1.key }.map { ($0.key, $0.value) }
+    }
+}
+
+extension ReadingTimeline {
+    /// By the order they first speak. The name is always shown beside the colour.
+    func color(of voice: String?) -> Color {
         let colors = [AvaTheme.companion, AvaTheme.success, AvaTheme.strong]
-        guard let speaker, let place = timeline.speakers.firstIndex(of: speaker) else { return colors[0] }
+        guard let voice, let place = speakers.firstIndex(of: voice) else { return colors[0] }
         return colors[place % colors.count]
     }
 }

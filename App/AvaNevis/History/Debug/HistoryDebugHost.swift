@@ -24,10 +24,11 @@ import SwiftUI
 /// `attentionexport`, `attentionexported`, `attentionnotices`, `attentionfailed` (the list cannot
 /// be read) and `attentionsheet` (the recovery sheet).
 /// For the Summary side of a recording's page, any state of `SummaryFixture.State`, such as `summary`,
-/// `summaryrunning` or `summarydesktop`.
+/// `summaryrunning` or `summarydesktop`. For its speakers, any of `SpeakerFixture.State`.
 /// Everything is written to a temporary folder by the real library and the real
 /// encoder. Add `-HistoryAutoplay YES` to start playback (`detail`) and
 /// `-HistoryQuery <text>` to search (`list`). `-HistorySidebar YES` opens the iPad's sidebar.
+/// `-HistoryScroll <points>` scrolls the page down, for the largest text.
 struct HistoryDebugHost: View {
     enum Page: String {
         case list, detail, imported, rtl, empty, states, search, failed, audio, share, engine, rename, delete, transcribe
@@ -62,6 +63,9 @@ struct HistoryDebugHost: View {
     @State private var questions = AttentionQuestions()
     private let page = UserDefaults.standard.string(forKey: "HistoryPreview").flatMap(Page.init) ?? .list
     private let summary = UserDefaults.standard.string(forKey: "HistoryPreview").flatMap(SummaryFixture.State.init)
+    private let speakers = UserDefaults.standard.string(forKey: "HistoryPreview").flatMap(SpeakerFixture.State.init)
+    /// The setup of the speaker models, opened from a transcript.
+    @State private var script = SettingsScript()
 
     var body: some View {
         Group {
@@ -78,6 +82,8 @@ struct HistoryDebugHost: View {
                 .environment(fixture.services)
                 .environment(fixture.attention)
                 .environment(host)
+                .environment(speakers == nil ? nil : script.dependencies)
+                .environment(speakers == nil ? nil : script.preferences)
             } else if let problem {
                 Text(verbatim: problem)
             } else {
@@ -88,20 +94,33 @@ struct HistoryDebugHost: View {
             do {
                 fixture = try await HistoryFixture.make(
                     empty: [.empty, .onlydeleted, .deletednone, .deletedunread].contains(page),
-                    short: summary != nil || page == .short || page.isHandmade || page.kept != .nothing,
+                    short: summary != nil || speakers != nil || page == .short || page.isHandmade || page.kept != .nothing,
                     deleted: [.empty, .deletednone, .deletedunread].contains(page) ? [] : HistoryFixture.deletedEntries(),
                     unreadable: page == .deletedunread ? 1 : 0,
                     kept: page.kept, listFails: page == .attentionfailed, exportHangs: page == .attentionexport,
                     handmade: page.isHandmade,
-                    summary: summary
+                    summary: summary, speakers: speakers, models: speakers == nil ? nil : script.models
                 )
             } catch { problem = "\(error)" }
+            await Self.scroll(by: UserDefaults.standard.double(forKey: "HistoryScroll"))
         }
+    }
+
+    private static func scroll(by points: Double) async {
+        func pages(in view: UIView) -> [UIScrollView] { [view as? UIScrollView].compactMap(\.self) + view.subviews.flatMap(pages) }
+        guard points > 0 else { return }
+        try? await Task.sleep(for: .milliseconds(1_200))
+        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+        // The tallest is the transcript; the others are fields and lists.
+        let page = windows.flatMap(pages).filter { !($0 is UITextView) && !($0 is UICollectionView) }.max { $0.contentSize.height < $1.contentSize.height }
+        page?.contentOffset.y += points
     }
 
     @ViewBuilder private func screen(_ fixture: HistoryFixture) -> some View {
         if let summary {
             HistoryScreen(selection: (summary == .summaryfa ? fixture.persian : fixture.garden).map { HistorySelection($0) })
+        } else if speakers != nil {
+            HistoryScreen(selection: fixture.garden.map { HistorySelection($0) })
         } else { page(fixture) }
     }
 
@@ -197,7 +216,8 @@ struct HistoryFixture {
 
     static func make(empty: Bool, short: Bool = false, deleted: [DeletedRecording] = [], unreadable: Int = 0,
                      kept: AttentionFixture.Kept = .nothing, listFails: Bool = false, exportHangs: Bool = false,
-                     handmade: Bool = false, summary: SummaryFixture.State? = nil) async throws -> HistoryFixture {
+                     handmade: Bool = false, summary: SummaryFixture.State? = nil, speakers: SpeakerFixture.State? = nil,
+                     models: (any ModelSetupService)? = nil) async throws -> HistoryFixture {
         let root = FileManager.default.temporaryDirectory.appending(path: "HistoryPreview", directoryHint: .isDirectory)
         // Written by an earlier run of this preview only.
         try? FileManager.default.removeItem(at: root)
@@ -213,10 +233,12 @@ struct HistoryFixture {
             : previewRecorder
         let environment = RunEnvironment.current()
         let summaries = summary.map { SummaryFixture($0, deviceModel: environment.deviceModel, deviceName: environment.deviceName) }
+        let speakerFixture = speakers.map { SpeakerFixture($0, library: real) }
         let services = AppServices(
-            recorder: recorder, library: library, transcription: jobs, models: PreviewModels(),
+            recorder: recorder, library: library, transcription: jobs, models: models ?? PreviewModels(),
             audioDecoder: AudioFileDecoder(), directories: directories,
-            summaries: summaries ?? NoSummaries(), summaryService: summaries ?? NoSummaries()
+            summaries: summaries ?? NoSummaries(), summaryService: summaries ?? NoSummaries(),
+            speakers: real, speakerService: speakerFixture ?? NoSpeakers()
         )
         var fixture = HistoryFixture(
             services: services, actions: RecordingActions(library: library, transcription: jobs),
@@ -255,6 +277,7 @@ struct HistoryFixture {
             TranscriptSegment(start: 41, end: 52, text: "And the hedge? You said it was gone by the second winter.", speaker: "Speaker 1"),
             TranscriptSegment(start: 52, end: 61, text: "The hedge was a mistake. We learned to leave the wind a way through.", speaker: "Speaker 2"),
         ], language: "en", duration: 62, engineRun: run), for: garden)
+        try await speakerFixture?.fill(garden, run: run)
         fixture.garden = garden
         if handmade {
             await preview.keep(olderVersions, names: ["Speaker 1": "Sara", "Speaker 2": "Robin"], for: garden)
