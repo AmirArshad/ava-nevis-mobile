@@ -14,7 +14,7 @@ import Testing
     }
 
     @Test(arguments: [[true, false, true], [true, false], [false, true, false, true, false]])
-    func theLastStateIsTheOneThatStays(_ changes: [Bool]) async {
+    func everyStateArrivesInItsOrder(_ changes: [Bool]) async {
         let worker = Worker()
         let activity = AppActivity { await worker.take($0) }
         var tasks: [Task<Void, Never>] = []
@@ -24,14 +24,11 @@ import Testing
         }
         #expect(await eventually { worker.waiting.count == 1 })
         // Never two at a time.
-        while worker.states.last != changes.last || !worker.waiting.isEmpty {
-            #expect(worker.waiting.count <= 1)
+        for _ in changes {
+            #expect(await eventually { worker.waiting.count == 1 })
             worker.goOn()
-            await Task.yield()
-            if worker.states.count > changes.count { break }
         }
         for task in tasks { await task.value }
-        #expect(worker.states.last == changes.last && worker.states.first == changes.first)
-        #expect(worker.states.count <= changes.count)
+        #expect(worker.states == changes)
     }
 }

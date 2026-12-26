@@ -6,20 +6,17 @@
 @MainActor
 final class AppActivity {
     private let pass: (Bool) async -> Void
-    private var next: Bool?
+    private var waiting: [Bool] = []
     private var isPassing = false
 
     init(pass: @escaping (Bool) async -> Void) { self.pass = pass }
 
-    /// Only the latest state counts: one that was over before its turn is left out.
+    /// None is left out: the work also has to know that the app was away for a moment.
     func changed(to isActive: Bool) async {
-        next = isActive
+        waiting.append(isActive)
         guard !isPassing else { return }
         isPassing = true
         defer { isPassing = false }
-        while let state = next {
-            next = nil
-            await pass(state)
-        }
+        while !waiting.isEmpty { await pass(waiting.removeFirst()) }
     }
 }
