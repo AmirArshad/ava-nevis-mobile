@@ -208,4 +208,28 @@ private let audioName = "meeting_20261225_153000.opus"
         #expect(try await files.open().recording(id)?.importedFrom == .video)
         #expect(try files.rows()[0]["mobileImport"]?.objectValue?["id"] == .string("import-1"))
     }
+
+    /// What the waiting copy of a shared file may be removed for.
+    @Test func onlyAWholeRecordingCountsAsSaved() async throws {
+        let imported = try files.imported()
+        let library = files.open()
+        #expect(try await library.saveState(forImport: imported.id) == .notSaved)
+        let saved = try await library.commit(imported)
+        #expect(try await library.saveState(forImport: imported.id) == .saved(saved.id))
+        // Its audio is cut off: the waiting copy is the only whole one, and can repair it.
+        try Data([1]).write(to: await library.audioURL(for: saved.id))
+        #expect(try await library.saveState(forImport: imported.id) == .notSaved)
+        #expect(try await library.commit(imported).id == saved.id)
+        #expect(try await library.saveState(forImport: imported.id) == .saved(saved.id))
+        try await library.delete(saved.id)
+        #expect(try await library.saveState(forImport: imported.id) == .deleted)
+    }
+
+    @Test func aDamagedListDoesNotSayThatNothingWasSaved() async throws {
+        let imported = try files.imported()
+        _ = try await files.open().commit(imported)
+        try Data("[{".utf8).write(to: files.directories.recordings.appendingPathComponent("meetings.json"))
+        let library = files.open()
+        await #expect(throws: LibraryError.self) { _ = try await library.saveState(forImport: imported.id) }
+    }
 }

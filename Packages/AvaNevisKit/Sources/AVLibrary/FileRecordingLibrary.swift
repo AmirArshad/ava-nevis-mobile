@@ -401,6 +401,23 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
         return try load().first { RecordMapping.commitSource($0) == source }.map(recording)
     }
 
+    /// As `recordingID(forCapture:)`, for the copy an import was made from: it may go only when
+    /// the recording is whole and forced to disk. Throws while the list is damaged: the lost one
+    /// may have named the recording.
+    public func saveState(forImport id: ImportID) throws -> CaptureSaveState {
+        try start()
+        let source = CommitIntent.source(of: id)
+        if let row = try load().first(where: { RecordMapping.commitSource($0) == source }) {
+            if !hasWholeAudio(row) { _ = try settleRecentlyDeleted(for: row) }
+            guard let audio = RecordMapping.fileName(row, "audioPath"), hasWholeAudio(row) else { return .notSaved }
+            try completeCommit(of: source, audioName: audio)
+            return .saved(RecordingID(RecordMapping.id(row)))
+        }
+        if isDeletedImport(source) { return .deleted }
+        guard damage == nil else { throw LibraryError.writeFailed("The list of recordings is damaged.") }
+        return .notSaved
+    }
+
     /// Finished audio on its way into the list, whatever it comes from.
     private struct Addition {
         /// See `RecordMapping.commitSource`.
