@@ -670,7 +670,8 @@ public actor PinnedModelStore: ModelSetupService {
     /// `nil` when the system does not say. The download then goes ahead, and a
     /// full disk is reported when a write fails.
     static func freeBytes(at url: URL) -> Int64? {
-        let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        // A fresh URL value: resource values are cached per URL, and room may have been made since.
+        let values = try? URL(fileURLWithPath: url.path, isDirectory: true).resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
         // Zero is also what volumes without this figure report.
         return values?.volumeAvailableCapacityForImportantUsage.flatMap { $0 > 0 ? $0 : nil }
     }
