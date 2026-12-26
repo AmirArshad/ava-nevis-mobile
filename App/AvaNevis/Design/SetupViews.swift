@@ -87,11 +87,14 @@ private struct SourceLine: View {
     var body: some View {
         ViewThatFits(in: .horizontal) {
             line.font(.footnote)
-            line.font(.caption)
-            line.font(.caption2)
+            // An address says by itself what it is.
+            Text(verbatim: source).font(.caption)
+            Text(verbatim: source).font(.caption2)
             line.font(.footnote).fixedSize(horizontal: false, vertical: true)
         }
         .foregroundStyle(AvaTheme.secondary)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(line)
     }
 
     private var line: Text { Text("From \(source)") }
