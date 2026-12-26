@@ -185,7 +185,7 @@ struct AttentionProgressOrFailure: View {
         switch state {
         case .idle: EmptyView()
         case .recovering:
-            AttentionProgress(text: String(localized: "Saving the audio. A long recording can take minutes. You can close this; keep AvaNevis open."))
+            AttentionProgress(text: String(localized: "Saving audio. Long recordings can take minutes. You can close this; keep AvaNevis open."))
         case .exporting: AttentionProgress(text: String(localized: "Preparing the audio"))
         case .deleting: AttentionProgress(text: String(localized: "Deleting"))
         case .failed(let message):

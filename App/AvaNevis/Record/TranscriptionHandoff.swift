@@ -22,7 +22,7 @@ struct TranscriptionHandoff: Sendable {
             audioOnly = options.audioOnly
             request = options.transcription
         } else {
-            return .notQueued(String(localized: "The saved recording could not be read just now. Try again from History."))
+            return .notQueued(String(localized: "Could not read the saved recording. Try again in History."))
         }
         if audioOnly { return .audioOnly }
         guard let request else { return .noEngine }
@@ -51,7 +51,7 @@ struct TranscriptionHandoff: Sendable {
         case .cancelled: .notQueued(String(localized: "Transcription was cancelled."))
         // A recording that was just saved has no transcript. Should one be there after all, nothing is replaced from here.
         case .replacementNeedsAnswer:
-            .notQueued(String(localized: "This recording already has a transcript with changes made by hand. It was kept. To transcribe again, open the recording in History."))
+            .notQueued(String(localized: "Kept the edited transcript. To transcribe again, open it in History."))
         }
     }
 }

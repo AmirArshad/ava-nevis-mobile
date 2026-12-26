@@ -57,12 +57,12 @@ struct ConsentCard<Facts: View>: View {
         InfoCard(title: model.name, purpose: model.purpose) {
             if let status { ProgressRow(name: String(localized: "Status"), state: status) }
             if let source = model.source {
-                Text("From \(source)").font(.footnote).foregroundStyle(AvaTheme.secondary)
+                SourceLine(source: source)
             }
             if let bytes = model.downloadSize {
                 Text("Download size: \(bytes, format: .byteCount(style: .file))").font(.headline)
             } else if model.kind == .systemAsset {
-                Text("Apple doesn’t report the download size. After you install it, iOS keeps this language pack up to date by itself.")
+                Text("Apple doesn’t report the download size. Once installed, the system updates this pack automatically.")
             } else {
                 StatusLine(text: "Download unavailable until the size is known.", tone: .warning)
             }
@@ -78,6 +78,23 @@ struct ConsentCard<Facts: View>: View {
             }
         }
     }
+}
+
+/// Where a download comes from, whole and on one line where the text size allows it.
+private struct SourceLine: View {
+    let source: String
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            line.font(.footnote)
+            line.font(.caption)
+            line.font(.caption2)
+            line.font(.footnote).fixedSize(horizontal: false, vertical: true)
+        }
+        .foregroundStyle(AvaTheme.secondary)
+    }
+
+    private var line: Text { Text("From \(source)") }
 }
 
 extension ConsentCard where Facts == EmptyView {

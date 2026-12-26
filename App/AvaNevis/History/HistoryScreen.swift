@@ -21,7 +21,7 @@ struct HistoryScreen: View {
                     NavigationStack { HistoryPageView(page: page) }
                 } else {
                     EmptyState(title: String(localized: "No recording selected"), symbol: "waveform",
-                               message: String(localized: "Choose a recording to read its transcript or listen to it."))
+                               message: String(localized: "Choose a recording to read or listen."))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(AvaTheme.background)
                 }
@@ -185,7 +185,7 @@ private struct HistoryListContent: View {
 
     private var noRecordings: some View {
         EmptyState(title: String(localized: "No recordings yet"), symbol: "waveform",
-                   message: String(localized: "Start a recording in Record. Your audio and transcripts will appear here."))
+                   message: String(localized: "Start in Record. Audio and transcripts appear here."))
     }
 
     private func row(_ row: HistoryRow) -> some View {

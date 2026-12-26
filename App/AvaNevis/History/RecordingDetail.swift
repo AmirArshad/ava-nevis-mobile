@@ -379,14 +379,14 @@ enum TranscriptState: Hashable {
         let earlier = hasTranscript ? String(localized: "The earlier transcript is shown below.") : nil
         return switch self {
         case .complete, .noSpeech, .notStarted, .deviceBusy: earlier.flatMap { self == .complete || self == .noSpeech ? nil : $0 }
-        case .audioOnly: String(localized: "You chose not to transcribe this recording. You can still do it now, on this \(HistoryText.device).")
-        case .queued: earlier ?? String(localized: "Another recording is transcribed first, or this one is about to start.")
-        case .paused: String(localized: "Transcription continues when AvaNevis is on screen.")
-        case .needsSetup: String(localized: "The engine you chose needs its model to be downloaded or updated before it can start.")
-        case .preparing: String(localized: "The model is loading. The first time can take more than a minute.")
+        case .audioOnly: String(localized: "Saved as audio only. You can transcribe it now on this \(HistoryText.device).")
+        case .queued: earlier ?? String(localized: "Queued behind another recording, or starting shortly.")
+        case .paused: String(localized: "Continues when AvaNevis is open.")
+        case .needsSetup: String(localized: "Download or update the chosen engine’s model to start.")
+        case .preparing: String(localized: "Loading model. First time can take over a minute.")
         case .running: earlier ?? String(localized: "Transcribing on this \(HistoryText.device). Keep AvaNevis on screen.")
         case .failed(let message): [message, earlier].compactMap(\.self).joined(separator: "\n").nilIfEmpty
-        case .needsAnswer: String(localized: "The transcript below has speaker names or text that were changed by hand. No new transcript was saved, and this one was kept as it is. Retry to choose what happens to it.")
+        case .needsAnswer: String(localized: "Manual edits were kept; no new transcript was saved. Retry to keep or replace it.")
         case .unreadable(let message): message
         }
     }

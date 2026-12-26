@@ -45,7 +45,7 @@ enum HistoryText {
         switch availability {
         case .ready: String(localized: "Ready")
         case .needsSetup: String(localized: "Needs setup")
-        case .unsupportedLanguage: String(localized: "This engine does not support the language of this recording.")
+        case .unsupportedLanguage: String(localized: "This engine doesn’t support this recording’s language.")
         case .unsupportedDevice(let reason): reason
         }
     }
@@ -56,7 +56,7 @@ enum HistoryText {
         case .writeFailed(_, ENOSPC): String(localized: "There is not enough free storage.")
         case .writeFailed, .alreadyExists: String(localized: "The copy could not be written.")
         case .cannotOpen, .readFailed, .closed, .invalidSeek: String(localized: "The audio file could not be read.")
-        case .unsupportedFormat, .damaged: String(localized: "The audio file is damaged or in a format this app cannot read.")
+        case .unsupportedFormat, .damaged: String(localized: "Audio file is damaged or unreadable.")
         case .codecFailed, .incompleteFrame, .alreadyFinished, .abandoned: String(localized: "The audio could not be converted.")
         }
     }
@@ -64,7 +64,7 @@ enum HistoryText {
     static func playback(_ failure: PlaybackFailure) -> String {
         switch failure {
         case .recordingInProgress: String(localized: "Playback is off while you are recording.")
-        case .outputUnavailable: String(localized: "The audio output could not be started. Try again.")
+        case .outputUnavailable: String(localized: "Could not start audio output. Try again.")
         case .unreadable(let detail): detail
         }
     }
@@ -78,7 +78,7 @@ extension HistoryText {
     static let replacementNotConfirmedCode = "REPLACEMENT_NOT_CONFIRMED"
 
     fileprivate static var replacementUnanswered: String {
-        String(localized: "This transcript has speaker names or text that were changed by hand. AvaNevis replaces it only after you choose what happens to it. Nothing was changed.")
+        String(localized: "This transcript has manual edits. Nothing was changed; choose whether to keep or replace it.")
     }
 
     /// Why a transcription failed, for one line in a list. The queue's own words, except
@@ -93,16 +93,16 @@ extension HistoryText {
         let names = distinct(handwork.speakerNames)
         var lost: [String] = switch names.count {
         case 0: []
-        case 1: [String(localized: "The new transcript will not have the speaker name you gave: \(list(names)).")]
-        case 2...3: [String(localized: "The new transcript will not have the speaker names you gave: \(list(names)).")]
-        default: [String(localized: "The new transcript will not have the \(names.count) speaker names you gave.")]
+        case 1: [String(localized: "The new transcript won’t include your speaker name: \(list(names)).")]
+        case 2...3: [String(localized: "The new transcript won’t include your speaker names: \(list(names)).")]
+        default: [String(localized: "The new transcript won’t include your \(names.count) speaker names.")]
         }
         if handwork.textEdited {
             lost.append(names.isEmpty
-                ? String(localized: "The new transcript will not have the changes made to the text of this one.")
-                : String(localized: "It will not have the changes made to the text either."))
+                ? String(localized: "The new transcript won’t include your text edits.")
+                : String(localized: "It won’t include your text edits either."))
         }
-        return lost.joined(separator: " ") + "\n\n" + String(localized: "You can keep the old transcript as an older version. If you replace it, it is deleted for good with these changes when the new one is saved. It is not moved to Recently Deleted.")
+        return lost.joined(separator: " ") + "\n\n" + String(localized: "You can keep the old transcript as an older version. Replacing deletes it and these edits permanently (not moved to Recently Deleted).")
     }
 
     /// Names in a sentence. Each keeps its own direction, so that a Persian name does not
@@ -123,7 +123,7 @@ extension HistoryText {
     }
 
     static func deleteVersionMessage(_ version: TranscriptVersion) -> String {
-        String(localized: "\(engine(version.engineRun)), \(date(version.engineRun.completedAt)). It is deleted for good and not moved to Recently Deleted. The recording and its current transcript stay.")
+        String(localized: "\(engine(version.engineRun)), \(date(version.engineRun.completedAt)). Deleted permanently (not moved to Recently Deleted). The recording and current transcript stay.")
     }
 }
 
@@ -132,12 +132,12 @@ extension HistoryText {
 extension HistoryText {
     /// What Delete does in History.
     static var deleteMessage: String {
-        String(localized: "The recording moves to Recently Deleted and is kept there for \(RecentlyDeleted.keepingDays) days. It still uses storage until it is deleted for good.")
+        String(localized: "Moves to Recently Deleted for \(RecentlyDeleted.keepingDays) days, using storage until deleted permanently.")
     }
 
     static func recentlyDeletedRule(bytes: Int64) -> String {
         let size = bytes.formatted(.byteCount(style: .file))
-        return String(localized: "Recordings are kept here for \(RecentlyDeleted.keepingDays) days and then deleted for good. Until then they still use storage: \(size) in total.")
+        return String(localized: "Kept for \(RecentlyDeleted.keepingDays) days, then deleted permanently. Using \(size) until then.")
     }
 
     static func deleteAllMessage(count: Int) -> String {

@@ -264,11 +264,11 @@ private struct RecordingActionsPresenter: ViewModifier {
         case .transcribe(let recording, _):
             if recording.engineRun != nil {
                 // True with and without hand-made changes: with them, the next question offers to keep the old one.
-                Text("This recording already has a transcript. A new one takes its place when it is saved. Its audio is transcribed on this \(HistoryText.device) and stays here.")
+                Text("Replaces the current transcript once saved. Audio is transcribed on this \(HistoryText.device) and stays here.")
             } else if recording.audioOnly {
-                Text("You saved this recording as audio only. Its audio is transcribed on this \(HistoryText.device) and stays here.")
+                Text("Saved as audio only. Transcribed on this \(HistoryText.device); audio stays here.")
             } else {
-                Text("Its audio is transcribed on this \(HistoryText.device) and stays here.")
+                Text("Transcribed on this \(HistoryText.device); audio stays here.")
             }
         case .replace(_, _, let handwork): Text(verbatim: HistoryText.replacementMessage(handwork))
         case .problem(_, let message): Text(verbatim: message)

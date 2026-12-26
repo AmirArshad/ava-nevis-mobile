@@ -64,7 +64,7 @@ struct RecoverySheet: View {
                     ForEach(model.items) { row($0) }
                 } header: {
                     if !model.items.isEmpty {
-                        Text("These recordings were not saved. Their audio is still on this \(model.device).")
+                        Text("Not saved. Their audio is still on this \(model.device).")
                             .font(.subheadline)
                             .foregroundStyle(AvaTheme.secondary)
                             .textCase(nil)

@@ -106,7 +106,7 @@ private let total: Int64 = 632_169_729
     @Test func partlyDownloadedSaysHowMuchIsHere() {
         let shown = show(.notInstalled, staged: 187_400_000)
         #expect(shown.title == "Partly downloaded")
-        #expect(shown.notes.first == "\(ModelSetupPresentation.bytes(187_400_000)) of \(ModelSetupPresentation.bytes(total)) are already on this iPhone.")
+        #expect(shown.notes.first == "\(ModelSetupPresentation.bytes(187_400_000)) of \(ModelSetupPresentation.bytes(total)) already on this iPhone.")
     }
 
     @Test func anOldSetIsSaidToBeUnusedAndKept() {
@@ -115,12 +115,12 @@ private let total: Int64 = 632_169_729
         #expect(shown.row == nil && shown.problem == nil)
         #expect(shown.showsMobileData && shown.showsFacts)
         #expect(shown.notes.count == 2)
-        #expect(shown.notes.first?.contains("can’t transcribe until you download the update") == true)
-        #expect(shown.notes.first?.contains("no longer uses them") == true)
-        #expect(shown.notes.last == "The installed files stay on this iPhone until the new download has been checked.")
+        #expect(shown.notes.first?.contains("Update required before transcribing") == true)
+        #expect(shown.notes.first?.contains("no longer used") == true)
+        #expect(shown.notes.last == "Current files stay on this iPhone until the update is verified.")
         let partly = show(.updateRequired, staged: 187_400_000)
         #expect(partly.title == "Update required")
-        #expect(partly.notes.contains("\(ModelSetupPresentation.bytes(187_400_000)) of the \(ModelSetupPresentation.bytes(total)) update are already on this iPhone."))
+        #expect(partly.notes.contains("\(ModelSetupPresentation.bytes(187_400_000)) of \(ModelSetupPresentation.bytes(total)) update already on this iPhone."))
         #expect(!ModelSetupState.updateRequired.isBusy)
     }
 
@@ -132,7 +132,7 @@ private let total: Int64 = 632_169_729
 
     @Test func theTwoWaitsAreWordedDifferently() {
         #expect(show(.waiting(.waitingForWiFi)).notes.first?.contains("Wi-Fi") == true)
-        #expect(show(.waiting(.waitingForConnection)).notes.first?.contains("is connected") == true)
+        #expect(show(.waiting(.waitingForConnection)).notes.first?.contains("is online") == true)
     }
 
     @Test func theFirstLoadIsAnnouncedAsSlow() {
@@ -253,6 +253,6 @@ private let total: Int64 = 632_169_729
     @Test func checkingFilesReportsBack() async {
         let model = makeModel(SettingsScript(models: ScriptedModelStore(.ready)))
         await model.perform(.checkFiles)
-        #expect(model.notice == "Every file is as it should be.")
+        #expect(model.notice == "All files verified.")
     }
 }

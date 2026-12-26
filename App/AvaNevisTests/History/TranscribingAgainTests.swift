@@ -142,23 +142,23 @@ private let audioOnly = sample("a", status: .failed(code: TranscriptionStatus.au
     }
 
     @Test func fewNamesAreNamed() {
-        #expect(message(["Sara"]).hasPrefix("The new transcript will not have the speaker name you gave: Sara."))
-        #expect(message(["Sara", "Robin"]).hasPrefix("The new transcript will not have the speaker names you gave: Sara and Robin."))
+        #expect(message(["Sara"]).hasPrefix("The new transcript won’t include your speaker name: Sara."))
+        #expect(message(["Sara", "Robin"]).hasPrefix("The new transcript won’t include your speaker names: Sara and Robin."))
         // Two speakers with one name are one name.
-        #expect(message(["Sara", "Sara"]).hasPrefix("The new transcript will not have the speaker name you gave: Sara."))
+        #expect(message(["Sara", "Sara"]).hasPrefix("The new transcript won’t include your speaker name: Sara."))
         #expect(!message(["Sara"]).contains("text"))
     }
 
     @Test func manyNamesAreCounted() {
         let text = message(["Sara", "Robin", "Mina", "Jonas"])
-        #expect(text.hasPrefix("The new transcript will not have the 4 speaker names you gave."))
+        #expect(text.hasPrefix("The new transcript won’t include your 4 speaker names."))
         #expect(!text.contains("Sara"))
     }
 
     @Test func editedTextIsSaid() {
-        #expect(message([], edited: true).hasPrefix("The new transcript will not have the changes made to the text of this one."))
+        #expect(message([], edited: true).hasPrefix("The new transcript won’t include your text edits."))
         #expect(!message([], edited: true).contains("speaker"))
-        #expect(message(["Sara"], edited: true).contains("Sara. It will not have the changes made to the text either."))
+        #expect(message(["Sara"], edited: true).contains("Sara. It won’t include your text edits either."))
     }
 
     @Test(arguments: [["Sara"], ["A", "B", "C", "D"], []] as [[String]], [false, true])

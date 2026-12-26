@@ -85,14 +85,14 @@ struct ModelSetupPresentation: Hashable {
     ///   say it: after a failed update it is `updateRequired` again.
     init(state: ModelSetupState, details: ModelProgressDetails?, deviceName: String, updateProblem: String? = nil) {
         let staged = details?.stagedBytes ?? 0
-        let keptNote = String(localized: "If you cancel, what has arrived is kept.")
-        let openNote = String(localized: "The download runs only while AvaNevis is open. If you leave, you can continue it here later.")
+        let keptNote = String(localized: "Cancelling keeps downloaded files.")
+        let openNote = String(localized: "Downloads only while AvaNevis is open. You can continue later.")
         switch state {
         case .notInstalled where staged > 0:
             title = String(localized: "Partly downloaded")
             notes = [
                 Self.staged(details, deviceName: deviceName),
-                String(localized: "It continues only when you tap Continue download."),
+                String(localized: "Continues only when you tap Continue download."),
             ]
             actions = [.continueDownload, .deletePartial]
             showsMobileData = true
@@ -103,8 +103,8 @@ struct ModelSetupPresentation: Hashable {
             row = state
             notes = [
                 reason == .waitingForWiFi
-                    ? String(localized: "This connection is mobile data, a personal hotspot, or in Low Data Mode. The download starts on Wi-Fi.")
-                    : String(localized: "The download starts when this \(deviceName) is connected."),
+                    ? String(localized: "On mobile data, hotspot, or Low Data Mode. Waiting for Wi-Fi.")
+                    : String(localized: "Starts when this \(deviceName) is online."),
                 openNote, keptNote,
             ]
             actions = [.cancel]
@@ -119,25 +119,25 @@ struct ModelSetupPresentation: Hashable {
             showsMobileData = true
         case .verifying:
             row = state
-            notes = [String(localized: "Every file is compared with its expected size and fingerprint before it is used.")]
+            notes = [String(localized: "Checking file sizes and fingerprints before use.")]
         case .preparing:
             row = state
-            notes = [String(localized: "This \(deviceName) is loading the model for the first time. It can take over a minute.")]
+            notes = [String(localized: "Loading on this \(deviceName) for the first time; may take over a minute.")]
         case .ready:
             row = state
-            notes = [String(localized: "Installed and checked. It needs no connection.")]
+            notes = [String(localized: "Installed and verified. Works offline.")]
             actions = [.checkFiles, .remove]
         case .updateRequired:
             title = String(localized: "Update required")
             problem = updateProblem
             notes = [
-                String(localized: "This model can’t transcribe until you download the update. The installed files have a fault that could garble words, so AvaNevis no longer uses them."),
-                String(localized: "The installed files stay on this \(deviceName) until the new download has been checked."),
+                String(localized: "Update required before transcribing. The installed files have a fault that can garble words and are no longer used."),
+                String(localized: "Current files stay on this \(deviceName) until the update is verified."),
             ]
             if staged > 0, let details {
                 notes += [
-                    String(localized: "\(Self.bytes(staged)) of the \(Self.bytes(details.totalBytes)) update are already on this \(deviceName)."),
-                    String(localized: "It continues only when you tap Continue download."),
+                    String(localized: "\(Self.bytes(staged)) of \(Self.bytes(details.totalBytes)) update already on this \(deviceName)."),
+                    String(localized: "Continues only when you tap Continue download."),
                 ]
             }
             // Deleting only the part is not offered: the store removes a model whole.
@@ -166,18 +166,18 @@ struct ModelSetupPresentation: Hashable {
     static func problem(for error: ModelSetupError?) -> String? {
         switch error {
         case .notEnoughStorage(let needed, let free):
-            String(localized: "There is not enough free storage. \(bytes(needed)) is needed and \(bytes(free)) is free.")
+            String(localized: "Not enough storage: \(bytes(needed)) needed, \(bytes(free)) free.")
         case .verificationFailed:
-            String(localized: "A downloaded file was damaged and has been deleted. Nothing was installed from it. Try again to download that file.")
+            String(localized: "A downloaded file was damaged and deleted. Nothing was installed. Try again.")
         case .downloadFailed(let reason):
-            String(localized: "The download stopped: \(reason). What has arrived is kept. Try again to continue.")
+            String(localized: "Download stopped: \(reason). Progress is kept; try again to continue.")
         case .cancelled, .busy, .unknownModel, nil: nil
         }
     }
 
     private static func staged(_ details: ModelProgressDetails?, deviceName: String) -> String {
         guard let details else { return "" }
-        return String(localized: "\(bytes(details.stagedBytes)) of \(bytes(details.totalBytes)) are already on this \(deviceName).")
+        return String(localized: "\(bytes(details.stagedBytes)) of \(bytes(details.totalBytes)) already on this \(deviceName).")
     }
 }
 
@@ -258,10 +258,10 @@ final class ModelSetupModel {
     /// size is claimed for it.
     var removalMessage: String {
         if state == .updateRequired {
-            return String(localized: "This deletes the installed files and any part of the update from this \(deviceName). Recordings and transcripts stay. To use the model again, download it again.")
+            return String(localized: "Deletes the installed model and partial update from this \(deviceName). Recordings and transcripts stay.")
         }
         let size = facts?.downloadBytes.map(ModelSetupPresentation.bytes) ?? ""
-        return String(localized: "This deletes the model’s files (\(size)) from this \(deviceName). Recordings and transcripts stay. To use it again, download it again.")
+        return String(localized: "Deletes the model (\(size)) from this \(deviceName). Recordings and transcripts stay.")
     }
 
     /// Follows the model until the task is cancelled. Never starts anything.
@@ -299,12 +299,12 @@ final class ModelSetupModel {
         case .checkFiles:
             do {
                 if try await detailsProvider.checkFiles(of: model) {
-                    notice = String(localized: "Every file is as it should be.")
+                    notice = String(localized: "All files verified.")
                 }
             } catch { report(error) }
         case .remove, .deletePartial, .tryRemovingAgain:
             if action != .deletePartial, await isInUse() {
-                notice = String(localized: "This model is transcribing a recording. Remove it when that is done.")
+                notice = String(localized: "Model is transcribing. Wait until it finishes to remove it.")
                 return
             }
             do { try await setup.remove(model) } catch { report(error) }
@@ -347,7 +347,7 @@ final class ModelSetupModel {
     /// Failures of a download are shown with the state. Only the rest is said here.
     private func report(_ error: ModelSetupError) {
         switch error {
-        case .busy: notice = String(localized: "The model is busy. Try again in a moment.")
+        case .busy: notice = String(localized: "Model is busy. Try again shortly.")
         case .unknownModel: notice = String(localized: "This version of AvaNevis does not know this model.")
         case .notEnoughStorage, .verificationFailed, .downloadFailed, .cancelled: break
         }

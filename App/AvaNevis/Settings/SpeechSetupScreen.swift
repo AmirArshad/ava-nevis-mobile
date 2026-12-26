@@ -39,7 +39,7 @@ struct SpeechSetup: View {
             if !model.isDeviceSupported {
                 InfoCard(
                     title: String(localized: "Apple Speech"),
-                    purpose: String(localized: "This \(model.deviceName) can’t run Apple’s on-device speech model. Your recordings are not affected.")
+                    purpose: String(localized: "This \(model.deviceName) can’t run Apple’s on-device speech model. Recordings are unaffected.")
                 ) { StatusLine(text: String(localized: "Not available on this \(model.deviceName)"), tone: .warning) }
             } else {
                 languageCard
@@ -53,7 +53,7 @@ struct SpeechSetup: View {
                             model: descriptor, buttonTitle: action.title, status: presentation.row,
                             download: { onAgree(); run(action) }
                         ) {
-                            Text("The language pack stays on this \(model.deviceName) and transcribes only here.")
+                            Text("Stays on this \(model.deviceName); transcribes only here.")
                                 .font(.footnote).foregroundStyle(AvaTheme.secondary)
                         }
                     }
@@ -79,7 +79,7 @@ struct SpeechSetup: View {
         .confirmationDialog("Remove this language pack?", isPresented: $confirming, titleVisibility: .visible) {
             Button("Remove language pack", role: .destructive) { run(.release) }
         } message: {
-            Text("Recordings and transcripts stay. iOS deletes the pack later, when no other app uses it.")
+            Text("Recordings and transcripts stay. The system removes the pack when unused.")
         }
     }
 
@@ -90,7 +90,7 @@ struct SpeechSetup: View {
     private var languageCard: some View {
         InfoCard(
             title: String(localized: "Language"),
-            purpose: String(localized: "Apple Speech needs to know the language, and one language pack for it.")
+            purpose: String(localized: "Apple Speech needs a language and its language pack.")
         ) {
             NavigationLink { LanguageScreen(engine: .appleSpeech) } label: {
                 Label(language.map(LanguageNames.name) ?? String(localized: "Choose a language"), systemImage: "globe")
@@ -99,7 +99,7 @@ struct SpeechSetup: View {
             .contentLink()
             if model.isUnsupported, let language {
                 StatusLine(
-                    text: String(localized: "Apple Speech doesn’t support \(LanguageNames.name(language)). Your recordings are kept. The AvaNevis desktop app can transcribe more languages, but moving recordings between devices isn’t available yet."),
+                    text: String(localized: "Apple Speech doesn’t support \(LanguageNames.name(language)). Recordings are kept. The AvaNevis desktop app transcribes more languages, but recordings can’t be moved between devices yet."),
                     tone: .warning
                 )
             }

@@ -40,7 +40,7 @@ struct RecordStartSheet: View {
         case .microphone:
             InfoCard(
                 title: String(localized: "Allow the microphone"),
-                purpose: String(localized: "AvaNevis needs the microphone to record. Your \(model.device) asks you next.")
+                purpose: String(localized: "AvaNevis needs the microphone. Your \(model.device) will ask next.")
             ) {
                 primary("Continue") { await model.askForMicrophone() }
                     .disabled(model.isAskingForMicrophone)
@@ -48,7 +48,7 @@ struct RecordStartSheet: View {
         case .denied:
             InfoCard(
                 title: String(localized: "Microphone access is off"),
-                purpose: String(localized: "AvaNevis cannot record. Nothing was recorded. Allow the microphone for AvaNevis in Settings. If it cannot be changed there, a restriction on this \(model.device) blocks it.")
+                purpose: String(localized: "Nothing was recorded. Allow the microphone in Settings. If it can’t be changed there, a restriction on this \(model.device) blocks it.")
             ) {
                 SettingsButton()
             }

@@ -161,7 +161,7 @@ import Testing
         let (lock, _) = make(none, enabled: false)
         #expect(await lock.enable() == false)
         #expect(none.asked.isEmpty)
-        #expect(lock.message?.contains("no passcode") == true)
+        #expect(lock.message?.contains("No device passcode") == true)
     }
 
     @Test func aLaunchStartsLockedOnlyWhenEnabled() {

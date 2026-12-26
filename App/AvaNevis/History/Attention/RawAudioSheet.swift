@@ -93,7 +93,7 @@ struct RawAudioSheet: View {
                     .padding(.vertical, AvaTheme.gap)
                     .listRowBackground(AvaTheme.surface)
                 } footer: {
-                    Text("This is the raw audio as a WAV file. The capture stays here unchanged and still needs a decision.")
+                    Text("Raw audio as WAV. The capture stays here unchanged.")
                 }
             }
             .scrollContentBackground(.hidden)

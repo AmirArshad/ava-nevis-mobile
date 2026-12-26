@@ -165,7 +165,7 @@ private struct HistoryPreview: View {
         .overlay {
             if empty {
                 EmptyState(title: "No recordings yet", symbol: "waveform",
-                           message: "Start a recording in Record. Your audio and transcripts will appear here.")
+                           message: "Start in Record. Audio and transcripts appear here.")
             }
         }
         .navigationTitle("History")

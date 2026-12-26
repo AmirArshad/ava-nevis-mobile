@@ -196,9 +196,9 @@ import Testing
     }
 
     @Test func theWordsNameTheRule() {
-        #expect(HistoryText.deleteMessage.contains("moves to Recently Deleted"))
+        #expect(HistoryText.deleteMessage.contains("Moves to Recently Deleted"))
         #expect(HistoryText.deleteMessage.contains("30 days"))
-        #expect(HistoryText.deleteMessage.contains("still uses storage"))
+        #expect(HistoryText.deleteMessage.contains("using storage until deleted permanently"))
         #expect(HistoryText.deleteAllMessage(count: 1) == "This deletes 1 recording for good. This cannot be undone.")
         #expect(HistoryText.deleteAllMessage(count: 12) == "This deletes 12 recordings for good. This cannot be undone.")
         #expect(HistoryText.unreadableEntries(count: 1) == "1 recording here cannot be read right now. It is kept.")

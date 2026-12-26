@@ -35,14 +35,14 @@ enum RecordWording {
         case .stopped:
             nil
         case .interruptionNotResumed:
-            String(localized: "The recording was interrupted and could not continue, so it ended early.")
+            String(localized: "Interrupted and could not continue.")
         case .inputLost:
-            String(localized: "The microphone was lost and could not be opened again, so the recording ended early.")
+            String(localized: "The microphone was lost and could not be reopened.")
         case .storageFull:
             // The recorder uses this reason for a full and for a defective storage.
-            String(localized: "No more audio could be written to this \(device)’s storage, so the recording ended early.")
+            String(localized: "Could not write more audio to this \(device)’s storage.")
         case .recoveredAfterInterruption:
-            String(localized: "The recording was cut off before you stopped it, so it ended early.")
+            String(localized: "Cut off before you stopped it.")
         }
     }
 
@@ -64,8 +64,8 @@ enum RecordWording {
             return Message(
                 title: String(localized: "Microphone access is off"),
                 detail: action == .resume
-                    ? String(localized: "Recording cannot continue. The audio so far is on this \(device). Allow the microphone for AvaNevis in Settings, or stop to save it.")
-                    : String(localized: "Nothing was recorded. Allow the microphone for AvaNevis in Settings.")
+                    ? String(localized: "Audio so far is on this \(device). Allow the microphone in Settings to continue, or stop to save.")
+                    : String(localized: "Nothing was recorded. Allow the microphone in Settings.")
             )
         case .storageFull:
             return Message(
@@ -76,11 +76,11 @@ enum RecordWording {
             return action == .resume
                 ? Message(
                     title: String(localized: "Recording did not continue"),
-                    detail: String(localized: "The microphone could not be opened: \(reason) The audio so far is on this \(device).")
+                    detail: String(localized: "Could not open the microphone: \(reason) Audio so far is on this \(device).")
                 )
                 : Message(
                     title: String(localized: "Recording did not start"),
-                    detail: String(localized: "Nothing was recorded. The microphone could not be opened: \(reason)")
+                    detail: String(localized: "Nothing was recorded. Could not open the microphone: \(reason)")
                 )
         case .invalidState(let phase):
             if action == .start {
@@ -110,23 +110,23 @@ enum RecordWording {
             case .recover:
                 return Message(
                     title: String(localized: "Recording not saved"),
-                    detail: String(localized: "The audio is still on this \(device), and you can try again. \(reason)")
+                    detail: String(localized: "Audio is still on this \(device); try again. \(reason)")
                 )
             default:
                 return Message(
                     title: String(localized: "Recording not saved"),
-                    detail: String(localized: "The audio is safe on this \(device) and will be offered for recovery. \(reason)")
+                    detail: String(localized: "Audio is kept on this \(device) for recovery. \(reason)")
                 )
             }
         case .noAudio:
             return action == .recover
                 ? Message(
                     title: String(localized: "Nothing to save"),
-                    detail: String(localized: "No audio that can be saved was found.")
+                    detail: String(localized: "No audio found to save.")
                 )
                 : Message(
                     title: String(localized: "No recording saved"),
-                    detail: String(localized: "No audio arrived, so there was nothing to save.")
+                    detail: String(localized: "No audio arrived. Nothing was saved.")
                 )
         }
     }
@@ -144,17 +144,17 @@ enum AfterStopPlan: Equatable, Sendable {
     func text(device: String) -> String {
         switch self {
         case .audioOnly:
-            String(localized: "After you stop, the audio is saved on this \(device). It is not transcribed.")
+            String(localized: "Saves audio on this \(device), without transcribing.")
         case .noEngine:
-            String(localized: "After you stop, the recording is saved on this \(device). Choose a transcription engine in Settings to transcribe it.")
+            String(localized: "Saves on this \(device). Choose an engine in Settings to transcribe.")
         case .transcribe(let engine):
-            String(localized: "After you stop, the recording is saved, then transcribed on this \(device) with \(engine).")
+            String(localized: "Saves and transcribes on this \(device) with \(engine).")
         case .needsSetup(let engine):
-            String(localized: "After you stop, the recording is saved and waits. Set up \(engine) in Settings to transcribe it on this \(device).")
+            String(localized: "Saves and waits. Set up \(engine) in Settings to transcribe on this \(device).")
         case .unsupportedLanguage(let engine):
-            String(localized: "After you stop, the recording is saved but not transcribed. \(engine) does not support the chosen language.")
+            String(localized: "Saves without transcribing. \(engine) doesn’t support the chosen language.")
         case .unsupportedDevice(let engine, let reason):
-            String(localized: "After you stop, the recording is saved but not transcribed. \(engine) cannot run on this \(device): \(reason)")
+            String(localized: "Saves without transcribing. \(engine) can’t run on this \(device): \(reason)")
         }
     }
 }
@@ -169,9 +169,9 @@ enum TranscriptionOutcome: Equatable, Sendable {
     func text(device: String) -> String {
         switch self {
         case .audioOnly:
-            String(localized: "Audio only. It is not transcribed.")
+            String(localized: "Audio only, not transcribed.")
         case .noEngine:
-            String(localized: "Not transcribed yet. Choose a transcription engine in Settings.")
+            String(localized: "Not transcribed yet. Choose an engine in Settings.")
         case .notQueued(let reason):
             String(localized: "Not transcribed. \(reason)")
         case .queued(let engine, let state):
@@ -179,9 +179,9 @@ enum TranscriptionOutcome: Equatable, Sendable {
             case .waiting(.needsModelSetup):
                 String(localized: "Waiting to be transcribed. Set up \(engine) in Settings first.")
             case .waiting(.appNotActive):
-                String(localized: "Transcription is paused. It continues while AvaNevis is open.")
+                String(localized: "Transcription paused. Continues while AvaNevis is open.")
             case .waiting:
-                String(localized: "Waiting to be transcribed on this \(device) with \(engine).")
+                String(localized: "Waiting to transcribe on this \(device) with \(engine).")
             case .preparing, .running:
                 String(localized: "Transcribing on this \(device) with \(engine).")
             case .completed:

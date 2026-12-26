@@ -62,7 +62,7 @@ private struct AttentionBench {
     func withoutTheLibraryThereIsNoDeleteAndAReason(_ condition: KeptCapture.Condition) {
         let entry = entry(kept("a", condition, recover: false, export: false, deletion: .libraryUnavailable))
         #expect(!entry.actions.contains(.deleteCapture))
-        #expect(entry.reason.contains("cannot be deleted until the library can be read"))
+        #expect(entry.reason.localizedCaseInsensitiveContains("can’t delete until the library is readable") || entry.reason.contains("can’t be deleted yet"))
     }
 
     @Test func factsAreNeverInvented() {
@@ -80,13 +80,15 @@ private struct AttentionBench {
         let recording = sample("r", title: "Choir")
         #expect(entry(.audioMissing(recording)).actions == [.open(recording.id), .deleteRecording(recording)])
         #expect(entry(.audioMissing(recording)).reason.contains("no transcript"))
-        #expect(entry(.audioMissing(sample("r", status: .completed))).reason.contains("listed with a transcript"))
+        #expect(entry(.audioMissing(sample("r", status: .completed))).reason.contains("with a transcript"))
         #expect(entry(.unfinishedWork(["one", "two"])).technical == ["one", "two"])
         #expect(entry(.unreadableDeletedRecordings([unread("x")])).actions == [.removeUnreadable(unread("x"))])
         for item in [LibraryAttentionItem.filesKeptInDoubt(count: 3, byteCount: 5_000_000), .unfinishedWork(["x"]),
                      .listDamaged(problem: "p", backupName: "copy.json", recordingsKept: 1)] {
             #expect(entry(item).actions.isEmpty)
-            #expect(entry(item).reason.contains("in the app"), "says that nothing can be done")
+            // Says that nothing can be done, or that the app does it by itself.
+            let isRetried = if case .unfinishedWork = item { true } else { false }
+            #expect(entry(item).reason.contains(isRetried ? "Retries on next launch." : "in the app"))
         }
     }
 
@@ -107,8 +109,8 @@ private struct AttentionBench {
         #expect(entry(.filesKeptInDoubt(count: 1, byteCount: 1_000)).facts.hasPrefix("1 file\u{00A0}·"))
         #expect(entry(.filesKeptInDoubt(count: 3, byteCount: 1_000)).facts.hasPrefix("3 files\u{00A0}·"))
         #expect(entry(.unfinishedWork(["x"])).facts == "1 unfinished task")
-        #expect(AttentionWording.unreadableParts(1) == "1 part could not be read completely. It is missing from the file or cut short.")
-        #expect(AttentionWording.unreadableParts(2) == "2 parts could not be read completely. They are missing from the file or cut short.")
+        #expect(AttentionWording.unreadableParts(1) == "1 part could not be read. It is missing from the file or cut short.")
+        #expect(AttentionWording.unreadableParts(2) == "2 parts could not be read. They are missing from the file or cut short.")
         #expect(AttentionWording.imported(1) == "1 audio file that no recording listed was added to History.")
         #expect(AttentionWording.imported(4) == "4 audio files that no recording listed were added to History.")
     }
@@ -116,22 +118,22 @@ private struct AttentionBench {
     @Test func whereTheFilesAreIsAFolderBelowTheStorage() throws {
         let place = try #require(entry(kept("a", .unreadable, recover: false, export: false)).place)
         #expect(place.contains("captures/a.capture") && place.contains("private storage on this iPhone"))
-        #expect(place.contains("Files app does not show it"))
+        #expect(place.contains("hidden from the Files app"))
         #expect(!place.contains("/Users") && !place.contains("/var"))
     }
 
     @Test func aPermanentDeleteIsNeverCalledAnythingSofter() {
         let known = AttentionWording.deleteMessage(for: kept(), device: "iPhone")
-        #expect(known == "Its audio (12 minutes) will be deleted from this iPhone. It is not moved to Recently Deleted and cannot be recovered.")
+        #expect(known == "Its audio (12 minutes) will be deleted from this iPhone. Not moved to Recently Deleted. Cannot be recovered.")
         for capture in [kept(duration: nil), kept("a", .noAudioFound, duration: 0, recover: false)] {
             let text = AttentionWording.deleteMessage(for: capture, device: "iPhone")
-            #expect(text.contains("deleted from this iPhone"))
-            #expect(text.hasSuffix("It is not moved to Recently Deleted and cannot be recovered."))
+            #expect(text.contains("Deletes everything in this capture from this iPhone") || text.contains("will be deleted from this iPhone"))
+            #expect(text.hasSuffix("Not moved to Recently Deleted. Cannot be recovered."))
         }
-        #expect(AttentionWording.deleteMessage(for: kept(duration: nil), device: "iPhone").contains("not known"))
+        #expect(AttentionWording.deleteMessage(for: kept(duration: nil), device: "iPhone").contains("Audio length is unknown."))
         #expect(AttentionWording.removeMessage(for: unread("x"), device: "iPhone")
-            == "AvaNevis cannot read this entry, so it cannot tell which recording it holds. Removing it deletes everything in it (12.4 MB) from this iPhone. This cannot be undone.")
-        #expect(AttentionWording.removeMessage(for: unread("x", bytes: nil), device: "iPhone").contains("Its size is not known. This cannot be undone."))
+            == "Can’t read this entry to see which recording it holds. Deletes all contents (12.4 MB) from this iPhone. This cannot be undone.")
+        #expect(AttentionWording.removeMessage(for: unread("x", bytes: nil), device: "iPhone").contains("Size unknown. This cannot be undone."))
     }
 
     @Test func eachExportErrorHasItsSentence() {
@@ -177,7 +179,7 @@ private struct AttentionBench {
         await bench.recorder.release()
         await work.value
         #expect(bench.model.captures.isEmpty)
-        #expect(bench.notice == "Recovered. It is in History now, marked as ended early.")
+        #expect(bench.notice == "Recovered to History (ended early).")
         #expect(bench.model.notices.map(\.recordingID) == [RecordingID("r")])
         #expect(await bench.bench.queue.enqueued == [RecordingID("r")])
     }
@@ -207,17 +209,17 @@ private struct AttentionBench {
         // The library stopped answering while the question was open.
         await bench.recorder.leave([kept("a", .libraryUnavailable, recover: false, deletion: .libraryUnavailable)])
         await bench.model.delete(kept())
-        #expect(bench.failure?.detail.contains("could not check the library") == true)
+        #expect(bench.failure?.detail.contains("Library unreadable") == true)
         // It holds more than the question said.
         await bench.recorder.leave([kept(duration: 900)])
         await bench.model.delete(kept())
-        #expect(bench.failure?.detail.contains("has changed") == true)
+        #expect(bench.failure?.detail.contains("Capture changed") == true)
         #expect(await bench.recorder.calls.isEmpty)
         // Saved meanwhile.
         await bench.recorder.settle(kept().id, .saved(.init("r")))
         await bench.model.delete(kept())
         #expect(await bench.recorder.calls.isEmpty)
-        #expect(bench.notice == "Nothing was deleted. Already saved: this capture is in History as a recording.")
+        #expect(bench.notice == "Not deleted; already saved in History.")
     }
 
     @Test func aSupersededDeleteDeletesNothingAndSaysWhy() async {
@@ -233,7 +235,7 @@ private struct AttentionBench {
         await bench.recorder.settle(kept().id, .saved(.init("r")))
         await bench.recorder.release()
         await work.value
-        #expect(bench.notice?.hasPrefix("Nothing was deleted. Already saved") == true)
+        #expect(bench.notice == "Not deleted; already saved in History.")
         #expect(bench.model.notices.first?.recordingID == RecordingID("r"))
     }
 
@@ -254,8 +256,8 @@ private struct AttentionBench {
     }
 
     @Test(arguments: [
-        (SettledCapture.Outcome.saved(RecordingID("r")), "Already saved: this capture is in History as a recording."),
-        (.recordingDeleted, "Its recording was deleted earlier, so the capture was removed."),
+        (SettledCapture.Outcome.saved(RecordingID("r")), "Already saved in History."),
+        (.recordingDeleted, "Capture removed; its recording was deleted earlier."),
         (.discarded, "Deleted for good."), (.empty, "It held no audio and was removed."),
     ])
     func aCaptureThatLeavesSaysWhy(outcome: SettledCapture.Outcome, text: String) async {
@@ -272,7 +274,7 @@ private struct AttentionBench {
         let bench = await AttentionBench([kept("a"), kept("b")])
         await bench.recorder.settle(CaptureSessionID(rawValue: "a"), nil)
         await bench.model.load()
-        #expect(bench.notice?.hasPrefix("No longer needs attention.") == true)
+        #expect(bench.notice == "No longer needs attention (reason unknown).")
         // The library knows what the recorder did not say.
         await bench.library.set(.saved(RecordingID("r")), for: CaptureSessionID(rawValue: "b"))
         await bench.recorder.settle(CaptureSessionID(rawValue: "b"), nil)
@@ -353,7 +355,7 @@ private struct AttentionBench {
         let entry = AttentionWording.entry(for: bench.model.findings[0], in: bench.model.library, device: "iPhone")
         #expect(entry.tone == .neutral && entry.actions.isEmpty)
         #expect(entry.facts == "2 files\u{00A0}· 41 kB")
-        #expect(entry.place?.contains("folder recordings") == true)
+        #expect(entry.place?.contains("(recordings)") == true)
     }
 
     /// Nothing was found at first, and the recorder finds audio when it is about to delete.
@@ -368,7 +370,7 @@ private struct AttentionBench {
         await bench.recorder.release()
         await work.value
         #expect(bench.model.captures.map(\.capture) == [kept()])
-        #expect(bench.failure == .init(title: "Nothing was deleted", detail: "Audio was found in this capture, so it can be recovered now. Decide again."))
+        #expect(bench.failure == .init(title: "Nothing was deleted", detail: "Audio found; this capture can now be recovered. Decide again."))
     }
 
     @Test func nothingElseCanBeStartedDuringAnExport() async {
@@ -408,9 +410,9 @@ private struct AttentionBench {
         await bench.library.set(entries: [deletedSample("a")])
         await bench.library.set(unreadableEntries: [unread("z")])
         await bench.model.removeUnreadable(unread("entry-a"))
-        #expect(bench.model.notices.contains { AttentionWording.text(for: $0) == "Nothing was removed. It can be read again and is listed in Recently Deleted." })
+        #expect(bench.model.notices.contains { AttentionWording.text(for: $0) == "Not removed; readable again in Recently Deleted." })
         await bench.model.removeUnreadable(unread("y"))
-        #expect(bench.notice == "Nothing was removed now. It was no longer in Recently Deleted.")
+        #expect(bench.notice == "Not removed; already gone from Recently Deleted.")
         #expect(bench.model.count == 1)
         #expect(await bench.library.entries.count == 1)
 
@@ -483,7 +485,7 @@ private struct AttentionBench {
         let raw = RawAudioModel(attention: bench.model, capture: kept(), temporaryRoot: root)
         await raw.prepare()
         #expect(!raw.isSharing)
-        #expect(AttentionWording.shorter(short, than: kept()) == "This file holds less than the 12 minutes shown for this capture.")
+        #expect(AttentionWording.shorter(short, than: kept()) == "File is shorter than the 12 minutes shown.")
         #expect(AttentionWording.shorter(RawAudioExport(file: root, duration: 719.6, byteCount: 5), than: kept()) == nil)
         #expect(AttentionWording.shorter(short, than: kept(duration: nil)) == nil)
         raw.close()
@@ -495,7 +497,7 @@ private struct AttentionBench {
         await bench.recorder.answer(export: .failure(.storageFull(needed: 1_200_000_000)))
         let raw = RawAudioModel(attention: bench.model, capture: kept(), temporaryRoot: root)
         await raw.prepare()
-        #expect(raw.phase == .failed("There is not enough free storage. The file needs 1.2 GB."))
+        #expect(raw.phase == .failed("Not enough storage. Needs 1.2 GB."))
         #expect(files().isEmpty)
         #expect(bench.model.captures == [KeptCaptureItem(capture: kept())])
     }

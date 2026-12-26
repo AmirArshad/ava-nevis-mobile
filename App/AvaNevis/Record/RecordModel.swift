@@ -137,7 +137,7 @@ final class RecordModel {
         if display.controls == .start, microphoneIsDenied {
             display.line = .init(
                 text: String(localized: "Microphone access is off"),
-                detail: String(localized: "AvaNevis cannot record until you allow it in Settings."),
+                detail: String(localized: "Allow microphone access in Settings to record."),
                 tone: .warning, symbol: "mic.slash"
             )
         }
@@ -297,7 +297,7 @@ final class RecordModel {
                 title: String(localized: "Recording ended early and was not saved"),
                 detail: isKept
                     ? String(localized: "\(why) The audio so far is on this \(device) and can be recovered.")
-                    : String(localized: "\(why) No audio that can be recovered was found."),
+                    : String(localized: "\(why) No recoverable audio was found."),
                 remedy: isKept ? .recovery : .none
             ))
         }

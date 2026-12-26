@@ -132,7 +132,7 @@ struct ParakeetSetup: View {
                 gateMessage
             }
         } else {
-            StatusLine(text: String(localized: "The details of this download are missing, so it can’t be started."), tone: .warning)
+            StatusLine(text: String(localized: "Download details are missing, so it can’t start."), tone: .warning)
         }
     }
 
@@ -141,10 +141,10 @@ struct ParakeetSetup: View {
         case .allowed:
             EmptyView()
         case .factsMissing:
-            StatusLine(text: String(localized: "The details of this download are missing, so it can’t be started."), tone: .warning)
+            StatusLine(text: String(localized: "Download details are missing, so it can’t start."), tone: .warning)
         case .notEnoughStorage(let needed, let free):
             StatusLine(
-                text: String(localized: "Not enough free storage. \(ModelSetupPresentation.bytes(needed - free)) more is needed."),
+                text: String(localized: "Not enough storage. \(ModelSetupPresentation.bytes(needed - free)) more needed."),
                 tone: .warning
             )
             Button("Check storage again") { Task { await model.refresh() } }.contentButton(.secondary, maxWidth: .infinity)
@@ -160,7 +160,7 @@ struct ParakeetSetup: View {
             })
             .tint(AvaTheme.deep)
             if let bytes = model.facts?.downloadBytes {
-                Text("The whole download is \(ModelSetupPresentation.bytes(bytes)). When this is off, it waits for Wi-Fi.")
+                Text("The whole download is \(ModelSetupPresentation.bytes(bytes)). When off, it waits for Wi-Fi.")
                     .font(.footnote).foregroundStyle(AvaTheme.secondary)
             }
         }
@@ -178,7 +178,7 @@ struct ParakeetSetup: View {
         if confirming == .deletePartial {
             return (
                 String(localized: "Delete the partial download?"),
-                String(localized: "This deletes what has arrived so far. Recordings and transcripts stay.")
+                String(localized: "Deletes downloaded files so far. Recordings and transcripts stay.")
             )
         }
         return (String(localized: "Remove \(name)?"), model.removalMessage)
@@ -212,10 +212,11 @@ private struct DownloadFacts: View {
                 fact("Exact size", ModelSetupPresentation.exactBytes(bytes))
             }
             fact("Revision", facts.revision)
+            // The revision of a mirror would stand here, below the one it copies.
             fact("Licence", facts.license)
             if let details { fact("Free space needed", ModelSetupPresentation.bytes(details.neededBytes)) }
-            fact("Free space available", freeBytes.map(ModelSetupPresentation.bytes) ?? String(localized: "Not reported by iOS"))
-            Text("The model stays on this \(deviceName) and is used only here.")
+            fact("Free space available", freeBytes.map(ModelSetupPresentation.bytes) ?? String(localized: "Not reported by the system"))
+            Text("Stays on this \(deviceName); used only here.")
         }
         .font(.subheadline.monospacedDigit())
         .foregroundStyle(AvaTheme.secondary)
@@ -242,7 +243,7 @@ struct EngineUse: View {
             if preferences.transcriptionEngine == engine {
                 StatusLine(text: String(localized: "Chosen for new recordings"), tone: .success)
             } else {
-                Text("Installed, but not chosen for new recordings.").foregroundStyle(AvaTheme.secondary)
+                Text("Installed, not chosen for new recordings.").foregroundStyle(AvaTheme.secondary)
                 Button("Use for new recordings") { Task { await choose() } }.contentButton(.secondary, maxWidth: .infinity)
             }
             if let problem { StatusLine(text: problem, tone: .warning) }

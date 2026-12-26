@@ -41,6 +41,6 @@ final class ExportsModel {
     var question: String {
         let files = files ?? ExportedFiles()
         let size = files.bytes.formatted(.byteCount(style: .file))
-        return String(localized: "This deletes \(files.count) files (\(size)) in the Exports folder. Recordings and transcripts in AvaNevis stay.")
+        return String(localized: "Deletes \(files.count) files (\(size)) from Exports. Recordings and transcripts in AvaNevis stay.")
     }
 }

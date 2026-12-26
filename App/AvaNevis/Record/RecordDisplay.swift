@@ -82,7 +82,7 @@ struct RecordDisplay: Equatable {
             controls = .starting
             line = Line(
                 text: String(localized: "Starting"),
-                detail: String(localized: "Opening the microphone. Nothing is being recorded yet."),
+                detail: String(localized: "Opening the microphone. Not recording yet."),
                 tone: .neutral, symbol: "hourglass"
             )
         case .recording, .paused, .interrupted:
@@ -92,7 +92,7 @@ struct RecordDisplay: Equatable {
             controls = .finishing
             line = Line(
                 text: String(localized: "Saving"),
-                detail: String(localized: "Saving the recording on this \(device)."),
+                detail: String(localized: "Saving to this \(device)."),
                 tone: .neutral, symbol: "hourglass"
             )
         case .cancelling:
@@ -107,7 +107,7 @@ struct RecordDisplay: Equatable {
         case .interrupted:
             return Line(
                 text: String(localized: "Interrupted"),
-                detail: String(localized: "The system paused the recording. It continues when the microphone is free again, and the gap is marked."),
+                detail: String(localized: "Paused by the system. Resumes when the microphone is free; the gap is marked."),
                 tone: .warning
             )
         case .noAudio:
@@ -121,25 +121,25 @@ struct RecordDisplay: Equatable {
             }
             return Line(
                 text: String(localized: "No audio arriving"),
-                detail: String(localized: "The recording is still open, but nothing is being recorded. Check the microphone."),
+                detail: String(localized: "Nothing is being recorded. Check the microphone."),
                 tone: .warning
             )
         case .storageSlow:
             return Line(
                 text: String(localized: "Storage is not keeping up"),
-                detail: String(localized: "This \(device) is not writing audio fast enough. Audio is being held in memory and some may be lost. Any lost part is marked as a gap."),
+                detail: String(localized: "This \(device) is writing too slowly. Audio is held in memory and some may be lost; any lost part is marked as a gap."),
                 tone: .warning
             )
         case .writeFailed:
             return Line(
                 text: paused ? String(localized: "Paused, and writing audio failed") : String(localized: "Recording, but writing audio failed"),
-                detail: String(localized: "This \(device)’s storage refused a write. The audio counted in the timer is stored. Stop soon to save it."),
+                detail: String(localized: "This \(device)’s storage refused a write. Audio shown on the timer is stored. Stop soon to save it."),
                 tone: .warning
             )
         case .storageCritical:
             return Line(
                 text: paused ? String(localized: "Paused, storage is almost full") : String(localized: "Recording, storage is almost full"),
-                detail: String(localized: "If storage runs out, the recording ends early. The audio so far stays on this \(device)."),
+                detail: String(localized: "Ends early if storage runs out. Audio so far stays on this \(device)."),
                 tone: .warning
             )
         case .storageLow:
@@ -150,7 +150,7 @@ struct RecordDisplay: Equatable {
             )
         case .liveEncodingFailed:
             var line = plainLine(paused)
-            line.detail = String(localized: "No audio is lost, but saving will take longer after you stop.")
+            line.detail = String(localized: "No audio lost; saving will take longer when you stop.")
             return line
         case nil:
             return plainLine(paused)

@@ -29,7 +29,7 @@ struct AvailabilityWording: Hashable {
             symbol = "hourglass"
         case _ where engine == .appleSpeech && language == nil && !Self.isDeviceProblem(availability):
             // Without a choice the engine would use the device's language.
-            text = String(localized: "Needs a language. Choose one first.")
+            text = String(localized: "Choose a language first.")
             tone = .neutral
             symbol = "globe"
         case .ready:
@@ -125,7 +125,7 @@ final class EngineChoiceModel {
 
     var unsupportedLanguageMessage: String? {
         unsupportedLanguage.map {
-            String(localized: "\(LanguageNames.name($0)) isn’t supported on this \(deviceName) yet. Your recordings are kept. The AvaNevis desktop app can transcribe more languages, but moving recordings between devices isn’t available yet.")
+            String(localized: "\(LanguageNames.name($0)) isn’t supported on this \(deviceName) yet. Recordings are kept. The AvaNevis desktop app transcribes more languages, but recordings can’t be moved between devices yet.")
         }
     }
 
@@ -135,18 +135,18 @@ final class EngineChoiceModel {
             return String(localized: "New recordings are saved without a transcript.")
         }
         guard let engine = preferences.transcriptionEngine else {
-            return String(localized: "No engine is chosen. New recordings are saved and wait until you choose one.")
+            return String(localized: "No engine chosen. New recordings are saved and wait until you choose one.")
         }
         let name = chosen?.name ?? engine.rawValue
         return switch availability[engine] {
         case nil:
-            String(localized: "Checking whether \(name) can transcribe new recordings.")
+            String(localized: "Checking \(name)…")
         case .ready:
             String(localized: "New recordings are transcribed on this \(deviceName) with \(name).")
         case .needsSetup:
             String(localized: "New recordings are saved and wait until \(name) is set up.")
         case .unsupportedLanguage, .unsupportedDevice:
-            String(localized: "\(name) can’t transcribe new recordings with these settings. They are saved.")
+            String(localized: "\(name) can’t transcribe with these settings. Recordings are still saved.")
         }
     }
 

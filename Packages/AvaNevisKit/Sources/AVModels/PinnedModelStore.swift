@@ -642,7 +642,7 @@ struct SetupFailure: Error, Hashable {
         SetupFailure(
             error: .verificationFailed(file: file),
             code: "MODEL_VERIFICATION_FAILED",
-            message: "A downloaded file was damaged and has been deleted. Nothing was installed from it. Try again to download that file."
+            message: "A downloaded file was damaged and deleted. Nothing was installed. Try again."
         )
     }
 
@@ -650,7 +650,7 @@ struct SetupFailure: Error, Hashable {
         SetupFailure(
             error: .notEnoughStorage(neededBytes: needed, freeBytes: free),
             code: "MODEL_STORAGE_LOW",
-            message: "There is not enough free storage. \(needed.formatted(.byteCount(style: .file))) is needed and \(free.formatted(.byteCount(style: .file))) is free."
+            message: "Not enough storage: \(needed.formatted(.byteCount(style: .file))) needed, \(free.formatted(.byteCount(style: .file))) free."
         )
     }
 
@@ -658,7 +658,7 @@ struct SetupFailure: Error, Hashable {
         SetupFailure(
             error: .downloadFailed(reason),
             code: "MODEL_DOWNLOAD_FAILED",
-            message: "The download stopped: \(reason). What has arrived is kept. Try again to continue."
+            message: "Download stopped: \(reason). Progress is kept; try again to continue."
         )
     }
 

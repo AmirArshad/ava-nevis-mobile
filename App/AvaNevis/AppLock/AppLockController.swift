@@ -138,7 +138,7 @@ final class AppLockController {
         case .failed:
             message = String(localized: "That didn’t work. Try again.")
         case .unavailable:
-            message = String(localized: "This device has no passcode. Set one in the Settings app, then try again.")
+            message = String(localized: "No device passcode set. Add one in Settings, then try again.")
         }
         return false
     }

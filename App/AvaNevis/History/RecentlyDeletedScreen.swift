@@ -106,7 +106,7 @@ private struct RecentlyDeletedContent: View {
         case .ready:
             if model.entries.isEmpty, model.unreadableCount == 0, notices.isEmpty {
                 EmptyState(title: String(localized: "Nothing in Recently Deleted"), symbol: "trash",
-                           message: String(localized: "A recording you delete in History is kept here for \(RecentlyDeleted.keepingDays) days. After that it is deleted for good."))
+                           message: String(localized: "Deleted recordings stay here for \(RecentlyDeleted.keepingDays) days before permanent deletion."))
             }
         }
     }
@@ -173,7 +173,7 @@ private struct RecentlyDeletedQuestions: ViewModifier {
                 }
             } message: { question in
                 switch question {
-                case .deleteNow: Text("The audio and transcript are deleted from this \(HistoryText.device) for good. This cannot be undone.")
+                case .deleteNow: Text("Deletes audio and transcript from this \(HistoryText.device) permanently. Cannot be undone.")
                 case .deleteAll(let ids): Text(HistoryText.deleteAllMessage(count: ids.count))
                 case .problem(_, let message): Text(verbatim: message)
                 }

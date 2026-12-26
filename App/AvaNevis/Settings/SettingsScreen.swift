@@ -209,17 +209,17 @@ private struct SettingsForm: View {
             }
             VStack(alignment: .leading, spacing: AvaTheme.small) {
                 size("Downloaded models", usage?.models)
-                explanation(Text("iOS stores Apple Speech language packs. They are not counted here."))
+                explanation(Text("The system stores Apple Speech packs; they aren’t counted here."))
             }
             DisclosureGroup(isExpanded: $showsExports) { exportsContent } label: {
                 // Who can open them is said here, so that it is read without unfolding anything.
                 VStack(alignment: .leading, spacing: AvaTheme.small) {
                     size("Exports", usage?.exports)
-                    explanation(Text("Anyone who can use this \(device) can open them there. The app lock doesn’t cover them, and they follow this \(device)’s own backup, not the choice above."))
+                    explanation(Text("Anyone using this \(device) can open them. The app lock doesn’t cover them, and they follow this \(device)’s backup, not the choice above."))
                 }
             }
             if exportsProblem {
-                StatusLine(text: String(localized: "The Exports folder could not be made. It appears with your first export."), tone: .warning)
+                StatusLine(text: String(localized: "Could not create Exports folder. It appears on your first export."), tone: .warning)
             }
             if let problem = exports.problem { StatusLine(text: problem, tone: .error) }
         } header: { Text("Recordings and storage").foregroundStyle(AvaTheme.secondary) }
@@ -228,7 +228,7 @@ private struct SettingsForm: View {
     @ViewBuilder private var exportsContent: some View {
         VStack(alignment: .leading, spacing: AvaTheme.small) {
             Text("Find your exports")
-            Text("Open the Files app, then On My \(device), AvaNevis, Exports.")
+            Text("Open Files, then On My \(device), AvaNevis, Exports.")
                 .font(.subheadline).foregroundStyle(AvaTheme.secondary)
         }
         if exports.canDelete {
@@ -261,7 +261,7 @@ private struct SettingsForm: View {
     private var privacy: some View {
         Section {
             AppLockSetting(lock: dependencies.appLock)
-            explanation(Text("When the lock is on, AvaNevis asks again after \(Int(AppLockController.gracePeriod.components.seconds)) seconds away. A recording continues while the app is locked."))
+            explanation(Text("Relocks after \(Int(AppLockController.gracePeriod.components.seconds)) seconds away. Recording continues while locked."))
             DisclosureGroup("What happens to your recordings", isExpanded: $showsPrivacy) {
                 ForEach(PrivacyWording.lines(device: device), id: \.self) { line in
                     Label(line, systemImage: "checkmark").foregroundStyle(AvaTheme.secondary)
@@ -284,12 +284,12 @@ private struct SettingsForm: View {
 enum BackupWording {
     static func short(included: Bool, device: String) -> String {
         included
-            ? String(localized: "Recordings are part of this \(device)’s backup. With iCloud Backup on, they are uploaded to your iCloud.")
-            : String(localized: "Recordings are kept only on this \(device). If it is lost, they are lost too.")
+            ? String(localized: "Included in this \(device)’s backup. With iCloud Backup on, they upload to your iCloud.")
+            : String(localized: "Kept only on this \(device). If it’s lost, they’re lost too.")
     }
 
     static var unanswered: String {
-        String(localized: "You haven’t chosen yet. Until you do, iOS includes recordings in the backup.")
+        String(localized: "Not chosen yet. Until you choose, the system includes recordings in backups.")
     }
 
     static var neverIncluded: String { String(localized: "Models and unfinished recordings are never backed up.") }
@@ -300,7 +300,7 @@ enum PrivacyWording {
         [
             String(localized: "Recording and transcription happen on this \(device). Nothing is processed in the cloud."),
             String(localized: "No analytics, no telemetry and no background uploads."),
-            String(localized: "AvaNevis uses the network only for a model download you start. iOS keeps installed Apple Speech language packs up to date by itself."),
+            String(localized: "Network is used only for model downloads you start. The system updates installed Apple Speech packs automatically."),
         ]
     }
 }
@@ -333,10 +333,10 @@ struct AppLockSetting: View {
         case .biometrics:
             EmptyView()
         case .passcodeOnly:
-            Text("Face ID or Touch ID isn’t available to AvaNevis, so the lock uses the device passcode.")
+            Text("Face ID and Touch ID aren’t available, so the lock uses the device passcode.")
                 .font(.footnote).foregroundStyle(AvaTheme.secondary)
         case .none:
-            Text("The lock needs a device passcode. Set one in the Settings app first.")
+            Text("Needs a device passcode. Set one in Settings first.")
                 .font(.footnote).foregroundStyle(AvaTheme.secondary)
         }
         if let message = lock.message { StatusLine(text: message, tone: .warning) }

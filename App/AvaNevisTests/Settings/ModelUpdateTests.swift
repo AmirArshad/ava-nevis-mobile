@@ -27,11 +27,11 @@ import Testing
 
     @Test(arguments: [
         (ModelSetupError.downloadFailed("the server answered 500"),
-         "The download stopped: the server answered 500. What has arrived is kept. Try again to continue."),
+         "Download stopped: the server answered 500. Progress is kept; try again to continue."),
         (.verificationFailed(file: "a"),
-         "A downloaded file was damaged and has been deleted. Nothing was installed from it. Try again to download that file."),
+         "A downloaded file was damaged and deleted. Nothing was installed. Try again."),
         (.notEnoughStorage(neededBytes: 1_464_339_458, freeBytes: 640_000_000),
-         "There is not enough free storage. \(ModelSetupPresentation.bytes(1_464_339_458)) is needed and \(ModelSetupPresentation.bytes(640_000_000)) is free."),
+         "Not enough storage: \(ModelSetupPresentation.bytes(1_464_339_458)) needed, \(ModelSetupPresentation.bytes(640_000_000)) free."),
     ])
     func aFailedUpdateSaysWhyAndIsStillRequired(error: ModelSetupError, reason: String) async {
         let script = SettingsScript(models: ScriptedModelStore(.updateRequired))
@@ -122,7 +122,7 @@ import Testing
         #expect(TranscriptionOutcome.queued(engine: "Parakeet v3", state: waiting).text(device: "iPhone")
             == "Waiting to be transcribed. Set up Parakeet v3 in Settings first.")
         #expect(TranscriptState.needsSetup.note(hasTranscript: false)
-            == "The engine you chose needs its model to be downloaded or updated before it can start.")
+            == "Download or update the chosen engine’s model to start.")
     }
 }
 

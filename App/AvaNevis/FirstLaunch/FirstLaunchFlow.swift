@@ -116,8 +116,8 @@ private struct WelcomeStep: View {
                     .accessibilityHidden(true)
             }
             point("mic", "It records what the microphone hears", "A room, a lecture, an interview or your own notes.")
-            point("phone.down", "It can’t record other apps or calls", "iOS keeps the sound of calls and other apps on the same \(device) away from every app.")
-            point("lock", "Your recordings stay on this \(device)", "Recordings are saved and transcribed here. Nothing is processed in the cloud. You decide next whether your device backup includes them.")
+            point("phone.down", "It can’t record other apps or calls", "The system blocks apps from recording calls or other apps on this \(device).")
+            point("lock", "Your recordings stay on this \(device)", "Saved and transcribed here, never in the cloud. Next, choose whether device backups include them.")
         }
         .defaultScrollAnchor(typeSize.isAccessibilitySize ? .top : .center, for: .alignment)
         .id(typeSize)
@@ -149,9 +149,9 @@ private struct BackupStep: View {
         SetupPage {
             InfoCard(
                 title: String(localized: "Include recordings in device backup?"),
-                purpose: String(localized: "Include them, and a backup can bring them back if this \(device) is lost. With iCloud Backup on, they are uploaded to your iCloud.")
+                purpose: String(localized: "Backups can restore them if this \(device) is lost. With iCloud Backup on, they upload to your iCloud.")
             ) {
-                Text("Keep them out, and they exist only on this \(device). If it is lost, they are lost too.").foregroundStyle(AvaTheme.secondary)
+                Text("If excluded, they stay only on this \(device) and are lost with it.").foregroundStyle(AvaTheme.secondary)
                 VStack(spacing: AvaTheme.groupGap) {
                     Button("Include recordings") { choose(true) }.contentButton(.secondary, maxWidth: .infinity)
                     Button("Keep out of backups") { choose(false) }.contentButton(.secondary, maxWidth: .infinity)
@@ -161,7 +161,7 @@ private struct BackupStep: View {
             .disabled(backup.isApplying)
             VStack(alignment: .leading, spacing: AvaTheme.gap) {
                 Text(BackupWording.neverIncluded)
-                Text("You can change this in Settings. If you skip it, iOS includes recordings in the backup.")
+                Text("Change this anytime in Settings. If you skip, the system includes recordings in backups.")
             }
             .font(.subheadline)
             .foregroundStyle(AvaTheme.secondary)
@@ -186,7 +186,7 @@ private struct TranscriptionStep: View {
     var body: some View {
         let device = SettingsDependencies.deviceName
         SetupPage {
-            Text("Choose how recordings become text. Both ways run on this \(device). You can also record now and decide later.")
+            Text("Both ways run on this \(device). You can also record now and decide later.")
                 .foregroundStyle(AvaTheme.secondary)
             chosenLine
             SpeechSetup(model: SpeechLanguageModel(speech: dependencies.speech, deviceName: device)) {
