@@ -12,11 +12,15 @@ SIMULATOR="${AVANEVIS_SIMULATOR:-iPhone 18 Pro Max}"
 PACKAGE_DIR="$REPO_ROOT/Packages/AvaNevisKit"
 
 xcode() {
+    # Ad-hoc signing embeds the App Group entitlement in simulator binaries
+    # (CODE_SIGNING_ALLOWED=NO drops it) without a team, account or keychain prompt.
     xcodebuild "$@" -quiet \
         -project "$REPO_ROOT/AvaNevis.xcodeproj" \
         -scheme AvaNevis \
         -derivedDataPath "$DERIVED_DATA" \
         -packageAuthorizationProvider netrc \
         -skipPackageUpdates \
-        CODE_SIGNING_ALLOWED=NO
+        CODE_SIGN_IDENTITY="-" \
+        CODE_SIGNING_REQUIRED=NO \
+        DEVELOPMENT_TEAM=""
 }

@@ -3,6 +3,7 @@
 // Copy Local.xcconfig.example to Local.xcconfig and fill it in.
 
 AVANEVIS_BUNDLE_ID = com.avanevis.app.poc
+AVANEVIS_APP_GROUP = group.com.avanevis.app.poc
 MARKETING_VERSION = 0.1.0
 CURRENT_PROJECT_VERSION = 1
 

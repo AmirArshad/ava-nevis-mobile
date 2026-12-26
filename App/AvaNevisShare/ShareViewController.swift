@@ -1,0 +1,391 @@
+import AVCore
+import AVSharedFiles
+import SwiftUI
+import Synchronization
+import UIKit
+import UniformTypeIdentifiers
+
+@MainActor
+@Observable
+final class ShareReceiveModel {
+    private(set) var status: ShareStatus = .copying(fraction: nil)
+    private var receiveTask: Task<Void, Never>?
+    private var lastReportedPercent = -1
+
+    func start(items: [NSExtensionItem]) {
+        guard receiveTask == nil else { return }
+        guard let provider = Self.singleProvider(from: items),
+              let typeIdentifier = Self.preferredTypeIdentifier(from: provider)
+        else {
+            status = .failed(.unsupported)
+            return
+        }
+        guard let groupID = Bundle.main.object(forInfoDictionaryKey: "AvaNevisAppGroup") as? String,
+              !groupID.isEmpty,
+              let root = SharedFileFolder.containerURL(forAppGroup: groupID)
+        else {
+            status = .failed(.notCopied)
+            return
+        }
+
+        let shelf = SharedFileFolder(root: root)
+        let suggestedName = provider.suggestedName
+        let boxedProvider = UncheckedProvider(value: provider)
+
+        receiveTask = Task { [weak self] in
+            let outcome = await Self.receiveWithExpiringActivity(
+                provider: boxedProvider,
+                typeIdentifier: typeIdentifier,
+                suggestedName: suggestedName,
+                shelf: shelf
+            ) { [weak self] fraction in
+                Task { @MainActor in
+                    self?.reportProgress(fraction)
+                }
+            }
+            guard let self, !Task.isCancelled else { return }
+            switch outcome {
+            case .success(let sharedFile):
+                self.status = .waiting(title: sharedFile.title)
+            case .failure(let failure):
+                self.status = .failed(failure)
+            }
+        }
+    }
+
+    func cancel() {
+        receiveTask?.cancel()
+        receiveTask = nil
+    }
+
+    private func reportProgress(_ fraction: Double) {
+        guard case .copying = status else { return }
+        let clamped = min(1, max(0, fraction))
+        let percent = Int((clamped * 100).rounded(.down))
+        if percent > lastReportedPercent {
+            lastReportedPercent = percent
+            status = .copying(fraction: Double(percent) / 100.0)
+        }
+    }
+
+    // MARK: - Receiving with expiring activity
+
+    private static func receiveWithExpiringActivity(
+        provider: UncheckedProvider,
+        typeIdentifier: String,
+        suggestedName: String?,
+        shelf: SharedFileFolder,
+        onProgress: @escaping @Sendable (Double) -> Void
+    ) async -> Result<SharedFile, ShareFailure> {
+        let activeTask = Mutex<Task<Result<SharedFile, ShareFailure>, Never>?>(nil)
+
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let finished = Mutex(false)
+                let finish: @Sendable (Result<SharedFile, ShareFailure>) -> Void = { result in
+                    let shouldResume = finished.withLock { done in
+                        guard !done else { return false }
+                        done = true
+                        return true
+                    }
+                    if shouldResume { continuation.resume(returning: result) }
+                }
+
+                // Ask the system for extra time so leaving the host app does not needlessly cut a
+                // copy off. If time expires, cancel the work so incoming remains are cleaned up.
+                ProcessInfo.processInfo.performExpiringActivity(withReason: "Copy shared file to AvaNevis") { expired in
+                    if expired {
+                        activeTask.withLock { $0?.cancel() }
+                        finish(.failure(.notCopied))
+                        return
+                    }
+                    let doneSemaphore = DispatchSemaphore(value: 0)
+                    let work = Task {
+                        let result = await receiveFromProvider(
+                            provider: provider,
+                            typeIdentifier: typeIdentifier,
+                            suggestedName: suggestedName,
+                            shelf: shelf,
+                            onProgress: onProgress
+                        )
+                        finish(result)
+                        doneSemaphore.signal()
+                        return result
+                    }
+                    activeTask.withLock { $0 = work }
+                    if Task.isCancelled { work.cancel() }
+                    doneSemaphore.wait()
+                }
+            }
+        } onCancel: {
+            activeTask.withLock { $0?.cancel() }
+        }
+    }
+
+    private static func receiveFromProvider(
+        provider: UncheckedProvider,
+        typeIdentifier: String,
+        suggestedName: String?,
+        shelf: SharedFileFolder,
+        onProgress: @escaping @Sendable (Double) -> Void
+    ) async -> Result<SharedFile, ShareFailure> {
+        // Prefer loadInPlaceFileRepresentation: for Files it hands over the original address
+        // without making a second full copy; for Photos it hands over a local copy that is
+        // deleted when coordinated reading ends.
+        let inPlaceResult = await loadAndCopy(
+            provider: provider,
+            typeIdentifier: typeIdentifier,
+            suggestedName: suggestedName,
+            shelf: shelf,
+            inPlace: true,
+            onProgress: onProgress
+        )
+        switch inPlaceResult {
+        case .success(let file):
+            return .success(file)
+        case .failure(.notHandedOver) where !Task.isCancelled:
+            // Fall back to loadFileRepresentation for providers that do not support in-place.
+            return await loadAndCopy(
+                provider: provider,
+                typeIdentifier: typeIdentifier,
+                suggestedName: suggestedName,
+                shelf: shelf,
+                inPlace: false,
+                onProgress: onProgress
+            )
+        case .failure(let error):
+            return .failure(error)
+        }
+    }
+
+    private static func loadAndCopy(
+        provider: UncheckedProvider,
+        typeIdentifier: String,
+        suggestedName: String?,
+        shelf: SharedFileFolder,
+        inPlace: Bool,
+        onProgress: @escaping @Sendable (Double) -> Void
+    ) async -> Result<SharedFile, ShareFailure> {
+        let cancelHooks = Mutex<[@Sendable () -> Void]>([])
+        let cancelled = Mutex(false)
+
+        let addCancelHook: @Sendable (@escaping @Sendable () -> Void) -> Void = { hook in
+            let alreadyCancelled = cancelled.withLock { isCancelled -> Bool in
+                if !isCancelled { cancelHooks.withLock { $0.append(hook) } }
+                return isCancelled
+            }
+            if alreadyCancelled { hook() }
+        }
+
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let resumed = Mutex(false)
+                let resumeOnce: @Sendable (Result<SharedFile, ShareFailure>) -> Void = { result in
+                    let shouldResume = resumed.withLock { done in
+                        guard !done else { return false }
+                        done = true
+                        return true
+                    }
+                    if shouldResume { continuation.resume(returning: result) }
+                }
+
+                let handleURL: @Sendable (URL?, Bool, (any Error)?) -> Void = { url, needsCoordination, error in
+                    guard let url, error == nil else {
+                        resumeOnce(.failure(.notHandedOver))
+                        return
+                    }
+                    let accessed = url.startAccessingSecurityScopedResource()
+                    defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+
+                    let copyAt: @Sendable (URL) -> Result<SharedFile, ShareFailure> = { readableURL in
+                        let name = Self.resolvedName(suggestedName: suggestedName, url: readableURL)
+                        let semaphore = DispatchSemaphore(value: 0)
+                        let box = Mutex<Result<SharedFile, ShareFailure>>(.failure(.notCopied))
+                        let copyTask = Task {
+                            let res: Result<SharedFile, ShareFailure>
+                            do {
+                                let shared = try await shelf.receive(from: readableURL, suggestedName: name) { fraction in
+                                    onProgress(0.5 + fraction * 0.5)
+                                }
+                                res = .success(shared)
+                            } catch let err as SharedFileReceiveError {
+                                res = .failure(Self.mapReceiveError(err))
+                            } catch {
+                                res = .failure(.notCopied)
+                            }
+                            box.withLock { $0 = res }
+                            semaphore.signal()
+                        }
+                        addCancelHook { copyTask.cancel() }
+                        semaphore.wait()
+                        return box.withLock { $0 }
+                    }
+
+                    if needsCoordination {
+                        nonisolated(unsafe) let coordinator = NSFileCoordinator()
+                        addCancelHook { coordinator.cancel() }
+                        var coordError: NSError?
+                        var result: Result<SharedFile, ShareFailure> = .failure(.notHandedOver)
+                        coordinator.coordinate(readingItemAt: url, options: .withoutChanges, error: &coordError) { coordinatedURL in
+                            result = copyAt(coordinatedURL)
+                        }
+                        if coordError != nil {
+                            resumeOnce(.failure(.notHandedOver))
+                        } else {
+                            resumeOnce(result)
+                        }
+                    } else {
+                        resumeOnce(copyAt(url))
+                    }
+                }
+
+                let providerProgress: Progress
+                if inPlace {
+                    providerProgress = provider.value.loadInPlaceFileRepresentation(forTypeIdentifier: typeIdentifier) { url, _, error in
+                        handleURL(url, true, error)
+                    }
+                } else {
+                    providerProgress = provider.value.loadFileRepresentation(forTypeIdentifier: typeIdentifier) { url, error in
+                        handleURL(url, false, error)
+                    }
+                }
+
+                let observation = providerProgress.observe(\.fractionCompleted, options: [.new]) { prog, _ in
+                    onProgress(prog.fractionCompleted * 0.5)
+                }
+                addCancelHook {
+                    observation.invalidate()
+                    providerProgress.cancel()
+                }
+            }
+        } onCancel: {
+            let hooks = cancelled.withLock { isCancelled -> [@Sendable () -> Void] in
+                isCancelled = true
+                return cancelHooks.withLock { list in
+                    let copy = list
+                    list.removeAll()
+                    return copy
+                }
+            }
+            for hook in hooks { hook() }
+        }
+    }
+
+    // MARK: - Provider & naming helpers
+
+    private static func singleProvider(from items: [NSExtensionItem]) -> NSItemProvider? {
+        guard items.count == 1, let attachments = items[0].attachments, attachments.count == 1 else { return nil }
+        return attachments[0]
+    }
+
+    private static func preferredTypeIdentifier(from provider: NSItemProvider) -> String? {
+        let ids = provider.registeredTypeIdentifiers
+        // Prefer a concrete audio/movie/audiovisual type over generic file-url.
+        for id in ids {
+            if let type = UTType(id),
+               type.conforms(to: .audio) || type.conforms(to: .movie) || type.conforms(to: .audiovisualContent)
+            {
+                return id
+            }
+        }
+        // Fallback for imported/unrecognized media types passed through our activation rule.
+        for id in ids where id != UTType.fileURL.identifier {
+            return id
+        }
+        return ids.first
+    }
+
+    private nonisolated static func resolvedName(suggestedName: String?, url: URL) -> String {
+        let urlName = url.lastPathComponent
+        guard let suggested = suggestedName, !suggested.isEmpty else { return urlName }
+        // Preserve extension from the URL if suggestedName omits it.
+        if (suggested as NSString).pathExtension.isEmpty {
+            let ext = url.pathExtension
+            return ext.isEmpty ? suggested : "\(suggested).\(ext)"
+        }
+        return suggested
+    }
+
+    private nonisolated static func mapReceiveError(_ error: SharedFileReceiveError) -> ShareFailure {
+        switch error {
+        case .notEnoughSpace(let needed): .notEnoughSpace(needed: needed)
+        case .unsupported: .unsupported
+        case .notReadable, .changed: .notHandedOver
+        case .notCopied, .cancelled: .notCopied
+        }
+    }
+}
+
+/// Principal view controller for the Share Extension. Drives `ShareStatus` through
+/// `ShareReceiveModel` and hosts `ShareView`.
+@objc(ShareViewController)
+final class ShareViewController: UIViewController, UIAdaptivePresentationControllerDelegate {
+    private let model = ShareReceiveModel()
+    private var hasCompleted = false
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+
+        let host = UIHostingController(rootView: ShareRootView(
+            model: model,
+            cancel: { [weak self] in self?.cancelAndClose() },
+            done: { [weak self] in self?.finishAndClose() }
+        ))
+        addChild(host)
+        host.view.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(host.view)
+        NSLayoutConstraint.activate([
+            host.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            host.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            host.view.topAnchor.constraint(equalTo: view.topAnchor),
+            host.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+        host.didMove(toParent: self)
+
+        let items = (extensionContext?.inputItems as? [NSExtensionItem]) ?? []
+        model.start(items: items)
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        presentationController?.delegate = self
+    }
+
+    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+        cancelAndClose()
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        if isBeingDismissed && !hasCompleted {
+            model.cancel()
+        }
+    }
+
+    private func cancelAndClose() {
+        guard !hasCompleted else { return }
+        hasCompleted = true
+        model.cancel()
+        extensionContext?.cancelRequest(withError: NSError(domain: NSCocoaErrorDomain, code: NSUserCancelledError))
+    }
+
+    private func finishAndClose() {
+        guard !hasCompleted else { return }
+        hasCompleted = true
+        extensionContext?.completeRequest(returningItems: nil)
+    }
+}
+
+private struct UncheckedProvider: @unchecked Sendable {
+    let value: NSItemProvider
+}
+
+private struct ShareRootView: View {
+    let model: ShareReceiveModel
+    let cancel: () -> Void
+    let done: () -> Void
+
+    var body: some View {
+        ShareView(status: model.status, cancel: cancel, done: done)
+    }
+}
