@@ -140,9 +140,15 @@ enum SummaryFile {
         }
     }
 
-    /// The desktop shows and exports this text. Its headings are English in every language.
-    static func markdown(_ text: SummaryText, model: String, madeAt: String, deviceName: String, missing: [SummaryRange]) -> String {
-        var lines = ["# Summary", "", text.overview, "", "---", "", "**Model:** \(model)", "**Generated:** \(madeAt)", "**Device:** \(deviceName)"]
+    /// The desktop shows and exports this text. Its headings are in the language of the summary.
+    static func markdown(
+        _ text: SummaryText, language: String, model: String, madeAt: String, deviceName: String, missing: [SummaryRange]
+    ) -> String {
+        let items = text.sections.flatMap(\.items)
+        let labels = SummaryLabels(language: language, prose: ([text.overview] + items.map(\.text)).joined(separator: "\n"))
+        var lines = ["# \(labels.title)", "", text.overview, "", "---", "", "**\(labels.model):** \(model)", "**\(labels.generated):** \(madeAt)"]
+        // The desktop has no words for these three, so they stay English.
+        lines.append("**Device:** \(deviceName)")
         lines.append("**Note:** Details may be wrong. Check the recording.")
         if !missing.isEmpty {
             lines.append("**Not summarized:** " + missing.map {
@@ -151,21 +157,18 @@ enum SummaryFile {
         }
         lines.append("")
         for section in text.sections {
-            lines += ["## \(heading(section.key))", ""]
+            lines += ["## \(labels.section(section.key))", ""]
             for item in section.items {
-                var facts = [item.owner.map { "Owner: \($0)" }, item.due.map { "Due: \($0)" }, item.note].compactMap(\.self)
-                if !item.times.isEmpty { facts.append("Time: " + item.times.map { formatTranscriptTimestamp($0) }.joined(separator: ", ")) }
+                var facts = [item.owner.map { "\(labels.owner): \($0)" }, item.due.map { "\(labels.due): \($0)" }, item.note].compactMap(\.self)
+                if !item.times.isEmpty {
+                    let label = item.times.count == 1 ? labels.timestamp : labels.timestamps
+                    facts.append("\(label): " + item.times.map { formatTranscriptTimestamp($0) }.joined(separator: ", "))
+                }
                 let words = [item.title, item.text].compactMap(\.self).joined(separator: ": ")
                 lines.append("- \(words)" + (facts.isEmpty ? "" : " (\(facts.joined(separator: "; ")))"))
             }
             lines.append("")
         }
         return TextRules.trimmed(lines.joined(separator: "\n")) + "\n"
-    }
-
-    /// `next_steps` is "Next steps".
-    private static func heading(_ key: String) -> String {
-        let words = key.replacingOccurrences(of: "_", with: " ")
-        return words.prefix(1).uppercased() + words.dropFirst()
     }
 }

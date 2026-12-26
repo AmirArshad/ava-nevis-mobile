@@ -80,9 +80,20 @@ import Testing
         #expect(json["runStats"]?.objectValue?["durationMs"] == .int(12_500))
         let pageName = try #require(RecordMapping.fileName(stored, "markdownPath"))
         let page = try files.text(pageName)
-        #expect(page.hasPrefix("# Summary\n\nThe show moves.\n"))
-        #expect(page.contains("- Tell the florists. (Owner: Sara; Due: Wednesday; Time: 00:05)"))
-        #expect(page.contains("Details may be wrong") && page.contains("12:30 - 14:05") && !page.contains("Open questions"))
+        #expect(page.hasPrefix("# Zusammenfassung\n\nThe show moves.\n"))
+        #expect(page.contains("- Tell the florists. (Verantwortlich: Sara; Fällig: Wednesday; Zeitstempel: 00:05)"))
+        #expect(page.contains("Details may be wrong") && page.contains("12:30 - 14:05") && page.contains("## Nächste Schritte") && !page.contains("Offene Fragen"))
+    }
+
+    @Test func theWordsOfASharedSummary() {
+        for (language, words) in SummaryLabels.table {
+            let words = words.components(separatedBy: " | ")
+            #expect(words.count == 11 && words.allSatisfy { !$0.isEmpty }, "\(language)")
+        }
+        #expect(SummaryLabels(language: "de-AT", prose: "").title == "Zusammenfassung")
+        #expect(SummaryLabels(language: "xx", prose: "").section("next_steps") == "Next Steps")
+        #expect(SummaryLabels(language: "en", prose: "").section("action_items") == "Action items")
+        #expect(SummaryLabels(language: "zh", prose: "會議").section("key_points") == "要點")
     }
 
     @Test func aNewOneTakesThePlaceOfTheEarlier() async throws {

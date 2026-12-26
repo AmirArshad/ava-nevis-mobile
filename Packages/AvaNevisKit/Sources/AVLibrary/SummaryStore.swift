@@ -123,7 +123,7 @@ extension FileRecordingLibrary: SummaryLibrary {
             text, metadata: JSONObject([("profile", .string(SummaryFile.profile))] + shared + [("mobile", .object(mobile))]), facts: summary.facts
         )
         let page = SummaryFile.markdown(
-            text, model: summary.model, madeAt: madeAt, deviceName: summary.device.name, missing: summary.missing
+            text, language: summary.language, model: summary.model, madeAt: madeAt, deviceName: summary.device.name, missing: summary.missing
         )
 
         // An earlier one of this app is replaced. Any other one stays, word for word.
@@ -195,7 +195,7 @@ extension FileRecordingLibrary: SummaryLibrary {
         let made = self.summary(stored, transcriptHash: nil, namesHash: "")
         guard let text = page ?? made.text.map({
             SummaryFile.markdown(
-                $0, model: made.model, madeAt: stored["generatedAt"]?.stringValue ?? "", deviceName: made.device?.name ?? "Computer", missing: made.missing
+                $0, language: stored["language"]?.stringValue ?? "en", model: made.model, madeAt: stored["generatedAt"]?.stringValue ?? "", deviceName: made.device?.name ?? "Computer", missing: made.missing
             )
         }) else { throw SummarySaveError.notFound }
         return try writeExport(text, base: TranscriptExport.fileBaseName(title: RecordMapping.title(row), detail: "summary"), fileExtension: "md")
