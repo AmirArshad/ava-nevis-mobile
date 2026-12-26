@@ -185,7 +185,9 @@ public actor DeviceSummaries: SummaryService {
             do {
                 // No work for a text that is no longer there.
                 guard let current = try await library.summarySource(for: id) else { return .transcriptChanged }
-                if current.hash != source.hash {
+                // New names alone do not end work that has begun: people are often named one after
+                // the other. The summary is then saved as made with the earlier names.
+                if current.hash != source.hash || !hasPieces && current.speakerNamesHash != source.speakerNamesHash {
                     // Speakers can have been found while this waited, and their labels are part of
                     // the text. It begins with the new one; what was made already is lost only once.
                     guard !hasPieces || !hasBegunAgain else { return .transcriptChanged }

@@ -285,6 +285,33 @@ import Testing
         #expect(await library.saved.map(\.source.hash) == ["sha256:labelled"])
     }
 
+    /// Before the first piece nothing is lost by it: the summary has the new names.
+    @Test func aSpeakerIsNamedWhileItWaits() async throws {
+        let library = StandInLibrary(speech(40, names: "sha256:a"))
+        let service = service(library)
+        let lease = try await gate.acquire(owner: "transcription")
+        await service.start(id)
+        await eventually("It does not wait") { await service.jobState(for: id) == .waiting(.deviceBusy) }
+        await library.set(source: speech(40, names: "sha256:b"))
+        await gate.release(lease)
+        #expect(await finish(service) == nil)
+        #expect(await library.saved.map(\.source.speakerNamesHash) == ["sha256:b"])
+    }
+
+    /// Later it goes on, however many get a name, and is saved as made with the old ones.
+    @Test func speakersAreNamedWhileItRuns() async throws {
+        let library = StandInLibrary(speech(200, names: "sha256:a"))
+        let service = service(library)
+        await model.hold(true, after: 1)
+        await service.start(id)
+        await eventually("No second piece") { await model.pieces.count == 2 }
+        await library.set(source: speech(200, names: "sha256:b"))
+        await model.hold(false)
+        #expect(await finish(service) == nil)
+        #expect(await library.saved.map(\.source.speakerNamesHash) == ["sha256:a"])
+        #expect(await model.pieces.filter { $0.contains("number 0 of") }.count == 1)
+    }
+
     @Test func savingFails() async {
         let library = StandInLibrary(speech(20))
         await library.refuse(LibraryError.writeFailed("There is not enough free storage."))

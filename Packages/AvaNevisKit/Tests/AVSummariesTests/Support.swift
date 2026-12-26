@@ -75,7 +75,7 @@ actor StandInLibrary: SummaryLibrary {
 }
 
 /// Lines of English speech, ten seconds each.
-func speech(_ lines: Int, hash: String = "sha256:1", also extra: [Int: String] = [:]) -> SummarySource {
+func speech(_ lines: Int, hash: String = "sha256:1", names: String = "", also extra: [Int: String] = [:]) -> SummarySource {
     SummarySource(
         segments: (0..<lines).map { index in
             TranscriptSegment(
@@ -84,7 +84,7 @@ func speech(_ lines: Int, hash: String = "sha256:1", also extra: [Int: String] =
                 speaker: index.isMultiple(of: 2) ? "Marta" : "Ilko"
             )
         },
-        language: "en", hash: hash
+        language: "en", hash: hash, speakerNamesHash: names
     )
 }
 
