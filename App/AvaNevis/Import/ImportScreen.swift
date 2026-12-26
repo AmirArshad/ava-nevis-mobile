@@ -47,15 +47,13 @@ private struct ImportContent: View {
 
     private func waitingDisplay(canImport: Bool) -> WaitingFilesDisplay? {
         guard let waiting else { return nil }
-        // Pass `model.currentSharedID` once it is wired in ImportModel.
-        let activeSharedID: ImportID? = nil
         return WaitingFilesDisplay(
             files: waiting.files,
             isUnreadable: waiting.isUnreadable,
             removing: waiting.removing,
             notRemoved: waiting.notRemoved,
             isLocked: isLocked,
-            excluding: activeSharedID,
+            excluding: model.currentSharedID,
             canImport: canImport
         )
     }

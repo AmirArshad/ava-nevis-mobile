@@ -182,7 +182,7 @@ enum ImportWording {
 
     static func waitingUnreadableDetail(hasLastKnown: Bool) -> String {
         hasLastKnown
-            ? String(localized: "Previously known files are shown below. Try again in a moment.")
+            ? String(localized: "The list below may be out of date. Try again in a moment.")
             : String(localized: "AvaNevis couldn’t open the folder of shared files. Try again in a moment.")
     }
 
@@ -193,7 +193,7 @@ enum ImportWording {
     }
 
     static var notRemovedDetail: String {
-        String(localized: "AvaNevis’s copy is still waiting to import. Try again.")
+        String(localized: "AvaNevis still has a copy. Try again.")
     }
 
     static func removeConfirmTitle(_ filename: String) -> String {

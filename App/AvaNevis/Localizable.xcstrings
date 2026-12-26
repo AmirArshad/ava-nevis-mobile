@@ -16,7 +16,7 @@
     "AvaNevis couldn’t save a copy of this file. Try again." : {
 
     },
-    "AvaNevis’s copy is still waiting to import. Try again." : {
+    "AvaNevis still has a copy. Try again." : {
 
     },
     "Can’t read waiting files" : {
@@ -49,7 +49,7 @@
     "Open AvaNevis to import this file." : {
 
     },
-    "Previously known files are shown below. Try again in a moment." : {
+    "The list below may be out of date. Try again in a moment." : {
 
     },
     "Remove" : {

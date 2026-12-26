@@ -23,7 +23,7 @@ struct RootView: View {
     @Environment(WaitingFilesModel.self) private var waiting: WaitingFilesModel?
     @Environment(SettingsDependencies.self) private var settings: SettingsDependencies?
     @Environment(RecordingStartRequests.self) private var startRequests: RecordingStartRequests?
-    @Environment(WaitingFilesModel.self) private var waitingFiles: WaitingFilesModel?
+    @Environment(ImportModel.self) private var imports: ImportModel?
 
     /// Not earlier: asked for in the app's own `init`, UIKit starts without the accent colour
     /// and the tab bar turns blue.
@@ -78,12 +78,12 @@ struct RootView: View {
         .onChange(of: startRequests?.ready?.id, initial: true) { _, request in
             if request != nil { tab = .record }
         }
-        .onChange(of: waitingFiles?.tabSwitchToken, initial: true) { _, token in
-            if token != nil, waitingFiles?.takeTabSwitch() == true { tab = .importing }
+        .onChange(of: waiting?.tabSwitchToken, initial: true) { _, token in
+            if token != nil, waiting?.takeTabSwitch() == true { tab = .importing }
         }
         .recoveryOffer(when: preferences.firstLaunchDone)
         .fullScreenCover(isPresented: firstLaunchShown) {
-            FirstLaunchFlow(onFinished: { Task { await waitingFiles?.actOnArrivals() } })
+            FirstLaunchFlow(onFinished: { Task { await waiting?.actOnArrivals() } })
         }
         .onOpenRecording { id in
             historyOpening = HistorySelection(id)
@@ -100,12 +100,10 @@ struct RootView: View {
 
     private var waitingBadgeCount: Int {
         guard let waiting else { return 0 }
-        // Pass `imports.currentSharedID` once it is wired in ImportModel.
-        let activeSharedID: ImportID? = nil
         return WaitingFilesDisplay(
             files: waiting.files,
             isLocked: settings?.appLock.isLocked ?? false,
-            excluding: activeSharedID
+            excluding: imports?.currentSharedID
         ).badgeCount
     }
 
