@@ -49,7 +49,8 @@ final class FileBytes {
 /// | Cut short | Noticed by |
 /// |---|---|
 /// | MP4, MOV | the system, with an error |
-/// | AIFF, CAF, AU | the system, with an error or by the length it reads |
+/// | AIFF, AU | the system, with an error or by the length it reads |
+/// | CAF | the sizes of its chunks. The system must not get such a file: see `isCAFCutShort` |
 /// | WAV | the size its header gives the audio |
 /// | MP3 with a Xing, Info or VBRI header | the size or the number of frames in it |
 /// | FLAC | the number of samples in its header |
@@ -103,6 +104,7 @@ extension RecognizedFile {
             self.init(reader: .system(mimeType: "audio/aiff"), length: .bySystemExactly)
         } else if has("caff") {
             self.init(reader: .system(mimeType: "audio/x-caf"), length: .bySystemExactly)
+            isCutShort = try Self.isCAFCutShort(file)
         } else if has(".snd") {
             self.init(reader: .system(mimeType: "audio/basic"), length: .bySystemExactly)
         } else if has("#!AMR-WB\n") {
@@ -156,6 +158,28 @@ extension RecognizedFile {
             offset = body + size + (size & 1)
         }
         return true
+    }
+
+    // MARK: CAF
+
+    /// A chunk goes on after the end of the file (Apple's Core Audio Format Specification: a
+    /// name of 4 bytes and a size of 8, after a file header of 8).
+    ///
+    /// The system's reader ends a compressed one that lost its last seconds without an error,
+    /// and in two of a hundred attempts with the same file it never returned (macOS 26).
+    private static func isCAFCutShort(_ file: FileBytes) throws -> Bool {
+        var offset: Int64 = 8
+        // Far more chunks than any program writes.
+        for _ in 0..<1_000 where offset < file.size {
+            let header = try file.read(12, at: offset)
+            guard header.count == 12 else { return true }
+            let size = Int64(bitPattern: bigEndian(header[4..<12]))
+            // Up to the end of the file, whatever that is: allowed for the audio alone.
+            if size == -1, header[0..<4].elementsEqual(Array("data".utf8)) { return false }
+            guard size >= 0, size <= file.size - offset - 12 else { return true }
+            offset += 12 + size
+        }
+        return false
     }
 
     // MARK: Ogg

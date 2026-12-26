@@ -357,10 +357,10 @@ private actor Gate {
         }
         let importer = importer {
             $0.open = { _ in
-                if isOpening { try await DispatchQueue(label: "drive").result { block() } }
-                return .made(pieces: 3) { _ in
-                    block()
-                    return nil
+                if isOpening, !isBlocked.value { try await DispatchQueue(label: "drive").result { block() } }
+                return .made(pieces: 3) { count in
+                    if !isBlocked.value { block() }
+                    return count > 3 ? nil : [Int16](repeating: 9_000, count: 48_000)
                 }
             }
         }
@@ -368,6 +368,8 @@ private actor Gate {
         try await until { isBlocked.value }
         importing.cancel()
         #expect(await importing.value == .cancelled)
+        #expect(try await app.run(file, with: importer).duration == 3, "the next one does not wait for it either")
+        #expect(app.staged == [])
         #expect(!isBack.value)
     }
 

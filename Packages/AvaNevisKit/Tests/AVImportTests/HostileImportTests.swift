@@ -125,12 +125,31 @@ private final class Listener: @unchecked Sendable {
         #expect(await app.failure(try app.pick(data.prefix(data.count * 3 / 5), as: "cut.\(kind)")) == .damaged)
     }
 
-    /// The system can end such a file early without an error.
-    @Test(arguments: [0.88, 0.9, 0.92, 0.94]) func aCompressedCAFThatLostItsLastSeconds(keeping part: Double) async throws {
+    /// The system's reader takes some of these for whole, and sometimes never returns from one.
+    /// So they are refused when they are looked at.
+    @Test(arguments: [kAudioFormatMPEG4AAC, kAudioFormatAppleLossless, kAudioFormatLinearPCM])
+    func aCAFThatLostItsEndIsNeverRead(as type: AudioFormatID) async throws {
         let file = app.picked("a.caf")
-        try Made.write([Made.tone(seconds: 20)], as: kAudioFormatMPEG4AAC, to: file)
+        try Made.write([Made.tone(seconds: 20)], as: type, to: file)
+        #expect(try RecognizedFile(FileBytes(file))?.isCutShort == false)
         let data = try Data(contentsOf: file)
-        #expect(await app.failure(try app.pick(data.prefix(Int(Double(data.count) * part)), as: "cut.caf")) == .damaged)
+        for missing in [1, 100, data.count / 50, data.count / 10, data.count / 2] {
+            let cut = try app.pick(data.dropLast(missing), as: "cut.caf")
+            await #expect(throws: ImportError.damaged, "\(missing) bytes missing") { try await app.importer().inspect(cut) }
+        }
+    }
+
+    /// Its audio has no size while a program writes it: it goes to the end of the file.
+    @Test func aCAFWithoutASizeIsNotCutShort() throws {
+        let header = Data("caff".utf8) + UInt16(1).big + UInt16(0).big
+        func isCutShort(_ name: String, _ size: Int64) throws -> Bool? {
+            try RecognizedFile(FileBytes(app.pick(header + Data(name.utf8) + size.big + Data(count: 50), as: "a.caf")))?.isCutShort
+        }
+        #expect(try isCutShort("data", -1) == false)
+        #expect(try isCutShort("data", 50) == false)
+        #expect(try isCutShort("free", 51) == true)
+        #expect(try isCutShort("free", -1) == true)
+        for size in [-2, .min, .max] as [Int64] { #expect(try isCutShort("data", size) == true) }
     }
 
     @Test(arguments: ["xing.mp3", "vorbis.ogg", "video.mp4"]) func aCommittedFileCutShortIsNeverSaved(_ fixture: String) async throws {
@@ -163,18 +182,40 @@ private final class Listener: @unchecked Sendable {
     }
 
     /// Any bytes may come, and none of them may crash the app or be saved as nothing.
+    /// Other bytes each time. What fails names its seed; put that in `seeds` to have it again.
     @Test func damagedBytesNeverCrash() async throws {
-        var random = SystemRandomNumberGenerator()
-        let committed = try ["xing.mp3", "vorbis.ogg", "video.mp4", "stream.ts", "speech.amr"].map { try Data(contentsOf: app.pick(fixture: $0)) }
-        let sound = Made.tone(seconds: 1)
-        for original in committed + [Made.wav([sound]), Made.longWAV(sound, claiming: UInt64(sound.count * 2))] {
-            for round in 0..<6 {
-                var data = original
+        let committed = try ["xing.mp3", "vorbis.ogg", "video.mp4", "stream.ts", "speech.amr"].map { ($0, try Data(contentsOf: app.pick(fixture: $0))) }
+        let sound = Made.tone(seconds: 1), caf = app.picked("whole.caf")
+        try Made.write([sound], as: kAudioFormatMPEG4AAC, to: caf)
+        let made = [("wav", Made.wav([sound])), ("long wav", Made.longWAV(sound, claiming: UInt64(sound.count * 2))), ("caf", try Data(contentsOf: caf))]
+        // A reader that never returns is a finding, and need not hold up the run for long.
+        let importer = app.importer { $0.patience.limit = 6 }
+        for (name, original) in committed + made {
+            let seeds = (0..<6).map { _ in UInt64.random(in: 0...(.max)) }
+            for (round, seed) in seeds.enumerated() {
+                var data = original, random = Seeded(state: seed)
                 for _ in 0..<20 { data[Int.random(in: 0..<(round < 3 ? 64 : data.count), using: &random)] = .random(in: 0...255, using: &random) }
-                let file = try app.pick(data, as: "damaged")
-                if let result = try? await app.run(file) { #expect(result.duration > 0 && result.duration < 400) }
-                #expect(app.staged == [])
+                let file = try app.pick(data, as: "damaged"), about = "\(name), round \(round), seed \(seed)"
+                do {
+                    let result = try await app.run(file, with: importer)
+                    #expect(result.duration > 0 && result.duration < 400, "\(about)")
+                } catch ImportError.stalled {
+                    Issue.record("The reader never returned: \(about)")
+                } catch {}
+                #expect(app.staged == [], "\(about)")
             }
+        }
+    }
+
+    /// SplitMix64.
+    private struct Seeded: RandomNumberGenerator {
+        var state: UInt64
+        mutating func next() -> UInt64 {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var mixed = state
+            mixed = (mixed ^ (mixed >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            mixed = (mixed ^ (mixed >> 27)) &* 0x94D0_49BB_1331_11EB
+            return mixed ^ (mixed >> 31)
         }
     }
 
