@@ -47,6 +47,8 @@ final class LiveServices {
     /// Kept captures and what the library found. One for the whole app, so that every
     /// window, the tab and the recovery sheet say the same.
     let needsAttention: NeedsAttentionModel
+    /// The import that may be going on. One for the whole app.
+    let imports: ImportModel
     private let launchSequence: LaunchSequence
     private let launchedAt = Date()
     private let memoryWarnings: MemoryWarnings
@@ -102,6 +104,14 @@ final class LiveServices {
             )
         })
         appLock.onLeavingApp = { startRequests.userLeftApp() }
+        // TODO(lead): build the real `FileImporter` here, for every configuration, and remove
+        // this block. Until then nothing can be imported.
+        #if DEBUG
+        let importer: any MediaImporter = ScriptedImporter.notBuiltYet
+        #else
+        #error("Build the real MediaImporter here")
+        #endif
+        imports = ImportModel(importer: importer, services: services, preferences: preferences)
         self.preferences = preferences
         self.launchSequence = launchSequence
         self.startRequests = startRequests
@@ -152,7 +162,9 @@ final class LiveServices {
                 alerts.start()
                 self.alerts = alerts
                 self.needsAttention.follow()
+                self.imports.follow()
             },
+            settleImports: { await self.imports.settleLeftovers() },
             purgeRecentlyDeleted: { _ = try await self.library.purgeExpiredRecentlyDeleted() },
             tidyModels: {
                 // A raw copy can be very large.
@@ -167,6 +179,7 @@ final class LiveServices {
     func sceneBecameActive(_ active: Bool) async {
         if active { await recorder.applicationDidBecomeActive() }
         await transcription.setAppActive(active)
+        if active { await imports.appBecameActive() }
         // Before the launch sequence is that far, following starts with a first look.
         if active, needsAttention.isFollowing { await needsAttention.load() }
     }

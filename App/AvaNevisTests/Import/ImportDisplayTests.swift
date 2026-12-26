@@ -1,0 +1,235 @@
+import AVCore
+import Foundation
+import Testing
+import UniformTypeIdentifiers
+@testable import AvaNevis
+
+@Suite struct ImportDisplayTests {
+    private func display(
+        _ stage: ImportState.Stage, _ plan: AfterStopPlan? = .transcribe(engine: "P"), audioOnly: Bool = false,
+        change: (inout ImportState) -> Void = { _ in }
+    ) -> ImportDisplay {
+        var state = ImportState(stage: stage, candidate: ScriptedImporter.sample())
+        change(&state)
+        return ImportDisplay(state, plan: plan, audioOnly: audioOnly, device: "iPhone")
+    }
+
+    @Test func theButtonPromisesOnlyWhatWillHappen() {
+        func title(_ plan: AfterStopPlan?, audioOnly: Bool = false) -> String? {
+            display(.confirming, plan, audioOnly: audioOnly).start?.title
+        }
+        #expect(title(.transcribe(engine: "P")) == "Import and transcribe")
+        #expect(title(.needsSetup(engine: "P")) == "Import and transcribe")
+        #expect(title(.noEngine) == "Import")
+        #expect(title(.unsupportedLanguage(engine: "P")) == "Import")
+        #expect(title(.unsupportedDevice(engine: "P", reason: "Too old.")) == "Import")
+        #expect(title(.transcribe(engine: "P"), audioOnly: true) == "Import audio only")
+        #expect(title(.noEngine, audioOnly: true) == "Import audio only")
+    }
+
+    @Test func aWarningStandsWithTheChoiceItIsAbout() {
+        #expect(display(.confirming, .needsSetup(engine: "P")).engineNote?.leadsToSettings == true)
+        #expect(display(.confirming, .needsSetup(engine: "P")).start?.isEnabled == true)
+        #expect(display(.confirming, .noEngine).engineNote != nil)
+        #expect(display(.confirming, .unsupportedDevice(engine: "P", reason: "Too old.")).engineNote?.text
+            == "P can’t be used. Too old. There will be no transcript.")
+        let language = display(.confirming, .unsupportedLanguage(engine: "P"))
+        #expect(language.engineNote == nil)
+        #expect(language.languageNote?.text == "P doesn’t support the chosen language. There will be no transcript.")
+        #expect(display(.confirming).engineNote == nil)
+        // Nothing about an engine that will not be used.
+        #expect(display(.confirming, .needsSetup(engine: "P"), audioOnly: true).engineNote == nil)
+    }
+
+    @Test func aRecordingComesBeforeTheAdviceAboutSetup() {
+        #expect(display(.idle, .noEngine).idleNote?.leadsToSettings == true)
+        #expect(display(.idle, .noEngine).canChoose)
+        #expect(display(.idle).idleNote == nil)
+        let recording = display(.idle, .noEngine) { $0.recorderIsBusy = true }
+        #expect(recording.idleNote?.text == "Finish recording before importing")
+        #expect(recording.showsSources && !recording.canChoose)
+    }
+
+    @Test func noRoomSaysHowMuchIsMissing() {
+        let display = display(.confirming) { $0.candidate = ScriptedImporter.sample(needed: 2_000_000_000, free: 1_000_000_000) }
+        #expect(display.start?.isEnabled == false)
+        #expect(display.spaceNote?.text.contains(ImportWording.size(2_000_000_000)) == true)
+        #expect(display.spaceNote?.text.contains(ImportWording.size(1_000_000_000)) == true)
+        // What the system does not say never stops an import.
+        #expect(self.display(.confirming) { $0.candidate = ScriptedImporter.sample(needed: nil, free: nil) }.start?.isEnabled == true)
+    }
+
+    @Test func everyPhaseHasItsLineAndCancel() {
+        func check(_ stage: ImportState.Stage, _ text: String?, _ indicator: ImportDisplay.Status.Indicator?, _ cancel: ImportDisplay.Cancel?) {
+            let shown = display(stage) { $0.fraction = 0.4 }
+            #expect(shown.status?.text == text)
+            #expect(shown.status?.indicator == indicator)
+            #expect(shown.cancel == cancel)
+        }
+        check(.idle, nil, nil, nil)
+        check(.fetching(.iCloud, fraction: nil), "Getting the file from iCloud", .spinner, .shown)
+        check(.fetching(.photos, fraction: 0.2), "Getting the video from Photos", .bar(0.2), .shown)
+        check(.fetching(.elsewhere, fraction: nil), "Getting the file", .spinner, .shown)
+        check(.checking, "Checking the file", .spinner, .shown)
+        check(.confirming, nil, nil, .shown)
+        check(.importing(.converting(seconds: 4, total: 10)), "Importing", .bar(0.4), .shown)
+        check(.importing(.waitingForRecording), "Waiting for the recording to finish", .waiting(0.4), .shown)
+        check(.importing(.saving), "Saving", .spinner, .roomOnly)
+        #expect(display(.importing(.converting(seconds: 1, total: nil))).status?.indicator == .spinner)
+        #expect(display(.importing(.waitingForRecording)) { $0.isCancelling = true }.cancel == .disabled)
+    }
+
+    @Test func aFractionNeverLeavesItsBounds() {
+        #expect(ImportDisplay.fraction(5, of: 10) == 0.5)
+        #expect(ImportDisplay.fraction(15, of: 10) == 1)
+        #expect(ImportDisplay.fraction(5, of: nil) == nil)
+        #expect(ImportDisplay.fraction(5, of: 0) == nil)
+        #expect(ImportDisplay.fraction(.nan, of: 10) == nil)
+    }
+
+    // MARK: Words
+
+    @Test func everyErrorHasItsOwnSentence() {
+        let errors: [ImportError] = [
+            .noSound, .protected, .unsupported, .damaged, .refersElsewhere, .sampleRate, .tooLong, .notEnoughSpace(needed: 5_000_000),
+            .notEnoughSpace(needed: nil), .stalled, .changed, .notReadable, .busy, .cancelled, .saveFailed(reason: "Why."),
+        ]
+        let sentences = errors.map { ImportWording.sentence(for: $0, device: "iPhone") }
+        #expect(Set(sentences).count == errors.count)
+        for sentence in sentences { #expect(sentence.hasSuffix("."), "\(sentence)") }
+        #expect(sentences[6] == "This file is longer than 7 days, the most that can be imported.")
+        #expect(sentences[7].contains(ImportWording.size(5_000_000)))
+        #expect(sentences.last == "The audio could not be saved. Why.")
+    }
+
+    @Test func theRealReasonOfAFailedFetchIsFound() {
+        func failure(_ domain: String, _ code: Int, inside: Bool = false) -> ImportFailure {
+            let error = NSError(domain: domain, code: code)
+            return ImportFailure(fetching: inside ? NSError(domain: "Some", code: 1, userInfo: [NSUnderlyingErrorKey: error]) : error, from: .photos)
+        }
+        #expect(failure(NSPOSIXErrorDomain, Int(ENOSPC), inside: true) == .refused(.notEnoughSpace(needed: nil)))
+        #expect(failure(NSCocoaErrorDomain, NSFileWriteOutOfSpaceError) == .refused(.notEnoughSpace(needed: nil)))
+        #expect(failure(NSCocoaErrorDomain, NSFileReadNoSuchFileError) == .refused(.changed))
+        #expect(failure(NSCocoaErrorDomain, NSUserCancelledError) == .refused(.cancelled))
+        #expect(failure(NSURLErrorDomain, NSURLErrorTimedOut, inside: true) == .notFetched(.photos, reason: "The connection failed."))
+        #expect(ImportFailure(fetching: CancellationError(), from: .iCloud) == .refused(.cancelled))
+        #expect(ImportFailure(fetching: ImportError.busy, from: .iCloud) == .refused(.busy))
+        // Never a code or the name of a type.
+        guard case .notFetched(_, let reason) = failure("PrivateDomain", 77) else { Issue.record("no reason"); return }
+        #expect(!reason.contains("77") && !reason.contains("Private"))
+    }
+
+    @Test func onlySeveralTracksAreMentioned() {
+        #expect(ImportWording.tracks(ScriptedImporter.sample()) == nil)
+        #expect(ImportWording.tracks(ScriptedImporter.sample(tracks: 3)) == "This video has 3 audio tracks. The first one is imported.")
+        #expect(ImportWording.tracks(ScriptedImporter.sample(kind: .audio, tracks: 2)) == "This file has 2 audio tracks. The first one is imported.")
+    }
+
+    // MARK: Results
+
+    @Test func aSavedImportIsTheBannerOfRecord() {
+        func content(_ outcome: TranscriptionOutcome?, isSilent: Bool = false, canOpenHistory: Bool = true) -> RecordNoticeContent {
+            var recording = ScriptedImporter.sampleRecording
+            recording.isSilent = isSilent
+            return RecordNoticeContent(.saved(.init(recording: recording, transcription: outcome)), device: "iPhone", canOpenHistory: canOpenHistory)
+        }
+        let plain = content(.queued(engine: "P", state: .waiting(.queued)))
+        #expect(plain.place == .banner)
+        #expect(plain.tone == .success)
+        #expect(plain.title == "Import saved")
+        #expect(plain.detail == nil)
+        #expect(plain.outcome == .init(.queued(engine: "P", state: .waiting(.queued)), device: "iPhone"))
+        #expect(plain.actions == [.openInHistory, .dismiss])
+        #expect(content(nil, canOpenHistory: false).actions == [.dismiss])
+
+        let silent = content(.audioOnly, isSilent: true)
+        #expect(silent.place == .banner)
+        #expect(silent.tone == .warning)
+        #expect(silent.detail == "This file has no audible sound.")
+        #expect(silent.actions == [.openInHistory, .dismiss])
+    }
+
+    @Test func whatWasNotImportedIsACardWithoutRecovery() {
+        let refused = RecordNoticeContent(.refused("Why."), device: "iPhone", canOpenHistory: true)
+        #expect(refused.place == .card)
+        #expect(refused.tone == .error)
+        #expect(refused.detail == "Why.")
+        #expect(refused.actions == [.dismiss])
+        let one = RecordNoticeContent(.unfinished(["X"]), device: "iPhone", canOpenHistory: true)
+        #expect(one.title == "The import of “X” did not finish.")
+        #expect(one.detail == "Choose the file again to import it.")
+        #expect(RecordNoticeContent(.unfinished(["X", "Y"]), device: "iPhone", canOpenHistory: true).title
+            == "The imports of “X” and “Y” did not finish.")
+    }
+
+    // MARK: The system
+
+    @Test func everyKindOfFileCanBePicked() throws {
+        for ending in ["mp3", "m4a", "wav", "aiff", "caf", "mov", "mp4"] + ImportTypes.endings {
+            let type = try #require(UTType(filenameExtension: ending))
+            #expect(ImportTypes.all.contains { type.conforms(to: $0) }, "\(ending)")
+        }
+    }
+
+    @Test func aHandedOverVideoIsMovedAndAnOriginalIsNot() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "HandOver-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let inbox = root.appending(path: "Inbox", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+        let video = root.appending(path: "Bildschirmaufnahme ä 1.MP4")
+        try Data("video".utf8).write(to: video)
+
+        let clone = try HandedOverVideo.take(video, isOriginal: true, into: inbox)
+        #expect(FileManager.default.fileExists(atPath: video.path))
+        let moved = try HandedOverVideo.take(video, isOriginal: false, into: inbox)
+        #expect(!FileManager.default.fileExists(atPath: video.path))
+        for file in [clone, moved] {
+            #expect(file.lastPathComponent == video.lastPathComponent)
+            #expect(file.path.hasPrefix(inbox.path))
+            #expect(try Data(contentsOf: file) == Data("video".utf8))
+        }
+        #expect(throws: ImportError.notReadable) { try HandedOverVideo.take(video, isOriginal: false, into: inbox) }
+    }
+
+    @Test func aCancelledQuestionIsAnsweredAtOnce() async {
+        let stopped = ImportSystem.Value(false)
+        let asked = ImportSystem.Value(false)
+        let task = Task {
+            try await CancellableAnswer<Int>.wait { answer in
+                answer.onCancel { stopped.value = true }
+                asked.value = true
+            }
+        }
+        #expect(await eventually { asked.value })
+        task.cancel()
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(stopped.value)
+        // And one that was cancelled before it was asked.
+        let late = Task {
+            try? await Task.sleep(for: .seconds(600))
+            return try await CancellableAnswer<Int>.wait { _ in Issue.record("asked after the cancel") }
+        }
+        late.cancel()
+        await #expect(throws: CancellationError.self) { try await late.value }
+    }
+
+    @Test func aFileOnTheDeviceIsReadAtOnce() async throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "Read-\(UUID().uuidString).m4a")
+        try Data([1]).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        #expect(await ImportEnvironment.live.source(file) == nil)
+        try await ImportEnvironment.live.fetch(file)
+    }
+
+    // MARK: History
+
+    @Test func anImportedRecordingSaysSoAndHasNoOriginal() {
+        #expect(ImportWording.importedFrom(.audio) != ImportWording.importedFrom(.video))
+        #expect(ShareFormat.originalAudio.name(isImported: false) == "Original")
+        #expect(ShareFormat.originalAudio.name(isImported: true) == "As saved")
+        #expect(ShareFormat.convertedAudio(.m4a).name(isImported: true) == "M4A")
+        let recording = Recording(id: RecordingID("a"), title: "T", date: .now, duration: 1, importedFrom: .video)
+        #expect(recording.endReason?.earlyEndText == nil)
+        #expect(ReadingTimeline(segments: [], gaps: recording.gaps, markers: recording.markers).entries.isEmpty)
+    }
+}

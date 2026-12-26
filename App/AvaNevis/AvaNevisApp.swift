@@ -26,6 +26,7 @@ struct AvaNevisApp: App {
                     .environment(live.settings)
                     .environment(live.startRequests)
                     .environment(live.needsAttention)
+                    .environment(live.imports)
                     .environment(live.services)
                     .environment(live.preferences)
                     .onAppear { FirstFrame.end() }
