@@ -85,7 +85,7 @@ They prove nothing about real audio, models, memory, heat or background behaviou
 
 Before the first public release, which goes out together with private sync on the desktop:
 
-- Import an audio or video file and transcribe it on the device. Of a video, only the sound is kept.
+- Import an audio or video file, from Files, Photos or another app's share button, and transcribe it on the device. Of a video, only the sound is kept.
 - Summaries made on the device with Apple's built-in model, started by the user.
 - Private sync, off until it is turned on.
 
