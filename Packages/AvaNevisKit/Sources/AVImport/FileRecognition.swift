@@ -166,7 +166,7 @@ extension RecognizedFile {
     /// name of 4 bytes and a size of 8, after a file header of 8).
     ///
     /// The system's reader ends a compressed one that lost its last seconds without an error,
-    /// and in two of a hundred attempts with the same file it never returned (macOS 26).
+    /// and now and then it never returned from the same file (macOS 26).
     private static func isCAFCutShort(_ file: FileBytes) throws -> Bool {
         var offset: Int64 = 8
         // Far more chunks than any program writes.
