@@ -160,3 +160,102 @@ extension RecordNoticeContent {
         }
     }
 }
+
+/// What the Import tab and its badge show for files shared from other apps.
+struct WaitingFilesDisplay: Equatable {
+    /// Files shown in the list, in the order received from `WaitingFilesModel` (newest first).
+    let files: [SharedFile]
+    /// The folder could not be read. `files` holds any last-known rows.
+    let isUnreadable: Bool
+    /// Files currently being removed.
+    let removing: Set<ImportID>
+    /// The title of a file whose removal failed, until dismissed.
+    let notRemoved: String?
+    /// Whether the app lock currently hides waiting files and counts.
+    let isLocked: Bool
+    /// The ID of a waiting file currently open in the import flow, if any.
+    let excludedID: ImportID?
+    /// Whether the Import tab can currently start a new import (false while recording).
+    let canImport: Bool
+
+    init(
+        files: [SharedFile],
+        isUnreadable: Bool = false,
+        removing: Set<ImportID> = [],
+        notRemoved: String? = nil,
+        isLocked: Bool = false,
+        excluding excludedID: ImportID? = nil,
+        canImport: Bool = true
+    ) {
+        self.files = files
+        self.isUnreadable = isUnreadable
+        self.removing = removing
+        self.notRemoved = notRemoved
+        self.isLocked = isLocked
+        self.excludedID = excludedID
+        self.canImport = canImport
+    }
+
+    /// Waiting files excluding the one currently open in the import flow.
+    var otherFiles: [SharedFile] {
+        guard let excludedID else { return files }
+        return files.filter { $0.id != excludedID }
+    }
+
+    /// Count shown on the Import tab badge. `0` hides the badge in SwiftUI.
+    var badgeCount: Int { isLocked ? 0 : otherFiles.count }
+
+    /// Number of waiting files excluding the currently active shared file.
+    var otherWaitingCount: Int { isLocked ? 0 : otherFiles.count }
+
+    /// The line shown below choices or progress on the file page. `nil` when 0 or locked.
+    var otherWaitingText: String? {
+        guard !isLocked else { return nil }
+        return ImportWording.otherWaiting(count: otherFiles.count)
+    }
+
+    /// Hidden while locked, and omitted when empty and readable with no removal error.
+    var showsSection: Bool {
+        guard !isLocked else { return false }
+        return isUnreadable || !files.isEmpty || notRemoved != nil
+    }
+
+    /// Suppresses the count when the folder is unreadable so an unverified number is never shown.
+    var heading: String {
+        ImportWording.waitingHeading(count: isUnreadable ? nil : files.count)
+    }
+
+    /// Whether the "Last known files" metadata label appears above preserved rows.
+    var showsLastKnownLabel: Bool { isUnreadable && !files.isEmpty }
+
+    /// Whether `Import` is enabled for `file`.
+    func canImport(_ file: SharedFile) -> Bool {
+        canImport && !removing.contains(file.id)
+    }
+
+    /// Whether `Remove` is enabled for `file`. Stays enabled while recording is busy.
+    func canRemove(_ file: SharedFile) -> Bool {
+        !removing.contains(file.id)
+    }
+
+    /// Chooses the row to receive VoiceOver focus after a removal succeeds.
+    /// Returns `nil` when the list is empty and focus should return to the waiting heading.
+    static func nextFocusRow(
+        afterRemoving id: ImportID,
+        from before: [SharedFile],
+        remaining: [SharedFile]
+    ) -> ImportID? {
+        guard !remaining.isEmpty else { return nil }
+        if let index = before.firstIndex(where: { $0.id == id }) {
+            if index + 1 < before.count {
+                let next = before[index + 1].id
+                if remaining.contains(where: { $0.id == next }) { return next }
+            }
+            if index > 0 {
+                let previous = before[index - 1].id
+                if remaining.contains(where: { $0.id == previous }) { return previous }
+            }
+        }
+        return remaining.first?.id
+    }
+}

@@ -170,4 +170,71 @@ enum ImportWording {
         case .video: String(localized: "Imported from a video")
         }
     }
+
+    // MARK: Waiting files
+
+    static func waitingHeading(count: Int?) -> String {
+        guard let count else { return String(localized: "Waiting to import") }
+        return String(localized: "Waiting to import (\(count))")
+    }
+
+    static var waitingUnreadableTitle: String { String(localized: "Can’t read waiting files") }
+
+    static func waitingUnreadableDetail(hasLastKnown: Bool) -> String {
+        hasLastKnown
+            ? String(localized: "Previously known files are shown below. Try again in a moment.")
+            : String(localized: "AvaNevis couldn’t open the folder of shared files. Try again in a moment.")
+    }
+
+    static var lastKnownFiles: String { String(localized: "Last known files") }
+
+    static func notRemovedTitle(_ title: String) -> String {
+        String(localized: "Couldn’t remove “\(title)”")
+    }
+
+    static var notRemovedDetail: String {
+        String(localized: "AvaNevis’s copy is still waiting to import. Try again.")
+    }
+
+    static func removeConfirmTitle(_ filename: String) -> String {
+        String(localized: "Remove “\(filename)”?")
+    }
+
+    static var removeConfirmMessage: String {
+        String(localized: "This permanently deletes AvaNevis’s copy. It doesn’t delete the original from the other app.")
+    }
+
+    static func receivedDate(
+        _ date: Date,
+        now: Date = .now,
+        calendar: Calendar = .current,
+        locale: Locale = .current
+    ) -> String {
+        var cal = calendar
+        cal.locale = locale
+        let time = date.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: locale, calendar: cal, timeZone: cal.timeZone))
+        if cal.isDate(date, inSameDayAs: now) {
+            return String(localized: "Today, \(time)")
+        }
+        return date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: locale, calendar: cal, timeZone: cal.timeZone))
+    }
+
+    static func waitingFacts(
+        byteCount: Int64,
+        receivedAt: Date,
+        now: Date = .now,
+        calendar: Calendar = .current,
+        locale: Locale = .current
+    ) -> String {
+        let sizeText = size(byteCount)
+        let dateText = receivedDate(receivedAt, now: now, calendar: calendar, locale: locale)
+        return String(localized: "\(sizeText) · \(dateText)")
+    }
+
+    static func otherWaiting(count: Int) -> String? {
+        guard count > 0 else { return nil }
+        return count == 1
+            ? String(localized: "1 other file waiting")
+            : String(localized: "\(count) other files waiting")
+    }
 }

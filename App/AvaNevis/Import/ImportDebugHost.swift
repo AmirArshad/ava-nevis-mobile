@@ -19,6 +19,10 @@ struct ImportDebugHost: View {
         case importing, unmeasured, waiting, saving
         // What it came to.
         case saved, transcribed, silent, nospeech, savedaudio, refused, failed, unfinished, busy
+        // Files shared from other apps.
+        case waitingone, waitingmany, waitingrecording, waitingunreadable, waitingremovefailed, confirmwaiting
+        // Share sheet states.
+        case sharecopying, sharecopyingunknown, sharewaiting, sharefailed
         case live
     }
 
@@ -37,19 +41,35 @@ struct ImportDebugHost: View {
     }
 
     var body: some View {
-        TabView(selection: $tab) {
-            Tab("Record", systemImage: "mic", value: 0) { Text(verbatim: "Debug host") }
-            Tab("Import", systemImage: "tray.and.arrow.down", value: 1) { ImportScreen(openSettings: { tab = 3 }) }
-            Tab("History", systemImage: "clock.arrow.circlepath", value: 2) { Text(verbatim: "Debug host") }
-            Tab("Settings", systemImage: "gearshape", value: 3) { SettingsScreen() }
+        if let shareStatus = Self.shareStatus(for: state) {
+            ShareView(status: shareStatus, cancel: {}, done: {})
+        } else {
+            TabView(selection: $tab) {
+                Tab("Record", systemImage: "mic", value: 0) { Text(verbatim: "Debug host") }
+                Tab("Import", systemImage: "tray.and.arrow.down", value: 1) { ImportScreen(openSettings: { tab = 3 }) }
+                    .badge(stage.waitingBadgeCount)
+                Tab("History", systemImage: "clock.arrow.circlepath", value: 2) { Text(verbatim: "Debug host") }
+                Tab("Settings", systemImage: "gearshape", value: 3) { SettingsScreen() }
+            }
+            .tabViewStyle(.sidebarAdaptable)
+            .environment(stage.script.services)
+            .environment(stage.script.preferences)
+            .environment(stage.script.dependencies)
+            .environment(stage.model)
+            .environment(stage.waiting)
+            .onOpenRecording { _ in tab = 2 }
+            .task { await stage.play(state) }
         }
-        .tabViewStyle(.sidebarAdaptable)
-        .environment(stage.script.services)
-        .environment(stage.script.preferences)
-        .environment(stage.script.dependencies)
-        .environment(stage.model)
-        .onOpenRecording { _ in tab = 2 }
-        .task { await stage.play(state) }
+    }
+
+    private static func shareStatus(for state: State) -> ShareStatus? {
+        switch state {
+        case .sharecopying: .copying(fraction: 0.42)
+        case .sharecopyingunknown: .copying(fraction: nil)
+        case .sharewaiting: .waiting(title: "Planning call.m4a")
+        case .sharefailed: .failed(.notEnoughSpace(needed: 1_260_000_000))
+        default: nil
+        }
     }
 }
 
@@ -58,12 +78,22 @@ struct ImportDebugStage {
     let script: SettingsScript
     let importer: ScriptedImporter
     let model: ImportModel
+    let shelf: ScriptedShelf
+    let waiting: WaitingFilesModel
+
+    var waitingBadgeCount: Int {
+        WaitingFilesDisplay(
+            files: waiting.files,
+            isLocked: script.dependencies.appLock.isLocked,
+            excluding: nil
+        ).badgeCount
+    }
 
     init(_ state: ImportDebugHost.State) {
         let isReady = ![.needssetup, .confirmsetup].contains(state)
         script = SettingsScript(
             models: ScriptedModelStore(isReady ? .ready : .notInstalled),
-            recorder: [.recording, .confirmrecording].contains(state) ? RecorderStatus(phase: .recording, sessionID: CaptureSessionID()) : .idle
+            recorder: [.recording, .confirmrecording, .waitingrecording].contains(state) ? RecorderStatus(phase: .recording, sessionID: CaptureSessionID()) : .idle
         ) {
             $0.transcriptionEngine = [.noengine, .confirmnoengine].contains(state) ? nil : .parakeetV3
             if state == .confirmlanguage { $0.transcriptionLanguage = "fa" }
@@ -80,6 +110,54 @@ struct ImportDebugStage {
             system.fetch = { _ in if state == .icloud { try await Task.sleep(for: .seconds(86_400)) } }
         }
         model = ImportModel(importer: importer, services: script.services, preferences: script.preferences, system: system)
+        shelf = ScriptedShelf(
+            Self.waitingFiles(for: state),
+            isReadable: true,
+            canRemove: state != .waitingremovefailed
+        )
+        waiting = WaitingFilesModel(shelf: shelf)
+    }
+
+    private static func waitingFiles(for state: ImportDebugHost.State) -> [SharedFile] {
+        let now = Date.now
+        let hour: TimeInterval = 3_600
+        let day: TimeInterval = 86_400
+        switch state {
+        case .waitingone:
+            return [
+                ScriptedShelf.sample("Planning call.m4a", id: "10000000-0000-0000-0000-000000000001", byteCount: 41_200_000, receivedAt: now.addingTimeInterval(-hour)),
+            ]
+        case .waitingmany:
+            return [
+                ScriptedShelf.sample("گفت‌وگوی باغ ۲.m4a", id: "20000000-0000-0000-0000-000000000001", byteCount: 28_400_000, receivedAt: now.addingTimeInterval(-600)),
+                ScriptedShelf.sample("Conversation with the neighbours about the shared garden wall, the gate and who waters the pears in August.m4a", id: "20000000-0000-0000-0000-000000000002", byteCount: 184_000_000, receivedAt: now.addingTimeInterval(-2 * hour)),
+                ScriptedShelf.sample("Design critique.m4a", id: "20000000-0000-0000-0000-000000000003", byteCount: 64_500_000, receivedAt: now.addingTimeInterval(-day)),
+                ScriptedShelf.sample("Field recording.wav", id: "20000000-0000-0000-0000-000000000004", byteCount: 312_000_000, receivedAt: now.addingTimeInterval(-3 * day)),
+                ScriptedShelf.sample("Voice memo.mp3", id: "20000000-0000-0000-0000-000000000005", byteCount: 12_800_000, receivedAt: now.addingTimeInterval(-7 * day)),
+            ]
+        case .waitingrecording:
+            return [
+                ScriptedShelf.sample("Planning call.m4a", id: "30000000-0000-0000-0000-000000000001", byteCount: 41_200_000, receivedAt: now.addingTimeInterval(-1_800)),
+                ScriptedShelf.sample("گفت‌وگوی باغ ۲.m4a", id: "30000000-0000-0000-0000-000000000002", byteCount: 28_400_000, receivedAt: now.addingTimeInterval(-day)),
+            ]
+        case .waitingunreadable:
+            return [
+                ScriptedShelf.sample("Design critique.m4a", id: "40000000-0000-0000-0000-000000000001", byteCount: 64_500_000, receivedAt: now.addingTimeInterval(-hour)),
+                ScriptedShelf.sample("گفت‌وگوی باغ ۲.m4a", id: "40000000-0000-0000-0000-000000000002", byteCount: 28_400_000, receivedAt: now.addingTimeInterval(-2 * day)),
+            ]
+        case .waitingremovefailed:
+            return [
+                ScriptedShelf.sample("Planning call.m4a", id: "50000000-0000-0000-0000-000000000001", byteCount: 41_200_000, receivedAt: now.addingTimeInterval(-hour)),
+                ScriptedShelf.sample("Field recording.wav", id: "50000000-0000-0000-0000-000000000002", byteCount: 312_000_000, receivedAt: now.addingTimeInterval(-day)),
+            ]
+        case .confirmwaiting:
+            return [
+                ScriptedShelf.sample("Design critique.m4a", id: "60000000-0000-0000-0000-000000000001", byteCount: 64_500_000, receivedAt: now.addingTimeInterval(-hour)),
+                ScriptedShelf.sample("گفت‌وگوی باغ ۲.m4a", id: "60000000-0000-0000-0000-000000000002", byteCount: 28_400_000, receivedAt: now.addingTimeInterval(-day)),
+            ]
+        default:
+            return []
+        }
     }
 
     private static func candidate(_ state: ImportDebugHost.State) -> Result<ImportCandidate, ImportError> {
@@ -119,9 +197,20 @@ struct ImportDebugStage {
     func play(_ state: ImportDebugHost.State) async {
         model.follow()
         await model.settleLeftovers()
+        await waiting.load()
         let file = URL(filePath: "/dev/null/Planning call.mov")
         switch state {
-        case .idle, .needssetup, .noengine, .recording, .unfinished, .live: return
+        case .idle, .needssetup, .noengine, .recording, .unfinished, .live,
+             .waitingone, .waitingmany, .waitingrecording,
+             .sharecopying, .sharecopyingunknown, .sharewaiting, .sharefailed:
+            return
+        case .waitingunreadable:
+            await shelf.set(isReadable: false)
+            await waiting.load()
+            return
+        case .waitingremovefailed:
+            if let first = waiting.files.first { await waiting.remove(first.id) }
+            return
         case .photos, .photosbar:
             return model.choose(VideoTransfer { _, progress in
                 if state == .photosbar { progress(0.37) }
@@ -166,4 +255,14 @@ struct ImportDebugStage {
 #Preview("Idle") { ImportDebugHost(state: .idle) }
 #Preview("Confirm") { ImportDebugHost(state: .confirm) }
 #Preview("Importing") { ImportDebugHost(state: .importing) }
+#Preview("Waiting (one)") { ImportDebugHost(state: .waitingone) }
+#Preview("Waiting (many)") { ImportDebugHost(state: .waitingmany) }
+#Preview("Waiting (recording)") { ImportDebugHost(state: .waitingrecording) }
+#Preview("Waiting (unreadable)") { ImportDebugHost(state: .waitingunreadable) }
+#Preview("Waiting (remove failed)") { ImportDebugHost(state: .waitingremovefailed) }
+#Preview("Confirm (other waiting)") { ImportDebugHost(state: .confirmwaiting) }
+#Preview("Share copying") { ImportDebugHost(state: .sharecopying) }
+#Preview("Share copying unknown") { ImportDebugHost(state: .sharecopyingunknown) }
+#Preview("Share waiting") { ImportDebugHost(state: .sharewaiting) }
+#Preview("Share failed") { ImportDebugHost(state: .sharefailed) }
 #endif

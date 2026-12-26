@@ -30,6 +30,8 @@ enum ImportTypes {
 private struct ImportContent: View {
     let model: ImportModel
     let openSettings: () -> Void
+    @Environment(WaitingFilesModel.self) private var waiting: WaitingFilesModel?
+    @Environment(SettingsDependencies.self) private var settings: SettingsDependencies?
     @Environment(\.openRecording) private var openRecording
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var isChoosingFile = false
@@ -41,18 +43,40 @@ private struct ImportContent: View {
     @AccessibilityFocusState private var isResultFocused: Bool
 
     private var isLarge: Bool { typeSize.isAccessibilitySize }
+    private var isLocked: Bool { settings?.appLock.isLocked ?? false }
+
+    private func waitingDisplay(canImport: Bool) -> WaitingFilesDisplay? {
+        guard let waiting else { return nil }
+        // Pass `model.currentSharedID` once it is wired in ImportModel.
+        let activeSharedID: ImportID? = nil
+        return WaitingFilesDisplay(
+            files: waiting.files,
+            isUnreadable: waiting.isUnreadable,
+            removing: waiting.removing,
+            notRemoved: waiting.notRemoved,
+            isLocked: isLocked,
+            excluding: activeSharedID,
+            canImport: canImport
+        )
+    }
 
     var body: some View {
         let display = model.display
+        let waitingDisplay = waitingDisplay(canImport: display.canChoose)
         let notice = model.result.map { RecordNoticeContent($0, device: model.device, canOpenHistory: openRecording != nil) }
         ScrollView {
             Group {
                 if display.showsSources {
-                    sources(display, notice)
+                    sources(display, notice, waitingDisplay)
                 } else {
                     VStack(alignment: .leading, spacing: AvaTheme.section) {
                         if let notice { noticeView(notice) }
-                        ImportFilePage(model: model, display: display, openSettings: openSettings)
+                        ImportFilePage(
+                            model: model,
+                            display: display,
+                            otherWaitingText: waitingDisplay?.otherWaitingText,
+                            openSettings: openSettings
+                        )
                         // Fixed to the edge they would cover what the largest text needs.
                         if isLarge { ImportActions(model: model, display: display) }
                     }
@@ -103,7 +127,11 @@ private struct ImportContent: View {
 
     // MARK: Choosing
 
-    private func sources(_ display: ImportDisplay, _ notice: RecordNoticeContent?) -> some View {
+    private func sources(
+        _ display: ImportDisplay,
+        _ notice: RecordNoticeContent?,
+        _ waitingDisplay: WaitingFilesDisplay?
+    ) -> some View {
         VStack(spacing: 0) {
             // The room above the buttons is the same with and without a result, so that they
             // stay where they are. The largest text needs that room.
@@ -131,6 +159,12 @@ private struct ImportContent: View {
                 .padding(.top, AvaTheme.inset)
             if !isLarge, let note = display.idleNote {
                 ImportNoteView(note: note, isCentred: true, openSettings: openSettings).padding(.top, AvaTheme.section)
+            }
+            if let waiting, let waitingDisplay, waitingDisplay.showsSection {
+                WaitingFilesSection(waiting: waiting, display: waitingDisplay) { file in
+                    model.choose(file)
+                }
+                .padding(.top, AvaTheme.section)
             }
         }
         .padding(.top, isLarge ? AvaTheme.gap : 0)
@@ -179,6 +213,7 @@ private struct ImportContent: View {
 private struct ImportFilePage: View {
     let model: ImportModel
     let display: ImportDisplay
+    var otherWaitingText: String? = nil
     let openSettings: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -194,8 +229,18 @@ private struct ImportFilePage: View {
                 }
             }
             if let name = model.state.name { file(name) }
-            if display.showsChoices { choices }
-            if let status = display.status { ImportStatusView(status: status) }
+            if display.showsChoices || display.status != nil || otherWaitingText != nil {
+                VStack(alignment: .leading, spacing: AvaTheme.groupGap) {
+                    if display.showsChoices { choices }
+                    if let status = display.status { ImportStatusView(status: status) }
+                    if let otherWaitingText {
+                        Text(verbatim: otherWaitingText)
+                            .font(AvaTheme.metadata)
+                            .foregroundStyle(AvaTheme.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

@@ -20,6 +20,8 @@ struct RootView: View {
     @State private var historyToken = 0
     @Environment(AppServices.self) private var services
     @Environment(NeedsAttentionModel.self) private var attention
+    @Environment(WaitingFilesModel.self) private var waiting: WaitingFilesModel?
+    @Environment(SettingsDependencies.self) private var settings: SettingsDependencies?
     @Environment(RecordingStartRequests.self) private var startRequests: RecordingStartRequests?
     @Environment(WaitingFilesModel.self) private var waitingFiles: WaitingFilesModel?
 
@@ -55,6 +57,7 @@ struct RootView: View {
             Tab("Import", systemImage: "tray.and.arrow.down", value: AppTab.importing) {
                 ImportScreen(openSettings: { tab = .settings })
             }
+            .badge(waitingBadgeCount)
             Tab("History", systemImage: "clock.arrow.circlepath", value: AppTab.history) {
                 HistoryScreen(selection: historyOpening)
                     .id(historyToken)
@@ -93,6 +96,17 @@ struct RootView: View {
     /// `firstLaunchDone` itself.
     private var firstLaunchShown: Binding<Bool> {
         Binding { !preferences.firstLaunchDone } set: { _ in }
+    }
+
+    private var waitingBadgeCount: Int {
+        guard let waiting else { return 0 }
+        // Pass `imports.currentSharedID` once it is wired in ImportModel.
+        let activeSharedID: ImportID? = nil
+        return WaitingFilesDisplay(
+            files: waiting.files,
+            isLocked: settings?.appLock.isLocked ?? false,
+            excluding: activeSharedID
+        ).badgeCount
     }
 
     /// What History asks the rest of the app for.

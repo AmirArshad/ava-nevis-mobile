@@ -1,6 +1,90 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "%lld other files waiting" : {
+
+    },
+    "1 other file waiting" : {
+
+    },
+    "AvaNevis can’t import this item. Share an audio or video file instead." : {
+
+    },
+    "AvaNevis couldn’t open the folder of shared files. Try again in a moment." : {
+
+    },
+    "AvaNevis couldn’t save a copy of this file. Try again." : {
+
+    },
+    "AvaNevis’s copy is still waiting to import. Try again." : {
+
+    },
+    "Can’t read waiting files" : {
+
+    },
+    "Copying file" : {
+
+    },
+    "Couldn’t copy file" : {
+
+    },
+    "Couldn’t copy file. %@" : {
+
+    },
+    "Couldn’t remove “%@”" : {
+
+    },
+    "Import %@" : {
+
+    },
+    "Last known files" : {
+
+    },
+    "Not enough storage to copy this file. Free some space, then try again." : {
+
+    },
+    "Not enough storage. Copying this file needs about %@. Free some space, then try again." : {
+
+    },
+    "Open AvaNevis to import this file." : {
+
+    },
+    "Previously known files are shown below. Try again in a moment." : {
+
+    },
+    "Remove" : {
+
+    },
+    "Remove %@" : {
+
+    },
+    "Remove “%@”?" : {
+
+    },
+    "Retry" : {
+
+    },
+    "The other app didn’t provide this file. Try again." : {
+
+    },
+    "This permanently deletes AvaNevis’s copy. It doesn’t delete the original from the other app." : {
+
+    },
+    "Today, %@" : {
+
+    },
+    "Waiting in AvaNevis" : {
+
+    },
+    "Waiting in AvaNevis. %@. Open AvaNevis to import this file." : {
+
+    },
+    "Waiting to import" : {
+
+    },
+    "Waiting to import (%lld)" : {
+
+    },
     "“%@” has no complete audio file" : {
 
     },
