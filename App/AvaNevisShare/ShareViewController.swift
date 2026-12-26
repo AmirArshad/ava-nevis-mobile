@@ -21,14 +21,12 @@ final class ShareReceiveModel {
             return
         }
         guard let groupID = Bundle.main.object(forInfoDictionaryKey: "AvaNevisAppGroup") as? String,
-              !groupID.isEmpty,
-              let root = SharedFileFolder.containerURL(forAppGroup: groupID)
+              let shelf = SharedFileFolder(appGroup: groupID)
         else {
             status = .failed(.notCopied)
             return
         }
 
-        let shelf = SharedFileFolder(root: root)
         let suggestedName = provider.suggestedName
         let boxedProvider = UncheckedProvider(value: provider)
 
@@ -97,6 +95,7 @@ final class ShareReceiveModel {
                 ProcessInfo.processInfo.performExpiringActivity(withReason: "Copy shared file to AvaNevis") { expired in
                     if expired {
                         // A copy that goes on answers itself: it may be finished already.
+                        isCancelled.withLock { $0 = true }
                         if let work = activeTask.withLock({ $0 }) { work.cancel() } else { finish(.failure(.notCopied)) }
                         return
                     }
@@ -194,7 +193,7 @@ final class ShareReceiveModel {
 
                 let handleURL: @Sendable (URL?, Bool, (any Error)?) -> Void = { url, needsCoordination, error in
                     guard let url, error == nil else {
-                        resumeOnce(.failure(.notHandedOver))
+                        resumeOnce(.failure(error.map(isOutOfSpace) == true ? .notEnoughSpace(needed: nil) : .notHandedOver))
                         return
                     }
                     let accessed = url.startAccessingSecurityScopedResource()
@@ -235,8 +234,8 @@ final class ShareReceiveModel {
                         coordinator.coordinate(readingItemAt: url, options: .withoutChanges, error: &coordError) { coordinatedURL in
                             result = copyAt(coordinatedURL)
                         }
-                        if coordError != nil {
-                            resumeOnce(.failure(.notHandedOver))
+                        if let coordError {
+                            resumeOnce(.failure(isOutOfSpace(coordError) ? .notEnoughSpace(needed: nil) : .notHandedOver))
                         } else {
                             resumeOnce(result)
                         }
@@ -350,8 +349,9 @@ final class ShareViewController: UIViewController, UIAdaptivePresentationControl
         cancelAndClose()
     }
 
-    override func viewWillDisappear(_ animated: Bool) {
-        super.viewWillDisappear(animated)
+    /// Not before: a swipe that is let go brings the sheet back, and the copy goes on.
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
         if isBeingDismissed && !hasCompleted {
             model.cancel()
         }

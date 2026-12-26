@@ -550,14 +550,15 @@ struct SharedFileFolderTests {
         #expect(!FileManager.default.fileExists(atPath: item.path))
     }
 
-    @Test func noteThatCannotBeReadNowIsNotAnEmptyList() async throws {
+    @Test func noteThatCannotBeReadNowHidesNothing() async throws {
         let box = try TempBox()
         let shelf = SharedFileFolder(root: box.shelfRoot)
         let received = try await shelf.receive(from: box.makeSource())
         let note = box.shelfRoot.appendingPathComponent("waiting/\(received.id.rawValue)/note.json")
         chmod(note.path, 0)
         defer { chmod(note.path, 0o644) }
-        await #expect(throws: SharedFileShelfError.notReadable) { _ = try await shelf.files() }
+        // The other files can still be reached, and so can this one.
+        #expect(try await shelf.files().map(\.file) == [received.file])
     }
 
     @Test func copyThatCannotBeDeletedStaysInTheList() async throws {
@@ -604,5 +605,57 @@ struct SharedFileFolderTests {
     ] as [(String?, String, String?, String)])
     func nameKeepsTheEndingThatSaysWhatTheFileIs(_ suggested: String?, _ path: String, _ usual: String?, _ expected: String) {
         #expect(SafeFileName.name(suggested: suggested, source: URL(filePath: path), usualEnding: usual) == expected)
+    }
+
+    /// Whoever reads the folder again after a change would try once more, and so for ever.
+    @Test func removalThatFailsIsNoChange() async throws {
+        let box = try TempBox()
+        let shelf = SharedFileFolder(root: box.shelfRoot)
+        let received = try await shelf.receive(from: box.makeSource())
+        try await Task.sleep(for: .milliseconds(200))
+        let changes = await shelf.changes()
+        let folder = received.file.deletingLastPathComponent()
+        chmod(folder.path, 0o555)
+        await #expect(throws: SharedFileShelfError.notRemoved) { try await shelf.remove(received.id) }
+        chmod(folder.path, 0o755)
+        let heard = Task {
+            for await _ in changes { return true }
+            return false
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        heard.cancel()
+        #expect(await heard.value == false)
+    }
+
+    @Test func cancelRightAfterTheCopyIsInPlaceKeepsNothing() async throws {
+        let box = try TempBox()
+        let (reached, atStep) = AsyncStream.makeStream(of: Void.self)
+        let shelf = SharedFileFolder(root: box.shelfRoot, onStep: { step in
+            guard step == .committed else { return }
+            atStep.yield()
+            // Until the cancel is there.
+            try? await Task.sleep(for: .seconds(20))
+        })
+        let source = try box.makeSource()
+        let copy = Task { try await shelf.receive(from: source) }
+        for await _ in reached { break }
+        copy.cancel()
+        await #expect(throws: SharedFileReceiveError.cancelled) { _ = try await copy.value }
+        #expect(try await shelf.files().isEmpty)
+    }
+
+    @Test func remainsOfALockedOriginalAreCleared() async throws {
+        let box = try TempBox()
+        let shelf = SharedFileFolder(root: box.shelfRoot)
+        _ = try await shelf.receive(from: box.makeSource())
+        // The extension stopped between the clone and clearing its flags.
+        let item = box.shelfRoot.appendingPathComponent("incoming/cut-off")
+        try FileManager.default.createDirectory(at: item, withIntermediateDirectories: true)
+        let file = item.appendingPathComponent("Locked.m4a")
+        try Data([1]).write(to: file)
+        chflags(file.path, UInt32(UF_IMMUTABLE))
+        await SharedFileFolder(root: box.shelfRoot, now: { Date().addingTimeInterval(7200) }).removeUnfinished()
+        #expect(!FileManager.default.fileExists(atPath: item.path))
+        chflags(file.path, 0)
     }
 }

@@ -96,6 +96,15 @@ public final class SharedFileFolder: SharedFileShelf, @unchecked Sendable {
             .appendingPathComponent("SharedFiles", isDirectory: true)
     }
 
+    /// The folder of an App Group, or `nil` when the build has none.
+    ///
+    /// Both processes listen under the name of the group. A name made of the path could differ:
+    /// how the system writes it depends on whether the folder exists already.
+    public convenience init?(appGroup: String) {
+        guard !appGroup.isEmpty, let root = Self.containerURL(forAppGroup: appGroup) else { return nil }
+        self.init(root: root, notificationName: "\(appGroup).shared-files")
+    }
+
     private var incomingURL: URL { root.appendingPathComponent(Self.incomingName, isDirectory: true) }
     private var waitingURL: URL { root.appendingPathComponent(Self.waitingName, isDirectory: true) }
     private var removingURL: URL { root.appendingPathComponent(Self.removingName, isDirectory: true) }
@@ -240,6 +249,11 @@ public final class SharedFileFolder: SharedFileShelf, @unchecked Sendable {
                 throw error
             }
             try await runStep(.committed)
+            // Cancelled in the last moment: the person expects nothing to wait.
+            if Task.isCancelled {
+                Self.removeTreeWithoutFollowingSymlinks(at: itemWaiting)
+                throw SharedFileReceiveError.cancelled
+            }
 
             notifier?.post()
             broadcaster.send(())
@@ -305,20 +319,14 @@ public final class SharedFileFolder: SharedFileShelf, @unchecked Sendable {
         }
     }
 
-    /// The note and the copy. A copy whose note is damaged is shown with what the file itself
+    /// The note and the copy. A copy whose note is damaged or cannot be read now is shown with what the file itself
     /// says: it must not stay on the phone unseen. `nil` when there is no copy.
     private static func contents(of itemDir: URL, id: String, _ decoder: JSONDecoder) throws -> (Note, URL)? {
         let fileDir = itemDir.appendingPathComponent(fileFolderName, isDirectory: false)
         guard fileType(of: fileDir) == S_IFDIR else { return nil }
 
         let noteURL = itemDir.appendingPathComponent(noteName, isDirectory: false)
-        if fileType(of: noteURL) == S_IFREG {
-            let data: Data
-            do { data = try Data(contentsOf: noteURL) } catch {
-                // Gone meanwhile, or not readable now, as before the first unlock.
-                guard fileType(of: noteURL) != nil else { return nil }
-                throw SharedFileShelfError.notReadable
-            }
+        if fileType(of: noteURL) == S_IFREG, let data = try? Data(contentsOf: noteURL) {
             if let note = try? decoder.decode(Note.self, from: data), note.id.rawValue == id,
                !note.fileName.isEmpty, !note.fileName.contains("/"), note.fileName != ".", note.fileName != ".."
             {
@@ -404,10 +412,9 @@ public final class SharedFileFolder: SharedFileShelf, @unchecked Sendable {
         Self.removeTreeWithoutFollowingSymlinks(at: stagedRemoval)
         if Self.fileType(of: stagedRemoval) != nil {
             // Something is left. It goes back where it is seen and can be removed again. When not
-            // even that works, the next clean-up finishes it.
+            // even that works, the next clean-up finishes it. No change is announced: who reads the
+            // folder again would remove it again, without end.
             if rename(stagedRemoval.path, target.path) == 0 { try? DurableFile.syncDirectory(waitingURL) }
-            notifier?.post()
-            broadcaster.send(())
             throw SharedFileShelfError.notRemoved
         }
         try? DurableFile.syncDirectory(removingURL)
@@ -651,6 +658,8 @@ public final class SharedFileFolder: SharedFileShelf, @unchecked Sendable {
     private static func removeTreeWithoutFollowingSymlinks(at url: URL) {
         var info = stat()
         guard lstat(url.path, &info) == 0 else { return }
+        // A clone of a locked file keeps its lock when the copying was cut off.
+        if info.st_flags != 0 { lchflags(url.path, 0) }
         if (info.st_mode & S_IFMT) != S_IFDIR {
             unlink(url.path)
             return
