@@ -239,15 +239,16 @@ extension FileRecordingLibrary {
     }
 
     /// What a commit copied in, sorted by whether its capture is still there. Without its
-    /// capture the copy is never listed, and it is removed once the list can be trusted.
+    /// capture, or from an import that was cut off, the copy is never listed, and it is removed
+    /// once the list can be trusted.
     func unfinishedCopies(_ rows: [JSONObject]) -> (ofCaptures: Set<String>, abandoned: Set<String>) {
-        let sessions = Set(rows.compactMap(RecordMapping.sessionID))
+        let sessions = Set(rows.compactMap(RecordMapping.commitSource))
         let references = FileReferences(rows)
         var (ofCaptures, abandoned): (Set<String>, Set<String>) = ([], [])
         for name in ((try? folder.names()) ?? []) where name.hasPrefix(CommitIntent.prefix) {
             guard let intent = intent(name), !sessions.contains(intent.sessionID), !references.contains(intent.audioName) else { continue }
             let files = [intent.audioName, "\(DesktopNaming.stem(intent.audioName)).md"]
-            if FileManager.default.fileExists(atPath: directories.captures.appendingPathComponent("\(intent.sessionID).capture").path) {
+            if !intent.isImport, FileManager.default.fileExists(atPath: directories.captures.appendingPathComponent("\(intent.sessionID).capture").path) {
                 ofCaptures.formUnion(files)
             } else {
                 abandoned.formUnion(files)
@@ -258,18 +259,18 @@ extension FileRecordingLibrary {
 
     // MARK: Interrupted commits
 
-    /// Returns the audio names that belong to a capture and are not imported.
+    /// Returns the audio names that belong to an unfinished commit and are not imported.
     ///
     /// The rule is the table at `FinishedCaptureSink` in AVCore, which the recorder
     /// follows too. Without its metadata a copy is not a recording yet. While the
     /// capture is there, also when it is marked discarded or locked by a running
     /// recorder, the recorder saves or discards it. When the capture is gone and
     /// was never listed, it was discarded, and a discarded recording must not
-    /// come back through its copy.
+    /// come back through its copy. An import that was cut off is like a capture that is gone.
     private func settleInterruptedCommits(
         _ rows: [JSONObject], canRemove: Bool, held: Set<String>, _ report: inout LibraryStartupReport
     ) -> Set<String> {
-        let sessions = Set(rows.compactMap(RecordMapping.sessionID))
+        let sessions = Set(rows.compactMap(RecordMapping.commitSource))
         let references = FileReferences(rows)
         var waiting: Set<String> = []
         for name in (try? folder.names()) ?? [] where name.hasPrefix(CommitIntent.prefix) {
@@ -279,9 +280,9 @@ extension FileRecordingLibrary {
                 continue
             }
             let capture = directories.captures.appendingPathComponent("\(intent.sessionID).capture")
-            let captureIsGone = FileManager.default.fileExists(atPath: directories.captures.path)
+            let isAbandoned = intent.isImport || FileManager.default.fileExists(atPath: directories.captures.path)
                 && !FileManager.default.fileExists(atPath: capture.path)
-            if canRemove, captureIsGone, !held.contains(intent.audioName) {
+            if canRemove, isAbandoned, !held.contains(intent.audioName) {
                 do {
                     try folder.remove(intent.audioName)
                     try folder.remove("\(DesktopNaming.stem(intent.audioName)).md")

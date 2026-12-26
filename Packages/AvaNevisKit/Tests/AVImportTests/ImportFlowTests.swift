@@ -1,0 +1,474 @@
+import AVCore
+import AVEncoding
+import AVFoundation
+@testable import AVImport
+@testable import AVLibrary
+import Foundation
+import Testing
+
+private struct Nothing: Error {}
+
+/// Stops a call where the test wants it to, until it is let go.
+private actor Gate {
+    private var isOpen = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    private(set) var isReached = false
+
+    func pass() async {
+        isReached = true
+        if isOpen { return }
+        await withCheckedContinuation { waiting.append($0) }
+    }
+
+    func open() {
+        isOpen = true
+        waiting.forEach { $0.resume() }
+        waiting = []
+    }
+}
+
+/// What happens around the converting: storage, time, recordings, ends of every kind.
+@Suite struct ImportFlowTests {
+    let app = try! TestApp()
+
+    private func file(seconds: Double = 2) throws -> URL { try app.pick(Made.wav([Made.tone(seconds: seconds)]), as: "Talk.wav") }
+
+    /// An importer whose file has `pieces` seconds of sound.
+    private func importer(pieces: Int = 3, _ change: (inout ImportEnvironment) -> Void = { _ in }) -> FileImporter {
+        app.importer {
+            $0.open = { _ in .made(pieces: pieces) }
+            change(&$0)
+        }
+    }
+
+    // MARK: The way it goes
+
+    @Test func anImportFromBeginningToEnd() async throws {
+        let file = try file()
+        let importer = importer { $0.now = { Date(timeIntervalSince1970: 1_800_000_000) } }
+        let candidate = try await importer.inspect(file)
+        #expect(candidate.title == "Talk")
+        #expect(candidate.neededBytes == 27_000)
+        #expect(candidate.freeBytes == 100_000_000_000 - ImportEnvironment.reserve)
+        let options = RecordingOptions(audioOnly: true)
+        let result = try await app.run(file, with: importer, options)
+        #expect(result.title == "Talk")
+        #expect(abs(result.duration - 3) < 0.05)
+        #expect(app.progress.value.first == .converting(seconds: 0, total: 3))
+        #expect(app.progress.value.last == .saving)
+        let recording = try #require(await app.library().recording(result.recordingID))
+        #expect(recording.audioOnly)
+        #expect(recording.importedFrom == .audio)
+        #expect(recording.date == Date(timeIntervalSince1970: 1_800_000_000))
+        #expect(app.staged == [])
+        #expect(app.audio.count == 1)
+    }
+
+    @Test func oneAtATime() async throws {
+        let gate = Gate()
+        let importer = importer { $0.reached = { if $0 == .encoderMade { await gate.pass() } } }
+        let candidate = try await importer.inspect(file())
+        let first = Task { try await importer.run(candidate, options: .init()) { _ in } }
+        try await until { await gate.isReached }
+        await #expect(throws: ImportError.busy) { try await importer.run(candidate, options: .init()) { _ in } }
+        await gate.open()
+        _ = try await first.value
+        _ = try await importer.run(candidate, options: .init()) { _ in }
+        #expect(app.audio.count == 2)
+    }
+
+    // MARK: Silence
+
+    /// The limit is 33 of 32,768, about -60 dBFS.
+    @Test(arguments: [(0, true), (20, true), (32, true), (33, false), (-32, true), (-33, false), (Int16.min, false)])
+    func whatCountsAsSilent(loudest: Int16, isSilent: Bool) async throws {
+        let importer = importer {
+            $0.open = { _ in .made(pieces: 3) { piece in
+                guard piece <= 3 else { return nil }
+                var sound = [Int16](repeating: 0, count: 48_000)
+                if piece == 2 { sound[100] = loudest }
+                return sound
+            } }
+        }
+        let result = try await app.run(file(), with: importer)
+        #expect(result.isSilent == isSilent)
+        #expect(app.audio.count == 1, "it is saved all the same")
+    }
+
+    @Test func oneShortWordInALongSilence() async throws {
+        let word = Made.tone(seconds: 0.3, amplitude: 0.02)
+        let sound = Made.silence(seconds: 20) + word + Made.silence(seconds: 20)
+        #expect(try await !app.run(app.pick(Made.wav([sound, sound]), as: "a.wav")).isSilent)
+    }
+
+    @Test(arguments: [kAudioFormatMPEG4AAC, kAudioFormatLinearPCM]) func silenceAndFaintNoiseInAFile(as type: AudioFormatID) async throws {
+        let noise = (0..<96_000).map { _ in Float.random(in: -0.0003...0.0003) }
+        for sound in [Made.silence(seconds: 2), noise] {
+            let file = app.picked("a.\(type == kAudioFormatLinearPCM ? "caf" : "m4a")")
+            try? FileManager.default.removeItem(at: file)
+            try Made.write([sound, sound], as: type, to: file)
+            #expect(try await app.run(file).isSilent)
+        }
+    }
+
+    // MARK: Storage
+
+    @Test func tooLittleSpaceBeforeItStarts() async throws {
+        app.storage.free.change { $0 = ImportEnvironment.reserve + 26_999 }
+        let file = try file()
+        #expect(try await importer().inspect(file).freeBytes == 26_999)
+        #expect(await app.failure(file, with: importer()) == .notEnoughSpace(needed: ImportEnvironment.reserve + 27_000))
+        app.storage.free.change { $0 = ImportEnvironment.reserve + 27_000 }
+        _ = try await app.run(file, with: importer())
+    }
+
+    /// Something else fills it.
+    @Test func theStorageFillsWhileConverting() async throws {
+        let storage = app.storage
+        let importer = importer(pieces: 70) {
+            $0.reached = { if $0 == .pieceEncoded(40) { storage.free.change { $0 = ImportEnvironment.reserve - 1 } } }
+        }
+        #expect(await app.failure(try file(), with: importer) == .notEnoughSpace(needed: ImportEnvironment.reserve + 630_000))
+    }
+
+    @Test func aFullStorageThatOnlyAWriteNotices() async throws {
+        for failure in [AudioFileError.writeFailed(name: "a", errno: ENOSPC) as any Error & Sendable, POSIXError(.ENOSPC), CocoaError(.fileWriteOutOfSpace)] {
+            let importer = app.importer(encoders: CountingEncoders(failure: failure, failsAt: 2)) { $0.open = { _ in .made(pieces: 3) } }
+            #expect(await app.failure(try file(), with: importer) == .notEnoughSpace(needed: nil))
+        }
+        let importer = app.importer(encoders: CountingEncoders(failure: POSIXError(.EIO), failsAt: 2)) { $0.open = { _ in .made(pieces: 3) } }
+        guard case .saveFailed = await app.failure(try file(), with: importer) else { return #expect(Bool(false)) }
+    }
+
+    // MARK: Reading that stops
+
+    private func impatient(_ environment: inout ImportEnvironment, limit: Int = 5) {
+        environment.patience.tick = .milliseconds(20)
+        environment.patience.limit = limit
+    }
+
+    @Test func readingThatNeverComesBack() async throws {
+        let importer = importer {
+            impatient(&$0)
+            $0.open = { _ in .made(pieces: 9) { piece in
+                if piece == 2 { Thread.sleep(forTimeInterval: 1.5) }
+                return [Int16](repeating: 100, count: 48_000)
+            } }
+        }
+        #expect(await app.failure(try file(), with: importer) == .stalled)
+    }
+
+    @Test func openingThatNeverComesBack() async throws {
+        let importer = importer {
+            impatient(&$0)
+            $0.open = { _ in
+                try await Task.sleep(for: .seconds(60))
+                throw Nothing()
+            }
+        }
+        await #expect(throws: ImportError.stalled) { try await importer.inspect(file()) }
+    }
+
+    /// The app may be suspended, or stand back for the recording.
+    @Test func timeDuringARecordingDoesNotCount() async throws {
+        let recorder = app.recorder
+        let importer = importer {
+            impatient(&$0)
+            $0.open = { _ in
+                await recorder.set(.recording)
+                try await Task.sleep(for: .milliseconds(400))
+                await recorder.set(.idle)
+                return .made(pieces: 1)
+            }
+        }
+        _ = try await importer.inspect(file())
+    }
+
+    /// Codes that the system gives when it takes the reading away.
+    @Test(arguments: [-11_847, -11_819, -11_818, -11_839]) func anInterruptionStartsAgainFromTheBeginning(code: Int) async throws {
+        let attempts = Locked(0)
+        let importer = importer {
+            $0.patience.sleep = { _ in try await Task.sleep(for: .seconds(30)) }
+            let sleep = $0.patience.sleep
+            $0.patience.sleep = { if $0 < .seconds(5) { try await Task.sleep(for: .milliseconds(1)) } else { try await sleep($0) } }
+            $0.open = { _ in
+                attempts.change { $0 += 1 }
+                let attempt = attempts.value
+                return .made(pieces: 3) { piece in
+                    // The first is the look at the file.
+                    if attempt < 4, piece == 3 { throw NSError(domain: AVFoundationErrorDomain, code: code) }
+                    return piece <= 3 ? [Int16](repeating: Int16(attempt * 1_000), count: 48_000) : nil
+                }
+            }
+        }
+        let result = try await app.run(file(), with: importer)
+        #expect(attempts.value == 4)
+        #expect(abs(result.duration - 3) < 0.05, "nothing twice")
+        #expect(app.audio.count == 1)
+    }
+
+    @Test func interruptionsDoNotGoOnForEver() async throws {
+        let attempts = Locked(0)
+        let importer = importer {
+            $0.patience.sleep = { if $0 < .seconds(5) || attempts.value > ImportEnvironment.restarts { try await Task.sleep(for: .milliseconds(1)) } else { try await Task.sleep(for: .milliseconds(50)) } }
+            $0.patience.limit = 1_000_000
+            $0.open = { _ in .made(pieces: 3) { _ in
+                attempts.change { $0 += 1 }
+                throw NSError(domain: AVFoundationErrorDomain, code: -11_847)
+            } }
+        }
+        #expect(await app.failure(try file(), with: importer) == .stalled)
+        #expect(attempts.value == ImportEnvironment.restarts + 1)
+    }
+
+    @Test func aDamagedFileIsReadOnce() async throws {
+        let attempts = Locked(0)
+        let importer = importer {
+            $0.open = { _ in .made(pieces: 3) { _ in
+                attempts.change { $0 += 1 }
+                throw AVError(.fileFailedToParse)
+            } }
+        }
+        #expect(await app.failure(try file(), with: importer) == .damaged)
+        #expect(attempts.value == 1)
+    }
+
+    // MARK: The file changes
+
+    @Test func aFileThatChangedSinceTheLook() async throws {
+        let file = try file(), importer = importer()
+        let candidate = try await importer.inspect(file)
+        try app.pick(Made.wav([Made.tone(seconds: 1)]), as: "Talk.wav")
+        await #expect(throws: ImportError.changed) { try await importer.run(candidate, options: .init()) { _ in } }
+        try FileManager.default.removeItem(at: file)
+        await #expect(throws: ImportError.changed) { try await importer.run(candidate, options: .init()) { _ in } }
+        #expect(app.staged == [])
+        #expect(app.audio == [])
+    }
+
+    @Test(arguments: [ImportStep.folderMade, .pieceEncoded(2)]) func aFileThatChangesWhileItIsRead(at step: ImportStep) async throws {
+        let file = try file()
+        let importer = importer { $0.reached = { if $0 == step { try? Data("other".utf8).write(to: file) } } }
+        #expect(await app.failure(file, with: importer) == .changed)
+    }
+
+    @Test func aFileThatMayNotBeRead() async throws {
+        let file = try file()
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+        await #expect(throws: ImportError.notReadable) { try await app.importer().inspect(file) }
+    }
+
+    // MARK: Recordings go first
+
+    @Test func aRecordingInTheMiddle() async throws {
+        let recorder = app.recorder
+        let read = Locked(0)
+        let importer = importer(pieces: 4) {
+            $0.open = { _ in .made(pieces: 4) { piece in
+                read.change { $0 += 1 }
+                return piece <= 4 ? [Int16](repeating: 500, count: 48_000) : nil
+            } }
+            $0.reached = { if $0 == .pieceEncoded(2) { await recorder.set(.recording) } }
+        }
+        let file = try file()
+        let importing = Task { try await app.run(file, with: importer) }
+        try await until { app.progress.value.last == .waitingForRecording }
+        for phase in [RecorderPhase.paused, .recording, .stopping] {
+            await recorder.set(phase)
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        #expect(read.value == 2, "nothing is read")
+        #expect(app.audio == [])
+        await recorder.set(.idle)
+        #expect(abs(try await importing.value.duration - 4) < 0.05)
+        let steps = app.progress.value
+        let pause = try #require(steps.firstIndex(of: .waitingForRecording))
+        #expect(steps[pause + 1] == .converting(seconds: 3, total: 4))
+    }
+
+    @Test func aRecordingBeforeTheStartAndBeforeTheSaving() async throws {
+        let recorder = app.recorder
+        await recorder.set(.recording)
+        let importer = importer { $0.reached = { if $0 == .encoded { await recorder.set(.recording) } } }
+        let file = try file()
+        let importing = Task { try await app.run(file, with: importer) }
+        try await until { app.progress.value == [.waitingForRecording] }
+        #expect(app.staged == [])
+        await recorder.set(.idle)
+        try await until { app.progress.value.last == .waitingForRecording && app.progress.value.count > 1 }
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(app.audio == [])
+        await recorder.set(.idle)
+        _ = try await importing.value
+        #expect(app.progress.value.last == .saving)
+    }
+
+    @Test func cancelledDuringARecording() async throws {
+        await app.recorder.set(.recording)
+        let file = try file(), importer = importer()
+        let importing = Task { await app.failure(file, with: importer) }
+        try await until { app.progress.value == [.waitingForRecording] }
+        importing.cancel()
+        #expect(await importing.value == .cancelled)
+    }
+
+    // MARK: Cancelled
+
+    static let saving: [LibraryStep] = [.commitStarted, .audioCopied, .audioInPlace, .noteWritten, .metadataSaved]
+    static let steps: [ImportStep] = [.folderMade, .encoderMade, .pieceEncoded(1), .pieceEncoded(3), .encoded]
+
+    @Test(arguments: steps) func cancelledAtEveryStep(_ step: ImportStep) async throws {
+        let importer = importer { $0.reached = { if $0 == step { withUnsafeCurrentTask { $0?.cancel() } } } }
+        let file = try file()
+        #expect(await Task { await app.failure(file, with: importer) }.value == .cancelled)
+        #expect(await app.importer().removeLeftovers() == [])
+    }
+
+    /// Too late: it is all or nothing.
+    @Test(arguments: saving) func cancelledWhileSaving(_ step: LibraryStep) async throws {
+        let importing = Locked<Task<ImportedRecording, any Error>?>(nil)
+        let library = app.library(hooks: LibraryHooks(cut: { reached in
+            if reached == step { importing.value?.cancel() }
+        }))
+        let importer = app.importer(library: library) { $0.open = { _ in .made(pieces: 2) } }
+        let file = try file()
+        let gate = Gate()
+        importing.change {
+            $0 = Task {
+                await gate.pass()
+                return try await app.run(file, with: importer)
+            }
+        }
+        await gate.open()
+        _ = try await #require(importing.value).value
+        #expect(app.staged == [])
+        #expect(try await app.library().recordings().count == 1)
+    }
+
+    /// The first bytes of a large file, or a drive that does not answer. The answer to the
+    /// cancel must not wait for them.
+    @Test(arguments: [true, false]) func cancelledWhileNothingComesBack(isOpening: Bool) async throws {
+        let isBlocked = Locked(false), isBack = Locked(false)
+        let file = try file()
+        @Sendable func block() {
+            isBlocked.change { $0 = true }
+            Thread.sleep(forTimeInterval: 8)
+            isBack.change { $0 = true }
+        }
+        let importer = importer {
+            $0.open = { _ in
+                if isOpening { try await DispatchQueue(label: "drive").result { block() } }
+                return .made(pieces: 3) { _ in
+                    block()
+                    return nil
+                }
+            }
+        }
+        let importing = Task { await app.failure(file, with: importer) }
+        try await until { isBlocked.value }
+        importing.cancel()
+        #expect(await importing.value == .cancelled)
+        #expect(!isBack.value)
+    }
+
+    // MARK: The app stops
+
+    /// The disk as it is at each step, opened by a new start of the app.
+    @Test(arguments: steps + [.saved]) func stoppedAtEveryStep(_ step: ImportStep) async throws {
+        let app = app
+        let after = Locked<TestApp?>(nil)
+        let importer = importer {
+            $0.reached = { if $0 == step { after.change { $0 = try? TestApp(copying: app) } } }
+        }
+        _ = try await app.run(file(), with: importer)
+        let next = try #require(after.value)
+        #expect(next.staged.count == 1)
+        let relaunched = next.importer()
+        #expect(await relaunched.removeLeftovers() == (step == .saved ? [] : ["Talk"]))
+        #expect(await relaunched.removeLeftovers() == [], "told once")
+        #expect(next.staged == [])
+        #expect(try await next.library().recordings().count == (step == .saved ? 1 : 0))
+        #expect(next.audio.count == (step == .saved ? 1 : 0))
+    }
+
+    @Test(arguments: saving, [true, false]) func stoppedWhileSaving(at step: LibraryStep, hasOthers: Bool) async throws {
+        let app = app
+        if hasOthers { _ = try await app.run(app.pick(Made.wav([Made.tone(seconds: 1)]), as: "Other.wav")) }
+        let after = Locked<TestApp?>(nil)
+        let library = app.library(hooks: LibraryHooks(cut: { reached in
+            if reached == step { after.change { $0 = $0 ?? (try? TestApp(copying: app)) } }
+        }))
+        let importer = app.importer(library: library) { $0.open = { _ in .made(pieces: 2) } }
+        _ = try await app.run(file(), with: importer)
+        guard let next = after.value else { return }
+        let others = hasOthers ? 1 : 0
+        let titles = await next.importer().removeLeftovers()
+        let recordings = try await next.library().recordings()
+        #expect(recordings.count == others + (titles.isEmpty ? 1 : 0), "either saved or told")
+        #expect(titles.isEmpty || titles == ["Talk"])
+        #expect(next.audio.count == recordings.count, "\(next.audio)")
+        #expect(next.staged == [])
+    }
+
+    // MARK: The staging folder
+
+    @Test func otherThingsInTheStagingFolder() async throws {
+        let outside = app.base.appendingPathComponent("precious"), manager = FileManager.default
+        try manager.createDirectory(at: outside, withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: outside.appendingPathComponent("import.json"))
+        let staging = app.directories.importStaging
+        try manager.createDirectory(at: staging.appendingPathComponent("broken"), withIntermediateDirectories: true)
+        try Data("{".utf8).write(to: staging.appendingPathComponent("broken/import.json"))
+        try manager.createSymbolicLink(at: staging.appendingPathComponent("link"), withDestinationURL: outside)
+        try manager.createSymbolicLink(at: staging.appendingPathComponent("broken/link"), withDestinationURL: outside)
+        try Data().write(to: staging.appendingPathComponent("file"))
+        #expect(await app.importer().removeLeftovers() == [])
+        #expect(app.staged == [])
+        #expect(manager.fileExists(atPath: outside.appendingPathComponent("import.json").path))
+    }
+
+    /// Somebody put a link in its place: what it points at is not the app's.
+    @Test func aStagingFolderThatIsALink() async throws {
+        let outside = app.base.appendingPathComponent("precious"), manager = FileManager.default
+        try manager.createDirectory(at: outside.appendingPathComponent("keep"), withIntermediateDirectories: true)
+        try manager.createSymbolicLink(at: app.directories.importStaging, withDestinationURL: outside)
+        #expect(await app.importer().removeLeftovers() == [])
+        #expect(manager.fileExists(atPath: outside.appendingPathComponent("keep").path))
+    }
+
+    @Test func theInbox() async throws {
+        let importer = app.importer()
+        let inbox = try await importer.makeInbox()
+        let copy = inbox.appendingPathComponent("Film.mov")
+        try Data(contentsOf: app.pick(fixture: "video.mp4")).write(to: copy)
+        #expect(try await app.run(copy, with: importer).title == "Film")
+        #expect(FileManager.default.fileExists(atPath: copy.path), "the caller's to remove")
+        await importer.removeInbox(app.picked(""))
+        #expect(FileManager.default.fileExists(atPath: app.picked("").path), "only an inbox is removed")
+        await importer.removeInbox(inbox)
+        #expect(app.staged == [])
+        _ = try await importer.makeInbox()
+        #expect(await app.importer().removeLeftovers() == [])
+        #expect(app.staged == [])
+    }
+
+    /// The library cannot be read now, so nobody knows which were saved.
+    @Test func leftoversStayWhileTheLibraryCannotBeAsked() async throws {
+        let id = ImportID()
+        _ = try StagingFolder(url: app.directories.importStaging).make(.init(id: id, title: "Talk"))
+        #expect(await app.importer(library: BrokenLibrary()).removeLeftovers() == [])
+        #expect(app.staged.count == 1)
+        #expect(await app.importer().removeLeftovers() == ["Talk"])
+    }
+
+    @Test func aSaveThatFails() async throws {
+        let importer = app.importer(library: BrokenLibrary()) { $0.open = { _ in .made(pieces: 2) } }
+        guard case .saveFailed = await app.failure(try file(), with: importer) else { return #expect(Bool(false)) }
+    }
+}
+
+private struct BrokenLibrary: FinishedImportSink {
+    func commit(_ finished: FinishedImport) async throws -> Recording { throw Nothing() }
+    func recording(importedAs id: ImportID) async throws -> Recording? { throw Nothing() }
+    func forgetUnfinishedImport(_ id: ImportID) async throws { throw Nothing() }
+}

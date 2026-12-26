@@ -40,6 +40,13 @@ extension FileRecordingLibrary {
         return captureMayExist(session) && storedEntries().contains { RecordMapping.sessionID($0.row) == session }
     }
 
+    /// The user deleted what was saved from this import, for good or to Recently Deleted. Never
+    /// true for a capture, which has the rules above.
+    func isDeletedImport(_ source: String) -> Bool {
+        CommitIntent.isImport(source)
+            && (deletedSources.contains(source) || storedEntries().contains { RecordMapping.commitSource($0.row) == source })
+    }
+
     /// The process or the system is short of something.
     static func passes(_ code: POSIXErrorCode) -> Bool {
         [.EINTR, .EAGAIN, .EBUSY, .EMFILE, .ENFILE, .ENOMEM, .ETIMEDOUT].contains(code)

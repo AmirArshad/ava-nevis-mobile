@@ -50,26 +50,6 @@ struct CaptureFileOperations: Sendable {
     }
 }
 
-/// The `errno` behind an error, however it was wrapped.
-func underlyingErrno(_ error: any Error) -> Int32? {
-    if let error = error as? POSIXError { return error.code.rawValue }
-    if let error = error as? DurableFile.Failure {
-        switch error {
-        case .open(_, let code), .sync(_, let code), .makeDirectory(_, let code): return code
-        }
-    }
-    let error = error as NSError
-    if error.domain == NSPOSIXErrorDomain { return Int32(error.code) }
-    if let underlying = error.userInfo[NSUnderlyingErrorKey] as? any Error { return underlyingErrno(underlying) }
-    if error.domain == NSCocoaErrorDomain, error.code == CocoaError.fileWriteOutOfSpace.rawValue { return ENOSPC }
-    return nil
-}
-
-func isOutOfSpace(_ error: any Error) -> Bool {
-    let code = underlyingErrno(error)
-    return code == ENOSPC || code == EDQUOT
-}
-
 /// One `<sessionID>.capture` folder.
 struct CaptureFolder: Sendable {
     static let pathExtension = "capture"

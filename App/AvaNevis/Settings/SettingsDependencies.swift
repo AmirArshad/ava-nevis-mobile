@@ -112,8 +112,9 @@ extension AppleSpeechAssets: SpeechLanguageSetup {}
 extension FileRecordingLibrary: BackupSettingApplying {}
 
 /// The backup choice on the real folders. The library covers the recordings.
-/// Two more folders hold the user's words and are never backed up: unfinished
-/// captures, and the transcription jobs with their pieces of text.
+/// Three more folders hold the user's words and are never backed up: unfinished
+/// captures, the transcription jobs with their pieces of text, and files that
+/// are being imported.
 struct DeviceBackupSetting: BackupSettingApplying {
     let library: any BackupSettingApplying
     let directories: AppDirectories
@@ -130,7 +131,7 @@ struct DeviceBackupSetting: BackupSettingApplying {
     }
 
     private func excludeWorkingFolders() throws {
-        for folder in [directories.captures, directories.transcriptionJobs] {
+        for folder in [directories.captures, directories.transcriptionJobs, directories.importStaging] {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             var url = folder
             var values = URLResourceValues()
@@ -147,7 +148,7 @@ struct DeviceStorage: StorageReporting {
 
     @concurrent func usage() async -> StorageUsage {
         StorageUsage(
-            recordings: Self.size(of: directories.recordings) + Self.size(of: directories.captures),
+            recordings: Self.size(of: directories.recordings) + Self.size(of: directories.captures) + Self.size(of: directories.importStaging),
             // It lies beside the recordings folder, so nothing is counted twice.
             recentlyDeleted: try? await library.recentlyDeletedByteCount(),
             models: Self.size(of: directories.models) + Self.size(of: directories.modelStaging),

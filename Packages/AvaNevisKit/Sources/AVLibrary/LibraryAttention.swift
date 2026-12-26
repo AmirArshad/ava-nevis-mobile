@@ -16,7 +16,7 @@ struct EntryState {
 /// | In the recordings folder | Reported as |
 /// |---|---|
 /// | files set aside (`.<name>.deleting.<n>`) that stay | `filesKeptInDoubt` |
-/// | a copy of a capture that is gone, never listed | `filesKeptInDoubt`; it goes once the list can be trusted |
+/// | a copy of a capture that is gone, or of an import that was cut off, never listed | `filesKeptInDoubt`; it goes once the list can be trusted |
 /// | files that no recording lists, that carry no listed name and cannot be imported | `filesKeptInDoubt` |
 /// | audio that is never imported because a listed transcript has its name | `filesKeptInDoubt` |
 /// | `meetings.corrupt.*.json` of an earlier start | `earlierDamagedLists` |

@@ -32,7 +32,7 @@ public struct LibraryStartupReport: Hashable, Sendable {
 ///
 /// The library opens itself at the first use. Call `start()` at launch to have
 /// interrupted work settled early and to learn about damage.
-public actor FileRecordingLibrary: RecordingLibrary {
+public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
     public static let maximumTitleLength = 200
 
     let directories: AppDirectories
@@ -55,6 +55,9 @@ public actor FileRecordingLibrary: RecordingLibrary {
     var writtenTime: TimeMark?
     /// From the last time the entries of Recently Deleted were settled.
     var entryState = EntryState()
+    /// What the recordings that were deleted since launch had been saved from. For an import
+    /// that is enough: it does not outlive the process.
+    var deletedSources: Set<String> = []
     private var index: SearchIndex?
     /// Makes the first index. Every search that comes in the meantime waits for it.
     private var building: Task<Void, Never>?
@@ -374,17 +377,51 @@ public actor FileRecordingLibrary: RecordingLibrary {
         )
     }
 
-    // MARK: - Adding a capture
+    // MARK: - Adding a capture or an import
 
     public func commit(_ capture: FinishedCapture) throws -> RecordingID {
+        try add(Addition(
+            source: capture.sessionID.rawValue, audioFile: capture.audioFile, date: capture.startedAt,
+            duration: capture.duration, audioOnly: capture.audioOnly
+        ) { [mapping] in mapping.row(for: capture, id: $0, audioPath: $1, notePath: $2) })
+    }
+
+    public func commit(_ finished: FinishedImport) throws -> Recording {
+        let id = try add(Addition(
+            source: CommitIntent.source(of: finished.id), audioFile: finished.audioFile, date: finished.importedAt,
+            duration: finished.duration, audioOnly: finished.audioOnly
+        ) { [mapping] in mapping.row(for: finished, id: $0, audioPath: $1, notePath: $2) })
+        return recording(try row(id))
+    }
+
+    /// `async` although it never waits: see `attention()`.
+    public func recording(importedAs id: ImportID) async throws -> Recording? {
+        try start()
+        let source = CommitIntent.source(of: id)
+        return try load().first { RecordMapping.commitSource($0) == source }.map(recording)
+    }
+
+    /// Finished audio on its way into the list, whatever it comes from.
+    private struct Addition {
+        /// See `RecordMapping.commitSource`.
+        var source: String
+        var audioFile: URL
+        var date: Date
+        var duration: TimeInterval
+        var audioOnly: Bool
+        /// Makes the new row, without the size of the audio.
+        var row: (_ id: String, _ audioPath: String, _ notePath: String) -> JSONObject
+    }
+
+    private func add(_ capture: Addition) throws -> RecordingID {
         try start()
         let rows = try load()
-        let session = capture.sessionID.rawValue
+        let session = capture.source
         let source = LibraryFolder(url: capture.audioFile.deletingLastPathComponent())
         let sourceSize = source.info(capture.audioFile.lastPathComponent)?.size ?? 0
         let intentName = CommitIntent.fileName(sessionID: session)
 
-        if let index = rows.firstIndex(where: { RecordMapping.sessionID($0) == session }) {
+        if let index = rows.firstIndex(where: { RecordMapping.commitSource($0) == session }) {
             let known = rows[index]
             let id = RecordingID(RecordMapping.id(known))
             guard let audio = RecordMapping.fileName(known, "audioPath") else { throw LibraryError.audioMissing(id) }
@@ -410,7 +447,7 @@ public actor FileRecordingLibrary: RecordingLibrary {
         }
         // Deletion is the user's last word.
         let isDeleted: Bool
-        do { isDeleted = try isDeletedCapture(session) } catch {
+        do { isDeleted = try isDeletedImport(session) || isDeletedCapture(session) } catch {
             throw LibraryError.writeFailed("The recording could not be saved: \(error.localizedDescription)")
         }
         guard !isDeleted else {
@@ -435,7 +472,7 @@ public actor FileRecordingLibrary: RecordingLibrary {
                earlier.audioName == "meeting_\(earlier.recordingID).\(fileExtension)" {
                 id = earlier.recordingID
             } else {
-                id = try freeID(naming.baseID(for: capture.startedAt), taken: taken)
+                id = try freeID(naming.baseID(for: capture.date), taken: taken)
             }
             audioName = "meeting_\(id).\(fileExtension)"
             let intent = CommitIntent(sessionID: session, recordingID: id, audioName: audioName)
@@ -460,7 +497,7 @@ public actor FileRecordingLibrary: RecordingLibrary {
         try folder.hooks.cut(.noteWritten)
 
         // On failure the copy and its intent stay: the next call takes them up again.
-        var row = mapping.row(for: capture, id: id, audioPath: folder[audioName].path, notePath: folder[noteName].path)
+        var row = capture.row(id, folder[audioName].path, folder[noteName].path)
         RecordMapping.setAudioBytes(sourceSize, in: &row)
         try saveReporting([row] + rows)
         try folder.hooks.cut(.metadataSaved)
@@ -514,13 +551,16 @@ public actor FileRecordingLibrary: RecordingLibrary {
         return try isDeletedCapture(session) ? .deleted : .notSaved
     }
 
-    public func forgetUnfinishedCommit(of sessionID: CaptureSessionID) throws {
+    public func forgetUnfinishedCommit(of sessionID: CaptureSessionID) throws { try forgetUnfinished(sessionID.rawValue) }
+
+    public func forgetUnfinishedImport(_ id: ImportID) throws { try forgetUnfinished(CommitIntent.source(of: id)) }
+
+    private func forgetUnfinished(_ session: String) throws {
         try start()
-        let session = sessionID.rawValue
         let intentName = CommitIntent.fileName(sessionID: session)
         guard folder.exists(intentName) else { return }
         let rows = try load()
-        guard !rows.contains(where: { RecordMapping.sessionID($0) == session }) else { return }
+        guard !rows.contains(where: { RecordMapping.commitSource($0) == session }) else { return }
         guard let intent = intent(intentName), intent.sessionID == session else {
             throw LibraryError.writeFailed("The unfinished recording could not be found.")
         }
@@ -611,11 +651,7 @@ public actor FileRecordingLibrary: RecordingLibrary {
     // MARK: - Changing
 
     public func rename(_ id: RecordingID, to title: String) throws {
-        let clean = TextRules.collapsed(String(String.UnicodeScalarView(
-            title.unicodeScalars.filter { $0.properties.generalCategory != .control || TextRules.isSpace($0) }
-        )))
-        let isVisible = clean.unicodeScalars.contains { $0.properties.generalCategory != .format }
-        guard isVisible, clean.count <= Self.maximumTitleLength else { throw LibraryError.invalidTitle }
+        guard let clean = RecordMapping.cleanTitle(title), clean.count <= Self.maximumTitleLength else { throw LibraryError.invalidTitle }
         try update(id) { $0["title"] = .string(clean) }
     }
 

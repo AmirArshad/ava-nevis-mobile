@@ -24,6 +24,7 @@ let package = Package(
         .library(name: "AVTranscription", targets: ["AVTranscription"]),
         .library(name: "AVModels", targets: ["AVModels"]),
         .library(name: "AVIntents", targets: ["AVIntents"]),
+        .library(name: "AVImport", targets: ["AVImport"]),
     ],
     dependencies: [
         // FluidAudio 0.18.8, Apache-2.0. `traits: []` leaves out text-to-speech,
@@ -53,6 +54,12 @@ let package = Package(
         // The recordings library in the desktop's file formats.
         .target(name: "AVLibrary", dependencies: ["AVCore"]),
         .testTarget(name: "AVLibraryTests", dependencies: ["AVLibrary", "AVCore"]),
+
+        // The sound of audio and video files from outside the app.
+        .target(name: "AVImport", dependencies: ["AVCore"]),
+        .testTarget(
+            name: "AVImportTests", dependencies: ["AVImport", "AVEncoding", "AVLibrary", "AVCore"], resources: [.copy("Fixtures")]
+        ),
 
         // Explicit model setup: consent, download, verify, remove.
         .target(name: "AVModels", dependencies: ["AVCore"], resources: [.process("Resources")]),
