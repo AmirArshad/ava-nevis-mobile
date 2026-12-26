@@ -31,6 +31,9 @@ final class WaitingFilesModel {
     @ObservationIgnored private let isBusy: @MainActor () -> Bool
     @ObservationIgnored private let hasUnreadNotice: @MainActor () -> Bool
     @ObservationIgnored private let openForConfirm: @MainActor (SharedFile) -> Void
+    @ObservationIgnored private let openStraight: @MainActor (SharedFile) -> Void
+    /// The file whose notification was tapped, until it can be opened.
+    @ObservationIgnored private var tapped: ImportID?
     @ObservationIgnored private var watch: Task<Void, Never>?
     /// The latest reading of the folder. Each waits for the one before it, so that an older
     /// list never replaces a newer one.
@@ -45,7 +48,8 @@ final class WaitingFilesModel {
         access: @escaping @MainActor () -> RecordingStartAccess = { .open },
         isBusy: @escaping @MainActor () -> Bool = { false },
         hasUnreadNotice: @escaping @MainActor () -> Bool = { false },
-        openForConfirm: @escaping @MainActor (SharedFile) -> Void = { _ in }
+        openForConfirm: @escaping @MainActor (SharedFile) -> Void = { _ in },
+        openStraight: @escaping @MainActor (SharedFile) -> Void = { _ in }
     ) {
         self.shelf = shelf
         self.isAlreadyImported = isAlreadyImported
@@ -53,6 +57,7 @@ final class WaitingFilesModel {
         self.isBusy = isBusy
         self.hasUnreadNotice = hasUnreadNotice
         self.openForConfirm = openForConfirm
+        self.openStraight = openStraight
     }
 
     isolated deinit {
@@ -132,6 +137,15 @@ final class WaitingFilesModel {
         await actOnArrivals()
     }
 
+    /// The notification for this file was tapped. While the app is starting or locked it waits.
+    func openTapped(_ id: ImportID) async {
+        tapped = id
+        guard access() == .open else { return }
+        await refreshAndAct()
+        // Imported or removed already, or it would open much later.
+        if access() == .open, tapped == id { tapped = nil }
+    }
+
     /// Acts on newly arrived files at most once, and only when the app is unlocked, first launch
     /// is finished and the launch sequence is far enough.
     func actOnArrivals() async {
@@ -139,6 +153,12 @@ final class WaitingFilesModel {
         // A window could not take it before the app was locked.
         if tabSwitchToken != nil { tabSwitchToken = UUID() }
         let newFiles = files.filter { $0.isNew && canImport($0.id) }
+        let asked = files.first { $0.id == tapped && canImport($0.id) }
+        if let asked {
+            tapped = nil
+            tabSwitchToken = UUID()
+            openStraight(asked)
+        }
         guard !newFiles.isEmpty else { return }
 
         let ids = Set(newFiles.map(\.id))
@@ -149,6 +169,7 @@ final class WaitingFilesModel {
         }
         await shelf.markShown(ids)
 
+        guard asked == nil else { return }
         // The app may have been locked meanwhile, or a recording begun. The list has them.
         guard access() == .open, !isBusy() else { return }
         tabSwitchToken = UUID()

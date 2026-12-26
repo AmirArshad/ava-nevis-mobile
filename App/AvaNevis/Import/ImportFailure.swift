@@ -26,6 +26,15 @@ enum ImportFailure: Error, Equatable {
         self = .notFetched(source, reason: ErrorReason.text(error))
     }
 
+    /// The same file may come through a moment later.
+    var canPass: Bool {
+        switch self {
+        case .refused(.notReadable), .refused(.changed): true
+        case .refused: false
+        case .notFetched(_, let reason): reason != ImportWording.noConnection
+        }
+    }
+
     private static func refusal(_ error: NSError) -> ImportError? {
         switch (error.domain, error.code) {
         case (NSPOSIXErrorDomain, Int(ENOSPC)), (NSPOSIXErrorDomain, Int(EDQUOT)), (NSCocoaErrorDomain, NSFileWriteOutOfSpaceError):

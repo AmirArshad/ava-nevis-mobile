@@ -4,6 +4,10 @@ import SwiftUI
 import Synchronization
 import UIKit
 import UniformTypeIdentifiers
+import os
+
+/// Domains and codes only, never a name.
+private let log = Logger(subsystem: "AvaNevis", category: "share")
 
 @MainActor
 @Observable
@@ -44,7 +48,13 @@ final class ShareReceiveModel {
             guard let self, !Task.isCancelled else { return }
             switch outcome {
             case .success(let sharedFile):
-                self.status = .waiting(title: sharedFile.title)
+                self.status = .waiting(title: sharedFile.title, hasBanner: false)
+                let hasBanner = await ReadyBanner.post(
+                    title: String(localized: "Ready to import"),
+                    body: String(localized: "Tap to import the file in AvaNevis."),
+                    for: sharedFile.id
+                )
+                if hasBanner { self.status = .waiting(title: sharedFile.title, hasBanner: true) }
             case .failure(let failure):
                 self.status = .failed(failure)
             }
@@ -193,6 +203,7 @@ final class ShareReceiveModel {
 
                 let handleURL: @Sendable (URL?, Bool, (any Error)?) -> Void = { url, needsCoordination, error in
                     guard let url, error == nil else {
+                        log.error("Not handed over: \(error.map(FailureCodes.text) ?? "no file", privacy: .public)")
                         resumeOnce(.failure(error.map(isOutOfSpace) == true ? .notEnoughSpace(needed: nil) : .notHandedOver))
                         return
                     }
@@ -235,6 +246,7 @@ final class ShareReceiveModel {
                             result = copyAt(coordinatedURL)
                         }
                         if let coordError {
+                            log.error("Not coordinated: \(FailureCodes.text(coordError), privacy: .public)")
                             resumeOnce(.failure(isOutOfSpace(coordError) ? .notEnoughSpace(needed: nil) : .notHandedOver))
                         } else {
                             resumeOnce(result)
@@ -382,5 +394,11 @@ private struct ShareRootView: View {
 
     var body: some View {
         ShareView(status: model.status, cancel: cancel, done: done)
+            .task(id: model.status) {
+                // VoiceOver needs its own time to read it.
+                guard case .waiting(_, hasBanner: true) = model.status, !UIAccessibility.isVoiceOverRunning else { return }
+                do { try await Task.sleep(for: .seconds(2.5)) } catch { return }
+                done()
+            }
     }
 }

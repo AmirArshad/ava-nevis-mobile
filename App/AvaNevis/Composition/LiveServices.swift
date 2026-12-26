@@ -9,6 +9,7 @@ import AVSharedFiles
 import AVTranscription
 import Foundation
 import SwiftUI
+import UserNotifications
 
 /// The one place that builds the real services, once per process.
 ///
@@ -54,6 +55,7 @@ final class LiveServices {
     let imports: ImportModel
     /// Files shared from other apps that wait to be imported. One for the whole app.
     let waitingFiles: WaitingFilesModel
+    private let bannerTaps: ReadyBannerTaps
     private let sharedFolder: SharedFileFolder?
     private let importsSettled = ReadinessBox()
     private let launchSequence: LaunchSequence
@@ -143,8 +145,11 @@ final class LiveServices {
             isBusy: { imports.state.recorderIsBusy || imports.state.stage != .idle },
             // It would take away a notice that is told only once.
             hasUnreadNotice: { imports.hasUnreadNotice },
-            openForConfirm: { imports.choose($0) }
+            openForConfirm: { imports.choose($0) },
+            openStraight: { imports.openStraight($0) }
         )
+        bannerTaps = ReadyBannerTaps { id in Task { await waitingFiles.openTapped(id) } }
+        UNUserNotificationCenter.current().delegate = bannerTaps
         imports.onSavedSharedFile = { await waitingFiles.tidyAfterSave() }
         appLock.onUnlock = { Task { await waitingFiles.actOnArrivals() } }
         self.imports = imports
@@ -224,6 +229,7 @@ final class LiveServices {
         if active { await recorder.applicationDidBecomeActive() }
         await transcription.setAppActive(active)
         if active { await imports.appBecameActive() }
+        if active { ReadyBanner.remove() }
         if active, importsSettled.isReady {
             await waitingFiles.removeUnfinished()
             await waitingFiles.refreshAndAct()

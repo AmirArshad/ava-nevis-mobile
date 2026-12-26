@@ -32,8 +32,8 @@ struct ShareView: View {
         switch status {
         case .copying(let fraction):
             copying(fraction)
-        case .waiting(let title):
-            waiting(title)
+        case .waiting(let title, let hasBanner):
+            waiting(title, hasBanner)
         case .failed(let failure):
             failed(failure)
         }
@@ -60,7 +60,7 @@ struct ShareView: View {
         }
     }
 
-    private func waiting(_ title: String) -> some View {
+    private func waiting(_ title: String, _ hasBanner: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             StatusLine(text: String(localized: "Waiting to import"), tone: .success)
                 .font(.headline)
@@ -71,7 +71,7 @@ struct ShareView: View {
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, AvaTheme.groupGap)
-            Text("Open AvaNevis to import this file.")
+            Text(hasBanner ? "Tap the notification or open AvaNevis to import this file." : "Open AvaNevis to import this file.")
                 .font(.subheadline)
                 .foregroundStyle(AvaTheme.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -116,7 +116,7 @@ struct ShareView: View {
     private var announcementKey: AnnouncementKey {
         switch status {
         case .copying: .copying
-        case .waiting(let title): .waiting(title)
+        case .waiting(let title, _): .waiting(title)
         case .failed(let failure): .failed(failure)
         }
     }
@@ -125,7 +125,7 @@ struct ShareView: View {
         switch status {
         case .copying:
             String(localized: "Copying file")
-        case .waiting(let title):
+        case .waiting(let title, _):
             String(localized: "Waiting to import. \(title). Open AvaNevis to import this file.")
         case .failed(let failure):
             String(localized: "Couldn’t copy file. \(Self.reason(for: failure))")
@@ -164,7 +164,7 @@ struct ShareView: View {
 }
 
 #Preview("Waiting") {
-    ShareView(status: .waiting(title: "Planning call.m4a"), cancel: {}, done: {})
+    ShareView(status: .waiting(title: "Planning call.m4a", hasBanner: true), cancel: {}, done: {})
 }
 
 #Preview("Failed") {

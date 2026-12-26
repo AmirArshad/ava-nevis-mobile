@@ -166,6 +166,36 @@ import Testing
         await waiting.load()
         #expect(waiting.notRemoved == nil)
     }
+
+    @Test func aTappedFileWaitsForTheUnlockAndOpensOnce() async {
+        let other = ScriptedShelf.sample()
+        let shelf = ScriptedShelf([file, other])
+        let access = ImportSystem.Value(RecordingStartAccess.locked)
+        var straight: [ImportID] = [], confirmed: [ImportID] = []
+        let waiting = WaitingFilesModel(shelf: shelf, access: { access.value },
+                                        openForConfirm: { confirmed.append($0.id) }, openStraight: { straight.append($0.id) })
+        await waiting.openTapped(file.id)
+        await waiting.refreshAndAct()
+        #expect(straight.isEmpty)
+        access.value = .open
+        await waiting.actOnArrivals()
+        await waiting.refreshAndAct()
+        #expect(straight == [file.id])
+        #expect(confirmed.isEmpty)
+        #expect(waiting.takeTabSwitch())
+        // Also one that was shown before.
+        await waiting.openTapped(other.id)
+        #expect(straight == [file.id, other.id])
+    }
+
+    @Test func aTapOnAFileThatIsGoneOpensNothing() async {
+        let shelf = ScriptedShelf([])
+        var straight: [ImportID] = []
+        let waiting = WaitingFilesModel(shelf: shelf, openStraight: { straight.append($0.id) })
+        await waiting.openTapped(file.id)
+        #expect(straight.isEmpty)
+        #expect(!waiting.takeTabSwitch())
+    }
 }
 
 /// A waiting file in the import itself.
@@ -232,5 +262,52 @@ import Testing
         #expect(model.currentSharedID == nil)
         #expect(bench.refusal != nil)
         #expect(tidied.value == 0)
+    }
+
+    @Test func aTappedFileIsImportedAndItsRecordingOpenedOnce() async {
+        for isOpenAlready in [false, true] {
+            let (bench, _) = bench(ScriptedImporter(.success(ScriptedImporter.sample())))
+            if isOpenAlready {
+                bench.model.choose(file)
+                #expect(await eventually { bench.model.state.stage == .confirming })
+            }
+            bench.model.openStraight(file)
+            #expect(await eventually { bench.model.recordingToOpen != nil })
+            #expect(bench.model.hasSavedSharedFile)
+            #expect(await bench.importer.ids == [file.id])
+            #expect(bench.model.takeRecordingToOpen() == ScriptedImporter.sampleRecording.recordingID)
+            #expect(bench.model.takeRecordingToOpen() == nil)
+            bench.removeDefaults()
+        }
+    }
+
+    @Test func aTappedFileStopsAtTheQuestionWithoutAnEngine() async {
+        let bench = ImportBench(engine: nil)
+        defer { bench.removeDefaults() }
+        bench.model.openStraight(file)
+        #expect(await eventually { bench.model.state.stage == .confirming })
+        await bench.model.refresh()
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(bench.model.state.stage == .confirming)
+        #expect(await bench.importer.ids.isEmpty)
+        // Started by hand after that, it goes the usual way.
+        bench.model.start()
+        #expect(await eventually { bench.saved != nil })
+        #expect(bench.model.recordingToOpen == nil)
+    }
+
+    @Test func aTappedFileDisturbsNothing() async {
+        let (bench, _) = bench(ScriptedImporter(.success(ScriptedImporter.sample())))
+        defer { bench.removeDefaults() }
+        await bench.follow()
+        await bench.choose()
+        bench.model.openStraight(file)
+        #expect(bench.model.currentSharedID == nil)
+        #expect(bench.model.state.stage == .confirming)
+        bench.model.cancel()
+        await bench.record()
+        bench.model.openStraight(file)
+        #expect(bench.model.currentSharedID == nil)
+        #expect(bench.refusal == nil)
     }
 }

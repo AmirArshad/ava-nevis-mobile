@@ -81,15 +81,20 @@ struct RootView: View {
         .onChange(of: waiting?.tabSwitchToken, initial: true) { _, token in
             if token != nil, waiting?.takeTabSwitch() == true { tab = .importing }
         }
+        .onChange(of: imports?.recordingToOpen, initial: true) { _, id in
+            if id != nil, let id = imports?.takeRecordingToOpen() { open(id) }
+        }
         .recoveryOffer(when: preferences.firstLaunchDone)
         .fullScreenCover(isPresented: firstLaunchShown) {
             FirstLaunchFlow(onFinished: { Task { await waiting?.actOnArrivals() } })
         }
-        .onOpenRecording { id in
-            historyOpening = HistorySelection(id)
-            historyToken += 1
-            tab = .history
-        }
+        .onOpenRecording { open($0) }
+    }
+
+    private func open(_ id: RecordingID) {
+        historyOpening = HistorySelection(id)
+        historyToken += 1
+        tab = .history
     }
 
     /// First launch is shown until it is finished or skipped. It sets

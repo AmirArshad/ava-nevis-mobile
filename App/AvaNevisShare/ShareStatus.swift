@@ -6,7 +6,8 @@ enum ShareStatus: Equatable, Sendable {
     /// The system brings the file, or it is being copied. `nil` while nobody knows how far it is.
     case copying(fraction: Double?)
     /// The whole copy is on this device's disk. Never shown before that.
-    case waiting(title: String)
+    /// `hasBanner`: a notification leads to the file, and the sheet closes by itself.
+    case waiting(title: String, hasBanner: Bool)
     /// Nothing was kept.
     case failed(ShareFailure)
 }

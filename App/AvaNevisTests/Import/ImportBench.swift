@@ -40,7 +40,8 @@ final class ImportSystem {
             holdTime: {
                 self.timesHeld += 1
                 return { self.timesGivenBack += 1 }
-            }
+            },
+            pauseBeforeSecondTry: .zero
         )
     }
 }

@@ -4,12 +4,41 @@ import Foundation
 import PhotosUI
 import SwiftUI
 import Synchronization
+import os
 
 /// Brings a video from Photos into a folder of the app's own.
 struct VideoTransfer: Sendable {
     /// Returns where the video is, inside the given folder. Reports how far it is, when the
     /// system says so. Cancel the task to give up.
     var load: @Sendable (_ inbox: URL, _ progress: @escaping @Sendable (Double) -> Void) async throws -> URL
+
+    fileprivate static let log = Logger(subsystem: "AvaNevis", category: "import")
+
+    /// Photos brings a video from iCloud by itself and is waited for. It can still refuse one,
+    /// and hand over the same video a moment later. So what can pass is tried once more.
+    func triedTwice(pause: Duration) -> VideoTransfer {
+        VideoTransfer { inbox, progress in
+            do {
+                return try await load(inbox, progress)
+            } catch {
+                let codes = FailureCodes.text(error)
+                guard !Task.isCancelled, ImportFailure(fetching: error, from: .photos).canPass else {
+                    Self.log.error("Video from Photos: \(codes, privacy: .public)")
+                    throw error
+                }
+                Self.log.error("Video from Photos, trying again: \(codes, privacy: .public)")
+            }
+            try await Task.sleep(for: pause)
+            do {
+                let file = try await load(inbox, progress)
+                Self.log.notice("Video from Photos: the second try worked")
+                return file
+            } catch {
+                Self.log.error("Video from Photos, second try: \(FailureCodes.text(error), privacy: .public)")
+                throw error
+            }
+        }
+    }
 }
 
 extension VideoTransfer {
@@ -77,6 +106,7 @@ struct HandedOverVideo: Transferable, Sendable {
     }
 
     private static func refusal(_ code: Int32) -> ImportError {
-        code == ENOSPC || code == EDQUOT ? .notEnoughSpace(needed: nil) : .notReadable
+        VideoTransfer.log.error("Video from Photos could not be taken over: errno \(code)")
+        return code == ENOSPC || code == EDQUOT ? .notEnoughSpace(needed: nil) : .notReadable
     }
 }

@@ -13,6 +13,8 @@ struct ImportEnvironment: Sendable {
     var fetch: @Sendable (URL) async throws -> Void
     /// Asks for time in the background, and returns what gives it back.
     var holdTime: @MainActor @Sendable () -> @MainActor () -> Void
+    /// Between a refusal by Photos and the second try.
+    var pauseBeforeSecondTry: Duration = .seconds(2)
 
     static let live = ImportEnvironment(
         openAccess: { $0.startAccessingSecurityScopedResource() },

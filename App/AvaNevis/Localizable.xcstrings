@@ -1647,6 +1647,15 @@
     "Notify me if a recording is interrupted" : {
 
     },
+    "Tap to import the file in AvaNevis." : {
+
+    },
+    "Tap the notification or open AvaNevis to import this file." : {
+
+    },
+    "Notify me when a shared file is ready" : {
+
+    },
     "OK" : {
 
     },

@@ -37,6 +37,8 @@ private struct ImportContent: View {
     @State private var isChoosingFile = false
     @State private var isChoosingVideo = false
     @State private var video: PhotosPickerItem?
+    /// The person has not been asked about notifications yet.
+    @State private var canAskForNotifications = false
     @State private var scroll = ScrollPosition(edge: .top)
     /// Of everything between the bars.
     @State private var height: CGFloat = 0
@@ -117,6 +119,9 @@ private struct ImportContent: View {
         .onAppear { model.isOnScreen = true }
         .onDisappear { model.isOnScreen = false }
         .task(id: model.choice.request) { await model.refresh() }
+        .task(id: model.hasSavedSharedFile) {
+            canAskForNotifications = model.hasSavedSharedFile ? await RecordEnvironment.live.canAskForNotifications() : false
+        }
         .onChange(of: display.showsSources) { scroll.scrollTo(edge: .top) }
         .onChange(of: waiting?.notRemoved) { _, title in
             guard title != nil else { return }
@@ -158,6 +163,18 @@ private struct ImportContent: View {
                 sourceButton("Choose from Photos", "Video", symbol: "photo.on.rectangle") { isChoosingVideo = true }
             }
             .disabled(!display.canChoose)
+            // Where it moves nothing above it. Only a tap on it asks for the permission.
+            if canAskForNotifications {
+                Button("Notify me when a shared file is ready", systemImage: "bell") {
+                    Task {
+                        _ = await RecordEnvironment.live.requestNotifications()
+                        canAskForNotifications = await RecordEnvironment.live.canAskForNotifications()
+                    }
+                }
+                .contentButton(.quiet)
+                .font(.subheadline)
+                .padding(.top, AvaTheme.gap)
+            }
             Text(ImportWording.original)
                 .font(.footnote)
                 .foregroundStyle(AvaTheme.secondary)

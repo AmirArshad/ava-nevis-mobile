@@ -220,6 +220,35 @@ import Testing
         #expect(await bench.importer.inspected.isEmpty)
     }
 
+    @Test func aVideoThatPhotosRefusesOnceIsAskedForAgain() async {
+        let refused = NSError(domain: NSCocoaErrorDomain, code: NSFileReadNoPermissionError)
+        let offline = NSError(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet)
+        for (error, failures, tries, works) in [
+            (refused as any Error, 1, 2, true), (ImportError.notReadable, 1, 2, true), (refused, 9, 2, false),
+            (offline, 9, 1, false), (ImportError.notEnoughSpace(needed: nil), 9, 1, false),
+        ] {
+            let bench = ImportBench(), asked = ImportSystem.Value(0)
+            bench.model.choose(VideoTransfer { inbox, progress in
+                asked.value += 1
+                if asked.value <= failures { throw error }
+                return try await VideoTransfer.copying.load(inbox, progress)
+            })
+            #expect(await eventually { works ? bench.model.state.stage == .confirming : bench.refusal != nil })
+            #expect(asked.value == tries, "\(error)")
+            bench.model.cancel()
+            await bench.expectEverythingGivenBack(opened: 0)
+            bench.removeDefaults()
+        }
+    }
+
+    @Test func theLogHoldsCodesAndNoNames() {
+        let inner = NSError(domain: NSPOSIXErrorDomain, code: 1, userInfo: [NSFilePathErrorKey: "/Planning call.mov"])
+        let error = NSError(domain: NSCocoaErrorDomain, code: 257, userInfo: [
+            NSLocalizedDescriptionKey: "Planning call.mov", NSUnderlyingErrorKey: inner,
+        ])
+        #expect(FailureCodes.text(error) == "NSCocoaErrorDomain 257 < NSPOSIXErrorDomain 1")
+    }
+
     @Test func noRoomForTheCopyIsSaid() async {
         for (transfer, importer) in [
             (VideoTransfer { _, _ in throw ImportError.notEnoughSpace(needed: nil) }, ScriptedImporter(.success(ScriptedImporter.sample()))),

@@ -21,6 +21,14 @@ final class ImportModel {
     /// Why a file that arrived was not taken. What runs meanwhile goes on.
     private var refusal: String?
 
+    /// The last recording saved came from another app's share button.
+    private(set) var hasSavedSharedFile = false
+    /// Saved after a tap on the notification: one window opens it. Claimed once via
+    /// `takeRecordingToOpen()`.
+    private(set) var recordingToOpen: RecordingID?
+    /// This file is imported without the question, and its recording opened.
+    @ObservationIgnored private var straightThrough: ImportID?
+
     /// The Import tab can be seen, and moves the focus of VoiceOver to a result itself.
     @ObservationIgnored var isOnScreen = false
     /// Called once a shared file's recording has been saved to the library, so its waiting copy
@@ -152,6 +160,32 @@ final class ImportModel {
     /// A file that waits. It stays in the list until its recording is saved.
     func choose(_ file: SharedFile) { choose(file.file, from: .shared(file.id)) }
 
+    /// The person tapped the notification for this file: it is imported as Settings say, and its
+    /// recording opened. Whatever needs a decision stops at the confirm step. A file that is
+    /// being decided on or imported stays.
+    func openStraight(_ file: SharedFile) {
+        if currentSharedID != file.id {
+            guard state.stage == .idle, !state.recorderIsBusy else { return }
+            choose(file)
+        }
+        guard currentSharedID == file.id else { return }
+        straightThrough = file.id
+        if state.stage == .confirming { Task { await startStraight(file.id) } }
+    }
+
+    /// Only when a transcript will come of it.
+    private func startStraight(_ id: ImportID) async {
+        await refresh()
+        guard straightThrough == id, currentSharedID == id, state.stage == .confirming else { return }
+        if case .transcribe = plan { start() }
+        if state.stage == .confirming { straightThrough = nil }
+    }
+
+    func takeRecordingToOpen() -> RecordingID? {
+        defer { recordingToOpen = nil }
+        return recordingToOpen
+    }
+
     /// A video from Photos is not a file yet: it is brought into a folder first, and then goes
     /// the way of every other file.
     func choose(_ video: VideoTransfer) {
@@ -162,7 +196,7 @@ final class ImportModel {
             do {
                 inbox = try await importer.makeInbox()
                 file.inbox = inbox
-                url = try await video.load(inbox) { fraction in
+                url = try await video.triedTwice(pause: system.pauseBeforeSecondTry).load(inbox) { fraction in
                     Task { @MainActor in self.report(fraction, isCurrent) }
                 }
             } catch {
@@ -206,6 +240,8 @@ final class ImportModel {
     ) {
         abandon()
         latest = nil
+        hasSavedSharedFile = false
+        recordingToOpen = nil
         refusal = nil
         unfinished = []
         jobWatch?.cancel()
@@ -246,6 +282,7 @@ final class ImportModel {
             $0.candidate = candidate
         }
         announce(ImportWording.readyToImport)
+        if let id = currentSharedID, straightThrough == id { await startStraight(id) }
     }
 
     private static func name(of url: URL) -> String { url.deletingPathExtension().lastPathComponent }
@@ -278,8 +315,12 @@ final class ImportModel {
             case .success(let recording):
                 // On its own: a Cancel that came too late must not keep the copy.
                 if isShared, let onSavedSharedFile { await Task { await onSavedSharedFile() }.value }
+                let opens = importID == straightThrough
                 await end(.saved(.init(recording: recording)))
+                hasSavedSharedFile = isShared && isShowing(recording.recordingID)
                 await handOver(recording.recordingID, options: options)
+                // Not over what the person has begun since.
+                if opens, isShowing(recording.recordingID), !state.recorderIsBusy { recordingToOpen = recording.recordingID }
             case .failure(let error):
                 await end(.refused(error))
             }
@@ -336,6 +377,7 @@ final class ImportModel {
     }
 
     private func reset() {
+        straightThrough = nil
         currentSharedID = nil
         change { $0 = ImportState(recorderIsBusy: $0.recorderIsBusy) }
     }
@@ -345,6 +387,7 @@ final class ImportModel {
         guard let file else { return }
         self.file = nil
         currentSharedID = nil
+        straightThrough = nil
         work?.cancel()
         run { [self] _ in await letGo(file) }
     }

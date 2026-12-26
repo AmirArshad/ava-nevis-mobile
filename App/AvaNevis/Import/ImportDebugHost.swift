@@ -66,7 +66,7 @@ struct ImportDebugHost: View {
         switch state {
         case .sharecopying: .copying(fraction: 0.42)
         case .sharecopyingunknown: .copying(fraction: nil)
-        case .sharewaiting: .waiting(title: "Planning call.m4a")
+        case .sharewaiting: .waiting(title: "Planning call.m4a", hasBanner: true)
         case .sharefailed: .failed(.notEnoughSpace(needed: 1_260_000_000))
         default: nil
         }
