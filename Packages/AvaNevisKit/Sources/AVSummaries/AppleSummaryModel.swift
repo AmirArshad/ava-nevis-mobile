@@ -21,7 +21,8 @@ struct AppleSummaryModel: SummaryModel {
 
     func supports(language: String) async -> Bool { model.supportsLocale(Locale(identifier: language)) }
 
-    func contextTokens() async -> Int { model.contextSize }
+    /// A simulator says 0. The first of these models had 4096.
+    func contextTokens() async -> Int { model.contextSize > 0 ? model.contextSize : 4096 }
 
     func pieceOverhead(language: String) async -> Int {
         let instructions = Self.pieceInstructions(language)

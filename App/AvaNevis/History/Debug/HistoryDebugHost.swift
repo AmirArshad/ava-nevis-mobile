@@ -3,6 +3,7 @@ import AVCapture
 import AVCore
 import AVEncoding
 import AVLibrary
+import AVTranscription
 import SwiftUI
 
 /// Shows History on a library made for looking at it.
@@ -22,6 +23,8 @@ import SwiftUI
 /// at its last ones, `attentionlast` at the leftover files),
 /// `attentionexport`, `attentionexported`, `attentionnotices`, `attentionfailed` (the list cannot
 /// be read) and `attentionsheet` (the recovery sheet).
+/// For the Summary side of a recording's page, any state of `SummaryFixture.State`, such as `summary`,
+/// `summaryrunning` or `summarydesktop`.
 /// Everything is written to a temporary folder by the real library and the real
 /// encoder. Add `-HistoryAutoplay YES` to start playback (`detail`) and
 /// `-HistoryQuery <text>` to search (`list`). `-HistorySidebar YES` opens the iPad's sidebar.
@@ -58,6 +61,7 @@ struct HistoryDebugHost: View {
     @State private var host = HistoryHost(openModelSetup: {})
     @State private var questions = AttentionQuestions()
     private let page = UserDefaults.standard.string(forKey: "HistoryPreview").flatMap(Page.init) ?? .list
+    private let summary = UserDefaults.standard.string(forKey: "HistoryPreview").flatMap(SummaryFixture.State.init)
 
     var body: some View {
         Group {
@@ -84,17 +88,24 @@ struct HistoryDebugHost: View {
             do {
                 fixture = try await HistoryFixture.make(
                     empty: [.empty, .onlydeleted, .deletednone, .deletedunread].contains(page),
-                    short: page == .short || page.isHandmade || page.kept != .nothing,
+                    short: summary != nil || page == .short || page.isHandmade || page.kept != .nothing,
                     deleted: [.empty, .deletednone, .deletedunread].contains(page) ? [] : HistoryFixture.deletedEntries(),
                     unreadable: page == .deletedunread ? 1 : 0,
                     kept: page.kept, listFails: page == .attentionfailed, exportHangs: page == .attentionexport,
-                    handmade: page.isHandmade
+                    handmade: page.isHandmade,
+                    summary: summary
                 )
             } catch { problem = "\(error)" }
         }
     }
 
     @ViewBuilder private func screen(_ fixture: HistoryFixture) -> some View {
+        if let summary {
+            HistoryScreen(selection: (summary == .summaryfa ? fixture.persian : fixture.garden).map { HistorySelection($0) })
+        } else { page(fixture) }
+    }
+
+    @ViewBuilder private func page(_ fixture: HistoryFixture) -> some View {
         switch page {
         case .list, .empty, .states, .short, .onlydeleted: HistoryScreen()
         case .search: HistoryScreen(selection: fixture.garden.map { HistorySelection($0, at: 18) })
@@ -186,7 +197,7 @@ struct HistoryFixture {
 
     static func make(empty: Bool, short: Bool = false, deleted: [DeletedRecording] = [], unreadable: Int = 0,
                      kept: AttentionFixture.Kept = .nothing, listFails: Bool = false, exportHangs: Bool = false,
-                     handmade: Bool = false) async throws -> HistoryFixture {
+                     handmade: Bool = false, summary: SummaryFixture.State? = nil) async throws -> HistoryFixture {
         let root = FileManager.default.temporaryDirectory.appending(path: "HistoryPreview", directoryHint: .isDirectory)
         // Written by an earlier run of this preview only.
         try? FileManager.default.removeItem(at: root)
@@ -200,9 +211,12 @@ struct HistoryFixture {
         let recorder: any Recorder = kept.isReal
             ? CaptureRecorder(directories: directories, encoders: OpusFileEncoderFactory(), library: real, makeSource: { SyntheticAudioSource() })
             : previewRecorder
+        let environment = RunEnvironment.current()
+        let summaries = summary.map { SummaryFixture($0, deviceModel: environment.deviceModel, deviceName: environment.deviceName) }
         let services = AppServices(
             recorder: recorder, library: library, transcription: jobs, models: PreviewModels(),
-            audioDecoder: AudioFileDecoder(), directories: directories
+            audioDecoder: AudioFileDecoder(), directories: directories,
+            summaries: summaries ?? NoSummaries(), summaryService: summaries ?? NoSummaries()
         )
         var fixture = HistoryFixture(
             services: services, actions: RecordingActions(library: library, transcription: jobs),

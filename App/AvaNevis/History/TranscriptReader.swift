@@ -9,6 +9,8 @@ struct TranscriptReader<Header: View>: View {
     let player: PlayerModel
     /// From a search hit. Another hit in the same recording changes it.
     let openAt: TimeInterval?
+    /// `false` where the player is at that place already.
+    var seeksOnOpening = true
     @ViewBuilder let header: Header
 
     @State private var isFollowing = true
@@ -98,7 +100,7 @@ struct TranscriptReader<Header: View>: View {
     private func open(on page: ScrollViewProxy) {
         guard !hasOpened, let openAt, let index = timeline.lineIndex(startingNear: openAt) else { return }
         hasOpened = true
-        player.seek(to: openAt)
+        if seeksOnOpening { player.seek(to: openAt) }
         Task {
             // The lazy column has to exist before it can be scrolled.
             try? await Task.sleep(for: .milliseconds(50))

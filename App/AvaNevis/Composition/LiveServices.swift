@@ -6,6 +6,7 @@ import AVIntents
 import AVLibrary
 import AVModels
 import AVSharedFiles
+import AVSummaries
 import AVTranscription
 import Foundation
 import SwiftUI
@@ -25,6 +26,7 @@ final class LiveServices {
     let library: FileRecordingLibrary
     let transcription: TranscriptionQueue
     let models: PinnedModelStore
+    let summaryService: DeviceSummaries
     let speechAssets: AppleSpeechAssets
     let gate = HeavyWorkGate()
     let backup: DeviceBackupSetting
@@ -96,13 +98,19 @@ final class LiveServices {
         self.models = models
         self.speechAssets = speechAssets
         backup = DeviceBackupSetting(library: library, directories: directories, sharedFiles: sharedFolder)
+        let environment = RunEnvironment.current()
+        summaryService = DeviceSummaries(library: library, gate: gate, device: SummaryDevice(
+            model: environment.deviceModel, name: environment.deviceName, osVersion: environment.osVersion, appVersion: environment.appVersion
+        ))
         services = AppServices(
             recorder: recorder,
             library: library,
             transcription: transcription,
             models: models,
             audioDecoder: decoder,
-            directories: directories
+            directories: directories,
+            summaries: library,
+            summaryService: summaryService
         )
         memoryWarnings = MemoryWarnings(handler: transcription)
         needsAttention = NeedsAttentionModel(services: services)
@@ -205,6 +213,10 @@ final class LiveServices {
                 self.alerts = alerts
                 self.needsAttention.follow()
                 self.imports.follow()
+                Task { [recorder = self.recorder, summaryService = self.summaryService] in
+                    // A recording goes first, from its first moment to the last.
+                    for await status in await recorder.statusStream() { await summaryService.setRecording(status.phase != .idle) }
+                }
             },
             settleImports: {
                 await self.waitingFiles.removeUnfinished()
@@ -228,6 +240,7 @@ final class LiveServices {
     func sceneBecameActive(_ active: Bool) async {
         if active { await recorder.applicationDidBecomeActive() }
         await transcription.setAppActive(active)
+        await summaryService.setAppActive(active)
         if active { await imports.appBecameActive() }
         if active { ReadyBanner.remove() }
         if active, importsSettled.isReady {

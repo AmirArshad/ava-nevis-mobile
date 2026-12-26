@@ -1,6 +1,192 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "%@ to %@" : {
+
+    },
+    "Another %@" : {
+
+    },
+    "Apple Intelligence can’t summarise %@ on this %@." : {
+
+    },
+    "Apple Intelligence declined to summarise this recording." : {
+
+    },
+    "Apple Intelligence gave no usable answer." : {
+
+    },
+    "Apple Intelligence is busy. Try again later." : {
+
+    },
+    "Apple Intelligence is still getting ready. Try again later." : {
+
+    },
+    "Cancel summary" : {
+
+    },
+    "Computer" : {
+
+    },
+    "Couldn’t make a summary" : {
+
+    },
+    "Delete this summary" : {
+
+    },
+    "Delete this summary?" : {
+
+    },
+    "Details may be wrong. Check the recording." : {
+
+    },
+    "Key points" : {
+
+    },
+    "Key questions and answers" : {
+
+    },
+    "Made on another %@" : {
+
+    },
+    "Made on this %@" : {
+
+    },
+    "Made on your computer" : {
+
+    },
+    "Make a summary" : {
+
+    },
+    "Make again" : {
+
+    },
+    "Make another summary?" : {
+
+    },
+    "Make on this %@" : {
+
+    },
+    "Make the summary again?" : {
+
+    },
+    "Making summary" : {
+
+    },
+    "Making summary · Part %lld of %lld" : {
+
+    },
+    "Next steps" : {
+
+    },
+    "Open questions" : {
+
+    },
+    "Outcomes and takeaways" : {
+
+    },
+    "Part %lld of %lld" : {
+
+    },
+    "Pauses when you leave the app and continues when you return." : {
+
+    },
+    "Permanently deletes the summary made in this app. The recording and transcript stay." : {
+
+    },
+    "Permanently deletes the summary made on your computer. The recording and transcript stay." : {
+
+    },
+    "Preparing summary" : {
+
+    },
+    "Replaces the summary made in this app once the new one is saved." : {
+
+    },
+    "Saving summary" : {
+
+    },
+    "Show" : {
+
+    },
+    "Summary" : {
+
+    },
+    "Summary actions" : {
+
+    },
+    "Summary cancelled" : {
+
+    },
+    "Summary paused" : {
+
+    },
+    "Summary ready" : {
+
+    },
+    "Summary shown" : {
+
+    },
+    "The summary was not deleted" : {
+
+    },
+    "The summary was not shared" : {
+
+    },
+    "The transcript changed while the summary was being made." : {
+
+    },
+    "The transcript has changed since this summary was made." : {
+
+    },
+    "There isn’t enough speech to summarise." : {
+
+    },
+    "These parts are not in the summary: %@" : {
+
+    },
+    "This %@" : {
+
+    },
+    "This %@ can’t run Apple Intelligence." : {
+
+    },
+    "This summary could not be read." : {
+
+    },
+    "This summary is no longer in the library." : {
+
+    },
+    "This summary may be in the wrong language." : {
+
+    },
+    "Try again." : {
+
+    },
+    "Turn on Apple Intelligence in Settings to make a summary." : {
+
+    },
+    "Uses Apple Intelligence on this %@. %@" : {
+
+    },
+    "Waiting for another transcription or summary" : {
+
+    },
+    "Waiting for recording to stop" : {
+
+    },
+    "When: %@" : {
+
+    },
+    "Who: %@" : {
+
+    },
+    "Your computer’s summary is kept. You can switch between the two." : {
+
+    },
+    "this language" : {
+
+    },
     "%lld other files waiting" : {
 
     },

@@ -96,9 +96,16 @@ private struct RecordingDetailContent: View {
     let id: RecordingID
     let position: TimeInterval?
     private let library: any RecordingLibrary
+    #if DEBUG
+    private let debugSummaries: SummaryFixture?
+    #endif
     @State private var model: RecordingDetailModel
     @State private var player: PlayerModel
     @State private var actions: RecordingActions
+    @State private var summary: RecordingSummaryModel
+    @State private var page = DetailPage.first
+    /// The transcript was left for the summary and comes back at the place that plays.
+    @State private var hasLeftTranscript = false
     @State private var titleHidden = false
     @FocusState private var editingTitle: Bool
     @Environment(\.dismiss) private var dismiss
@@ -111,6 +118,10 @@ private struct RecordingDetailContent: View {
         _model = State(initialValue: RecordingDetailModel(id: id, library: services.library, transcription: services.transcription))
         _player = State(initialValue: PlayerModel(services: services))
         _actions = State(initialValue: RecordingActions(library: services.library, transcription: services.transcription))
+        #if DEBUG
+        debugSummaries = services.summaries as? SummaryFixture
+        #endif
+        _summary = State(initialValue: RecordingSummaryModel(id: id, services: services))
     }
 
     var body: some View {
@@ -137,22 +148,65 @@ private struct RecordingDetailContent: View {
         .navigationTitle(model.recording?.title ?? "")
         .navigationBarTitleDisplayMode(.inline)
         .task { await model.run() }
+        .task { await summary.run() }
+        // Another search hit in this recording is a place in its transcript.
+        .onChange(of: position) {
+            hasLeftTranscript = false
+            page = .transcript
+        }
         // Back to the list. Beside the list there is nothing to go back to; the page then says it is gone.
         .onChange(of: model.phase) { if model.phase == .gone, isPresented { dismiss() } }
         .recordingActions(actions)
+        .summaryQuestions(summary)
+        #if DEBUG
+        .task(id: summary.summaries) {
+            // Not while the page is still coming in.
+            try? await Task.sleep(for: .milliseconds(700))
+            if !Task.isCancelled, let fixture = debugSummaries, let question = fixture.question(for: summary.shown) { summary.question = question }
+        }
+        #endif
+    }
+
+    /// Nothing to switch to without a transcript or a summary.
+    private var hasPages: Bool { model.transcript?.segments.isEmpty == false || !summary.summaries.isEmpty }
+
+    @ViewBuilder private func content(_ row: HistoryRow) -> some View {
+        if page == .summary, hasPages {
+            SummaryPage(model: summary, player: player) { header(row) }
+        } else {
+            TranscriptReader(timeline: model.timeline, player: player, openAt: hasLeftTranscript ? playingLine : position,
+                             seeksOnOpening: !hasLeftTranscript) {
+                header(row)
+                TranscriptStatus(row: row, transcript: model.transcript, problem: model.transcriptProblem, actions: actions)
+                if model.olderCount != 0 {
+                    OlderTranscriptsButton(count: model.olderCount) {
+                        // The sheet has a player of its own.
+                        player.pause()
+                        actions.sheet = .olderTranscripts(row.recording)
+                    }
+                }
+            }
+        }
+    }
+
+    private var playingLine: TimeInterval? {
+        guard let index = player.cursor?.index, model.timeline.lines.indices.contains(index) else { return nil }
+        return model.timeline.lines[index].start
+    }
+
+    private func header(_ row: HistoryRow) -> some View {
+        RecordingHeader(row: row, timeline: model.timeline, actions: actions, player: player, editing: $editingTitle, makesRoom: page == .summary)
+            .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).minY < -40 } action: { titleHidden = $0 }
     }
 
     private func reader(_ row: HistoryRow) -> some View {
-        TranscriptReader(timeline: model.timeline, player: player, openAt: position) {
-            RecordingHeader(row: row, timeline: model.timeline, actions: actions, player: player, editing: $editingTitle)
-                .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).minY < -40 } action: { titleHidden = $0 }
-            TranscriptStatus(row: row, transcript: model.transcript, problem: model.transcriptProblem, actions: actions)
-            if model.olderCount != 0 {
-                OlderTranscriptsButton(count: model.olderCount) {
-                    // The sheet has a player of its own.
-                    player.pause()
-                    actions.sheet = .olderTranscripts(row.recording)
-                }
+        content(row)
+        .safeAreaBar(edge: .top, spacing: 0) {
+            if hasPages {
+                DetailPagePicker(page: Binding { page } set: {
+                    if page == .transcript { hasLeftTranscript = true }
+                    page = $0
+                })
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { PlayerBar(player: player, markers: model.timeline.markers) }
@@ -206,9 +260,15 @@ private struct RecordingHeader: View {
     let actions: RecordingActions
     let player: PlayerModel
     let editing: FocusState<Bool>.Binding
+    /// At the largest text the facts fill a screen, and the summary would start below it.
+    var makesRoom = false
     @State private var title = ""
-    @State private var expanded = true
+    /// What the person chose.
+    @State private var choice: Bool?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var expanded: Bool { choice ?? !(makesRoom && typeSize.isAccessibilitySize) }
 
     private var recording: Recording { row.recording }
 
@@ -227,7 +287,7 @@ private struct RecordingHeader: View {
                     .accessibilityHint("Shows what made this transcript")
                 }
                 Button {
-                    withAnimation(reduceMotion ? nil : .snappy) { expanded.toggle() }
+                    withAnimation(reduceMotion ? nil : .snappy) { choice = !expanded }
                 } label: {
                     Image(systemName: expanded ? "chevron.up" : "chevron.down")
                         .font(.subheadline.weight(.semibold))

@@ -5,8 +5,18 @@ struct TimestampChip: View {
     enum State { case upcoming, active, played }
 
     let seconds: TimeInterval
-    let state: State
+    /// `nil` where the time belongs to no line that can be playing.
+    let state: State?
     let seek: () -> Void
+
+    private var spokenState: Text {
+        switch state {
+        case .active: Text("Current line")
+        case .played: Text("Played")
+        case .upcoming: Text("Upcoming")
+        case nil: Text(verbatim: "")
+        }
+    }
 
     var body: some View {
         Button(action: seek) {
@@ -25,7 +35,7 @@ struct TimestampChip: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Jump to \(DurationText.spoken(seconds))")
-        .accessibilityValue(state == .active ? "Current line" : state == .played ? "Played" : "Upcoming")
+        .accessibilityValue(spokenState)
         .accessibilityAddTraits(state == .active ? .isSelected : [])
     }
 }

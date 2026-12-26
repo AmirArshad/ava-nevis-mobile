@@ -14,6 +14,8 @@ enum HistoryText {
         case let error as TranscriptionError: transcription(error)
         case let error as AudioFileError: audio(error)
         case let error as PlaybackFailure: playback(error)
+        case SummarySaveError.notFound: String(localized: "This summary is no longer in the library.")
+        case SummarySaveError.transcriptChanged: String(localized: "The transcript changed while the summary was being made.")
         default: error.localizedDescription
         }
     }

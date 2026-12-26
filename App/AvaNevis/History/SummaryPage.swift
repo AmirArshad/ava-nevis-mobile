@@ -1,0 +1,368 @@
+import AVCore
+import AVTranscription
+import SwiftUI
+
+/// The two sides of a recording's page.
+enum DetailPage: Hashable, CaseIterable {
+    case transcript, summary
+
+    static var first: DetailPage {
+        #if DEBUG
+        if UserDefaults.standard.string(forKey: "HistoryPreview")?.hasPrefix("summary") == true { return .summary }
+        #endif
+        return .transcript
+    }
+
+    var title: LocalizedStringKey {
+        switch self {
+        case .transcript: "Transcript"
+        case .summary: "Summary"
+        }
+    }
+}
+
+struct DetailPagePicker: View {
+    @Binding var page: DetailPage
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let picker = Picker("Show", selection: $page) {
+            ForEach(DetailPage.allCases, id: \.self) { Text($0.title) }
+        }
+        Group {
+            // The words do not fit side by side.
+            if typeSize.isAccessibilitySize {
+                picker.pickerStyle(.menu).frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                picker.pickerStyle(.segmented)
+            }
+        }
+        .frame(maxWidth: AvaTheme.readingWidth - 2 * AvaTheme.gap)
+        .padding(.horizontal, AvaTheme.inset)
+        .padding(.bottom, AvaTheme.gap)
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// The summary as one reading column: what is going on, what to be careful about, and the text.
+struct SummaryPage<Header: View>: View {
+    let model: RecordingSummaryModel
+    let player: PlayerModel
+    @ViewBuilder let header: Header
+    @Environment(\.scenePhase) private var scenePhase
+    #if DEBUG
+    @State private var place = ScrollPosition(edge: .top)
+    #endif
+    private let thisModel = RunEnvironment.current().deviceModel
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: AvaTheme.inset) {
+                header
+                Group {
+                    if let shown = model.shown { SummarySourceRow(model: model, summary: shown, thisModel: thisModel) }
+                    SummaryStatus(model: model)
+                    if let shown = model.shown { SummaryBody(summary: shown, model: model, player: player).id(shown.id) }
+                }
+                .padding(.horizontal, AvaTheme.gap)
+            }
+            .frame(maxWidth: AvaTheme.readingWidth)
+            .padding(.horizontal, AvaTheme.gap)
+            .padding(.bottom, AvaTheme.section)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        #if DEBUG
+        .scrollPosition($place)
+        .task {
+            let start = UserDefaults.standard.double(forKey: "SummaryScroll")
+            guard start > 0 else { return }
+            try? await Task.sleep(for: .seconds(1))
+            place.scrollTo(y: start)
+        }
+        #endif
+        .onChange(of: scenePhase) {
+            if scenePhase == .active { Task { await model.refreshAvailability() } }
+        }
+    }
+}
+
+// MARK: - Making one
+
+/// The offer, the work, or why there is neither.
+private struct SummaryStatus: View {
+    let model: RecordingSummaryModel
+
+    var body: some View {
+        if let job = model.job, model.isWorking {
+            work(job)
+        } else if let failure = model.failure {
+            InfoCard(title: String(localized: "Couldn’t make a summary"), purpose: SummaryWording.failure(failure), tone: .error) {
+                Button("Try again", systemImage: "arrow.clockwise") { model.make() }.contentButton(.secondary)
+            }
+        } else if let problem = model.problem {
+            StatusLine(text: problem, tone: .error)
+        } else if model.shown == nil, let availability = model.availability {
+            offer(availability)
+        }
+    }
+
+    private func work(_ job: SummaryJobState) -> some View {
+        VStack(alignment: .leading, spacing: AvaTheme.inset) {
+            line(job)
+            if job != .saving {
+                Text("Pauses when you leave the app and continues when you return.").foregroundStyle(AvaTheme.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Cancel") { model.cancel() }.contentButton(.secondary, maxWidth: .infinity)
+                    .accessibilityLabel("Cancel summary")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(AvaTheme.inset)
+        .background(AvaTheme.surface, in: .rect(cornerRadius: AvaTheme.contentRadius))
+    }
+
+    @ViewBuilder private func line(_ job: SummaryJobState) -> some View {
+        switch job {
+        case .waiting(let reason):
+            StatusLine(text: SummaryWording.waiting(reason), symbol: reason == .appNotActive ? "pause.circle" : "clock")
+        case .preparing: StatusLine(text: String(localized: "Preparing summary"), symbol: "hourglass")
+        case .running(let piece, let count):
+            ProgressView(value: Double(piece - 1), total: Double(count)) {
+                Text(count == 1 ? "Making summary" : "Making summary · Part \(piece) of \(count)")
+                    .foregroundStyle(AvaTheme.secondary)
+            }
+            .tint(AvaTheme.accent)
+            .accessibilityLabel("Making summary")
+            .accessibilityValue(Text("Part \(piece) of \(count)"))
+        case .saving: StatusLine(text: String(localized: "Saving summary"), symbol: "hourglass")
+        case .completed, .failed: EmptyView()
+        }
+    }
+
+    @ViewBuilder private func offer(_ availability: SummaryAvailability) -> some View {
+        VStack(alignment: .leading, spacing: AvaTheme.groupGap) {
+            if let reason = SummaryWording.unavailable(availability) {
+                StatusLine(text: reason)
+                if availability == .turnedOff { SettingsButton() }
+            } else {
+                Button("Make a summary", systemImage: "text.alignleft") { model.askToMake() }
+                    .contentButton(.primary, maxWidth: .infinity)
+                Text("Uses Apple Intelligence on this \(HistoryText.device). \(SummaryWording.warning)")
+                    .font(.subheadline)
+                    .foregroundStyle(AvaTheme.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, AvaTheme.gap)
+    }
+}
+
+// MARK: - One that is there
+
+/// Where and when it was made, the choice between two, and what can be done with it.
+private struct SummarySourceRow: View {
+    let model: RecordingSummaryModel
+    let summary: RecordingSummary
+    let thisModel: String
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AvaTheme.gap) {
+            if model.summaries.count > 1 { choice }
+            HStack(alignment: .top, spacing: AvaTheme.gap) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: SummaryWording.madeOn(summary, thisModel: thisModel)).foregroundStyle(AvaTheme.ink)
+                    if !summary.model.isEmpty { Text(verbatim: summary.model) }
+                    if let date = summary.madeAt { Text(verbatim: HistoryText.date(date)) }
+                }
+                .font(AvaTheme.metadata)
+                .foregroundStyle(AvaTheme.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityElement(children: .combine)
+                Spacer(minLength: 0)
+                Menu { actions } label: {
+                    Image(systemName: "ellipsis")
+                        .frame(minWidth: AvaTheme.target, minHeight: AvaTheme.target)
+                        .contentShape(.rect)
+                }
+                .foregroundStyle(AvaTheme.accent)
+                .accessibilityLabel("Summary actions")
+            }
+            // Beside one from the computer. With one made here, "Make again" is in the menu.
+            if !hasOwn, model.availability == .ready, !model.isWorking, model.failure == nil {
+                Button("Make on this \(HistoryText.device)", systemImage: "text.alignleft") { model.askToMake() }
+                    .contentButton(.secondary, maxWidth: typeSize.isAccessibilitySize ? .infinity : nil)
+            }
+        }
+        .padding(.top, AvaTheme.gap)
+    }
+
+    private var hasOwn: Bool { model.summaries.contains { !$0.isFromDesktop } }
+
+    private var choice: some View {
+        Picker("Summary shown", selection: Binding { summary.id } set: { id in model.shown = model.summaries.first { $0.id == id } }) {
+            ForEach(model.summaries) { Text(verbatim: SummaryWording.place($0, thisModel: thisModel)).tag($0.id) }
+        }
+        .pickerStyle(.menu)
+        .tint(AvaTheme.accent)
+        // The system's menu brings room of its own.
+        .padding(.leading, -AvaTheme.groupGap)
+    }
+
+    @ViewBuilder private var actions: some View {
+        if summary.text != nil {
+            Button("Share", systemImage: "square.and.arrow.up") { Task { await model.share(summary) } }
+        }
+        if hasOwn, !model.isWorking {
+            Button("Make again", systemImage: "arrow.clockwise") { model.askToMake() }.disabled(model.availability != .ready)
+        }
+        Divider()
+        Button("Delete this summary", systemImage: "trash", role: .destructive) { model.question = .delete(summary) }
+    }
+}
+
+private struct SummaryBody: View {
+    let summary: RecordingSummary
+    let model: RecordingSummaryModel
+    let player: PlayerModel
+    @State private var open: Set<String>
+
+    init(summary: RecordingSummary, model: RecordingSummaryModel, player: PlayerModel) {
+        self.summary = summary
+        self.model = model
+        self.player = player
+        // The first list says what it was about. The rest is there with its number.
+        _open = State(initialValue: Set(summary.text?.sections.prefix(1).map(\.key) ?? []))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AvaTheme.gap) {
+            if summary.text != nil { SummaryNote(text: SummaryWording.warning, spoken: nil) }
+            if summary.isOutdated { SummaryNote(text: String(localized: "The transcript has changed since this summary was made."), spoken: nil) }
+            if summary.languageIsUnsure { SummaryNote(text: String(localized: "This summary may be in the wrong language."), spoken: nil) }
+            if !summary.missing.isEmpty {
+                SummaryNote(
+                    text: String(localized: "These parts are not in the summary: \(SummaryWording.ranges(summary.missing))"),
+                    spoken: String(localized: "These parts are not in the summary: \(SummaryWording.spokenRanges(summary.missing))")
+                )
+            }
+        }
+        if let text = summary.text {
+            SummaryProse(text: text.overview).padding(.vertical, AvaTheme.gap)
+            ForEach(text.sections) { section in
+                Hairline()
+                DisclosureGroup(isExpanded: Binding { open.contains(section.key) } set: { isOpen in
+                    if isOpen { open.insert(section.key) } else { open.remove(section.key) }
+                }) {
+                    VStack(alignment: .leading, spacing: AvaTheme.inset) {
+                        ForEach(Array(section.items.enumerated()), id: \.offset) { SummaryItemView(item: $0.element, player: player) }
+                    }
+                    .padding(.vertical, AvaTheme.gap)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: AvaTheme.gap) {
+                        Text(verbatim: SummaryWording.section(section.key)).font(.headline).foregroundStyle(AvaTheme.ink)
+                        Spacer(minLength: AvaTheme.gap)
+                        Text(section.items.count, format: .number).monospacedDigit().foregroundStyle(AvaTheme.secondary)
+                    }
+                    .frame(minHeight: AvaTheme.target)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isHeader)
+                }
+                .tint(AvaTheme.accent)
+            }
+        } else {
+            StatusLine(text: String(localized: "This summary could not be read."), tone: .error)
+        }
+    }
+}
+
+private struct SummaryItemView: View {
+    let item: SummaryItem
+    let player: PlayerModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AvaTheme.small) {
+            if let title = item.title, !title.isEmpty { SummaryProse(text: title, isTitle: true) }
+            if !item.text.isEmpty { SummaryProse(text: item.text) }
+            if let note = item.note, !note.isEmpty { SummaryProse(text: note, color: AvaTheme.secondary) }
+            if item.owner != nil || item.due != nil {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: AvaTheme.inset) { who }
+                    VStack(alignment: .leading, spacing: AvaTheme.small) { who }
+                }
+                .font(AvaTheme.metadata)
+                .foregroundStyle(AvaTheme.secondary)
+                .labelStyle(RowLabelStyle())
+            }
+            if !item.times.isEmpty {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: AvaTheme.gap) { times }
+                    VStack(alignment: .leading, spacing: 0) { times }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private var who: some View {
+        if let owner = item.owner {
+            Label { Text(verbatim: owner) } icon: { Image(systemName: "person") }.accessibilityLabel("Who: \(owner)")
+        }
+        if let due = item.due {
+            Label { Text(verbatim: due) } icon: { Image(systemName: "calendar") }.accessibilityLabel("When: \(due)")
+        }
+    }
+
+    private var times: some View {
+        // Where it was said, to be heard again. The summary stays in place.
+        ForEach(Array(item.times.enumerated()), id: \.offset) { time in
+            TimestampChip(seconds: time.element, state: nil) { player.seek(to: time.element) }
+        }
+    }
+}
+
+/// Words of a summary, each in its own direction. Not in the transcript's face: these
+/// were not spoken.
+private struct SummaryProse: View {
+    let text: String
+    var isTitle = false
+    var color = AvaTheme.ink
+    @Environment(\.layoutDirection) private var layout
+
+    var body: some View {
+        let isRightToLeft = text.isRightToLeft
+        Text(verbatim: text)
+            .font(text.isInArabicScript ? ArabicFont.font(.body, bold: isTitle) : isTitle ? .body.weight(.semibold) : .body)
+            .writingDirection(strategy: .contentBased)
+            .multilineTextAlignment(strategy: .writingDirectionBased)
+            .foregroundStyle(color)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: isRightToLeft == nil || isRightToLeft == (layout == .rightToLeft) ? .leading : .trailing)
+    }
+}
+
+/// A caution that stays: it has no cross.
+private struct SummaryNote: View {
+    let text: String
+    /// For times, which are read out in words.
+    let spoken: String?
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: AvaTheme.gap) {
+            RowSymbol(name: StatusLine.Tone.warning.symbol).foregroundStyle(AvaTheme.warning)
+            Text(verbatim: text).foregroundStyle(AvaTheme.ink)
+        }
+        .font(.subheadline)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(AvaTheme.groupGap)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(AvaTheme.warningBannerFill, in: .rect(cornerRadius: AvaTheme.contentRadius))
+        .overlay { RoundedRectangle(cornerRadius: AvaTheme.contentRadius).strokeBorder(AvaTheme.warningBannerEdge, lineWidth: 1) }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spoken ?? text)
+    }
+}
