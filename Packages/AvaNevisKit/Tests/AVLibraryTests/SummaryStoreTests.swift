@@ -192,6 +192,23 @@ import Testing
         #expect(try summaryFiles(files).count == 2 && files.notes().isEmpty)
     }
 
+    /// The note about the files cannot be read at one start: the next one still clears them.
+    @Test func aNoteThatCannotBeReadOnceIsKept() async throws {
+        let (files, library) = try await made()
+        let summary = try await finished(library)
+        files.failures.cut(at: .transcriptWritten)
+        await #expect(throws: PowerCut.self) { try await library.saveSummary(summary, for: self.id) }
+        files.failures.cut(at: nil)
+        let note = try #require(try files.notes().first)
+        let path = files.directories.recordings.appendingPathComponent(note).path
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: path)
+        _ = try await files.open().summaries(for: id)
+        #expect(try files.notes() == [note])
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path)
+        _ = try await files.open().summaries(for: id)
+        #expect(try summaryFiles(files).isEmpty && files.notes().isEmpty)
+    }
+
     @Test(arguments: [".json", ".md", "meetings.json"])
     func aFullDiskKeepsTheEarlierOne(refusing suffix: String) async throws {
         let (files, library) = try await made()

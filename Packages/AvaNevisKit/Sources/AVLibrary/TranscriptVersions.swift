@@ -133,7 +133,7 @@ extension FileRecordingLibrary {
     /// See `TranscriptFilesNote`. A note that an earlier change could not remove is added to.
     func noteTranscriptFiles(_ files: [String], of id: RecordingID) throws {
         let name = TranscriptFilesNote.fileName(recordingID: id.rawValue)
-        let earlier = transcriptFilesNote(name)?.files ?? []
+        let earlier = (try? transcriptFilesNote(name))?.files ?? []
         do {
             let note = TranscriptFilesNote(recordingID: id.rawValue, files: Set(earlier + files).sorted())
             try folder.write(JSONEncoder().encode(note), to: name)
@@ -143,8 +143,11 @@ extension FileRecordingLibrary {
         }
     }
 
-    private func transcriptFilesNote(_ name: String) -> TranscriptFilesNote? {
-        (try? folder.contents(name)).flatMap { try? JSONDecoder().decode(TranscriptFilesNote.self, from: $0) }
+    /// Nil when there is none or it makes no sense. One that cannot be read right now throws.
+    private func transcriptFilesNote(_ name: String) throws(POSIXError) -> TranscriptFilesNote? {
+        guard folder.info(name) != nil else { return nil }
+        let data = try folder.contents(name)
+        return try? JSONDecoder().decode(TranscriptFilesNote.self, from: data)
     }
 
     /// Removes those of `files` that no recording in `rows` uses, and then the note about them.
@@ -156,7 +159,10 @@ extension FileRecordingLibrary {
         for name in files where isLeft(name) { try? folder.remove(name) }
         try folder.hooks.cut(.transcriptFilesDropped)
         let note = TranscriptFilesNote.fileName(recordingID: id.rawValue)
-        guard (try? folder.sync()) != nil, transcriptFilesNote(note)?.files.contains(where: isLeft) != true else { return }
+        guard (try? folder.sync()) != nil else { return }
+        do {
+            guard try transcriptFilesNote(note)?.files.contains(where: isLeft) != true else { return }
+        } catch { return }
         try? folder.remove(note)
     }
 
@@ -175,7 +181,10 @@ extension FileRecordingLibrary {
     /// At a start with a list that can be trusted: what a crash in the middle of a change left.
     func settleTranscriptFiles(_ rows: [JSONObject]) {
         for name in (try? folder.names()) ?? [] where name.hasPrefix(TranscriptFilesNote.prefix) {
-            guard let note = transcriptFilesNote(name), name == TranscriptFilesNote.fileName(recordingID: note.recordingID),
+            let found: TranscriptFilesNote?
+            // What cannot be read now is tried again at the next start.
+            do { found = try transcriptFilesNote(name) } catch { continue }
+            guard let note = found, name == TranscriptFilesNote.fileName(recordingID: note.recordingID),
                   rows.contains(where: { RecordMapping.id($0) == note.recordingID })
             else {
                 // Nothing says any more whose files these are, so they stay.
