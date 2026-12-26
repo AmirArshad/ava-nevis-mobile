@@ -11,16 +11,7 @@ public enum SafeFileName {
     private static let maxExtensionBytes = 24
 
     public static func sanitize(_ raw: String) -> String {
-        let cleaned = stripControls(raw)
-        // Replace path separators and colon (HFS/APFS separator) with spaces so the name stays
-        // a single path component and never contains `/`, `\`, or `:`.
-        let singleComponent = cleaned.map { ch -> Character in
-            switch ch {
-            case "/", "\\", ":": " "
-            default: ch
-            }
-        }
-        let collapsed = collapseSpaces(String(singleComponent))
+        let collapsed = collapseSpaces(replaceSeparators(stripControls(raw)))
         let trimmed = collapsed.trimmingCharacters(in: .whitespaces)
 
         // Split stem and extension before removing leading dots so `.m4a` keeps its extension.
@@ -80,6 +71,13 @@ public enum SafeFileName {
             scalars.append(scalar)
         }
         return String(scalars)
+    }
+
+    /// Path separators and the colon (HFS/APFS separator) become spaces, so that the name stays a
+    /// single path component. By scalar: with an accent after it, a slash is another `Character`,
+    /// and the file system still sees a slash.
+    private static func replaceSeparators(_ text: String) -> String {
+        String(String.UnicodeScalarView(text.unicodeScalars.map { $0 == "/" || $0 == "\\" || $0 == ":" ? " " : $0 }))
     }
 
     private static func collapseSpaces(_ text: String) -> String {

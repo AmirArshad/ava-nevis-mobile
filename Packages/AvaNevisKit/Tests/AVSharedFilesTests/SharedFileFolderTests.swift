@@ -646,6 +646,65 @@ struct SharedFileFolderTests {
         #expect(try await shelf.files().isEmpty)
     }
 
+    /// A clone has the dates of its original. A recorder with a wrong clock made this one
+    /// tomorrow, and the clean-up must not take it for something old while it is being copied.
+    @Test func cleanUpLeavesTheCopyOfAFileFromTomorrow() async throws {
+        let box = try TempBox()
+        let src = try box.makeSource()
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(86_400)], ofItemAtPath: src.path)
+        let app = SharedFileFolder(root: box.shelfRoot)
+        let share = SharedFileFolder(root: box.shelfRoot, onStep: { step in
+            if step == .fileSynced { await app.removeUnfinished() }
+        })
+        let received = try await share.receive(from: src)
+        #expect(try await app.files().map(\.id) == [received.id])
+    }
+
+    /// With an accent after it, a slash is another character and still a slash to the system.
+    @Test(arguments: ["Call/\u{301} me.m4a", "a\\\u{308}b.m4a", "12:\u{20DD}30.m4a"])
+    func aSeparatorWithAnAccentIsReplaced(_ name: String) async throws {
+        let clean = SafeFileName.sanitize(name)
+        #expect(clean.unicodeScalars.allSatisfy { !"/\\:".unicodeScalars.contains($0) })
+        let box = try TempBox()
+        let shelf = SharedFileFolder(root: box.shelfRoot)
+        let received = try await shelf.receive(from: box.makeSource(), suggestedName: name)
+        #expect(try await shelf.files().map(\.file.lastPathComponent) == [received.file.lastPathComponent])
+    }
+
+    /// The extension can end in the middle of taking a copy back. It is out of the list by then.
+    @Test func aCopyThatIsTakenBackLeavesTheListInOneStep() async throws {
+        let box = try TempBox()
+        let src = try box.makeSource()
+        let (root, id) = (box.shelfRoot, ImportID())
+        let item = root.appendingPathComponent("waiting/\(id.rawValue)")
+        let share = SharedFileFolder(root: root, onStep: { step in
+            guard step == .committed else { return }
+            // The file cannot be removed: as far as a killed extension would come.
+            chmod(item.appendingPathComponent("file").path, 0o555)
+            withUnsafeCurrentTask { $0?.cancel() }
+        })
+        let work = Task { try await share.receive(from: src, id: id) }
+        _ = await work.result
+        #expect(!FileManager.default.fileExists(atPath: item.path))
+        for name in try FileManager.default.subpathsOfDirectory(atPath: root.path) where name.hasSuffix("/file") {
+            chmod(root.appendingPathComponent(name).path, 0o755)
+        }
+        await share.removeUnfinished()
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("removing").path).isEmpty)
+    }
+
+    /// The share extension lets go of the folder on a background thread while the system
+    /// still delivers its own notification on the main one.
+    @Test func lettingGoWhileANotificationArrivesIsSafe() async throws {
+        let count = 3_000
+        await withTaskGroup(of: Void.self) { group in
+            for index in 0..<count {
+                group.addTask { DarwinNotifier(name: "avanevis.test.\(index % 4)") { _ = [UInt8](repeating: 1, count: 64) }.post() }
+            }
+        }
+        try await Task.sleep(for: .milliseconds(100))
+    }
+
     @Test func remainsOfALockedOriginalAreCleared() async throws {
         let box = try TempBox()
         let shelf = SharedFileFolder(root: box.shelfRoot)

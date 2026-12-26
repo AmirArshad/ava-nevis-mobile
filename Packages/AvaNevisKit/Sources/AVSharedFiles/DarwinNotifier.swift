@@ -1,26 +1,37 @@
 import CoreFoundation
 import Foundation
+import Synchronization
 
 /// Cross-process change notification via the Darwin notification center.
 ///
 /// Works between the Share Extension and the host app in the same App Group without polling
 /// or holding any file locks.
-final class DarwinNotifier: @unchecked Sendable {
+///
+/// The system gets a number and not the address of this object: a delivery on the main thread
+/// can cross with the last release on another one, and would then use memory that is gone.
+final class DarwinNotifier: Sendable {
     let name: String
-    private let onNotify: @Sendable () -> Void
+    private let number: UInt
+
+    private struct Listeners {
+        var last: UInt = 0
+        var handlers: [UInt: @Sendable () -> Void] = [:]
+    }
+    private static let listeners = Mutex(Listeners())
 
     init(name: String, onNotify: @escaping @Sendable () -> Void) {
         self.name = name
-        self.onNotify = onNotify
-        let center = CFNotificationCenterGetDarwinNotifyCenter()
-        let observer = Unmanaged.passUnretained(self).toOpaque()
+        number = Self.listeners.withLock {
+            $0.last += 1
+            $0.handlers[$0.last] = onNotify
+            return $0.last
+        }
         CFNotificationCenterAddObserver(
-            center,
-            observer,
+            CFNotificationCenterGetDarwinNotifyCenter(),
+            UnsafeRawPointer(bitPattern: number),
             { _, observer, _, _, _ in
-                guard let observer else { return }
-                let this = Unmanaged<DarwinNotifier>.fromOpaque(observer).takeUnretainedValue()
-                this.onNotify()
+                let number = UInt(bitPattern: observer)
+                DarwinNotifier.listeners.withLock { $0.handlers[number] }?()
             },
             name as CFString,
             nil,
@@ -29,9 +40,10 @@ final class DarwinNotifier: @unchecked Sendable {
     }
 
     deinit {
-        let center = CFNotificationCenterGetDarwinNotifyCenter()
-        let observer = Unmanaged.passUnretained(self).toOpaque()
-        CFNotificationCenterRemoveObserver(center, observer, CFNotificationName(name as CFString), nil)
+        CFNotificationCenterRemoveObserver(
+            CFNotificationCenterGetDarwinNotifyCenter(), UnsafeRawPointer(bitPattern: number), CFNotificationName(name as CFString), nil
+        )
+        Self.listeners.withLock { $0.handlers[number] = nil }
     }
 
     func post() {

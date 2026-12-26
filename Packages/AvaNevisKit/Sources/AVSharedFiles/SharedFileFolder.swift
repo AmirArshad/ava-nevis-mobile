@@ -203,6 +203,10 @@ public final class SharedFileFolder: SharedFileShelf, @unchecked Sendable {
                 destFile: destFile
             )
             if cloned {
+                // A clone has the dates of its original too. With one far from now the clean-up of
+                // the app would take the copy for an abandoned one. A lock would refuse the change.
+                chflags(destFile.path, 0)
+                utimes(destFile.path, nil)
                 progress(1.0)
             } else {
                 try copyInChunks(
@@ -245,13 +249,13 @@ public final class SharedFileFolder: SharedFileShelf, @unchecked Sendable {
                 try DurableFile.syncDirectory(waitingURL)
             } catch {
                 // The person is told that nothing was kept, so nothing may be.
-                Self.removeTreeWithoutFollowingSymlinks(at: itemWaiting)
+                takeBack(itemWaiting)
                 throw error
             }
             try await runStep(.committed)
             // Cancelled in the last moment: the person expects nothing to wait.
             if Task.isCancelled {
-                Self.removeTreeWithoutFollowingSymlinks(at: itemWaiting)
+                takeBack(itemWaiting)
                 throw SharedFileReceiveError.cancelled
             }
 
@@ -269,6 +273,15 @@ public final class SharedFileFolder: SharedFileShelf, @unchecked Sendable {
         } catch {
             throw Self.mapWriteError(error)
         }
+    }
+
+    /// Out of the list in one step and only then deleted, as in `remove`: the system can end the
+    /// extension in between, and the next clean-up finishes what is in `removing/`.
+    private func takeBack(_ item: URL) {
+        let claimed = removingURL.appendingPathComponent("\(item.lastPathComponent)-\(UUID().uuidString.lowercased())", isDirectory: false)
+        guard rename(item.path, claimed.path) == 0 else { return Self.removeTreeWithoutFollowingSymlinks(at: item) }
+        try? DurableFile.syncDirectory(waitingURL)
+        Self.removeTreeWithoutFollowingSymlinks(at: claimed)
     }
 
     // MARK: - SharedFileShelf (App side)
@@ -328,7 +341,7 @@ public final class SharedFileFolder: SharedFileShelf, @unchecked Sendable {
         let noteURL = itemDir.appendingPathComponent(noteName, isDirectory: false)
         if fileType(of: noteURL) == S_IFREG, let data = try? Data(contentsOf: noteURL) {
             if let note = try? decoder.decode(Note.self, from: data), note.id.rawValue == id,
-               !note.fileName.isEmpty, !note.fileName.contains("/"), note.fileName != ".", note.fileName != ".."
+               !note.fileName.isEmpty, !note.fileName.utf8.contains(UInt8(ascii: "/")), note.fileName != ".", note.fileName != ".."
             {
                 let media = fileDir.appendingPathComponent(note.fileName, isDirectory: false)
                 if fileType(of: media) == S_IFREG { return (note, media) }
@@ -618,7 +631,7 @@ public final class SharedFileFolder: SharedFileShelf, @unchecked Sendable {
     }
 
     private static func isSafeID(_ id: String) -> Bool {
-        !id.isEmpty && id != "." && id != ".." && !id.contains("/") && !id.contains("\\") && !id.contains("\0")
+        !id.isEmpty && id != "." && id != ".." && !id.unicodeScalars.contains { $0 == "/" || $0 == "\\" || $0 == "\0" }
     }
 
     /// `nil` when `lstat` fails (check `errno`). Never follows symlinks.
