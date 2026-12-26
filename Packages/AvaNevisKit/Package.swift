@@ -27,15 +27,17 @@ let package = Package(
         .library(name: "AVImport", targets: ["AVImport"]),
         .library(name: "AVSharedFiles", targets: ["AVSharedFiles"]),
         .library(name: "AVSummaries", targets: ["AVSummaries"]),
+        .library(name: "AVSpeakers", targets: ["AVSpeakers"]),
     ],
     dependencies: [
-        // FluidAudio 0.18.8, Apache-2.0. `traits: []` leaves out text-to-speech,
-        // speaker models and the prebuilt text-normalization binary: speech
-        // recognition only. The revision is the commit behind tag v0.18.8.
+        // FluidAudio 0.18.8, Apache-2.0. Only the `Diarizer` trait: speech
+        // recognition and finding speakers. Text-to-speech and the prebuilt
+        // text-normalization binary stay out (GPL; scripts/check-bundle.sh). The
+        // revision is the commit behind tag v0.18.8.
         .package(
             url: "https://github.com/FluidInference/FluidAudio.git",
             revision: "7e73ea3099706a21cf06e478c4440d1e9cdd0830",
-            traits: []
+            traits: ["Diarizer"]
         ),
         // Vendored libopus, libogg, libopusenc and opusfile, BSD. See its README.
         .package(path: "../OpusKit"),
@@ -70,6 +72,10 @@ let package = Package(
         // Summaries of transcripts with the system's on-device model.
         .target(name: "AVSummaries", dependencies: ["AVCore"]),
         .testTarget(name: "AVSummariesTests", dependencies: ["AVSummaries", "AVLibrary", "AVCore"]),
+
+        // Who speaks when, found on the device.
+        .target(name: "AVSpeakers", dependencies: ["AVCore", "AVEncoding", .product(name: "FluidAudio", package: "FluidAudio")]),
+        .testTarget(name: "AVSpeakersTests", dependencies: ["AVSpeakers", "AVModels", "AVLibrary", "AVEncoding", "AVCore"]),
 
         // Explicit model setup: consent, download, verify, remove.
         .target(name: "AVModels", dependencies: ["AVCore"], resources: [.process("Resources")]),

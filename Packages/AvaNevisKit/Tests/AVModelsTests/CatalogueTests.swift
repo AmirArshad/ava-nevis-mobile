@@ -26,7 +26,7 @@ import Testing
     @Test func bundledCatalogueHasTheFilesTheEngineLoads() throws {
         let catalogue = try ModelCatalogue.bundled()
         let model = try #require(catalogue[ModelCatalogue.parakeetV3])
-        #expect(catalogue.models.count == 1)
+        #expect(catalogue.models.map(\.id) == [ModelCatalogue.parakeetV3, ModelCatalogue.speakers])
         #expect(model.repository == "FluidInference/parakeet-tdt-0.6b-v3-coreml")
         #expect(model.revision == "7dd20fe6b1797d35f5e3307e8b1732d9a178edfe")
         #expect(Set(model.files.map { $0.path.components(separatedBy: "/")[0] }) == [
@@ -46,6 +46,23 @@ import Testing
                 #expect(url.path.contains("/\(source.repository)/resolve/\(source.revision)/"))
             }
         }
+    }
+
+    @Test func theSpeakerModelsArePinned() throws {
+        let model = try #require(try ModelCatalogue.bundled()[ModelCatalogue.speakers])
+        #expect(model.sources == [ModelSource(
+            host: "huggingface.co", repository: "FluidInference/speaker-diarization-coreml", revision: "7eab74f3463c736418d0eb10296261ae581146c9"
+        )])
+        #expect(model.files.count == 21 && model.totalSizeBytes == 21_599_417)
+        #expect(Set(model.files.map { $0.path.components(separatedBy: "/")[0] }) == [
+            "Segmentation.mlmodelc", "FBank.mlmodelc", "Embedding.mlmodelc", "PldaRho.mlmodelc", "plda-parameters.json",
+        ])
+        // The licence asks for every author, a link to it and a word on what was changed.
+        #expect(model.license == "CC-BY-4.0")
+        for name in ["pyannote", "WeSpeaker", "BUT Speech@FIT", "Fluid Inference", "Modified", "creativecommons.org/licenses/by/4.0"] {
+            #expect(model.attribution.contains(name), "\(name)")
+        }
+        #expect(DownloadPolicy.production.allows(try #require(URL(string: "https://huggingface.co\(model.original.urlPath(of: model.files[0]))"))))
     }
 
     @Test func theMirrorIsPinnedAndAskedFirst() throws {

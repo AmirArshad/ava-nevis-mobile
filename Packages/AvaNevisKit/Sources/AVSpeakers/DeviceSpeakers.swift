@@ -1,0 +1,260 @@
+import AVCore
+import Foundation
+
+/// Finds speakers on this device, one recording at a time.
+///
+/// Each job goes through the `HeavyWorkGate`, so it never runs beside a transcription or a
+/// summary. When a recording starts or the app leaves the screen it stops at once, gives back
+/// the gate and its memory, and begins again later: the engine cannot go on in the middle.
+public actor DeviceSpeakers: SpeakerService {
+    private struct Job {
+        var token: UUID
+        var request: SpeakerRequest
+        /// Nobody asked for it.
+        var isAutomatic: Bool
+        var task: Task<Void, Never>?
+        /// The call into the engine.
+        var step: Task<[SpeakerTurn], any Error>?
+        var isSaving = false
+    }
+
+    private let library: any SpeakerLibrary
+    private let gate: HeavyWorkGate
+    private let engine: any SpeakerEngine
+    private let device: SummaryDevice
+    private let now: @Sendable () -> Date
+    private let updates = Broadcaster<SpeakerJobUpdate>()
+
+    private var jobs: [RecordingID: Job] = [:]
+    /// Of the jobs, and how the last one of a recording failed.
+    private var states: [RecordingID: SpeakerJobState] = [:]
+    private var isActive = true
+    private var isRecording = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    public init(
+        library: any SpeakerLibrary, gate: HeavyWorkGate, models: any ModelSetupService, decoder: any AudioFileDecoding, device: SummaryDevice
+    ) {
+        self.init(library: library, gate: gate, engine: CommunityOneEngine(setup: models, decoder: decoder), device: device)
+    }
+
+    init(
+        library: any SpeakerLibrary, gate: HeavyWorkGate, engine: any SpeakerEngine, device: SummaryDevice,
+        now: @escaping @Sendable () -> Date = { Date() }
+    ) {
+        self.library = library
+        self.gate = gate
+        self.engine = engine
+        self.device = device
+        self.now = now
+    }
+
+    // MARK: - SpeakerService
+
+    public func availability() async -> SpeakerAvailability { await engine.isReady() ? .ready : .needsSetup }
+
+    public func start(_ id: RecordingID, _ request: SpeakerRequest) { start(id, request, isAutomatic: false) }
+
+    public func transcriptWasSaved(for id: RecordingID) async {
+        // A failure of an earlier transcript says nothing about this one.
+        if jobs[id] == nil, states[id] != nil { clear(id) }
+        guard jobs[id] == nil, await engine.isReady(),
+              let speakers = try? await library.speakers(for: id), speakers.speakers.isEmpty, speakers.result == nil, !speakers.lines.isEmpty
+        else { return }
+        start(id, SpeakerRequest(), isAutomatic: true)
+    }
+
+    private func start(_ id: RecordingID, _ request: SpeakerRequest, isAutomatic: Bool) {
+        guard jobs[id] == nil else { return }
+        let token = UUID()
+        jobs[id] = Job(token: token, request: request, isAutomatic: isAutomatic)
+        jobs[id]?.task = Task { await self.run(id, token) }
+        set(isRecording ? .waiting(.recording) : .preparing, id, token)
+    }
+
+    public func cancel(_ id: RecordingID) {
+        // The files are being written: it is finished, not half made.
+        guard let job = jobs[id], !job.isSaving else {
+            if case .failed = states[id] { clear(id) }
+            return
+        }
+        job.task?.cancel()
+        job.step?.cancel()
+        jobs[id] = nil
+        clear(id)
+        wake()
+    }
+
+    private func clear(_ id: RecordingID) {
+        states[id] = nil
+        updates.send(SpeakerJobUpdate(recordingID: id, state: nil))
+    }
+
+    public func setAppActive(_ active: Bool) {
+        guard active != isActive else { return }
+        isActive = active
+        if !active { stopSteps() }
+        wake()
+    }
+
+    public func setRecording(_ isRecording: Bool) {
+        guard isRecording != self.isRecording else { return }
+        self.isRecording = isRecording
+        if isRecording { stopSteps() }
+        wake()
+    }
+
+    private func stopSteps() { for job in jobs.values { job.step?.cancel() } }
+
+    public func jobState(for id: RecordingID) -> SpeakerJobState? { states[id] }
+
+    public func jobUpdates() -> AsyncStream<SpeakerJobUpdate> { updates.stream(bufferingNewest: 256) }
+
+    // MARK: - A job
+
+    private func isCurrent(_ id: RecordingID, _ token: UUID) -> Bool { jobs[id]?.token == token }
+
+    private func set(_ state: SpeakerJobState, _ id: RecordingID, _ token: UUID) {
+        guard isCurrent(id, token), states[id] != state else { return }
+        states[id] = state
+        updates.send(SpeakerJobUpdate(recordingID: id, state: state))
+    }
+
+    private func progress(_ fraction: Double, _ id: RecordingID, _ token: UUID) {
+        // Whole hundredths are enough for a screen. One that comes late moves nothing back.
+        let fraction = (fraction * 100).rounded(.down) / 100
+        switch states[id] {
+        case .preparing?: break
+        case .running(let before)? where before < fraction: break
+        default: return
+        }
+        set(.running(fraction: fraction), id, token)
+    }
+
+    private func run(_ id: RecordingID, _ token: UUID) async {
+        var lease: HeavyWorkGate.Lease?
+        let failure = await find(id, token, &lease)
+        if let lease { await gate.release(lease) }
+        guard isCurrent(id, token) else { return }
+        // It was begun unasked, and the transcript it was for is gone.
+        let isNoNews = jobs[id]?.isAutomatic == true && failure == .transcriptChanged
+        if isNoNews {
+            jobs[id] = nil
+            clear(id)
+            return
+        }
+        set(failure.map(SpeakerJobState.failed) ?? .completed, id, token)
+        jobs[id] = nil
+        if failure == nil { states[id] = nil }
+    }
+
+    /// Returns why no speakers were saved. After a cancel the answer is not used.
+    private func find(_ id: RecordingID, _ token: UUID, _ lease: inout HeavyWorkGate.Lease?) async -> SpeakerFailure? {
+        while let request = jobs[id]?.request, isCurrent(id, token) {
+            if isRecording || !isActive {
+                set(.waiting(isRecording ? .recording : .appNotActive), id, token)
+                if let held = lease {
+                    lease = nil
+                    await gate.release(held)
+                }
+                await change(whileJob: id, token)
+                continue
+            }
+            if lease == nil {
+                lease = await gate.tryAcquire(owner: Self.owner)
+                if lease == nil {
+                    set(.waiting(Self.reason(await gate.holder)), id, token)
+                    lease = try? await gate.acquire(owner: Self.owner)
+                }
+                // Much can have happened meanwhile.
+                continue
+            }
+            // Read now and not at the start: while this waited, there can be a new transcript.
+            let source: SpeakerSource
+            do {
+                guard let found = try await library.speakerSource(for: id) else { return .transcriptChanged }
+                source = found
+            } catch { return Self.failure(error) }
+            guard await engine.isReady() else { return .needsSetup }
+            guard isCurrent(id, token), !isRecording, isActive else { continue }
+            set(.preparing, id, token)
+
+            let began = ContinuousClock.now
+            let turns: [SpeakerTurn]
+            do { turns = try await step(source.audio, request.speakers, id, token) } catch {
+                if error is CancellationError { continue }
+                if error as? SpeakerEngineError == .notInstalled { return .needsSetup }
+                return .engine(ErrorReason.text(error))
+            }
+            guard isCurrent(id, token) else { return nil }
+            jobs[id]?.isSaving = true
+            set(.saving, id, token)
+            let found = FoundSpeakers(turns: turns, sourceHash: source.hash, facts: SpeakerRunFacts(
+                model: engine.model, modelRevision: await engine.revision(), requestedCompute: engine.requestedCompute,
+                requestedSpeakers: request.speakers, device: device, seconds: (ContinuousClock.now - began) / .seconds(1), completedAt: now()
+            ))
+            do {
+                try await library.saveSpeakers(found, for: id, replacing: request.replacement)
+                return nil
+            } catch {
+                jobs[id]?.isSaving = false
+                let failure = Self.failure(error)
+                // A new transcript came while this worked on the old one, and it wants speakers too.
+                if failure == .transcriptChanged, request.replacement == nil, let new = try? await library.speakerSource(for: id), new.hash != source.hash {
+                    continue
+                }
+                return failure
+            }
+        }
+        return nil
+    }
+
+    private func step(_ audio: URL, _ speakers: Int?, _ id: RecordingID, _ token: UUID) async throws -> [SpeakerTurn] {
+        let engine = engine
+        let (fractions, sender) = AsyncStream.makeStream(of: Double.self, bufferingPolicy: .bufferingNewest(1))
+        let task = Task { try await engine.turns(in: audio, speakers: speakers) { sender.yield($0) } }
+        jobs[id]?.step = task
+        let following = Task { for await fraction in fractions { self.progress(fraction, id, token) } }
+        defer {
+            sender.finish()
+            following.cancel()
+            if isCurrent(id, token) { jobs[id]?.step = nil }
+        }
+        let turns = try await task.value
+        // It was told to stop just before it was done.
+        if task.isCancelled { throw CancellationError() }
+        return turns
+    }
+
+    private static let owner = "speakers"
+
+    private static func reason(_ holder: String?) -> SpeakerWaitReason {
+        switch holder {
+        case "summary": .summary
+        case owner: .speakers
+        default: .transcription
+        }
+    }
+
+    private static func failure(_ error: any Error) -> SpeakerFailure {
+        switch error {
+        case SpeakerSaveError.transcriptChanged, LibraryError.replacementNotAnswered: .transcriptChanged
+        case SpeakerSaveError.notLabelable: .notLabelable
+        default: .storage(ErrorReason.text(error))
+        }
+    }
+
+    // MARK: - Waiting
+
+    private func wake() {
+        let waiting = waiters
+        waiters = []
+        for waiter in waiting { waiter.resume() }
+    }
+
+    /// Until the app comes back, a recording is over, or a job is cancelled.
+    private func change(whileJob id: RecordingID, _ token: UUID) async {
+        guard isCurrent(id, token), isRecording || !isActive else { return }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+}

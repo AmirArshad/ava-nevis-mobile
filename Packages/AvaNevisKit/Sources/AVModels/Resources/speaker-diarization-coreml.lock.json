@@ -1,0 +1,159 @@
+{
+  "schemaVersion": 1,
+  "comment": "Pinned model files. Read from the source's file listing at the pinned revision. sha256Source says where each SHA-256 came from: 'metadata' is the one the source publishes for a large file (its LFS object ID), 'computed' is a hash of the small file fetched at the pinned revision, whose git blob ID was the one the source lists. gitBlobSHA1 is an extra record and is never checked. All files were fetched once and matched. They are the files FluidAudio 0.18.8 loads for offline speaker diarization; the same repository holds others that are not used.",
+  "model": {
+    "id": "speaker-diarization-coreml",
+    "name": "Speaker models",
+    "purpose": "Finds who spoke when in a recording, on this device.",
+    "host": "huggingface.co",
+    "repository": "FluidInference/speaker-diarization-coreml",
+    "revision": "7eab74f3463c736418d0eb10296261ae581146c9",
+    "license": "CC-BY-4.0",
+    "attribution": "Speaker diarization community-1 by pyannote (https://huggingface.co/pyannote/speaker-diarization-community-1), with speaker embeddings by WeSpeaker (https://github.com/wenet-e2e/wespeaker) and clustering parameters by BUT Speech@FIT (https://github.com/BUTSpeechFIT/VBx). Modified: converted to Core ML by Fluid Inference (https://huggingface.co/FluidInference/speaker-diarization-coreml). Licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). AvaNevis downloads the converted files unchanged.",
+    "defaultVariant": "offline-community-1",
+    "variants": [
+      {
+        "id": "offline-community-1",
+        "precision": "mixed",
+        "totalSizeBytes": 21599417,
+        "files": [
+          {
+            "path": "Embedding.mlmodelc/analytics/coremldata.bin",
+            "sizeBytes": 243,
+            "sha256": "8d6706436639b53830b4dbe8aaf9c9a843f7f582d63e16f3cb8bb7c6ccd58682",
+            "sha256Source": "metadata"
+          },
+          {
+            "path": "Embedding.mlmodelc/coremldata.bin",
+            "sizeBytes": 704,
+            "sha256": "4a705bac27d151d9642f37609296042a15602a42253039e0921dc9e75da7e004",
+            "sha256Source": "metadata"
+          },
+          {
+            "path": "Embedding.mlmodelc/metadata.json",
+            "sizeBytes": 2818,
+            "sha256": "1854371eb6b438fb8aeac96afb45c999af7902581c06afdfcd7ff3cb1ce66be5",
+            "sha256Source": "computed",
+            "gitBlobSHA1": "71c70e8c4972bbba271728ee32d9629a31498976"
+          },
+          {
+            "path": "Embedding.mlmodelc/model.mil",
+            "sizeBytes": 78432,
+            "sha256": "22fa958aef72a561c21f874a07cbdcd30fdf40ee961c0bc2fb67c119273b46d3",
+            "sha256Source": "computed",
+            "gitBlobSHA1": "39c8175875111f64245779cecad5185968a6db34"
+          },
+          {
+            "path": "Embedding.mlmodelc/weights/weight.bin",
+            "sizeBytes": 13412288,
+            "sha256": "99356b2985b8d43880a657024d941d450b38820451ccff903f76ed4e52d1868b",
+            "sha256Source": "metadata"
+          },
+          {
+            "path": "FBank.mlmodelc/analytics/coremldata.bin",
+            "sizeBytes": 243,
+            "sha256": "0e8bd3a8b82ac123580989f490e4d9245127c535857630b543311268accc3f0a",
+            "sha256Source": "metadata"
+          },
+          {
+            "path": "FBank.mlmodelc/coremldata.bin",
+            "sizeBytes": 853,
+            "sha256": "57ac436bb0671cbb5527a339134d695f752eb77f7a18966b93c6835335595759",
+            "sha256Source": "metadata"
+          },
+          {
+            "path": "FBank.mlmodelc/metadata.json",
+            "sizeBytes": 3409,
+            "sha256": "2623785f5d186893b82d01e84aa33a7704ef763c3309e02055f22dc9d871ce9a",
+            "sha256Source": "computed",
+            "gitBlobSHA1": "b48f04253ef4cd5f92ef76453c57d82ccee3ba31"
+          },
+          {
+            "path": "FBank.mlmodelc/model.mil",
+            "sizeBytes": 15667,
+            "sha256": "27aaeb21569e81bdbe2eef87789f50a37cfea800039bd134448a9417de2f30ed",
+            "sha256Source": "computed",
+            "gitBlobSHA1": "0e01e8a188d4fe7ee97866948c2ee159fe505248"
+          },
+          {
+            "path": "FBank.mlmodelc/weights/weight.bin",
+            "sizeBytes": 1776896,
+            "sha256": "9e83fdd3ea78064b078069e4d9141603c61c47a27fd19e7e3142ff7476f8db36",
+            "sha256Source": "metadata"
+          },
+          {
+            "path": "PldaRho.mlmodelc/analytics/coremldata.bin",
+            "sizeBytes": 243,
+            "sha256": "8940ea6044dbcbefa22da8cc41e0b485e1fb5ed89aecaf37c6e0c483a97ddcd7",
+            "sha256Source": "metadata"
+          },
+          {
+            "path": "PldaRho.mlmodelc/coremldata.bin",
+            "sizeBytes": 763,
+            "sha256": "4d9741477f721c79b09fcdfe455110c4b7d4272e2de3496bf1729d966d3ee418",
+            "sha256Source": "metadata"
+          },
+          {
+            "path": "PldaRho.mlmodelc/metadata.json",
+            "sizeBytes": 2749,
+            "sha256": "b314cf25a93e46b4076883a6f5a2f8848b73c3851bd9d36074d067f35a1c7945",
+            "sha256Source": "computed",
+            "gitBlobSHA1": "b964649416a95f0d8b3f7155a9a1ef46b79543aa"
+          },
+          {
+            "path": "PldaRho.mlmodelc/model.mil",
+            "sizeBytes": 7613,
+            "sha256": "83aee2e5310d19b5f202aea97d07a0e12102556d1b32ef3ed08b36f7f9725041",
+            "sha256Source": "computed",
+            "gitBlobSHA1": "30c6a1b1bfb5a5a2a9498d52c9529c15ba9e3917"
+          },
+          {
+            "path": "PldaRho.mlmodelc/weights/weight.bin",
+            "sizeBytes": 200192,
+            "sha256": "80f7d229202636d372428c90596f11a91545f07da77259f07153aaf225914a36",
+            "sha256Source": "metadata"
+          },
+          {
+            "path": "Segmentation.mlmodelc/analytics/coremldata.bin",
+            "sizeBytes": 243,
+            "sha256": "64265f8e7ad41a5f68d630c15288c2499cca5892ad49e20096819cdeac004cdb",
+            "sha256Source": "metadata"
+          },
+          {
+            "path": "Segmentation.mlmodelc/coremldata.bin",
+            "sizeBytes": 812,
+            "sha256": "ea51481b8bd3e496ad3cf16f066ddaa37f20e8772eaac76b3393c28de20e06bc",
+            "sha256Source": "metadata"
+          },
+          {
+            "path": "Segmentation.mlmodelc/metadata.json",
+            "sizeBytes": 3410,
+            "sha256": "88dbf0b07208fe142e1729c2b4c974ad3599fcb2ae5d5f18fce782b225384124",
+            "sha256Source": "computed",
+            "gitBlobSHA1": "604d6f1f829f47120b5d291825e28a7ee01b5d18"
+          },
+          {
+            "path": "Segmentation.mlmodelc/model.mil",
+            "sizeBytes": 43063,
+            "sha256": "d37e4ce30b406a6b34f765f769b9baed3178cc0c2b2e299c641daa43a052dd3f",
+            "sha256Source": "computed",
+            "gitBlobSHA1": "60b457187b267fd64cd00410f4165d218c4fe7d7"
+          },
+          {
+            "path": "Segmentation.mlmodelc/weights/weight.bin",
+            "sizeBytes": 5959360,
+            "sha256": "c3189a64946c75bc24fcb98afe89ad78c52bdbadfdf65e857fb1b81e2cc9fbb2",
+            "sha256Source": "metadata"
+          },
+          {
+            "path": "plda-parameters.json",
+            "sizeBytes": 89416,
+            "sha256": "38ee28d4269c076cef254ee760bbd811f0738a92e0f01f9699ad372828c5de8f",
+            "sha256Source": "computed",
+            "gitBlobSHA1": "104dc2572aec3eb7d606a619fa738cdc43824cff"
+          }
+        ]
+      }
+    ]
+  }
+}

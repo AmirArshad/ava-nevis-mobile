@@ -21,6 +21,9 @@ struct CaptionSidecar: Hashable, Sendable {
     var timingPrecision: String
     var cues: [CaptionCue]
     var segments: [TranscriptSegment]?
+    /// The segments that were split off the one before them where the speaker changes, and
+    /// whether a space parted the two. In the file: `continues` with `space` or `none`.
+    var splits: [Int: Bool] = [:]
 
     // MARK: File form
 
@@ -35,7 +38,7 @@ struct CaptionSidecar: Hashable, Sendable {
             })),
         ])
         if let segments {
-            object["mobileSegments"] = .array(segments.map { segment in
+            object["mobileSegments"] = .array(segments.enumerated().map { index, segment in
                 guard case .object(var item) = Self.timedObject(
                     Self.milliseconds(segment.start), Self.milliseconds(segment.end), segment.text, segment.speaker
                 ) else { return .null }
@@ -44,6 +47,7 @@ struct CaptionSidecar: Hashable, Sendable {
                         Self.timedObject(Self.milliseconds($0.start), Self.milliseconds($0.end), $0.text, nil)
                     })
                 }
+                if let spaced = splits[index] { item["continues"] = .string(spaced ? "space" : "none") }
                 return .object(item)
             })
         }
@@ -84,6 +88,9 @@ struct CaptionSidecar: Hashable, Sendable {
         timingPrecision = precision
         self.cues = cues
         segments = Self.segments(object["mobileSegments"])
+        for (index, item) in (object["mobileSegments"]?.arrayValue ?? []).enumerated() {
+            if let mark = item.objectValue?["continues"]?.stringValue { splits[index] = mark != "none" }
+        }
     }
 
     init(sourceTranscriptHash: String, engine: String, segments: [TranscriptSegment], duration: TimeInterval) {

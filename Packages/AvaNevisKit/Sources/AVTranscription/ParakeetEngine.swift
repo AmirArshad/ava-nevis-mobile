@@ -3,8 +3,9 @@ import AVCore
 import FluidAudio
 import Foundation
 
-// Parakeet v3 through FluidAudio. This is the only file that may import
-// FluidAudio, and `FluidAudioRuntime` the only type that may call it.
+// Parakeet v3 through FluidAudio. This is the only file of this module that may
+// import FluidAudio, and `FluidAudioRuntime` the only type that may call it. The
+// other door is `SpeakerRuntime` in AVSpeakers, under the same rules.
 //
 // NOT PROVEN: nothing here has run against real model files, neither the corrected
 // encoder nor the older ones. Tests cover the choice of files, the checks before a
@@ -51,15 +52,15 @@ public enum ParakeetEncoder: String, CaseIterable, Sendable {
     }
 }
 
-/// The only door to FluidAudio.
+/// The only door to FluidAudio in this module.
 ///
 /// FluidAudio can download models, and its normal loader deletes a model folder
 /// that fails to load and downloads it again. Two things keep that away from the
 /// user's verified files:
 ///
 /// 1. `ModelHub.offlineMode` is on before any other FluidAudio call. The only
-///    initialiser of this type sets it, and nothing else in the app calls
-///    FluidAudio.
+///    initialiser of this type sets it, and nothing else in the app but
+///    `SpeakerRuntime`, which does the same, calls FluidAudio.
 /// 2. Models are loaded with `AsrModels.loadLocal(from:version:)` alone. Read in
 ///    0.18.8 (ASR/Parakeet/SlidingWindow/TDT/AsrModels.swift): `loadLocal` calls
 ///    `checkPlatformSupport`, `getModelFileNames`, `parseVocabulary` and

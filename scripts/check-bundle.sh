@@ -2,9 +2,9 @@
 # Checks that a built app contains nothing from the two parts of FluidAudio this
 # project must not ship: the text-to-speech lexicon (`LuxTtsG2pResources`) and the
 # prebuilt text-normalization binary (`NemoTextProcessing`). Both are licensed
-# GPL-3.0-or-later; the app is MIT. `traits: []` in the package manifest leaves
-# them out today. This check fails the build if a renamed trait or a changed
-# manifest brings them back.
+# GPL-3.0-or-later; the app is MIT. The package manifest asks for the `Diarizer`
+# trait only, which leaves them out today. This check fails the build if a renamed
+# trait or a changed manifest brings them back.
 #
 #   scripts/check-bundle.sh [path to AvaNevis.app]
 #

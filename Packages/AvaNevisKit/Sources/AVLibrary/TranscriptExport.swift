@@ -32,7 +32,7 @@ struct SpeakerNames: Hashable, Sendable {
     private var labels: [String] = []
 
     private static let label = "(?:Speaker (?:[1-9][0-9]?)|SPEAKER_[0-9]{2})"
-    private static let key = TextPattern(label)
+    static let key = TextPattern(label)
     private static let lineLabel = TextPattern(
         #"^(\s*(?:(?:\*\*)?\[[0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?\s+-\s+[0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?\](?:\*\*)?\s*)?)\*\*(\#(label)):\*\*"#,
         options: .anchorsMatchLines
@@ -59,7 +59,7 @@ struct SpeakerNames: Hashable, Sendable {
         }
     }
 
-    private static func clean(_ name: String) -> String {
+    static func clean(_ name: String) -> String {
         var scalars = String.UnicodeScalarView()
         for scalar in name.unicodeScalars where scalar != "*" {
             switch scalar.properties.generalCategory {
@@ -82,6 +82,9 @@ struct SpeakerNames: Hashable, Sendable {
         let pairs = names.sorted { $0.key < $1.key }.map { "\(quoted($0.key)): \(quoted($0.value))" }
         return "sha256:" + TextRules.sha256Hex(Data("{\(pairs.joined(separator: ", "))}".utf8))
     }
+
+    /// The name the user gave.
+    func name(of label: String) -> String? { names[label].flatMap { $0 == label ? nil : $0 } }
 
     func display(_ speaker: String?) -> String? { speaker.map { names[$0] ?? $0 } }
 

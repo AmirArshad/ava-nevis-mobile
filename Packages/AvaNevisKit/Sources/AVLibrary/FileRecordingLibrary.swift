@@ -235,7 +235,7 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
     }
 
     /// Changes one record with one write. Nothing is written when nothing changed.
-    private func update(_ id: RecordingID, _ change: (inout JSONObject) throws -> Void) throws {
+    func update(_ id: RecordingID, _ change: (inout JSONObject) throws -> Void) throws {
         try start()
         var rows = try load()
         guard let index = rows.firstIndex(where: { RecordMapping.id($0) == id.rawValue }) else { throw LibraryError.notFound(id) }
@@ -323,12 +323,12 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
         return name.flatMap { $0.lowercased().hasSuffix(".json") ? $0 : nil }
     }
 
-    private func captionsData(_ row: JSONObject) -> Data? {
+    func captionsData(_ row: JSONObject) -> Data? {
         captionsName(row).flatMap { folder.info($0) != nil ? try? Data(contentsOf: folder[$0]) : nil }
     }
 
     /// The timings that belong to exactly this transcript text.
-    private static func captions(_ data: Data?, for markdown: String) throws(TranscriptExportError) -> CaptionSidecar {
+    static func captions(_ data: Data?, for markdown: String) throws(TranscriptExportError) -> CaptionSidecar {
         guard let data else { throw .subtitleTimingsMissing }
         do throws(CaptionSidecar.Problem) {
             return try CaptionSidecar(data: data, transcriptHash: TextRules.transcriptHash(markdown))

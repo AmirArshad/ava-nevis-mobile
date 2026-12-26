@@ -151,13 +151,15 @@ extension FileRecordingLibrary: SummaryLibrary {
     }
 
     /// Writes the files, then the list, then removes what the list no longer names.
-    private func change(_ rows: [JSONObject], of id: RecordingID, adding: [String], leaving: [String], write: () throws -> Void) throws {
+    func change(
+        _ rows: [JSONObject], of id: RecordingID, what: String = "The summary", adding: [String], leaving: [String], write: () throws -> Void
+    ) throws {
         let unchanged = try load()
         try noteTranscriptFiles(adding + leaving, of: id)
         try folder.hooks.cut(.transcriptFilesNoted)
         do { try write() } catch {
             try? dropTranscriptFiles(adding, of: id, unchanged)
-            throw LibraryError.writeFailed("The summary could not be saved: \(ErrorReason.text(error))")
+            throw LibraryError.writeFailed("\(what) could not be saved: \(ErrorReason.text(error))")
         }
         try folder.hooks.cut(.transcriptWritten)
         do throws(SaveFailure) { try save(rows) } catch {

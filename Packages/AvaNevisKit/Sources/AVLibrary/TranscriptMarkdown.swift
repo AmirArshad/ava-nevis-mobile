@@ -34,6 +34,12 @@ enum TranscriptMarkdown {
         let engine = TextRules.collapsed(engineLabel)
         if !engine.isEmpty { lines.append("**Transcribed with:** \(engine)") }
         lines += ["", "---", "", "## Transcript", ""]
+        return lines.joined(separator: "\n") + "\n" + (segments.isEmpty ? "\(Transcript.noSpeechNotice)\n" : body(segments))
+    }
+
+    /// The spoken lines, each with an empty line after it.
+    private static func body(_ segments: [TranscriptSegment]) -> String {
+        var lines: [String] = []
         let withSpeakers = segments.contains { $0.speaker != nil }
         for segment in segments {
             let range = "**[\(formatTranscriptTimestamp(segment.start)) - \(formatTranscriptTimestamp(segment.end))]**"
@@ -44,8 +50,20 @@ enum TranscriptMarkdown {
             }
             lines += [segment.text, ""]
         }
-        let markdown = lines.joined(separator: "\n")
-        return segments.isEmpty ? markdown + "\n\(Transcript.noSpeechNotice)\n" : markdown
+        return lines.joined(separator: "\n")
+    }
+
+    /// The same transcript with other lines: what stands above them stays as it is. `nil` when
+    /// anything but spoken lines with times would be lost.
+    static func replacingLines(of markdown: String, with segments: [TranscriptSegment]) -> String? {
+        let text = TextRules.normalizedNewlines(markdown)
+        let head = header.firstMatch(in: text)?[0] ?? ""
+        let old = String(decoding: text.utf8.dropFirst(head.utf8.count), as: UTF8.self)
+        let lines = parse(markdown)
+        guard !lines.isEmpty, lines.allSatisfy({ $0.start != nil && $0.end != nil }) else { return nil }
+        let rebuilt = body(Self.segments(markdown))
+        guard SpeakerLabelling.letters(old) == SpeakerLabelling.letters(rebuilt) else { return nil }
+        return head + (head.isEmpty ? "" : "\n") + body(segments)
     }
 
     /// Segments as they can be written: one line of text each, no empty ones,

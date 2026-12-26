@@ -44,7 +44,8 @@ import Foundation
 /// | `mobileTranscriptVersions` | older transcripts the user kept, the last one kept at the end. Each is `id`, `keptAt` (UTC) and, word for word and under their own names, what this row said about the transcript while it was the current one: `transcriptKeys` and `ai.diarization` with the speaker names. What the row did not have is left out |
 /// | `mobileKeptSummaries` | summaries beside the current one, the last one kept at the end: each is, word for word, an `ai.summary` that a summary made here took the place of |
 ///
-/// The caption timing file has one such key, `mobileSegments`: see `CaptionSidecar`.
+/// The caption timing file has one such key, `mobileSegments`: see `CaptionSidecar`. The
+/// speakers file has one, `mobile`: see `SpeakersFile`.
 struct RecordMapping {
     enum Key {
         static let capture = "mobileCapture"

@@ -102,8 +102,7 @@ extension FileRecordingLibrary {
         guard !entries.isEmpty else { throw LibraryError.versionNotFound(id, version) }
         let files = entries.flatMap { entry in
             let old = RecordMapping.row(rows[index], with: entry)
-            let speakers = old["ai"]?.objectValue?["diarization"]?.objectValue.flatMap { RecordMapping.fileName($0, "segmentsPath") }
-            return transcriptFiles(old) + [captionsName(old), speakers].compactMap(\.self)
+            return transcriptFiles(old) + [captionsName(old), Self.speakersName(old)].compactMap(\.self)
         }.filter { $0.lowercased().hasSuffix(".md") || $0.lowercased().hasSuffix(".json") }
 
         let unchanged = rows
@@ -122,11 +121,17 @@ extension FileRecordingLibrary {
 
     // MARK: Files that nothing needs any more
 
-    /// The transcript and the timing file that a row names itself.
+    private static func speakersName(_ row: JSONObject) -> String? {
+        row["ai"]?.objectValue?["diarization"]?.objectValue.flatMap { RecordMapping.fileName($0, "segmentsPath") }
+    }
+
+    /// The transcript, the timing file and the speakers file that a row names itself. The
+    /// speakers file of the desktop is not this app's to remove with a transcript.
     func transcriptFiles(_ row: JSONObject) -> [String] {
         [
             RecordMapping.fileName(row, "transcriptPath").flatMap { $0.lowercased().hasSuffix(".md") ? $0 : nil },
             RecordMapping.fileName(row, "captionsPath").flatMap { $0.lowercased().hasSuffix(".json") ? $0 : nil },
+            Self.speakersName(row).flatMap { $0.hasSuffix(".speakers.json") && $0.contains(".transcript-") ? $0 : nil },
         ].compactMap(\.self)
     }
 

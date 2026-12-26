@@ -166,7 +166,10 @@ public struct ModelCatalogue: Sendable {
     /// Parakeet v3 through Core ML.
     public static let parakeetV3 = ModelID(rawValue: "parakeet-tdt-0.6b-v3-coreml")
 
-    static let manifestNames = ["parakeet-tdt-0.6b-v3-coreml.lock"]
+    /// The models that find out who speaks when.
+    public static let speakers = ModelID(rawValue: "speaker-diarization-coreml")
+
+    static let manifestNames = ["parakeet-tdt-0.6b-v3-coreml.lock", "speaker-diarization-coreml.lock"]
 
     /// The catalogue shipped with the app.
     public static func bundled() throws -> ModelCatalogue {

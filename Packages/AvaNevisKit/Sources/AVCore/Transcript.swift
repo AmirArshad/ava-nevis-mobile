@@ -141,7 +141,7 @@ public struct TranscriptHandwork: Hashable, Codable, Sendable {
     public var isEmpty: Bool { speakerNames.isEmpty && !textEdited }
 }
 
-public enum ReplacedTranscriptChoice: String, Hashable, Codable, Sendable {
+public enum ReplacedTranscriptChoice: String, CaseIterable, Hashable, Codable, Sendable {
     /// The old transcript, its timings and its speaker names stay as an older
     /// version of the recording.
     case keepAlongside
