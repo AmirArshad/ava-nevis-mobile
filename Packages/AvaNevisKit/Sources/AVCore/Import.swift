@@ -47,7 +47,7 @@ public struct ImportCandidate: Hashable, Sendable {
     public var audioTrackCount: Int
     /// The storage the import needs, about. `nil` when the length is not known.
     public var neededBytes: Int64?
-    /// What is free for it. `nil` when the system does not say, which never stops an import.
+    /// What is free for it, without the part that is kept for recordings. `nil` when the system does not say, which never stops an import.
     public var freeBytes: Int64?
     /// Tells whether the file is still the one that was looked at.
     public var identity: FileIdentity
@@ -109,7 +109,8 @@ public enum ImportError: Error, Hashable, Sendable {
     case sampleRate
     /// Longer than `ImportLimits.maxDuration`, as it says or as it turned out.
     case tooLong
-    /// `needed` is `nil` when only the full storage told.
+    /// `needed` is what must be free, with the part that is kept for recordings, so it is
+    /// more than `ImportCandidate.neededBytes`. `nil` when only the full storage told.
     case notEnoughSpace(needed: Int64?)
     /// Nothing moved for `ImportLimits.stallTime`.
     case stalled
@@ -137,11 +138,14 @@ public struct ImportedRecording: Hashable, Sendable {
     public var recordingID: RecordingID
     public var title: String
     public var duration: TimeInterval
+    /// Nothing audible was in it: no sample reached about -60 dBFS.
+    public var isSilent: Bool
 
-    public init(recordingID: RecordingID, title: String, duration: TimeInterval) {
+    public init(recordingID: RecordingID, title: String, duration: TimeInterval, isSilent: Bool = false) {
         self.recordingID = recordingID
         self.title = title
         self.duration = duration
+        self.isSilent = isSilent
     }
 }
 
