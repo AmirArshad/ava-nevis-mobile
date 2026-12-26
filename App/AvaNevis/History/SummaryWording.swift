@@ -12,12 +12,6 @@ enum SummaryWording {
         return String(localized: "Made on another \(device.name)")
     }
 
-    /// Short, for the choice between two.
-    static func place(_ summary: RecordingSummary, thisModel: String) -> String {
-        guard let device = summary.device else { return String(localized: "Computer") }
-        return device.model == thisModel ? String(localized: "This \(HistoryText.device)") : String(localized: "Another \(device.name)")
-    }
-
     static func section(_ key: String) -> String {
         switch key {
         case SummarySection.keyPoints: return String(localized: "Key points")

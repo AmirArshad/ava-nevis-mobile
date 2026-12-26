@@ -50,6 +50,7 @@ struct SummaryPage<Header: View>: View {
     let player: PlayerModel
     @ViewBuilder let header: Header
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var typeSize
     #if DEBUG
     @State private var place = ScrollPosition(edge: .top)
     #endif
@@ -60,9 +61,14 @@ struct SummaryPage<Header: View>: View {
             VStack(alignment: .leading, spacing: AvaTheme.inset) {
                 header
                 Group {
-                    if let shown = model.shown { SummarySourceRow(model: model, summary: shown, thisModel: thisModel) }
                     SummaryStatus(model: model)
-                    if let shown = model.shown { SummaryBody(summary: shown, model: model, player: player).id(shown.id) }
+                    if let shown = model.shown {
+                        // At the largest text the source fills a screen, and what to be careful about comes first.
+                        if typeSize.isAccessibilitySize { SummaryCautions(summary: shown) }
+                        SummarySourceRow(model: model, summary: shown, thisModel: thisModel)
+                        if !typeSize.isAccessibilitySize { SummaryCautions(summary: shown) }
+                        SummaryBody(summary: shown, player: player).id(shown.id)
+                    }
                 }
                 .padding(.horizontal, AvaTheme.gap)
             }
@@ -111,7 +117,8 @@ private struct SummaryStatus: View {
         VStack(alignment: .leading, spacing: AvaTheme.inset) {
             line(job)
             if job != .saving {
-                Text("Pauses when you leave the app and continues when you return.").foregroundStyle(AvaTheme.secondary)
+                Text("Pauses when you leave the app and continues when you return.")
+                    .font(.subheadline).foregroundStyle(AvaTheme.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Button("Cancel") { model.cancel() }.contentButton(.secondary, maxWidth: .infinity)
                     .accessibilityLabel("Cancel summary")
@@ -130,7 +137,7 @@ private struct SummaryStatus: View {
         case .running(let piece, let count):
             ProgressView(value: Double(piece - 1), total: Double(count)) {
                 Text(count == 1 ? "Making summary" : "Making summary · Part \(piece) of \(count)")
-                    .foregroundStyle(AvaTheme.secondary)
+                    .font(.headline).foregroundStyle(AvaTheme.ink)
             }
             .tint(AvaTheme.accent)
             .accessibilityLabel("Making summary")
@@ -170,17 +177,21 @@ private struct SummarySourceRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: AvaTheme.gap) {
-            if model.summaries.count > 1 { choice }
             HStack(alignment: .top, spacing: AvaTheme.gap) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: SummaryWording.madeOn(summary, thisModel: thisModel)).foregroundStyle(AvaTheme.ink)
-                    if !summary.model.isEmpty { Text(verbatim: summary.model) }
-                    if let date = summary.madeAt { Text(verbatim: HistoryText.date(date)) }
+                    if model.summaries.count > 1 {
+                        choice
+                    } else {
+                        Text(verbatim: SummaryWording.madeOn(summary, thisModel: thisModel)).foregroundStyle(AvaTheme.ink)
+                    }
+                    Group {
+                        if !summary.model.isEmpty { Text(verbatim: summary.model) }
+                        if let date = summary.madeAt { Text(verbatim: HistoryText.date(date)) }
+                    }
                 }
                 .font(AvaTheme.metadata)
                 .foregroundStyle(AvaTheme.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-                .accessibilityElement(children: .combine)
                 Spacer(minLength: 0)
                 Menu { actions } label: {
                     Image(systemName: "ellipsis")
@@ -201,14 +212,23 @@ private struct SummarySourceRow: View {
 
     private var hasOwn: Bool { model.summaries.contains { !$0.isFromDesktop } }
 
+    /// The system's own menu picker cuts off a label of two lines.
     private var choice: some View {
-        Picker("Summary shown", selection: Binding { summary.id } set: { id in model.shown = model.summaries.first { $0.id == id } }) {
-            ForEach(model.summaries) { Text(verbatim: SummaryWording.place($0, thisModel: thisModel)).tag($0.id) }
+        Menu {
+            Picker("Summary shown", selection: Binding { summary.id } set: { id in model.shown = model.summaries.first { $0.id == id } }) {
+                ForEach(model.summaries) { Text(verbatim: SummaryWording.madeOn($0, thisModel: thisModel)).tag($0.id) }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            HStack(spacing: AvaTheme.small) {
+                Text(verbatim: SummaryWording.madeOn(summary, thisModel: thisModel)).multilineTextAlignment(.leading)
+                Image(systemName: "chevron.up.chevron.down").font(.footnote).accessibilityHidden(true)
+            }
+            .frame(minHeight: AvaTheme.target)
+            .contentShape(.rect)
         }
-        .pickerStyle(.menu)
-        .tint(AvaTheme.accent)
-        // The system's menu brings room of its own.
-        .padding(.leading, -AvaTheme.groupGap)
+        .foregroundStyle(AvaTheme.accent)
+        .accessibilityHint("Switches between summaries")
     }
 
     @ViewBuilder private var actions: some View {
@@ -225,53 +245,43 @@ private struct SummarySourceRow: View {
 
 private struct SummaryBody: View {
     let summary: RecordingSummary
-    let model: RecordingSummaryModel
     let player: PlayerModel
     @State private var open: Set<String>
 
-    init(summary: RecordingSummary, model: RecordingSummaryModel, player: PlayerModel) {
+    init(summary: RecordingSummary, player: PlayerModel) {
         self.summary = summary
-        self.model = model
         self.player = player
         // The first list says what it was about. The rest is there with its number.
         _open = State(initialValue: Set(summary.text?.sections.prefix(1).map(\.key) ?? []))
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: AvaTheme.gap) {
-            if summary.text != nil { SummaryNote(text: SummaryWording.warning, spoken: nil) }
-            if summary.isOutdated { SummaryNote(text: String(localized: "The transcript has changed since this summary was made."), spoken: nil) }
-            if summary.languageIsUnsure { SummaryNote(text: String(localized: "This summary may be in the wrong language."), spoken: nil) }
-            if !summary.missing.isEmpty {
-                SummaryNote(
-                    text: String(localized: "These parts are not in the summary: \(SummaryWording.ranges(summary.missing))"),
-                    spoken: String(localized: "These parts are not in the summary: \(SummaryWording.spokenRanges(summary.missing))")
-                )
-            }
-        }
         if let text = summary.text {
             SummaryProse(text: text.overview).padding(.vertical, AvaTheme.gap)
-            ForEach(text.sections) { section in
-                Hairline()
-                DisclosureGroup(isExpanded: Binding { open.contains(section.key) } set: { isOpen in
-                    if isOpen { open.insert(section.key) } else { open.remove(section.key) }
-                }) {
-                    VStack(alignment: .leading, spacing: AvaTheme.inset) {
-                        ForEach(Array(section.items.enumerated()), id: \.offset) { SummaryItemView(item: $0.element, player: player) }
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(text.sections) { section in
+                    Hairline()
+                    DisclosureGroup(isExpanded: Binding { open.contains(section.key) } set: { isOpen in
+                        if isOpen { open.insert(section.key) } else { open.remove(section.key) }
+                    }) {
+                        VStack(alignment: .leading, spacing: AvaTheme.inset) {
+                            ForEach(Array(section.items.enumerated()), id: \.offset) { SummaryItemView(item: $0.element, player: player) }
+                        }
+                        .padding(.vertical, AvaTheme.gap)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    } label: {
+                        HStack(alignment: .firstTextBaseline, spacing: AvaTheme.gap) {
+                            Text(verbatim: SummaryWording.section(section.key)).font(.headline).foregroundStyle(AvaTheme.ink)
+                            Spacer(minLength: AvaTheme.gap)
+                            Text(section.items.count, format: .number).monospacedDigit().foregroundStyle(AvaTheme.secondary)
+                        }
+                        .frame(minHeight: AvaTheme.target)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityAddTraits(.isHeader)
                     }
-                    .padding(.vertical, AvaTheme.gap)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                } label: {
-                    HStack(alignment: .firstTextBaseline, spacing: AvaTheme.gap) {
-                        Text(verbatim: SummaryWording.section(section.key)).font(.headline).foregroundStyle(AvaTheme.ink)
-                        Spacer(minLength: AvaTheme.gap)
-                        Text(section.items.count, format: .number).monospacedDigit().foregroundStyle(AvaTheme.secondary)
-                    }
-                    .frame(minHeight: AvaTheme.target)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityAddTraits(.isHeader)
+                    .tint(AvaTheme.accent)
+                    .padding(.vertical, AvaTheme.small)
                 }
-                .tint(AvaTheme.accent)
             }
         } else {
             StatusLine(text: String(localized: "This summary could not be read."), tone: .error)
@@ -282,6 +292,7 @@ private struct SummaryBody: View {
 private struct SummaryItemView: View {
     let item: SummaryItem
     let player: PlayerModel
+    @Environment(\.layoutDirection) private var layout
 
     var body: some View {
         VStack(alignment: .leading, spacing: AvaTheme.small) {
@@ -296,16 +307,21 @@ private struct SummaryItemView: View {
                 .font(AvaTheme.metadata)
                 .foregroundStyle(AvaTheme.secondary)
                 .labelStyle(RowLabelStyle())
+                .frame(maxWidth: .infinity, alignment: edge)
             }
             if !item.times.isEmpty {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: AvaTheme.gap) { times }
                     VStack(alignment: .leading, spacing: 0) { times }
                 }
+                .frame(maxWidth: .infinity, alignment: edge)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
+
+    /// On the side where the text begins.
+    private var edge: Alignment { item.text.edge(in: layout) }
 
     @ViewBuilder private var who: some View {
         if let owner = item.owner {
@@ -333,7 +349,6 @@ private struct SummaryProse: View {
     @Environment(\.layoutDirection) private var layout
 
     var body: some View {
-        let isRightToLeft = text.isRightToLeft
         Text(verbatim: text)
             .font(text.isInArabicScript ? ArabicFont.font(.body, bold: isTitle) : isTitle ? .body.weight(.semibold) : .body)
             .writingDirection(strategy: .contentBased)
@@ -341,20 +356,37 @@ private struct SummaryProse: View {
             .foregroundStyle(color)
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: isRightToLeft == nil || isRightToLeft == (layout == .rightToLeft) ? .leading : .trailing)
+            .frame(maxWidth: .infinity, alignment: text.edge(in: layout))
     }
 }
 
-/// A caution that stays: it has no cross.
-private struct SummaryNote: View {
-    let text: String
-    /// For times, which are read out in words.
-    let spoken: String?
+extension String {
+    fileprivate func edge(in layout: LayoutDirection) -> Alignment {
+        guard let isRightToLeft else { return .leading }
+        return isRightToLeft == (layout == .rightToLeft) ? .leading : .trailing
+    }
+}
+
+/// What to be careful about. It stays: it has no cross.
+private struct SummaryCautions: View {
+    let summary: RecordingSummary
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: AvaTheme.gap) {
             RowSymbol(name: StatusLine.Tone.warning.symbol).foregroundStyle(AvaTheme.warning)
-            Text(verbatim: text).foregroundStyle(AvaTheme.ink)
+            VStack(alignment: .leading, spacing: AvaTheme.gap) {
+                Text(verbatim: SummaryWording.warning)
+                Group {
+                    if summary.isOutdated { Text("The transcript has changed since this summary was made.") }
+                    if summary.languageIsUnsure { Text("This summary may be in the wrong language.") }
+                    if !summary.missing.isEmpty {
+                        Text("These parts are not in the summary: \(SummaryWording.ranges(summary.missing))")
+                            .accessibilityLabel("These parts are not in the summary: \(SummaryWording.spokenRanges(summary.missing))")
+                    }
+                }
+                .fontWeight(.medium)
+            }
+            .foregroundStyle(AvaTheme.ink)
         }
         .font(.subheadline)
         .fixedSize(horizontal: false, vertical: true)
@@ -362,7 +394,6 @@ private struct SummaryNote: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(AvaTheme.warningBannerFill, in: .rect(cornerRadius: AvaTheme.contentRadius))
         .overlay { RoundedRectangle(cornerRadius: AvaTheme.contentRadius).strokeBorder(AvaTheme.warningBannerEdge, lineWidth: 1) }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(spoken ?? text)
+        .accessibilityElement(children: .combine)
     }
 }

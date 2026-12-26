@@ -108,6 +108,7 @@ private struct RecordingDetailContent: View {
     @State private var hasLeftTranscript = false
     @State private var titleHidden = false
     @FocusState private var editingTitle: Bool
+    @Environment(SettingsDependencies.self) private var settings: SettingsDependencies?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.isPresented) private var isPresented
 
@@ -148,7 +149,10 @@ private struct RecordingDetailContent: View {
         .navigationTitle(model.recording?.title ?? "")
         .navigationBarTitleDisplayMode(.inline)
         .task { await model.run() }
-        .task { await summary.run() }
+        .task {
+            summary.isLocked = { [settings] in settings?.appLock.isLocked ?? false }
+            await summary.run()
+        }
         // Another search hit in this recording is a place in its transcript.
         .onChange(of: position) {
             hasLeftTranscript = false

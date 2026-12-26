@@ -172,6 +172,35 @@ private final class Page {
         #expect(hosted.cover?.frame == hosted.window.frame)
     }
 
+    /// A summary and its question are below the lock's window, and nothing is said meanwhile.
+    @Test func theLockCoversTheSummary() async throws {
+        let bench = RecordBench(library: LibraryDouble([sample("a")]))
+        let script = SettingsScript { $0.appLockEnabled = true }
+        let summaries = SummaryFixture(.summary, deviceModel: "iPhone18,2", deviceName: "iPhone")
+        let services = AppServices(
+            recorder: bench.recorder, library: bench.services.library, transcription: TranscriptionDouble(), models: UnusedModels(),
+            audioDecoder: NoAudioDecoder(), directories: bench.services.directories, summaries: summaries, summaryService: summaries
+        )
+        let spoken = RecordBench.Spoken()
+        let model = RecordingSummaryModel(id: RecordingID("a"), services: services) { spoken.texts.append($0) }
+        model.isLocked = { script.dependencies.appLock.isLocked }
+        let hosted = try Hosted(
+            SummaryPage(model: model, player: PlayerModel(services: services)) {}
+                .task { await model.run() }
+                .summaryQuestions(model)
+                .appLock()
+                .environment(services)
+                .environment(script.dependencies)
+        )
+        #expect(await eventually { model.shown != nil && hosted.cover != nil })
+        model.question = try .delete(#require(model.shown))
+        #expect(await eventually { hosted.window.rootViewController?.presentedViewController != nil })
+        #expect(hosted.cover?.isKeyWindow == true && hosted.cover?.isOpaque == true)
+        #expect(hosted.cover?.frame == hosted.window.frame)
+        model.cancel()
+        #expect(spoken.texts.isEmpty)
+    }
+
     @Test(arguments: [nil, "b"] as [String?])
     func aNameBeingEditedIsKeptWhenThePageGoesAway(next: String?) async throws {
         let library = LibraryDouble([sample("a", title: "Old"), sample("b", title: "Other")])

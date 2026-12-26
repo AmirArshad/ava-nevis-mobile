@@ -32,7 +32,9 @@ final class RecordingSummaryModel {
     @ObservationIgnored private let library: any RecordingLibrary
     @ObservationIgnored private let store: any SummaryLibrary
     @ObservationIgnored private let service: any SummaryService
-    @ObservationIgnored private let announce: (String) -> Void
+    @ObservationIgnored private let speak: (String) -> Void
+    /// Nothing is said while the app is locked.
+    @ObservationIgnored var isLocked: () -> Bool = { false }
 
     init(id: RecordingID, services: AppServices,
          announce: @escaping (String) -> Void = { AccessibilityNotification.Announcement($0).post() }) {
@@ -40,7 +42,11 @@ final class RecordingSummaryModel {
         library = services.library
         store = services.summaries
         service = services.summaryService
-        self.announce = announce
+        speak = announce
+    }
+
+    private func announce(_ text: String) {
+        if !isLocked() { speak(text) }
     }
 
     /// The one on screen.
