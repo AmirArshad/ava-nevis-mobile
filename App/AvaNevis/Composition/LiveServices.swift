@@ -6,6 +6,7 @@ import AVIntents
 import AVLibrary
 import AVModels
 import AVSharedFiles
+import AVSpeakers
 import AVSummaries
 import AVTranscription
 import Foundation
@@ -27,6 +28,7 @@ final class LiveServices {
     let transcription: TranscriptionQueue
     let models: PinnedModelStore
     let summaryService: DeviceSummaries
+    let speakerService: DeviceSpeakers
     let speechAssets: AppleSpeechAssets
     let gate = HeavyWorkGate()
     let backup: DeviceBackupSetting
@@ -99,9 +101,11 @@ final class LiveServices {
         self.speechAssets = speechAssets
         backup = DeviceBackupSetting(library: library, directories: directories, sharedFiles: sharedFolder)
         let environment = RunEnvironment.current()
-        summaryService = DeviceSummaries(library: library, gate: gate, device: SummaryDevice(
+        let device = SummaryDevice(
             model: environment.deviceModel, name: environment.deviceName, osVersion: environment.osVersion, appVersion: environment.appVersion
-        ))
+        )
+        summaryService = DeviceSummaries(library: library, gate: gate, device: device)
+        speakerService = DeviceSpeakers(library: library, gate: gate, models: models, decoder: decoder, device: device)
         services = AppServices(
             recorder: recorder,
             library: library,
@@ -110,7 +114,9 @@ final class LiveServices {
             audioDecoder: decoder,
             directories: directories,
             summaries: library,
-            summaryService: summaryService
+            summaryService: summaryService,
+            speakers: library,
+            speakerService: speakerService
         )
         memoryWarnings = MemoryWarnings(handler: transcription)
         needsAttention = NeedsAttentionModel(services: services)
@@ -213,9 +219,18 @@ final class LiveServices {
                 self.alerts = alerts
                 self.needsAttention.follow()
                 self.imports.follow()
-                Task { [recorder = self.recorder, summaryService = self.summaryService] in
+                Task { [recorder = self.recorder, summaryService = self.summaryService, speakerService = self.speakerService] in
                     // A recording goes first, from its first moment to the last.
-                    for await status in await recorder.statusStream() { await summaryService.setRecording(status.phase != .idle) }
+                    for await status in await recorder.statusStream() {
+                        await summaryService.setRecording(status.phase != .idle)
+                        await speakerService.setRecording(status.phase != .idle)
+                    }
+                }
+                Task { [transcription = self.transcription, speakerService = self.speakerService] in
+                    // The transcript is saved and shown first; its speakers follow when they are set up.
+                    for await update in await transcription.jobUpdates() where update.state == .completed {
+                        await speakerService.transcriptWasSaved(for: update.recordingID)
+                    }
                 }
             },
             settleImports: {
@@ -241,6 +256,7 @@ final class LiveServices {
         if active { await recorder.applicationDidBecomeActive() }
         await transcription.setAppActive(active)
         await summaryService.setAppActive(active)
+        await speakerService.setAppActive(active)
         if active { await imports.appBecameActive() }
         if active { ReadyBanner.remove() }
         if active, importsSettled.isReady {

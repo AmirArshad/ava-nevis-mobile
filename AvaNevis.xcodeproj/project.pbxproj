@@ -23,6 +23,7 @@
 		AA000000000000000000010E /* AVSharedFiles in Frameworks */ = {isa = PBXBuildFile; productRef = AA000000000000000000020D /* AVSharedFiles */; };
 		AA000000000000000000010F /* AvaNevisShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000408 /* AvaNevisShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		AA0000000000000000000110 /* AVSummaries in Frameworks */ = {isa = PBXBuildFile; productRef = AA000000000000000000020E /* AVSummaries */; };
+		AA0000000000000000000111 /* AVSpeakers in Frameworks */ = {isa = PBXBuildFile; productRef = AA000000000000000000020F /* AVSpeakers */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -159,6 +160,7 @@
 				AA000000000000000000010B /* AVImport in Frameworks */,
 				AA000000000000000000010C /* AVSharedFiles in Frameworks */,
 				AA0000000000000000000110 /* AVSummaries in Frameworks */,
+				AA0000000000000000000111 /* AVSpeakers in Frameworks */,
 				AA0000000000000000000105 /* AVTranscription in Frameworks */,
 				AA0000000000000000000106 /* AVModels in Frameworks */,
 				AA0000000000000000000109 /* AVIntents in Frameworks */,
@@ -267,6 +269,7 @@
 				AA000000000000000000020A /* AVImport */,
 				AA000000000000000000020B /* AVSharedFiles */,
 				AA000000000000000000020E /* AVSummaries */,
+				AA000000000000000000020F /* AVSpeakers */,
 				AA0000000000000000000205 /* AVTranscription */,
 				AA0000000000000000000206 /* AVModels */,
 				AA0000000000000000000208 /* AVIntents */,
@@ -787,6 +790,10 @@
 		AA000000000000000000020E /* AVSummaries */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = AVSummaries;
+		};
+		AA000000000000000000020F /* AVSpeakers */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = AVSpeakers;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

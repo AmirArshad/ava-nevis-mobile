@@ -15,6 +15,8 @@ final class AppServices {
     let models: any ModelSetupService
     let summaries: any SummaryLibrary
     let summaryService: any SummaryService
+    let speakers: any SpeakerLibrary
+    let speakerService: any SpeakerService
     /// Reads saved audio for playback.
     let audioDecoder: any AudioFileDecoding
     let directories: AppDirectories
@@ -27,7 +29,9 @@ final class AppServices {
         audioDecoder: any AudioFileDecoding,
         directories: AppDirectories,
         summaries: any SummaryLibrary = NoSummaries(),
-        summaryService: any SummaryService = NoSummaries()
+        summaryService: any SummaryService = NoSummaries(),
+        speakers: any SpeakerLibrary = NoSpeakers(),
+        speakerService: any SpeakerService = NoSpeakers()
     ) {
         self.recorder = recorder
         self.library = library
@@ -37,6 +41,8 @@ final class AppServices {
         self.directories = directories
         self.summaries = summaries
         self.summaryService = summaryService
+        self.speakers = speakers
+        self.speakerService = speakerService
     }
 }
 
@@ -54,4 +60,25 @@ struct NoSummaries: SummaryLibrary, SummaryService {
     func setRecording(_ isRecording: Bool) async {}
     func jobState(for id: RecordingID) async -> SummaryJobState? { nil }
     func jobUpdates() async -> AsyncStream<SummaryJobUpdate> { AsyncStream { _ in } }
+}
+
+/// For previews and tests that have nothing to do with speakers. The app always passes the real ones.
+struct NoSpeakers: SpeakerLibrary, SpeakerService {
+    func speakers(for id: RecordingID) async throws -> RecordingSpeakers? { nil }
+    func speakerSource(for id: RecordingID) async throws -> SpeakerSource? { nil }
+    func saveSpeakers(_ found: FoundSpeakers, for id: RecordingID, replacing answer: ReplacementAnswer?) async throws {
+        throw SpeakerSaveError.notLabelable
+    }
+    func nameSpeaker(_ label: String, _ name: String, transcriptHash hash: String, for id: RecordingID) async throws {
+        throw SpeakerSaveError.noSuchSpeaker
+    }
+    func removeSpeakers(from id: RecordingID, stamp: String) async throws { throw SpeakerSaveError.notLabelable }
+    func availability() async -> SpeakerAvailability { .needsSetup }
+    func start(_ id: RecordingID, _ request: SpeakerRequest) async {}
+    func transcriptWasSaved(for id: RecordingID) async {}
+    func cancel(_ id: RecordingID) async {}
+    func setAppActive(_ active: Bool) async {}
+    func setRecording(_ isRecording: Bool) async {}
+    func jobState(for id: RecordingID) async -> SpeakerJobState? { nil }
+    func jobUpdates() async -> AsyncStream<SpeakerJobUpdate> { AsyncStream { _ in } }
 }

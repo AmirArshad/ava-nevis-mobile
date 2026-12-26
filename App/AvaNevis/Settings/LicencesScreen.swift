@@ -23,6 +23,11 @@ struct LicenceEntry: Hashable, Identifiable {
                 name: "fastcluster", license: "BSD-2-Clause",
                 credit: String(localized: "Part of FluidAudio"), text: try bundled("licence-fastcluster")
             ),
+            LicenceEntry(
+                name: "VBx", license: "Apache-2.0",
+                credit: String(localized: "Part of FluidAudio") + ". Copyright 2021-2024 BUT Speech@FIT, https://github.com/BUTSpeechFIT/VBx",
+                text: try bundled("licence-vbx")
+            ),
         ]
         entries += models.filter { $0.kind == .pinnedDownload }.map {
             LicenceEntry(name: $0.name, license: $0.license ?? String(localized: "Unknown"), credit: $0.attribution, text: nil)
