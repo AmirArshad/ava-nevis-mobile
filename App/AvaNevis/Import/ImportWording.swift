@@ -100,7 +100,7 @@ enum ImportWording {
         guard let needed = candidate.neededBytes, let free = candidate.freeBytes else {
             return String(localized: "Not enough storage on this \(device).")
         }
-        return String(localized: "Not enough storage. The import needs about \(size(needed)), and \(size(free)) is free on this \(device).")
+        return String(localized: "Not enough storage. The import needs about \(size(needed)), and \(size(free)) is available on this \(device).")
     }
 
     // MARK: Results

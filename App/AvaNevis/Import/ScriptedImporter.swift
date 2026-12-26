@@ -5,11 +5,6 @@ import Foundation
 /// An importer that does what the script says and remembers what it was asked. For the debug
 /// host and the tests. It reads and writes no file, apart from the folders of `makeInbox`.
 actor ScriptedImporter: MediaImporter {
-    /// Stands where the real importer will be built. It finds nothing and imports nothing.
-    static let notBuiltYet: ScriptedImporter = ScriptedImporter(
-        .success(sample()), result: .failure(.saveFailed(reason: "This build has no import engine yet."))
-    )
-
     private var candidate: Result<ImportCandidate, ImportError>
     private var steps: [ImportProgress]
     private var result: Result<ImportedRecording, ImportError>

@@ -1,6 +1,7 @@
 import AVCapture
 import AVCore
 import AVEncoding
+import AVImport
 import AVIntents
 import AVLibrary
 import AVModels
@@ -104,13 +105,9 @@ final class LiveServices {
             )
         })
         appLock.onLeavingApp = { startRequests.userLeftApp() }
-        // TODO(lead): build the real `FileImporter` here, for every configuration, and remove
-        // this block. Until then nothing can be imported.
-        #if DEBUG
-        let importer: any MediaImporter = ScriptedImporter.notBuiltYet
-        #else
-        #error("Build the real MediaImporter here")
-        #endif
+        let importer = FileImporter(
+            directories: directories, encoders: OpusFileEncoderFactory(), decoder: decoder, library: library, recorder: recorder
+        )
         imports = ImportModel(importer: importer, services: services, preferences: preferences)
         self.preferences = preferences
         self.launchSequence = launchSequence

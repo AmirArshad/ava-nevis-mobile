@@ -2,7 +2,7 @@
 
 The home of AvaNevis on iPhone and iPad: the app, and the research behind it.
 
-The app is a **proof of concept**, not a release. It is a native SwiftUI app for iOS and iPadOS 26 or later that records with the microphone, keeps the recording safe on the device, transcribes it on the device and shows it back. The desktop app, `AmirArshad/ava-nevis`, is the reference product.
+The app is a **proof of concept**, not a release. It is a native SwiftUI app for iOS and iPadOS 26 or later that records with the microphone or imports an audio or video file, keeps the recording safe on the device, transcribes it on the device and shows it back. The desktop app, `AmirArshad/ava-nevis`, is the reference product.
 
 ## Product rules
 
@@ -36,6 +36,7 @@ The package is split into modules:
 | `AVEncoding` | Ogg Opus writing and reading, M4A and WAV for sharing |
 | `AVLibrary` | The recordings library in the desktop's file formats |
 | `AVModels` | Model setup: consent, download, verify, remove |
+| `AVImport` | Reading a chosen audio or video file and converting its sound for the library |
 | `AVTranscription` | Engines and the resumable transcription queue |
 | `AVIntents` | Shortcuts actions, shared with the Control Center extension |
 

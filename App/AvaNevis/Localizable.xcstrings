@@ -1451,12 +1451,12 @@
     "Not enough storage. Needs %@." : {
 
     },
-    "Not enough storage. The import needs about %@, and %@ is free on this %@." : {
+    "Not enough storage. The import needs about %@, and %@ is available on this %@." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Not enough storage. The import needs about %1$@, and %2$@ is free on this %3$@."
+            "value" : "Not enough storage. The import needs about %1$@, and %2$@ is available on this %3$@."
           }
         }
       }

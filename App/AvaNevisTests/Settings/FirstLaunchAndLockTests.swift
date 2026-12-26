@@ -44,11 +44,13 @@ import Testing
         try await setting.applyAtLaunch(nil)
         #expect(try isExcluded(directories.captures) == true)
         #expect(try isExcluded(directories.transcriptionJobs) == true)
+        #expect(try isExcluded(directories.importStaging) == true)
         for included in [false, true] {
             try await setting.applyAtLaunch(included)
             #expect(try isExcluded(directories.recordings) == !included)
             #expect(try isExcluded(directories.captures) == true)
             #expect(try isExcluded(directories.transcriptionJobs) == true)
+            #expect(try isExcluded(directories.importStaging) == true)
         }
     }
 
