@@ -29,11 +29,17 @@ enum AvaTheme {
     static let timestampFill = accent.opacity(0.14)
     static let timestampEdge = accent.opacity(0.18)
     static let timestampInk = adaptive { $0.userInterfaceStyle == .dark && $0.accessibilityContrast != .high ? .accentStrong : .textPrimary }
+    /// Under the news of a saved recording. Flat, and only on the background. Its words are
+    /// ink, secondary or strong; a status colour is only for the symbols.
+    static let bannerFill = deep.opacity(0.42)
+    static let bannerEdge = accent.opacity(0.28)
 
     /// The live trace. Decoration: words beside it always say the state. With Increase
     /// Contrast its bars are drawn without these opacities.
     enum Trace {
         static let axis = 0.16
+        /// The line before a recording: brightest in the middle, gone at both ends.
+        static let rest = Gradient(colors: [accent.opacity(0), accent.opacity(0.8), accent.opacity(0)])
         static let head = 0.98
         static let rail = 0.12
         static let railFill = 0.85

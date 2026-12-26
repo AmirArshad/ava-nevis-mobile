@@ -15,12 +15,12 @@ import Testing
         )
     }
 
-    @Test func anOrdinaryStopIsSaidWithoutACard() {
+    @Test func anOrdinaryStopIsSaidInABanner() {
         let content = content()
-        #expect(content.place == .inline)
+        #expect(content.place == .banner)
         #expect(content.tone == .success)
         #expect(content.title == "Recording saved")
-        #expect(content.detail == "\(RecordWording.length(65)) of audio is on this iPhone.")
+        #expect(content.detail == "\(RecordWording.length(65)) on this iPhone.")
         #expect(content.outcome == nil)
         #expect(content.actions == [.openInHistory, .dismiss])
     }

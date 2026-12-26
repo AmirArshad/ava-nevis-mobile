@@ -108,12 +108,9 @@ private struct WelcomeStep: View {
     var body: some View {
         SetupPage {
             if !typeSize.isAccessibilitySize {
-                Image(systemName: "waveform")
-                    .font(.largeTitle.scaled(by: 2))
-                    .foregroundStyle(AvaTheme.accent)
+                BrandMark(size: 88)
                     .frame(maxWidth: .infinity)
                     .padding(.bottom, AvaTheme.inset)
-                    .accessibilityHidden(true)
             }
             point("mic", "It records what the microphone hears", "A room, a lecture, an interview or your own notes.")
             point("phone.down", "It can’t record other apps or calls", "The system blocks apps from recording calls or other apps on this \(device).")

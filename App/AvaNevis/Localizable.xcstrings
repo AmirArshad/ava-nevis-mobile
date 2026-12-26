@@ -125,6 +125,16 @@
         }
       }
     },
+    "%@ on this %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ on this %2$@."
+          }
+        }
+      }
+    },
     "%@ The audio so far is on this %@ and can be recovered." : {
       "localizations" : {
         "en" : {
@@ -1635,6 +1645,9 @@
     "Recording not saved" : {
 
     },
+    "Recording options" : {
+
+    },
     "Recording other people may need their permission. The law differs from place to place." : {
 
     },
@@ -2035,9 +2048,6 @@
 
     },
     "The list of recordings was damaged" : {
-
-    },
-    "The microphone is shown once recording starts" : {
 
     },
     "The microphone was lost and could not be reopened." : {

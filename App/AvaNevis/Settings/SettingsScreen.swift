@@ -21,8 +21,7 @@ struct SettingsScreen: View {
                 exports: ExportsModel(storage: dependencies.storage),
                 showsExports: startsUnfolded, showsPrivacy: startsUnfolded
             )
-            .navigationTitle("Settings")
-            .centredTitleWhenWide()
+            .brandedTitle("Settings", spaceBelow: AvaTheme.gap)
         }
     }
 }
@@ -275,7 +274,17 @@ private struct SettingsForm: View {
 
     private var about: some View {
         Section {
-            LabeledContent("Version") { Text(AppVersion.text).foregroundStyle(AvaTheme.secondary) }
+            LabeledContent {
+                Text(AppVersion.text).foregroundStyle(AvaTheme.secondary)
+            } label: {
+                HStack(spacing: AvaTheme.gap) {
+                    BrandMark(size: 24)
+                    Text(verbatim: "AvaNevis")
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Version")
+            .accessibilityValue(AppVersion.text)
             NavigationLink("Licences and credits") { LicencesScreen() }
         } header: { Text("About").foregroundStyle(AvaTheme.secondary) } footer: {
             Text("This is a proof of concept, not a release. Keep a copy of recordings you can’t lose.")

@@ -52,6 +52,7 @@ struct RecordDisplay: Equatable {
         var text: String
         var detail: String?
         var tone: StatusLine.Tone
+        /// Without one, a neutral line is words alone. The other tones have their own.
         var symbol: String?
     }
 
@@ -77,7 +78,7 @@ struct RecordDisplay: Equatable {
         switch status.phase {
         case .idle:
             controls = .start
-            line = Line(text: String(localized: "Ready to record"), tone: .neutral, symbol: "mic")
+            line = Line(text: String(localized: "Ready to record"), tone: .neutral)
         case .starting:
             controls = .starting
             line = Line(

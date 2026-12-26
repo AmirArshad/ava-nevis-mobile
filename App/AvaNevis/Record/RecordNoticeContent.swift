@@ -3,8 +3,9 @@ import AVCore
 /// What a notice shows, and where. Pure, so that every result is covered by a test.
 struct RecordNoticeContent: Equatable {
     enum Place {
-        /// Below the status, without a box: an ordinary Stop needs nothing from the user.
-        case inline
+        /// A low banner in the room above the status: an ordinary Stop needs nothing from
+        /// the user, and moves nothing.
+        case banner
         /// A card above everything else.
         case card
     }
@@ -38,17 +39,18 @@ struct RecordNoticeContent: Equatable {
             case .none: [.dismiss]
             }
         case .saved(let saved):
-            let length = String(localized: "\(RecordWording.length(saved.duration)) of audio is on this \(device).")
+            let length = RecordWording.length(saved.duration)
             if saved.endReason == .stopped {
-                place = .inline
+                place = .banner
                 tone = .success
                 title = String(localized: "Recording saved")
-                detail = length
+                detail = String(localized: "\(length) on this \(device).")
             } else {
                 place = .card
                 tone = .warning
                 title = String(localized: "Recording ended early and was saved")
-                detail = [RecordWording.endedEarly(saved.endReason, device: device), length].compactMap(\.self).joined(separator: " ")
+                let kept = String(localized: "\(length) of audio is on this \(device).")
+                detail = [RecordWording.endedEarly(saved.endReason, device: device), kept].compactMap(\.self).joined(separator: " ")
             }
             outcome = saved.transcription.map { Outcome($0, device: device) }
             actions = canOpenHistory ? [.openInHistory, .dismiss] : [.dismiss]

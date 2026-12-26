@@ -14,7 +14,7 @@ struct HistoryScreen: View {
     var body: some View {
         if width == .regular {
             NavigationSplitView {
-                HistoryList(page: $page)
+                HistoryList(page: $page, isColumn: true)
                     .navigationSplitViewColumnWidth(min: 300, ideal: 360, max: 440)
             } detail: {
                 if let page {
@@ -59,9 +59,17 @@ struct HistoryList: View {
     @Environment(AppServices.self) private var services
     @Environment(NeedsAttentionModel.self) private var attention
 
-    init(page: Binding<HistoryPage?>) { _page = page }
+    /// Beside the detail, where the system puts the title in the bar.
+    private let isColumn: Bool
 
-    var body: some View { HistoryListContent(services: services, attention: attention, page: $page) }
+    init(page: Binding<HistoryPage?>, isColumn: Bool = false) {
+        _page = page
+        self.isColumn = isColumn
+    }
+
+    var body: some View {
+        HistoryListContent(services: services, attention: attention, page: $page, isColumn: isColumn)
+    }
 }
 
 private struct HistoryListContent: View {
@@ -70,11 +78,13 @@ private struct HistoryListContent: View {
     @State private var actions: RecordingActions
     @State private var questions = AttentionQuestions()
     private let attention: NeedsAttentionModel
+    private let isColumn: Bool
     @State private var query = ""
     @Environment(HistoryHost.self) private var host: HistoryHost?
 
-    init(services: AppServices, attention: NeedsAttentionModel, page: Binding<HistoryPage?>) {
+    init(services: AppServices, attention: NeedsAttentionModel, page: Binding<HistoryPage?>, isColumn: Bool) {
         _page = page
+        self.isColumn = isColumn
         self.attention = attention
         _model = State(initialValue: HistoryModel(library: services.library, transcription: services.transcription))
         _actions = State(initialValue: RecordingActions(library: services.library, transcription: services.transcription))
@@ -113,10 +123,11 @@ private struct HistoryListContent: View {
                 }
             }
         }
+        .contentMargins(.top, AvaTheme.gap, for: .scrollContent)
         .scrollContentBackground(.hidden)
         .background(AvaTheme.background)
         .overlay { if !placeholderIsRow { placeholder } }
-        .navigationTitle("History")
+        .brandedTitle("History", spaceBelow: AvaTheme.gap, inline: isColumn)
         .searchable(text: $query, prompt: "Titles and transcripts")
         .task { await model.run() }
         .task { await attention.load() }
@@ -184,8 +195,14 @@ private struct HistoryListContent: View {
     }
 
     private var noRecordings: some View {
-        EmptyState(title: String(localized: "No recordings yet"), symbol: "waveform",
-                   message: String(localized: "Start in Record. Audio and transcripts appear here."))
+        ContentUnavailableView {
+            VStack(spacing: AvaTheme.inset) {
+                BrandMark(size: 56)
+                Text("No recordings yet").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            }
+        } description: {
+            Text("Start in Record. Audio and transcripts appear here.").foregroundStyle(AvaTheme.secondary)
+        }
     }
 
     private func row(_ row: HistoryRow) -> some View {

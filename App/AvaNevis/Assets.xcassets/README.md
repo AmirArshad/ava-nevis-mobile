@@ -1,3 +1,7 @@
+# Pictures
+
+The app icon, `Mark` and `MarkCompact` are drawn from the desktop app's star (`build/logo-hasht.svg` and `build/logo-hasht-compact.svg` there). The icon is the whole picture without rounded corners, which the system cuts; its dark version is the same, as on the Mac, and its tinted version is grey on black. The marks are the star alone, clear where the wave is cut; `MarkCompact` is for 28 points and less. Their light versions are the same star darkened, a placeholder like the light palette.
+
 # Colours
 
 Each colour is defined once here and used by name. No hex value is written in a view.
@@ -5,7 +9,6 @@ Each colour is defined once here and used by name. No hex value is written in a 
 - **Dark** values are the desktop app's tokens (its foundation stylesheet). Dark is the designed theme.
 - **Light** values ("Any" appearance) are **placeholders**. The light palette is not designed yet and will be shared with the desktop app. Do not treat them as final.
 - **Increased contrast** variants exist for both appearances. Light variants are placeholders too. Verify on hardware. Dark tertiary text is for large type on Background or Surface1 only. Use secondary for small metadata. Use recording red for symbols on raised surfaces.
-- There is no app icon yet.
 
 ## Roles made from these colours
 
@@ -40,6 +43,7 @@ What the desktop look uses beyond these pairs:
 | Time and symbol of the line that plays, on Accent | 8.48 / 5.61 / 12.45 / 10.20 | |
 | Line beside a selected row, Accent on Surface3 | 6.54 / 4.89 / 9.61 / 8.92 | The row is also raised. |
 | Timestamp fill, edge, against Background | 1.27 / 1.21 / 1.23 / 1.27, 1.38 / 1.28 / 1.35 / 1.36 | Decoration. |
+| Banner of a saved recording: title, words, link, on its fill over Background | 9.27 / 10.39 / 10.82 / 10.67, 6.05 / 5.22 / 8.25 / 7.44, see note | The fill is AccentDeep at 42%. The link is AccentStrong: 6.71 / 5.03 / 8.17 / 7.20. Success on it is for the symbol only: 4.26 / 3.79 / 5.63 / 4.80. |
 | Trace: middle line, frame, against Background | 1.32 / 1.24 / 6.74 / 7.08, 1.37 / 1.18 / 2.41 / 2.84 | Decoration. With increased contrast the line is AccentDeep. |
 | Trace: bars from old to new, against Background | 2.23 / 1.73, 4.70 / 3.02, 5.56 / 3.53, 7.05 / 4.52 | Dark / light. 12.45 / 10.20 with increased contrast, without opacity. The state is always said in words too. |
 | Trace: head; still level and its rail, against Background | 8.18 / 5.37 / 12.45 / 10.20; 6.40 / 4.07 / 12.45 / 10.20, 1.22 / 1.17 / 1.18 / 1.23 | |
