@@ -62,6 +62,8 @@ final class LiveServices {
     private let bannerTaps: ReadyBannerTaps
     private let sharedFolder: SharedFileFolder?
     private let importsSettled = ReadinessBox()
+    /// What works long and may only do so on screen.
+    private let screenState: AppActivity
     private let launchSequence: LaunchSequence
     private let launchedAt = Date()
     private let memoryWarnings: MemoryWarnings
@@ -106,6 +108,11 @@ final class LiveServices {
         )
         summaryService = DeviceSummaries(library: library, gate: gate, device: device)
         speakerService = DeviceSpeakers(library: library, gate: gate, models: models, decoder: decoder, device: device)
+        screenState = AppActivity { [transcription, summaryService, speakerService] isActive in
+            await transcription.setAppActive(isActive)
+            await summaryService.setAppActive(isActive)
+            await speakerService.setAppActive(isActive)
+        }
         services = AppServices(
             recorder: recorder,
             library: library,
@@ -258,10 +265,11 @@ final class LiveServices {
 
     /// Called whenever a window becomes active or leaves the screen.
     func sceneBecameActive(_ active: Bool) async {
-        if active { await recorder.applicationDidBecomeActive() }
-        await transcription.setAppActive(active)
-        await summaryService.setAppActive(active)
-        await speakerService.setAppActive(active)
+        // Neither waits for the other: an interrupted recording gets its microphone at once, and a
+        // recorder that hangs does not turn the order of these changes round.
+        async let microphone: Void? = active ? recorder.applicationDidBecomeActive() : nil
+        await screenState.changed(to: active)
+        _ = await microphone
         if active { await imports.appBecameActive() }
         if active { ReadyBanner.remove() }
         if active, importsSettled.isReady {
