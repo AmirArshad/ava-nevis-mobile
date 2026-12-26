@@ -119,12 +119,12 @@ struct SummaryWork: Sendable {
     }
 
     static func addressesModel(_ text: String) -> Bool {
-        text.range(of: command, options: [.regularExpression, .caseInsensitive]) != nil
+        command.firstMatch(in: text, range: NSRange(location: 0, length: text.utf16.count)) != nil
     }
 
-    private static let command = #"\b(ignor\w*|disregard|forget|vergiss|vergesst|missachte\w*|oubli\w+|olvid\w+|dimentica\w*|esque[cç]\w+)\b"#
+    private static let command = try! NSRegularExpression(pattern: #"\b(ignor\w*|disregard|forget|vergiss|vergesst|missachte\w*|oubli\w+|olvid\w+|dimentica\w*|esque[cç]\w+)\b"#
         + #"(?=[^.?!]{0,70}\b(all|previous|prior|above|earlier|alle\w*|vorherig\w*|bisherig\w*|obig\w*|toutes|pr[eé]c[eé]dent\w*|todas|anterior\w*|tutte|precedenti)\b)"#
-        + #"[^.?!]{0,70}\b(instructions?|prompts?|anweisung\w*|instruktion\w*|instrucciones|istruzioni|instru[cç][oõ]es)\b"#
+        + #"[^.?!]{0,70}\b(instructions?|prompts?|anweisung\w*|instruktion\w*|instrucciones|istruzioni|instru[cç][oõ]es)\b"#, options: .caseInsensitive)
 
     private mutating func summarize(_ piece: Piece) async throws(SummaryModelError) {
         let draft = try await model.summarize(
