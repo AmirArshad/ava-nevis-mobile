@@ -1556,7 +1556,12 @@ public actor CaptureRecorder: Recorder {
 
     /// Makes every answer that is still on its way obsolete. The caller queues what
     /// the microphone has to do instead.
+    ///
+    /// A microphone that was opening to end a pause or an interruption can still deliver until
+    /// it is closed. The screen never said that the recording goes on, so that is not recorded.
+    /// One that was only rebuilt while recording is heard to the end.
     private func newPlan(_ s: Session) {
+        if s.isInsideOpen, s.phase == .paused || s.phase == .interrupted { s.refusesAudio = true }
         s.epoch += 1
         s.isOpening = false
         s.isInsideOpen = false
@@ -1637,7 +1642,7 @@ private final class Session {
     var resumeAnswers: [CheckedContinuation<Result<Void, RecorderError>, Never>] = []
     /// When the first of `resumeAnswers` was asked for.
     var resumeAskedAt: TimeInterval?
-    /// The microphone may open after nobody waits for it any more. See `giveUpResuming`.
+    /// The microphone may open after nobody waits for it any more. See `giveUpResuming` and `newPlan`.
     var refusesAudio = false
     var saving: Task<Result<StoppedRecording, RecorderError>, Never>?
     var discarding: Task<Result<Void, RecorderError>, Never>?

@@ -181,6 +181,67 @@ import Testing
         #expect(near(entry.capture.gaps.first?.duration, 15))
     }
 
+    enum EndOfAResume: CaseIterable, Sendable { case stop, pause }
+
+    /// The user taps Resume, and Pause or Stop before the microphone is open. The screen has
+    /// never said that the recording goes on, so what is picked up meanwhile is not recorded.
+    @Test(arguments: [true, false], EndOfAResume.allCases)
+    func whatAnAbandonedResumePicksUpIsNotRecorded(interrupted: Bool, end: EndOfAResume) async throws {
+        // Pause is refused while it is paused already.
+        if !interrupted, end == .pause { return }
+        let bench = Bench()
+        let source = GatedSource(bench.source)
+        let recorder = bench.recorder(source: source)
+        _ = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        if interrupted { bench.source.send(.interruptionBegan); await recorder.settle() } else { try await recorder.pause() }
+        bench.clock.advance(5)
+
+        let opening = source.holdNextOpen(then: { bench.source.send(.audio([Int16](repeating: 7, count: 4_800))) })
+        let resume = Task { _ = await failure { () async throws(RecorderError) in try await recorder.resume() } }
+        try await until("the microphone opens") { opening.isReached }
+        let ending = Task {
+            switch end {
+            case .stop: _ = try await recorder.stop()
+            case .pause: try await recorder.pause()
+            }
+        }
+        try await until("the end of Resume") { await recorder.status().phase == (end == .stop ? .stopping : .paused) || resume.isCancelled }
+        opening.open()
+        try await ending.value
+        await resume.value
+        await recorder.settle()
+        if end == .pause {
+            bench.clock.advance(5)
+            try await recorder.resume()
+            await bench.record(recorder, seconds: 1)
+            _ = try await recorder.stop()
+        }
+        let entry = try #require(bench.library.saved.first)
+        #expect(isPattern(entry.samples, seconds: end == .stop ? 1 : 2))
+        #expect(entry.capture.gaps.map(\.reason) == (end == .stop ? [] : [.interruption]))
+        if end == .pause { #expect(near(entry.capture.gaps.first?.duration, 10)) }
+    }
+
+    /// A route change opens the microphone again while the recording goes on. What is heard
+    /// then was recorded for the user to see, also when Pause comes in between.
+    @Test func whatARebuiltMicrophonePicksUpBeforeAPauseIsKept() async throws {
+        let bench = Bench()
+        let source = GatedSource(bench.source)
+        let recorder = bench.recorder(source: source)
+        _ = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        let opening = source.holdNextOpen(then: { bench.source.send(.audio([Int16](repeating: 7, count: 4_800))) })
+        bench.source.send(.inputChanged(nil, needsReopen: true))
+        try await until("the microphone opens") { opening.isReached }
+        let pause = Task { try await recorder.pause() }
+        try await Task.sleep(for: .milliseconds(20))
+        opening.open()
+        try await pause.value
+        _ = try await recorder.stop()
+        #expect(bench.library.saved.first?.samples.count == 52_800)
+    }
+
     /// The microphone's jobs run one after the other, also across recordings. While an
     /// earlier one still closes, the next recording has not begun, so the late end of
     /// that closing cannot touch it.
