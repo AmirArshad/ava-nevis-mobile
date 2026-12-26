@@ -660,6 +660,24 @@ struct SharedFileFolderTests {
         #expect(try await app.files().map(\.id) == [received.id])
     }
 
+    #if os(macOS)
+    /// The file system can keep a file compressed and marks it with a flag. A clone that loses
+    /// the flag is empty.
+    @Test func aFileTheSystemKeepsCompressedArrivesWhole() async throws {
+        let box = try TempBox()
+        let plain = try box.makeSource()
+        let bytes = Data(repeating: 7, count: 3_000_000)
+        try bytes.write(to: plain)
+        let packed = plain.deletingLastPathComponent().appendingPathComponent("packed.m4a")
+        let ditto = try Process.run(URL(filePath: "/usr/bin/ditto"), arguments: ["--hfsCompression", plain.path, packed.path])
+        ditto.waitUntilExit()
+        var info = stat()
+        try #require(stat(packed.path, &info) == 0 && info.st_flags & UInt32(UF_COMPRESSED) != 0)
+        let received = try await SharedFileFolder(root: box.shelfRoot).receive(from: packed)
+        #expect(try Data(contentsOf: received.file) == bytes)
+    }
+    #endif
+
     /// With an accent after it, a slash is another character and still a slash to the system.
     @Test(arguments: ["Call/\u{301} me.m4a", "a\\\u{308}b.m4a", "12:\u{20DD}30.m4a"])
     func aSeparatorWithAnAccentIsReplaced(_ name: String) async throws {

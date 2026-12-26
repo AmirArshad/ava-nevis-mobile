@@ -485,6 +485,8 @@ public final class SharedFileFolder: SharedFileShelf, @unchecked Sendable {
         destFile: URL
     ) throws -> Bool {
         guard allowClone else { return false }
+        // Such a clone is only whole with its flag, and the flags are cleared. A copy is read out.
+        guard initialStat.st_flags & UInt32(UF_COMPRESSED) == 0 else { return false }
         let dirFD = fileDir.withUnsafeFileSystemRepresentation { rep -> Int32 in
             guard let rep else { return -1 }
             return open(rep, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
