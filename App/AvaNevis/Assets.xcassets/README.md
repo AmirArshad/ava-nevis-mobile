@@ -9,7 +9,7 @@ Each colour is defined once here and used by name. No hex value is written in a 
 
 ## Roles made from these colours
 
-They are defined once, in `Design/Theme.swift`: the fill, edge and ink of a timestamp, the fill of the Record button, and the opacities of the live trace. They need no colour sets of their own. The widget extension keeps a copy of the trace's opacities in `ActivityTrace.swift`.
+They are defined once, in `Design/Theme.swift`: the fill, edge and ink of a timestamp, the fill of the Record button, the wash under the words of a button that deletes, and the opacities of the live trace. They need no colour sets of their own. The widget extension keeps a copy of the trace's opacities in `ActivityTrace.swift`.
 
 ## Contrast
 
@@ -34,6 +34,8 @@ What the desktop look uses beyond these pairs:
 |---|---|---|
 | Label of the Record button on its fill | 8.48 / 7.89 / 12.45 / 10.20 | The fill is Accent, and AccentStrong in light, where Accent gives only 5.61. |
 | Label of the Stop button on Recording | 5.77 / 6.07 / 8.71 / 8.95 | |
+| Red words of a button that deletes, on their wash | 4.99 over Background and 4.59 over the sheet in dark, 5.28 over Background in light | Measured in screenshots: the system blends the wash, which is Recording at half strength. At full strength the words had 4.08 and 3.76. |
+| Label of a grey button over Background | 8.97 / 12.21 | Measured in screenshots. |
 | Timestamp and its check on their fill, over Background | 8.79 / 13.49 / 17.06 / 16.54 | The ink is AccentStrong in dark and TextPrimary otherwise. Not measured on other surfaces. |
 | Time and symbol of the line that plays, on Accent | 8.48 / 5.61 / 12.45 / 10.20 | |
 | Line beside a selected row, Accent on Surface3 | 6.54 / 4.89 / 9.61 / 8.92 | The row is also raised. |

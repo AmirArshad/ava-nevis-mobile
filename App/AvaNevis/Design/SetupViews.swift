@@ -24,14 +24,14 @@ struct InfoCard<Actions: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: AvaTheme.inset) {
-            HStack(alignment: .firstTextBaseline, spacing: AvaTheme.gap) {
-                if let tone {
-                    Image(systemName: tone.symbol).fontWeight(.regular).foregroundStyle(tone.color).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: AvaTheme.gap) {
+                HStack(alignment: .firstTextBaseline, spacing: AvaTheme.gap) {
+                    if let tone { RowSymbol(name: tone.symbol).foregroundStyle(tone.color) }
+                    Text(title).accessibilityAddTraits(.isHeader)
                 }
-                Text(title).accessibilityAddTraits(.isHeader)
+                .font(AvaTheme.heading)
+                Text(purpose).foregroundStyle(AvaTheme.secondary)
             }
-            .font(AvaTheme.heading)
-            Text(purpose).foregroundStyle(AvaTheme.secondary)
             actions()
         }
         .fixedSize(horizontal: false, vertical: true)

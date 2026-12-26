@@ -33,7 +33,7 @@ import UIKit
 
     @Test func noButtonIsSmallerThanAFingerNeedsAlsoWithTheSmallestText() async throws {
         let measured = Measured()
-        let hosted = try Hosted(Probe(measured: measured))
+        let hosted = try Hosted(Probe(measured: measured), takesFocus: false)
         let expected = Probe.roles.count * 2 + 2
         #expect(await eventually { measured.sizes.count == expected })
         for (name, size) in measured.sizes {
@@ -41,15 +41,43 @@ import UIKit
             #expect(size.width >= AvaTheme.target, "\(name): \(size)")
         }
         let record = try #require(measured.sizes["Record"])
-        #expect(record.width >= 160 && record.height >= RecordControls.height)
+        #expect(record.width >= 160 && record.height >= AvaTheme.controlHeight)
+        _ = hosted
+    }
+
+    /// Stop is in the middle of a row that is as wide in every state, so nothing moves
+    /// when a recording is paused.
+    @Test(arguments: [DynamicTypeSize.xSmall, .large, .accessibility5])
+    func theRecordingControlsKeepTheirPlaceInEveryState(_ textSize: DynamicTypeSize) async throws {
+        let states: [LiveWaveform.State] = [.live, .paused, .noAudio, .interrupted]
+        let measured = Measured()
+        let hosted = try Hosted(VStack {
+            ForEach(states, id: \.self) { state in
+                RecordControls(state: state, togglePause: {}, stop: {}, mark: {})
+                    .onGeometryChange(for: CGSize.self) { $0.size } action: { measured.sizes["\(state)"] = $0 }
+            }
+        }
+        .dynamicTypeSize(textSize), takesFocus: false)
+        #expect(await eventually { measured.sizes.count == states.count })
+        let live = try #require(measured.sizes["live"])
+        for state in states {
+            let size = try #require(measured.sizes["\(state)"])
+            #expect(abs(size.height - AvaTheme.controlHeight) < 1, "\(state): \(size)")
+            if state != .interrupted { #expect(abs(size.width - live.width) < 0.5, "\(state): \(size)") }
+        }
+        // The system's style adds a little at the accessibility sizes.
+        if !textSize.isAccessibilitySize {
+            let stop = try #require(measured.sizes["interrupted"])
+            #expect(abs(live.width - 224) < 1 && abs(stop.width - 88) < 1, "\(live), \(stop)")
+        }
         _ = hosted
     }
 
     @Test func theRecordingControlsKeepTheirKeyboardShortcuts() async throws {
         let hosted = try Hosted(VStack {
             RecordButton {}
-            RecordControls(state: .live, togglePause: {}, stop: {}, mark: {}, requestDiscard: {})
-        })
+            RecordControls(state: .live, togglePause: {}, stop: {}, mark: {})
+        }, takesFocus: false)
         func inputs() -> Set<String> {
             func all(_ view: UIView) -> [UIKeyCommand] { (view.keyCommands ?? []) + view.subviews.flatMap(all) }
             let controller = hosted.window.rootViewController

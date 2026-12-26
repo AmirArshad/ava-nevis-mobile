@@ -106,7 +106,7 @@ struct ComponentsPreview: View {
                         RecordingTimer(seconds: 3737)
                         LiveWaveform(buffer: DesignSamples.levels, state: .live).frame(height: 120)
                         RecordButton {}
-                        RecordControls(state: .live, togglePause: {}, stop: {}, mark: {}, requestDiscard: {})
+                        RecordControls(state: .live, togglePause: {}, stop: {}, mark: {})
                     }.frame(maxWidth: .infinity)
                 case .statuses:
                     StatusLine(text: "Ready", symbol: "mic")
@@ -133,7 +133,7 @@ struct ComponentsPreview: View {
                     TranscriptLine(segment: .init(start: 20, end: 28, text: "هل نبدأ الآن؟"), isRightToLeft: true, state: .upcoming) {}
                 }
             }
-            .frame(maxWidth: 640, alignment: .leading).padding()
+            .frame(maxWidth: AvaTheme.readingWidth, alignment: .leading).padding()
         }
         .frame(maxWidth: .infinity)
         .background(AvaTheme.background)

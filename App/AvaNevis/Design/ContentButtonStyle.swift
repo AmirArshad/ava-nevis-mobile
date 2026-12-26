@@ -50,7 +50,8 @@ extension ContentButtonStyle.Role {
         switch self {
         case .primary, .quiet: AvaTheme.accent
         case .record: AvaTheme.recordStart
-        case .recordingStop, .destructive: AvaTheme.recording
+        case .recordingStop: AvaTheme.recording
+        case .destructive: AvaTheme.destructiveWash
         case .secondary, .quietest: AvaTheme.secondary
         }
     }
@@ -74,8 +75,8 @@ private struct ContentButtonLabel: ViewModifier {
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityDifferentiateWithoutColor) private var withoutColor
 
-    /// The least the system's bordered styles add around a label at the regular size.
-    private static let insets = CGSize(width: 20, height: 12)
+    /// What the system's bordered styles add around a label at the regular size.
+    private static let insets = CGSize(width: 24, height: 14)
 
     func body(content: Content) -> some View {
         let insets = role.isQuiet ? .zero : Self.insets
@@ -111,8 +112,8 @@ extension View {
 
     /// The same look for a `Menu` or a `NavigationLink`, which get the system's style
     /// directly: this goes on the label, and `contentLink()` on the control.
-    func contentLinkLabel(minSize: CGSize = ContentButtonStyle.leastSize) -> some View {
-        modifier(ContentButtonLabel(role: .secondary, minSize: minSize))
+    func contentLinkLabel(maxWidth: CGFloat? = nil) -> some View {
+        modifier(ContentButtonLabel(role: .secondary, minSize: ContentButtonStyle.leastSize, maxWidth: maxWidth))
     }
 
     func contentLink() -> some View {

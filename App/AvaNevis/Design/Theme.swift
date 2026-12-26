@@ -22,6 +22,9 @@ enum AvaTheme {
     /// Starting is the accent; red is only for a recording that runs. The light accent is
     /// too faint under the button's label.
     static let recordStart = adaptive { $0.userInterfaceStyle == .dark || $0.accessibilityContrast == .high ? .accent : .accentStrong }
+    /// Under the red words of a button that deletes. At full strength the system's wash takes
+    /// too much of their contrast.
+    static let destructiveWash = recording.opacity(0.5)
     /// A timestamp that is not playing. Only on the background, where its contrast is measured.
     static let timestampFill = accent.opacity(0.14)
     static let timestampEdge = accent.opacity(0.18)
@@ -55,9 +58,16 @@ enum AvaTheme {
     static let transcript = Font.body
     static let metadata = Font.subheadline.monospacedDigit()
 
+    // Space between things, from the closest to the most apart.
+    /// A title and what explains it.
     static let small: CGFloat = 4
+    /// Rows of one group, and a symbol and its words.
     static let gap: CGFloat = 8
+    /// Buttons beside or below each other.
+    static let groupGap: CGFloat = 12
+    /// Inside a card, and at the edges of the screen.
     static let inset: CGFloat = 16
+    /// Groups that have nothing to do with each other.
     static let section: CGFloat = 24
     static let radius: CGFloat = 16
     /// Cards the app draws in its content.
@@ -65,6 +75,13 @@ enum AvaTheme {
     /// Buttons in the content. See `ContentButtonStyle`.
     static let buttonRadius: CGFloat = 6
     static let target: CGFloat = 44
+    /// The buttons a recording is started and run with.
+    static let controlHeight: CGFloat = 48
+    /// The room of a symbol before words, so that the words of several rows start together.
+    static let iconColumn: CGFloat = 22
+    /// The one column of a page, and the most a transcript takes for easy reading.
+    static let columnWidth: CGFloat = 560
+    static let readingWidth: CGFloat = 640
 
     private static func adaptive(_ choose: @escaping @Sendable (UITraitCollection) -> ColorResource) -> Color {
         Color(uiColor: UIColor { UIColor(resource: choose($0)).resolvedColor(with: $0) })
@@ -204,13 +221,47 @@ struct StatusLine: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: AvaTheme.gap) {
-            Image(systemName: symbol ?? tone.symbol).fontWeight(.regular).accessibilityHidden(true)
+            RowSymbol(name: symbol ?? tone.symbol)
             Text(text).fixedSize(horizontal: false, vertical: true)
                 .foregroundStyle(tone == .recording || tone == .error ? AvaTheme.ink : tone.color)
         }
+        // Its lines start beside the symbol, also where the page is centred.
+        .multilineTextAlignment(.leading)
         .foregroundStyle(tone.color)
         .accessibilityElement(children: .combine)
     }
+}
+
+/// A symbol before words, in a column as wide for every symbol.
+struct RowSymbol: View {
+    let name: String
+    @ScaledMetric(relativeTo: .subheadline) private var column = AvaTheme.iconColumn
+
+    var body: some View {
+        Image(systemName: name).fontWeight(.regular).frame(minWidth: column).accessibilityHidden(true)
+    }
+}
+
+/// A label whose words start where those of a `StatusLine` do.
+struct RowLabelStyle: LabelStyle {
+    @ScaledMetric(relativeTo: .subheadline) private var column = AvaTheme.iconColumn
+
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: AvaTheme.gap) {
+            configuration.icon.frame(minWidth: column)
+            configuration.title
+        }
+    }
+}
+
+extension View {
+    /// Starts where the words beside a `RowSymbol` start.
+    func besideRowSymbol() -> some View { modifier(BesideRowSymbol()) }
+}
+
+private struct BesideRowSymbol: ViewModifier {
+    @ScaledMetric(relativeTo: .subheadline) private var column = AvaTheme.iconColumn
+    func body(content: Content) -> some View { content.padding(.leading, column + AvaTheme.gap) }
 }
 
 enum RecordingHaptic {

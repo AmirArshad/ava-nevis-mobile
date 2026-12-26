@@ -18,13 +18,15 @@ final class Hosted {
         }
     }
 
-    init(_ view: some View) throws {
+    /// - Parameter takesFocus: `false` for a view that is only measured. Other suites run at
+    ///   the same time, and one of them may need the focus.
+    init(_ view: some View, takesFocus: Bool = true) throws {
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         earlier = scene.windows
         window = UIWindow(windowScene: scene)
         window.windowLevel = .alert
         window.rootViewController = UIHostingController(rootView: view)
-        window.makeKeyAndVisible()
+        if takesFocus { window.makeKeyAndVisible() } else { window.isHidden = false }
     }
 
     /// What stands on top of everything else in this window.
