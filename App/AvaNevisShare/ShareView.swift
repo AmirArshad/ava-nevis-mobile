@@ -62,7 +62,7 @@ struct ShareView: View {
 
     private func waiting(_ title: String, _ hasBanner: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            StatusLine(text: String(localized: "Waiting to import"), tone: .success)
+            StatusLine(text: String(localized: "Ready to import"), tone: .success)
                 .font(.headline)
             Text(verbatim: title)
                 .font(AvaTheme.recordingName(title))
@@ -126,7 +126,7 @@ struct ShareView: View {
         case .copying:
             String(localized: "Copying file")
         case .waiting(let title, _):
-            String(localized: "Waiting to import. \(title). Open AvaNevis to import this file.")
+            String(localized: "Ready to import. \(title). Open AvaNevis to import this file.")
         case .failed(let failure):
             String(localized: "Couldn’t copy file. \(Self.reason(for: failure))")
         }

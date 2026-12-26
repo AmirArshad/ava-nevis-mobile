@@ -141,7 +141,7 @@ private struct SummaryStatus: View {
             }
             .tint(AvaTheme.accent)
             .accessibilityLabel("Making summary")
-            .accessibilityValue(Text("Part \(piece) of \(count)"))
+            .accessibilityValue(count == 1 ? Text(verbatim: "") : Text("Part \(piece) of \(count)"))
         case .saving: StatusLine(text: String(localized: "Saving summary"), symbol: "hourglass")
         case .completed, .failed: EmptyView()
         }
@@ -203,7 +203,7 @@ private struct SummarySourceRow: View {
             }
             // Beside one from the computer. With one made here, "Make again" is in the menu.
             if !hasOwn, model.availability == .ready, !model.isWorking, model.failure == nil {
-                Button("Make on this \(HistoryText.device)", systemImage: "text.alignleft") { model.askToMake() }
+                Button("Make a summary on this \(HistoryText.device)", systemImage: "text.alignleft") { model.askToMake() }
                     .contentButton(.secondary, maxWidth: typeSize.isAccessibilitySize ? .infinity : nil)
             }
         }
@@ -215,7 +215,7 @@ private struct SummarySourceRow: View {
     /// The system's own menu picker cuts off a label of two lines.
     private var choice: some View {
         Menu {
-            Picker("Summary shown", selection: Binding { summary.id } set: { id in model.shown = model.summaries.first { $0.id == id } }) {
+            Picker("Choose a summary", selection: Binding { summary.id } set: { id in model.shown = model.summaries.first { $0.id == id } }) {
                 ForEach(model.summaries) { Text(verbatim: SummaryWording.madeOn($0, thisModel: thisModel)).tag($0.id) }
             }
             .pickerStyle(.inline)
@@ -328,7 +328,7 @@ private struct SummaryItemView: View {
             Label { Text(verbatim: owner) } icon: { Image(systemName: "person") }.accessibilityLabel("Who: \(owner)")
         }
         if let due = item.due {
-            Label { Text(verbatim: due) } icon: { Image(systemName: "calendar") }.accessibilityLabel("When: \(due)")
+            Label { Text(verbatim: due) } icon: { Image(systemName: "calendar") }.accessibilityLabel("Due: \(due)")
         }
     }
 
@@ -380,8 +380,8 @@ private struct SummaryCautions: View {
                     if summary.isOutdated { Text("The transcript has changed since this summary was made.") }
                     if summary.languageIsUnsure { Text("This summary may be in the wrong language.") }
                     if !summary.missing.isEmpty {
-                        Text("These parts are not in the summary: \(SummaryWording.ranges(summary.missing))")
-                            .accessibilityLabel("These parts are not in the summary: \(SummaryWording.spokenRanges(summary.missing))")
+                        Text("Left out of this summary: \(SummaryWording.ranges(summary.missing))")
+                            .accessibilityLabel("Left out of this summary: \(SummaryWording.spokenRanges(summary.missing))")
                     }
                 }
                 .fontWeight(.medium)

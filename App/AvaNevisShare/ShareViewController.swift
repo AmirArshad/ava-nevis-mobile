@@ -51,7 +51,7 @@ final class ShareReceiveModel {
                 self.status = .waiting(title: sharedFile.title, hasBanner: false)
                 let hasBanner = await ReadyBanner.post(
                     title: String(localized: "Ready to import"),
-                    body: String(localized: "Tap to import the file in AvaNevis."),
+                    body: String(localized: "Tap to import the shared file."),
                     for: sharedFile.id
                 )
                 if hasBanner { self.status = .waiting(title: sharedFile.title, hasBanner: true) }

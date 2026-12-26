@@ -48,7 +48,7 @@ enum SummaryWording {
         case .refused: String(localized: "Apple Intelligence declined to summarise this recording.")
         case .busy: String(localized: "Apple Intelligence is busy. Try again later.")
         case .transcriptChanged: String(localized: "The transcript changed while the summary was being made.")
-        case .unusable: String(localized: "Apple Intelligence gave no usable answer.")
+        case .unusable: String(localized: "Apple Intelligence didn’t return a usable summary.")
         case .storage(let reason): reason
         }
     }
@@ -56,7 +56,7 @@ enum SummaryWording {
     static func waiting(_ reason: SummaryWaitReason) -> String {
         switch reason {
         case .deviceBusy: String(localized: "Waiting for another transcription or summary")
-        case .recording: String(localized: "Waiting for recording to stop")
+        case .recording: String(localized: "Waiting for the recording to finish")
         case .appNotActive: String(localized: "Summary paused")
         }
     }

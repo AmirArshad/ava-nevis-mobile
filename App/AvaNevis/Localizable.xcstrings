@@ -1,6 +1,30 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Tap to import the shared file." : {
+
+    },
+    "Apple Intelligence didn’t return a usable summary." : {
+
+    },
+    "Choose a summary" : {
+
+    },
+    "Due: %@" : {
+
+    },
+    "Left out of this summary: %@" : {
+
+    },
+    "Make a summary on this %@" : {
+
+    },
+    "Notify me when a shared file is ready to import" : {
+
+    },
+    "Ready to import. %@. Open AvaNevis to import this file." : {
+
+    },
     "Switches between summaries" : {
 
     },
@@ -11,9 +35,6 @@
 
     },
     "Apple Intelligence declined to summarise this recording." : {
-
-    },
-    "Apple Intelligence gave no usable answer." : {
 
     },
     "Apple Intelligence is busy. Try again later." : {
@@ -59,9 +80,6 @@
 
     },
     "Make another summary?" : {
-
-    },
-    "Make on this %@" : {
 
     },
     "Make the summary again?" : {
@@ -121,9 +139,6 @@
     "Summary ready" : {
 
     },
-    "Summary shown" : {
-
-    },
     "The summary was not deleted" : {
 
     },
@@ -137,9 +152,6 @@
 
     },
     "There isn’t enough speech to summarise." : {
-
-    },
-    "These parts are not in the summary: %@" : {
 
     },
     "This %@ can’t run Apple Intelligence." : {
@@ -164,12 +176,6 @@
 
     },
     "Waiting for another transcription or summary" : {
-
-    },
-    "Waiting for recording to stop" : {
-
-    },
-    "When: %@" : {
 
     },
     "Who: %@" : {
@@ -1827,13 +1833,7 @@
     "Notify me if a recording is interrupted" : {
 
     },
-    "Tap to import the file in AvaNevis." : {
-
-    },
     "Tap the notification or open AvaNevis to import this file." : {
-
-    },
-    "Notify me when a shared file is ready" : {
 
     },
     "OK" : {
@@ -2851,9 +2851,6 @@
 
     },
     "You can remove these copies." : {
-
-    },
-    "Waiting to import. %@. Open AvaNevis to import this file." : {
 
     },
     "Waiting to transcribe" : {

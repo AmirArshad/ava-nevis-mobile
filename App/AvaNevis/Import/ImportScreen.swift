@@ -165,7 +165,7 @@ private struct ImportContent: View {
             .disabled(!display.canChoose)
             // Where it moves nothing above it. Only a tap on it asks for the permission.
             if canAskForNotifications {
-                Button("Notify me when a shared file is ready", systemImage: "bell") {
+                Button("Notify me when a shared file is ready to import", systemImage: "bell") {
                     Task {
                         _ = await RecordEnvironment.live.requestNotifications()
                         canAskForNotifications = await RecordEnvironment.live.canAskForNotifications()
