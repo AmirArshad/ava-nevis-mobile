@@ -123,6 +123,42 @@ private final class Page {
         withExtendedLifetime(hosted) {}
     }
 
+    /// The sound went on while the phone was in a pocket. On the return the app is locked, and
+    /// its cover has nothing to stop it with.
+    @Test(arguments: [false, true]) func theLockSilencesThePlayer(excerpt: Bool) async throws {
+        let output = OutputDouble()
+        let player = PlayerModel {
+            AudioPlayerEngine(decoder: CountingDecoder(frameCount: 20_000), recorder: RecorderDouble(), session: SessionDouble(),
+                              tick: .milliseconds(5)) { output }
+        }
+        var now = ContinuousClock.now
+        let script = SettingsScript { $0.appLockEnabled = true }
+        let lock = AppLockController(preferences: script.preferences, authenticator: ScriptedAuthenticator(answers: [.success]), now: { now })
+        let settings = SettingsDependencies(modelDetails: script.models, speech: script.speech, backup: script.backup,
+                                            storage: script.storage, appLock: lock)
+        await lock.unlock()
+        let hosted = try Hosted(
+            PlayerBar(player: player, markers: []).task { await player.run { URL(filePath: "/recording.opus") } }
+                .environment(settings)
+        )
+        #expect(await eventually { player.isReady })
+        player.togglePlayback()
+        #expect(await eventually { player.isPlaying && output.isRunning })
+        if excerpt { player.playExcerpt(2...4) }
+
+        let window = NSObject()
+        lock.windowEntered(ObjectIdentifier(window))
+        lock.windowLeft(ObjectIdentifier(window))
+        now += .seconds(60)
+        // Listening with the phone locked goes on.
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(output.isRunning)
+        lock.windowEntered(ObjectIdentifier(window))
+        #expect(lock.isLocked)
+        #expect(await eventually { !output.isRunning && !player.isPlaying && !player.isPlayingExcerpt })
+        withExtendedLifetime(hosted) {}
+    }
+
     /// The lock's window stands above the list and above its question.
     @Test func theLockCoversRecentlyDeleted() async throws {
         let library = LibraryDouble()

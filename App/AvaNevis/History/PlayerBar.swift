@@ -9,6 +9,7 @@ struct PlayerBar: View {
     @State private var scrubbing: TimeInterval?
     @State private var steps = 0
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(SettingsDependencies.self) private var settings: SettingsDependencies?
 
     static let skip: TimeInterval = 15
 
@@ -35,6 +36,13 @@ struct PlayerBar: View {
         .background(AvaTheme.surface)
         .disabled(!player.isReady)
         .sensoryFeedback(.selection, trigger: steps)
+        // Every player has this bar. What was playing on goes silent when the lock closes: behind
+        // its cover nobody could stop it.
+        .onChange(of: settings?.appLock.isLocked) { _, isLocked in
+            guard isLocked == true else { return }
+            player.endExcerpt()
+            player.pause()
+        }
     }
 
     private var scrubber: some View {
