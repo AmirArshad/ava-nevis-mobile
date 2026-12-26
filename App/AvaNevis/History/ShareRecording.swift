@@ -250,7 +250,7 @@ private struct ShareRecordingContent: View {
             Button { model.prepare(recording, as: format) } label: {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(format.name).foregroundStyle(AvaTheme.ink)
+                        Text(format.name(isImported: recording.importedFrom != nil)).foregroundStyle(AvaTheme.ink)
                         Text(format.explanation).font(.subheadline)
                     }
                     Spacer()
@@ -268,8 +268,9 @@ private struct ShareRecordingContent: View {
     }
 }
 
-private extension ShareFormat {
-    var name: LocalizedStringKey {
+extension ShareFormat {
+    /// The file an import came from is not kept, so nothing is called the original there.
+    func name(isImported: Bool) -> LocalizedStringKey {
         switch self {
         case .transcript(.markdown): "Markdown"
         case .transcript(.plainText): "Plain text"
@@ -277,11 +278,11 @@ private extension ShareFormat {
         case .transcript(.vtt): "Subtitles, WebVTT"
         case .convertedAudio(.m4a): "M4A"
         case .convertedAudio(.wav): "WAV"
-        case .originalAudio: "Original"
+        case .originalAudio: isImported ? "As saved" : "Original"
         }
     }
 
-    var explanation: LocalizedStringKey {
+    fileprivate var explanation: LocalizedStringKey {
         switch self {
         case .transcript(.markdown): "With title and timestamps"
         case .transcript(.plainText): "Opens in any app"
@@ -292,7 +293,7 @@ private extension ShareFormat {
         }
     }
 
-    var fileExtension: String {
+    fileprivate var fileExtension: String {
         switch self {
         case .transcript(let format): "." + format.fileExtension
         case .convertedAudio(let format): "." + format.fileExtension

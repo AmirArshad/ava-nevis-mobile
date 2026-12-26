@@ -199,7 +199,7 @@ private struct DetailMenu: View {
     }
 }
 
-/// Name, date, length, microphone, how it ended and which engine wrote it down.
+/// Name, date, length, microphone or file, how it ended and which engine wrote it down.
 private struct RecordingHeader: View {
     let row: HistoryRow
     let timeline: ReadingTimeline
@@ -274,14 +274,14 @@ private struct RecordingHeader: View {
         ViewThatFits(in: .horizontal) {
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: AvaTheme.inset, verticalSpacing: AvaTheme.small) {
                 GridRow { date; length }
-                GridRow { microphone; engine }
+                GridRow { origin; engine }
             }
             VStack(alignment: .leading, spacing: AvaTheme.small) {
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .firstTextBaseline, spacing: AvaTheme.inset) { date; length }
                     VStack(alignment: .leading, spacing: AvaTheme.small) { date; length }
                 }
-                microphone
+                origin
                 engine
             }
         }
@@ -299,8 +299,11 @@ private struct RecordingHeader: View {
         Label { DurationText(seconds: recording.duration) } icon: { Image(systemName: "clock") }
     }
 
-    @ViewBuilder private var microphone: some View {
-        if let input = recording.inputName, !input.isEmpty {
+    /// The microphone, or for an imported recording the kind of file.
+    @ViewBuilder private var origin: some View {
+        if let kind = recording.importedFrom {
+            Label(ImportWording.importedFrom(kind), systemImage: "tray.and.arrow.down")
+        } else if let input = recording.inputName, !input.isEmpty {
             Label { Text(verbatim: input) } icon: { Image(systemName: "mic") }
                 .accessibilityLabel("Recorded with \(input)")
         }
