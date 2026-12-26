@@ -84,6 +84,8 @@ struct ImportDebugStage {
     var waitingBadgeCount: Int {
         WaitingFilesDisplay(
             files: waiting.files,
+            isUnreadable: waiting.isUnreadable,
+            alreadySaved: waiting.alreadySaved,
             isLocked: script.dependencies.appLock.isLocked,
             excluding: model.currentSharedID
         ).badgeCount

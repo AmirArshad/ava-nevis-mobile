@@ -7,28 +7,28 @@
     "1 other file waiting" : {
 
     },
-    "Already imported. You can remove this copy." : {
+    "Already imported" : {
 
     },
     "AvaNevis can’t import this item. Share an audio or video file instead." : {
 
     },
-    "AvaNevis can’t tell whether these files were imported already. Import is off until it can." : {
+    "AvaNevis can’t tell whether these files have already been imported. Importing is unavailable until it can." : {
 
     },
-    "AvaNevis couldn’t open the folder of shared files. Try again in a moment." : {
+    "AvaNevis couldn’t load the shared files. Try again in a moment." : {
 
     },
     "AvaNevis couldn’t save a copy of this file. Try again." : {
 
     },
-    "AvaNevis still has a copy. Try again." : {
+    "AvaNevis still has this copy. Try again." : {
 
     },
     "Can’t check History" : {
 
     },
-    "Can’t read waiting files" : {
+    "Can’t check waiting files" : {
 
     },
     "Copying file" : {
@@ -73,10 +73,13 @@
     "Retry" : {
 
     },
-    "The other app didn’t provide this file. Try again." : {
+    "The other app didn’t send this file. Try again." : {
 
     },
-    "This permanently deletes AvaNevis’s copy. It doesn’t delete the original from the other app." : {
+    "This permanently deletes the waiting copy. It doesn’t delete a recording in History." : {
+
+    },
+    "This permanently deletes AvaNevis’s copy. It doesn’t delete anything in the other app." : {
 
     },
     "Today, %@" : {
@@ -2656,6 +2659,9 @@
 
     },
     "Waiting to be transcribed. Set up %@ in Settings first." : {
+
+    },
+    "You can remove these copies." : {
 
     },
     "Waiting to import. %@. Open AvaNevis to import this file." : {

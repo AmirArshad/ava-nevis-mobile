@@ -178,12 +178,12 @@ enum ImportWording {
         return String(localized: "Waiting to import (\(count))")
     }
 
-    static var waitingUnreadableTitle: String { String(localized: "Can’t read waiting files") }
+    static var waitingUnreadableTitle: String { String(localized: "Can’t check waiting files") }
 
     static func waitingUnreadableDetail(hasLastKnown: Bool) -> String {
         hasLastKnown
             ? String(localized: "The list below may be out of date. Try again in a moment.")
-            : String(localized: "AvaNevis couldn’t open the folder of shared files. Try again in a moment.")
+            : String(localized: "AvaNevis couldn’t load the shared files. Try again in a moment.")
     }
 
     static var lastKnownFiles: String { String(localized: "Last known files") }
@@ -193,23 +193,29 @@ enum ImportWording {
     }
 
     static var notRemovedDetail: String {
-        String(localized: "AvaNevis still has a copy. Try again.")
+        String(localized: "AvaNevis still has this copy. Try again.")
     }
 
-    static var alreadyImported: String { String(localized: "Already imported. You can remove this copy.") }
+    static var alreadyImported: String { String(localized: "Already imported") }
+    static var alreadyImportedDetail: String { String(localized: "You can remove these copies.") }
 
     static var libraryUnknownTitle: String { String(localized: "Can’t check History") }
 
     static var libraryUnknownDetail: String {
-        String(localized: "AvaNevis can’t tell whether these files were imported already. Import is off until it can.")
+        String(localized: "AvaNevis can’t tell whether these files have already been imported. Importing is unavailable until it can.")
     }
 
     static func removeConfirmTitle(_ filename: String) -> String {
         String(localized: "Remove “\(filename)”?")
     }
 
+    /// For a row whose recording is saved, where "AvaNevis's copy" could mean the recording.
+    static var removeImportedMessage: String {
+        String(localized: "This permanently deletes the waiting copy. It doesn’t delete a recording in History.")
+    }
+
     static var removeConfirmMessage: String {
-        String(localized: "This permanently deletes AvaNevis’s copy. It doesn’t delete the original from the other app.")
+        String(localized: "This permanently deletes AvaNevis’s copy. It doesn’t delete anything in the other app.")
     }
 
     static func receivedDate(

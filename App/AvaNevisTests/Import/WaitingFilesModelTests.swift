@@ -160,7 +160,7 @@ import Testing
         let display = WaitingFilesDisplay(files: waiting.files, alreadySaved: waiting.alreadySaved, unchecked: waiting.unchecked)
         #expect(display.canImport(file) && !display.canImport(other) && !display.canImport(third))
         #expect(display.canRemove(other) && display.canRemove(third))
-        #expect(display.note(other) != nil && display.note(file) == nil && display.isLibraryUnknown)
+        #expect(display.importedFiles == [other] && display.badgeCount == 2 && display.isLibraryUnknown)
         // Dismissed, it is not said again with every look at the folder.
         waiting.dismissNotRemoved()
         await waiting.load()

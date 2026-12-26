@@ -102,6 +102,8 @@ struct RootView: View {
         guard let waiting else { return 0 }
         return WaitingFilesDisplay(
             files: waiting.files,
+            isUnreadable: waiting.isUnreadable,
+            alreadySaved: waiting.alreadySaved,
             isLocked: settings?.appLock.isLocked ?? false,
             excluding: imports?.currentSharedID
         ).badgeCount

@@ -41,6 +41,7 @@ private struct ImportContent: View {
     /// Of everything between the bars.
     @State private var height: CGFloat = 0
     @AccessibilityFocusState private var isResultFocused: Bool
+    @AccessibilityFocusState private var waitingFocus: WaitingFilesSection.FocusTarget?
 
     private var isLarge: Bool { typeSize.isAccessibilitySize }
     private var isLocked: Bool { settings?.appLock.isLocked ?? false }
@@ -117,6 +118,11 @@ private struct ImportContent: View {
         .onDisappear { model.isOnScreen = false }
         .task(id: model.choice.request) { await model.refresh() }
         .onChange(of: display.showsSources) { scroll.scrollTo(edge: .top) }
+        .onChange(of: waiting?.notRemoved) { _, title in
+            guard title != nil else { return }
+            if isLarge { scroll.scrollTo(edge: .top) }
+            waitingFocus = .notRemoved
+        }
         // Not for the outcome of the transcription, which can change while the user reads.
         .onChange(of: notice.map { [$0.title, $0.detail] }) { _, words in
             guard words != nil else { return }
@@ -141,6 +147,9 @@ private struct ImportContent: View {
             .padding(.bottom, notice == nil && isLarge ? 0 : AvaTheme.section)
             .frame(minHeight: isLarge ? nil : roomAbove, alignment: .bottom)
             // Below the buttons the largest text would start behind the tab bar.
+            if isLarge, let waiting, let waitingDisplay, waitingDisplay.hasError {
+                WaitingFilesErrors(waiting: waiting, display: waitingDisplay, focus: $waitingFocus).padding(.bottom, AvaTheme.inset)
+            }
             if isLarge, let note = display.idleNote {
                 ImportNoteView(note: note, isCentred: true, openSettings: openSettings).padding(.bottom, AvaTheme.inset)
             }
@@ -161,10 +170,10 @@ private struct ImportContent: View {
                 ImportNoteView(note: note, isCentred: true, openSettings: openSettings).padding(.top, AvaTheme.section)
             }
             if let waiting, let waitingDisplay, waitingDisplay.showsSection {
-                WaitingFilesSection(waiting: waiting, display: waitingDisplay) { file in
+                WaitingFilesSection(waiting: waiting, display: waitingDisplay, onImport: { file in
                     // The list may have changed since the row was drawn.
                     if waiting.canImport(file.id) { model.choose(file) }
-                }
+                }, focus: $waitingFocus, showsErrors: !isLarge)
                 .padding(.top, AvaTheme.section)
             }
         }

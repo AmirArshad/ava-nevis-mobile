@@ -23,7 +23,7 @@ import Testing
         let display = WaitingFilesDisplay(files: [])
         #expect(!display.showsSection)
         #expect(display.badgeCount == 0)
-        #expect(display.otherWaitingCount == 0)
+        #expect(display.badgeCount == 0)
         #expect(display.otherWaitingText == nil)
         #expect(!display.showsLastKnownLabel)
         #expect(display.heading == "Waiting to import (0)")
@@ -41,6 +41,21 @@ import Testing
         #expect(stale.showsLastKnownLabel)
     }
 
+    @Test func copiesOfImportedFilesDoNotCountAsWaiting() {
+        let waiting = file(firstID, name: "A.m4a", receivedAt: .distantPast), imported = file(secondID, name: "B.m4a", receivedAt: .distantPast)
+        let both = WaitingFilesDisplay(files: [waiting, imported], alreadySaved: [secondID])
+        #expect(both.waitingFiles == [waiting] && both.importedFiles == [imported])
+        #expect(both.badgeCount == 1 && both.heading == ImportWording.waitingHeading(count: 1) && both.showsWaitingHeading)
+        let one = WaitingFilesDisplay(files: [imported], alreadySaved: [secondID])
+        #expect(one.badgeCount == 0 && !one.showsWaitingHeading && one.showsSection)
+        #expect(!one.canImport(imported) && one.canRemove(imported))
+    }
+
+    @Test func noNumberWhileTheFolderCannotBeRead() {
+        let display = WaitingFilesDisplay(files: [file(firstID, name: "A.m4a", receivedAt: .distantPast)], isUnreadable: true)
+        #expect(display.badgeCount == 0 && display.otherWaitingText == nil && display.hasError)
+    }
+
     @Test func failedRemovalKeepsSectionVisibleEvenIfListEmpty() {
         let display = WaitingFilesDisplay(files: [], notRemoved: "Planning call")
         #expect(display.showsSection)
@@ -56,7 +71,7 @@ import Testing
         )
         #expect(!display.showsSection)
         #expect(display.badgeCount == 0)
-        #expect(display.otherWaitingCount == 0)
+        #expect(display.badgeCount == 0)
         #expect(display.otherWaitingText == nil)
     }
 
@@ -66,12 +81,12 @@ import Testing
         let files = [file(firstID), file(secondID), file(thirdID)]
         let noneExcluded = WaitingFilesDisplay(files: files, excluding: nil)
         #expect(noneExcluded.badgeCount == 3)
-        #expect(noneExcluded.otherWaitingCount == 3)
+        #expect(noneExcluded.badgeCount == 3)
         #expect(noneExcluded.otherWaitingText == "3 other files waiting")
 
         let oneExcluded = WaitingFilesDisplay(files: files, excluding: secondID)
         #expect(oneExcluded.badgeCount == 2)
-        #expect(oneExcluded.otherWaitingCount == 2)
+        #expect(oneExcluded.badgeCount == 2)
         #expect(oneExcluded.otherWaitingText == "2 other files waiting")
         #expect(oneExcluded.otherFiles.map(\.id) == [firstID, thirdID])
 

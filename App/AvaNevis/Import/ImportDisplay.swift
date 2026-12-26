@@ -204,22 +204,21 @@ struct WaitingFilesDisplay: Equatable {
         self.canImport = canImport
     }
 
-    /// Waiting files excluding the one currently open in the import flow.
-    var otherFiles: [SharedFile] {
-        guard let excludedID else { return files }
-        return files.filter { $0.id != excludedID }
-    }
+    /// Still to be imported.
+    var waitingFiles: [SharedFile] { files.filter { !alreadySaved.contains($0.id) } }
 
-    /// Count shown on the Import tab badge. `0` hides the badge in SwiftUI.
-    var badgeCount: Int { isLocked ? 0 : otherFiles.count }
+    /// Imported already. Only the copies are left, and they do not wait for anything.
+    var importedFiles: [SharedFile] { files.filter { alreadySaved.contains($0.id) } }
 
-    /// Number of waiting files excluding the currently active shared file.
-    var otherWaitingCount: Int { isLocked ? 0 : otherFiles.count }
+    /// Without the file that is open in the import now.
+    var otherFiles: [SharedFile] { waitingFiles.filter { $0.id != excludedID } }
+
+    /// Shown on the Import tab. `0` hides the badge, also while the number is not known.
+    var badgeCount: Int { isLocked || isUnreadable ? 0 : otherFiles.count }
 
     /// The line shown below choices or progress on the file page. `nil` when 0 or locked.
     var otherWaitingText: String? {
-        guard !isLocked else { return nil }
-        return ImportWording.otherWaiting(count: otherFiles.count)
+        ImportWording.otherWaiting(count: badgeCount)
     }
 
     /// Hidden while locked, and omitted when empty and readable with no removal error.
@@ -230,8 +229,14 @@ struct WaitingFilesDisplay: Equatable {
 
     /// Suppresses the count when the folder is unreadable so an unverified number is never shown.
     var heading: String {
-        ImportWording.waitingHeading(count: isUnreadable ? nil : files.count)
+        ImportWording.waitingHeading(count: isUnreadable ? nil : waitingFiles.count)
     }
+
+    /// Not above copies that were all imported already.
+    var showsWaitingHeading: Bool { isUnreadable || !waitingFiles.isEmpty || importedFiles.isEmpty }
+
+    /// Something went wrong. At the largest text these come before the buttons, where they are seen.
+    var hasError: Bool { !isLocked && (isUnreadable || notRemoved != nil || isLibraryUnknown) }
 
     /// Whether the "Last known files" metadata label appears above preserved rows.
     var showsLastKnownLabel: Bool { isUnreadable && !files.isEmpty }
@@ -240,9 +245,6 @@ struct WaitingFilesDisplay: Equatable {
     func canImport(_ file: SharedFile) -> Bool {
         canImport && !removing.contains(file.id) && !alreadySaved.contains(file.id) && !unchecked.contains(file.id)
     }
-
-    /// Why this file cannot be imported although it is there.
-    func note(_ file: SharedFile) -> String? { alreadySaved.contains(file.id) ? ImportWording.alreadyImported : nil }
 
     /// Said once above the rows: it is the library and not a file.
     var isLibraryUnknown: Bool { !unchecked.isEmpty }

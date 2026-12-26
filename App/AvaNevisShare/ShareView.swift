@@ -147,7 +147,7 @@ struct ShareView: View {
         case .unsupported:
             return String(localized: "AvaNevis can’t import this item. Share an audio or video file instead.")
         case .notHandedOver:
-            return String(localized: "The other app didn’t provide this file. Try again.")
+            return String(localized: "The other app didn’t send this file. Try again.")
         case .notCopied:
             return String(localized: "AvaNevis couldn’t save a copy of this file. Try again.")
         }
