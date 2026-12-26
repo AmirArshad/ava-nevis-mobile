@@ -68,7 +68,7 @@ private struct RecordContent: View {
     @State private var isConfirmingDiscard = false
     @State private var isShowingRecovery = false
     @State private var scroll = ScrollPosition(edge: .top)
-    /// Of the page between the bars.
+    /// Of everything between the bars.
     @State private var height: CGFloat = 0
 
     /// What `refreshPlan()` depends on.
@@ -103,10 +103,9 @@ private struct RecordContent: View {
             .frame(maxWidth: AvaTheme.columnWidth, alignment: isResult ? .leading : .center)
             .padding(.horizontal, AvaTheme.inset)
             .padding(.top, topSpace)
-            .padding(.bottom, AvaTheme.gap)
+            .padding(.bottom, AvaTheme.inset)
             .frame(maxWidth: .infinity)
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         .scrollPosition($scroll)
         // A centred block can grow beyond the viewport when text is enlarged.
         // Keep the warning at its start in view after the change.
@@ -116,6 +115,8 @@ private struct RecordContent: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .safeAreaInset(edge: .bottom) { controls(display) }
+        // With the controls, whose place depends on it.
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         .toolbar {
             if display.controls == .session {
                 ToolbarItem(placement: .primaryAction) { more }
@@ -167,11 +168,21 @@ private struct RecordContent: View {
     /// stays where it is when a recording is paused. A longer warning takes more.
     private static let statusHeight: CGFloat = 72
 
-    /// The same in every state too: what is below the bar only depends on the window.
+    /// What the window has more than the page and its controls need. It depends on nothing
+    /// else, so that everything has the same place in every state.
+    private var freeHeight: CGFloat {
+        isLarge ? 0 : max(0, height - (width == .regular ? 680 : 600))
+    }
+
     private var topSpace: CGFloat {
-        guard !isLarge else { return AvaTheme.gap }
-        let page: CGFloat = width == .regular ? 600 : 520
-        return max(AvaTheme.inset, (height - page) / 2)
+        isLarge ? AvaTheme.gap : max(AvaTheme.inset, freeHeight * (width == .regular ? 0.4 : 0.5))
+    }
+
+    /// In a tall wide window the controls stay near what they control. On a phone they are
+    /// at the edge, near the thumb.
+    private var bottomSpace: CGFloat {
+        if isLarge { return AvaTheme.gap }
+        return AvaTheme.inset + (width == .regular ? freeHeight * 0.4 : 0)
     }
 
     /// Status, time and level.
@@ -316,8 +327,8 @@ private struct RecordContent: View {
                     .accessibilityLabel(display.line.text)
             }
         }
-        .padding(.vertical, isLarge ? AvaTheme.gap : AvaTheme.inset)
-        .padding(.horizontal, AvaTheme.inset)
+        .padding([.top, .horizontal], AvaTheme.inset)
+        .padding(.bottom, bottomSpace)
         .frame(maxWidth: .infinity)
         .background(AvaTheme.background)
     }

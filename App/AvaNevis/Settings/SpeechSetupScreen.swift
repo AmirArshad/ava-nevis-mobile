@@ -47,7 +47,6 @@ struct SpeechSetup: View {
                     let action = presentation.actions.first(where: \.startsDownload)
                     if action == nil, let row = presentation.row { stateCard(presentation, row: row, descriptor: descriptor) }
                     notice
-                    if model.state == .ready { EngineUse(engine: .appleSpeech) }
                     if let action {
                         // After a failure the same card says what happened, instead of two that name the pack.
                         ConsentCard(
@@ -58,9 +57,15 @@ struct SpeechSetup: View {
                                 .font(.footnote).foregroundStyle(AvaTheme.secondary)
                         }
                     }
-                    if presentation.actions.contains(.release) {
-                        Button(SpeechLanguagePresentation.Action.release.title, role: .destructive) { confirming = true }
-                            .contentButton(.destructive, maxWidth: .infinity)
+                    let canRelease = presentation.actions.contains(.release)
+                    if model.state == .ready || canRelease {
+                        VStack(alignment: .leading, spacing: AvaTheme.groupGap) {
+                            if model.state == .ready { EngineUse(engine: .appleSpeech) }
+                            if canRelease {
+                                Button(SpeechLanguagePresentation.Action.release.title, role: .destructive) { confirming = true }
+                                    .contentButton(.destructive, maxWidth: .infinity)
+                            }
+                        }
                     }
                 } else {
                     if !model.hasLoaded || model.descriptor != nil {

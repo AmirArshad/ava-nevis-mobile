@@ -68,9 +68,14 @@ struct ParakeetSetup: View {
             if let presentation = model.presentation, model.hasLoaded {
                 if presentation.row != nil || presentation.title != nil { stateCard(presentation) }
                 if let notice = model.notice { StatusLine(text: notice) }
-                if model.state == .ready { EngineUse(engine: .parakeetV3) }
                 if presentation.showsFacts { consentCard(presentation) }
-                maintenance(presentation.actions.filter(\.isMaintenance))
+                let maintenance = presentation.actions.filter(\.isMaintenance)
+                if model.state == .ready || !maintenance.isEmpty {
+                    VStack(alignment: .leading, spacing: AvaTheme.groupGap) {
+                        if model.state == .ready { EngineUse(engine: .parakeetV3) }
+                        buttons(maintenance)
+                    }
+                }
             } else {
                 ProgressView("Checking what is installed").frame(maxWidth: .infinity)
             }
@@ -109,14 +114,10 @@ struct ParakeetSetup: View {
         }
     }
 
-    @ViewBuilder private func maintenance(_ actions: [ModelSetupPresentation.Action]) -> some View {
-        if !actions.isEmpty {
-            VStack(spacing: AvaTheme.groupGap) {
-                ForEach(actions, id: \.self) { action in
-                    Button(action.title, role: action.isDestructive ? .destructive : nil) { tapped(action) }
-                        .contentButton(action.isDestructive ? .destructive : .secondary, maxWidth: .infinity)
-                }
-            }
+    private func buttons(_ actions: [ModelSetupPresentation.Action]) -> some View {
+        ForEach(actions, id: \.self) { action in
+            Button(action.title, role: action.isDestructive ? .destructive : nil) { tapped(action) }
+                .contentButton(action.isDestructive ? .destructive : .secondary, maxWidth: .infinity)
         }
     }
 

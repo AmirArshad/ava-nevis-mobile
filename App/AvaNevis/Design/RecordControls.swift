@@ -42,7 +42,7 @@ struct RecordControls: View {
                 .keyboardShortcut(".", modifiers: .command)
             if state != .interrupted {
                 // Without audio there is nothing to mark. The button stays and is dimmed.
-                Button(action: mark) { Label("Mark this moment", systemImage: "bookmark.fill") }
+                Button(action: mark) { Label("Mark this moment", systemImage: state == .live ? "bookmark.fill" : "bookmark") }
                     .contentButton(.secondary, minSize: Self.sideSize)
                     .keyboardShortcut("m", modifiers: [.command, .shift])
                     .disabled(state != .live)

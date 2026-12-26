@@ -130,7 +130,7 @@ private struct DeletedRecordingRow: View {
         .lineLimit(nil)
         .fixedSize(horizontal: false, vertical: true)
         .font(AvaTheme.metadata)
-        .padding(.vertical, AvaTheme.gap)
+        .padding(.vertical, AvaTheme.small)
         .separatorFromEdge()
         .accessibilityElement(children: .combine)
     }

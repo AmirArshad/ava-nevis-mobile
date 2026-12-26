@@ -256,12 +256,17 @@ struct RowLabelStyle: LabelStyle {
 
 extension View {
     /// Starts where the words beside a `RowSymbol` start.
-    func besideRowSymbol() -> some View { modifier(BesideRowSymbol()) }
+    /// - Parameter always: `false` for long text, which needs the width at the largest sizes.
+    func besideRowSymbol(always: Bool = true) -> some View { modifier(BesideRowSymbol(always: always)) }
 }
 
 private struct BesideRowSymbol: ViewModifier {
+    let always: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .subheadline) private var column = AvaTheme.iconColumn
-    func body(content: Content) -> some View { content.padding(.leading, column + AvaTheme.gap) }
+    func body(content: Content) -> some View { 
+        content.padding(.leading, always || !typeSize.isAccessibilitySize ? column + AvaTheme.gap : 0)
+    }
 }
 
 enum RecordingHaptic {

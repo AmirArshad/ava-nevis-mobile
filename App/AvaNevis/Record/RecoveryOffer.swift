@@ -119,6 +119,7 @@ struct RecoverySheet: View {
                     HStack(spacing: AvaTheme.groupGap) { buttonPair(item) }
                     VStack(alignment: .leading, spacing: AvaTheme.groupGap) { buttonPair(item) }
                 }
+                .besideRowSymbol(always: false)
             }
         }
         .padding(.vertical, AvaTheme.gap)
