@@ -81,6 +81,19 @@ Tests run on a Mac and in the simulator. They cover logic: saving and recovering
 
 They prove nothing about real audio, models, memory, heat or background behaviour. Those claims need a real iPhone or iPad. So far the app has been installed and opened on an iPhone; none of those areas has been tested there yet.
 
+## Roadmap
+
+Before the first public release, which goes out together with private sync on the desktop:
+
+- Import an audio or video file and transcribe it on the device. Of a video, only the sound is kept.
+- Summaries made on the device with Apple's built-in model, started by the user.
+- Private sync, off until it is turned on.
+
+Later:
+
+- Finding speakers on the device, if a trial on a real iPhone goes well.
+- A stats page, also on the desktop: recordings, transcripts, summaries and chats, by model and by device, counted from the library itself.
+
 ## Licence and credits
 
 The project is MIT-licensed (see [LICENSE](LICENSE)) like the desktop app. Third-party code and models keep their own licences; the app shows them on its notices screen.
