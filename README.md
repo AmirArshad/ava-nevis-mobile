@@ -2,7 +2,7 @@
 
 The home of AvaNevis on iPhone and iPad: the app, and the research behind it.
 
-This branch holds a **proof of concept**. It is a native SwiftUI app for iOS and iPadOS 26 or later that records with the microphone, keeps the recording safe on the device, transcribes it on the device and shows it back. It is not a release. The desktop app, `AmirArshad/ava-nevis`, is the reference product.
+The app is a **proof of concept**, not a release. It is a native SwiftUI app for iOS and iPadOS 26 or later that records with the microphone, keeps the recording safe on the device, transcribes it on the device and shows it back. The desktop app, `AmirArshad/ava-nevis`, is the reference product.
 
 ## Product rules
 
@@ -20,8 +20,10 @@ The same as the desktop app's.
 |---|---|
 | `AvaNevis.xcodeproj` | The Xcode project: the app and its tests |
 | `App/AvaNevis/` | The app: screens, colours, system features |
+| `App/AvaNevisWidgets/` | The Live Activity and the Control Center button |
 | `App/Config/` | Build settings, the Info.plist and entitlements |
 | `Packages/AvaNevisKit/` | Everything that is not a screen, as a Swift package |
+| `Packages/OpusKit/` | The Opus and Ogg libraries, with their licence notices |
 | `scripts/` | The build and test commands |
 | `docs/ios-ipados-research.md` | The research note: what carries over from desktop and what Apple's rules change |
 
@@ -35,6 +37,7 @@ The package is split into modules:
 | `AVLibrary` | The recordings library in the desktop's file formats |
 | `AVModels` | Model setup: consent, download, verify, remove |
 | `AVTranscription` | Engines and the resumable transcription queue |
+| `AVIntents` | Shortcuts actions, shared with the Control Center extension |
 
 ## Build and test
 
@@ -80,4 +83,4 @@ They prove nothing about real audio, models, memory, heat or background behaviou
 
 ## Licence and credits
 
-The project is MIT-licensed like the desktop app. Third-party code and models keep their own licences; the app shows them on its notices screen.
+The project is MIT-licensed (see [LICENSE](LICENSE)) like the desktop app. Third-party code and models keep their own licences; the app shows them on its notices screen.
