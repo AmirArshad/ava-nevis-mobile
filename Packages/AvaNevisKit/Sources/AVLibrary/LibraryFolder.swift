@@ -259,14 +259,25 @@ struct TranscriptFilesNote: Codable, Hashable {
     }
 }
 
-/// Written before a capture's audio is copied in, removed after the metadata is
-/// saved. It ties a copy that no recording lists to its capture.
+/// Written before the audio of a capture or an import is copied in, removed after the
+/// metadata is saved. It ties a copy that no recording lists to what it was copied from.
 struct CommitIntent: Codable, Hashable {
+    /// The capture's session ID, or `source(of:)` for an import.
     var sessionID: String
     var recordingID: String
     var audioName: String
 
     static let prefix = ".meeting-commit-"
+    private static let importPrefix = "import:"
+
+    /// Never the name of a capture: those are made of letters, digits and hyphens.
+    static func source(of id: ImportID) -> String { importPrefix + id.rawValue }
+
+    /// Nothing of an import outlives the process that ran it, so a copy left by one that was
+    /// cut off is never needed again. A capture's folder says whether its copy is.
+    var isImport: Bool { Self.isImport(sessionID) }
+
+    static func isImport(_ source: String) -> Bool { source.hasPrefix(importPrefix) }
 
     static func fileName(sessionID: String) -> String {
         prefix + TextRules.sha256Hex(Data(sessionID.utf8)).prefix(32) + ".json"

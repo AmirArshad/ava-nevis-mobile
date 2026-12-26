@@ -419,7 +419,7 @@ extension FileRecordingLibrary {
     private func isListed(_ row: JSONObject, _ files: [DeletedEntry.Plan.Move], in place: LibraryFolder, _ rows: [JSONObject]) throws -> Bool {
         let audio = RecordMapping.fileName(row, "audioPath")?.lowercased()
         guard rows.contains(where: {
-            RecordMapping.id($0) == RecordMapping.id(row) && RecordMapping.sessionID($0) == RecordMapping.sessionID(row)
+            RecordMapping.id($0) == RecordMapping.id(row) && RecordMapping.commitSource($0) == RecordMapping.commitSource(row)
                 && RecordMapping.fileName($0, "audioPath")?.lowercased() == audio
         }) else { return false }
         func isAnother(_ file: DeletedEntry.Plan.Move) throws -> Bool {
@@ -528,6 +528,7 @@ extension FileRecordingLibrary {
 
         let row = rows.remove(at: index)
         let session = RecordMapping.sessionID(row)
+        let source = RecordMapping.commitSource(row)
         let leftovers = settleEarlierDeletes(try load())
         let earlierNote = try? folder.contents(DeletionNote.name)
         var isNoteReplaced = false
@@ -614,7 +615,10 @@ extension FileRecordingLibrary {
         }
         try folder.hooks.cut(.metadataSaved)
         try? folder.remove(Self.moveNote(token))
-        if let session { try? folder.remove(CommitIntent.fileName(sessionID: session)) }
+        if let source {
+            try? folder.remove(CommitIntent.fileName(sessionID: source))
+            deletedSources.insert(source)
+        }
         do { try openIndex().remove(id.rawValue) } catch { discardIndex() }
         repeatBackupChoice(directories.recentlyDeleted)
         broadcaster.send(.deleted(id))
@@ -807,7 +811,7 @@ extension FileRecordingLibrary {
         let rows = try load()
         var entry = try self.entry(id, rows)
         let place = entryFolder(entry.token)
-        let session = RecordMapping.sessionID(entry.row)
+        let source = RecordMapping.commitSource(entry.row)
         var moved: [DeletedEntry.Plan.Move] = []
         func putBack() {
             for file in moved.reversed() { try? folder.move(file.newName, to: place, as: file.name) }
@@ -829,7 +833,7 @@ extension FileRecordingLibrary {
         var plan = DeletedEntry.Plan(row: entry.row, files: [])
         try attempt {
             // An intent that outlived the recording would call the audio a discarded copy.
-            if let session { try folder.remove(CommitIntent.fileName(sessionID: session)) }
+            if let source { try folder.remove(CommitIntent.fileName(sessionID: source)) }
             plan = try restorePlan(for: entry, rows)
             entry.plan = plan
             try writeMoveNote(entry.token, plan.files.map(\.newName))

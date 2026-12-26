@@ -34,6 +34,9 @@ import Foundation
 /// | `mobileCapture.markers` | list of positions in seconds |
 /// | `mobileCapture.audioBytes` | the size of the audio file at the save; missing in older records |
 /// | `mobileCapture.inputName`, `.inputPortType` | the microphone |
+/// | `mobileImport.id` | an `ImportID`, in a recording that was taken from a file; makes its `commit` idempotent. Such a row has no `mobileCapture` |
+/// | `mobileImport.source` | an `ImportSourceKind`: `audio` or `video` |
+/// | `mobileImport.audioBytes` | as `mobileCapture.audioBytes` |
 /// | `mobileTranscriptionRequest` | `{engine, language, replacement: {choice, stamp}}`: asked for and not yet run. `replacement` is the user's answer about the transcript it replaces, `choice` a `ReplacedTranscriptChoice`; missing when nobody was asked |
 /// | `mobileTranscriptionFailure` | `{code, error}`; valid while `error` equals `transcriptionError` |
 /// | `mobileTranscriptionRun` | the engine run: `attemptId`, `engine`, `engineLabel`, `model`, `modelRevision`, `requestedCompute`, `actualCompute`, `deviceModel`, `osVersion`, `appVersion`, `completedAt`, `language`, `duration`; valid while `transcriptPath` names that attempt |
@@ -44,6 +47,7 @@ import Foundation
 struct RecordMapping {
     enum Key {
         static let capture = "mobileCapture"
+        static let imported = "mobileImport"
         static let request = "mobileTranscriptionRequest"
         static let failure = "mobileTranscriptionFailure"
         static let run = "mobileTranscriptionRun"
@@ -68,15 +72,22 @@ struct RecordMapping {
 
     static func sessionID(_ row: JSONObject) -> String? { row[Key.capture]?.objectValue?["sessionId"]?.stringValue }
 
+    /// What the row was saved from: the capture's session ID, or `CommitIntent.source(of:)`
+    /// for an import. `nil` in a row that neither made.
+    static func commitSource(_ row: JSONObject) -> String? {
+        sessionID(row) ?? row[Key.imported]?.objectValue?["id"]?.stringValue.map { CommitIntent.source(of: ImportID(rawValue: $0)) }
+    }
+
     /// The size the audio had when it was saved, if the record says so.
     static func audioBytes(_ row: JSONObject) -> Int64? {
-        row[Key.capture]?.objectValue?["audioBytes"]?.intValue.map(Int64.init)
+        (row[Key.capture] ?? row[Key.imported])?.objectValue?["audioBytes"]?.intValue.map(Int64.init)
     }
 
     static func setAudioBytes(_ bytes: Int64, in row: inout JSONObject) {
-        guard var capture = row[Key.capture]?.objectValue else { return }
-        capture["audioBytes"] = .int(Int(bytes))
-        row[Key.capture] = .object(capture)
+        let key = row[Key.capture] == nil ? Key.imported : Key.capture
+        guard var origin = row[key]?.objectValue else { return }
+        origin["audioBytes"] = .int(Int(bytes))
+        row[key] = .object(origin)
     }
 
     static func fileName(_ row: JSONObject, _ key: String) -> String? {
@@ -200,6 +211,7 @@ struct RecordMapping {
             } ?? [],
             markers: capture?["markers"]?.arrayValue?.compactMap(\.doubleValue).map(TextRules.seconds) ?? [],
             inputName: capture?["inputName"]?.stringValue,
+            importedFrom: row[Key.imported]?.objectValue?["source"]?.stringValue.flatMap(ImportSourceKind.init(rawValue:)),
             transcription: status,
             engineRun: hasTranscript ? engineRun(row) : nil,
             transcriptionRequest: request,
@@ -274,18 +286,54 @@ struct RecordMapping {
         ])
     }
 
-    func row(for capture: FinishedCapture, id: String, audioPath: String, notePath: String) -> JSONObject {
-        let duration = TextRules.seconds(capture.duration)
-        let request = capture.audioOnly ? nil : capture.transcription
+    /// What a recording made here and an imported one have in common.
+    private func savedRow(
+        id: String, title: String, date: Date, duration: TimeInterval, audioOnly: Bool, transcription: TranscriptionRequest?,
+        audioPath: String, notePath: String
+    ) -> JSONObject {
+        let request = audioOnly ? nil : transcription
         var row = newRow(
-            id: id, title: naming.defaultTitle(for: capture.startedAt), date: capture.startedAt, duration: duration,
+            id: id, title: title, date: date, duration: TextRules.seconds(duration),
             audioPath: audioPath, transcriptPath: notePath,
             language: TranscriptMarkdown.primaryLanguage(request?.language) ?? "auto",
             model: "unknown",
-            status: capture.audioOnly ? "failed" : "pending",
-            error: capture.audioOnly ? TranscriptionStatus.audioOnlyCode : nil
+            status: audioOnly ? "failed" : "pending",
+            error: audioOnly ? TranscriptionStatus.audioOnlyCode : nil
         )
         if let request { row[Key.request] = Self.object(request) }
+        return row
+    }
+
+    func row(for imported: FinishedImport, id: String, audioPath: String, notePath: String) -> JSONObject {
+        var row = savedRow(
+            id: id, title: Self.importedTitle(imported.title) ?? naming.defaultTitle(for: imported.importedAt),
+            date: imported.importedAt, duration: imported.duration, audioOnly: imported.audioOnly,
+            transcription: imported.transcription, audioPath: audioPath, notePath: notePath
+        )
+        row[Key.imported] = .object(JSONObject([
+            ("id", .string(imported.id.rawValue)), ("source", .string(imported.kind.rawValue)),
+        ]))
+        return row
+    }
+
+    /// A title in one line without control characters, or `nil` when nothing visible is left.
+    static func cleanTitle(_ title: String) -> String? {
+        let clean = TextRules.collapsed(String(String.UnicodeScalarView(
+            title.unicodeScalars.filter { $0.properties.generalCategory != .control || TextRules.isSpace($0) }
+        )))
+        return clean.unicodeScalars.contains { $0.properties.generalCategory != .format } ? clean : nil
+    }
+
+    /// Nobody can be asked for a shorter one, so it is cut, between two characters.
+    private static func importedTitle(_ title: String) -> String? {
+        cleanTitle(title).flatMap { cleanTitle(String($0.prefix(FileRecordingLibrary.maximumTitleLength))) }
+    }
+
+    func row(for capture: FinishedCapture, id: String, audioPath: String, notePath: String) -> JSONObject {
+        var row = savedRow(
+            id: id, title: naming.defaultTitle(for: capture.startedAt), date: capture.startedAt, duration: capture.duration,
+            audioOnly: capture.audioOnly, transcription: capture.transcription, audioPath: audioPath, notePath: notePath
+        )
         row[Key.capture] = .object(JSONObject([
             ("sessionId", .string(capture.sessionID.rawValue)),
             ("startedAt", .string(naming.isoUTC(capture.startedAt))),
