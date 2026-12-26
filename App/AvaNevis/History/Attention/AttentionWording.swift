@@ -40,44 +40,44 @@ enum AttentionWording {
         switch capture.condition {
         case .cutOff:
             entry = AttentionEntry(
-                title: String(localized: "A recording that was cut off before it was saved"), facts: "",
+                title: String(localized: "Recording cut off before saving"), facts: "",
                 reason: capture.canRecover
-                    ? String(localized: "It is not in History yet. Recover saves its audio as a recording that ended early.")
-                    : String(localized: "It is not in History, and it cannot be recovered right now.")
+                    ? String(localized: "Not in History yet. Recover saves it as a recording that ended early.")
+                    : String(localized: "Not in History; cannot be recovered right now.")
             )
         case .saveFailed:
             entry = AttentionEntry(
-                title: String(localized: "A recording that was stopped but could not be saved"), facts: "",
+                title: String(localized: "Recording stopped but not saved"), facts: "",
                 reason: capture.canRecover
-                    ? String(localized: "It is not in History yet. Recover tries to save it again.")
-                    : String(localized: "It is not in History, and it cannot be recovered right now.")
+                    ? String(localized: "Not in History. Recover tries saving again.")
+                    : String(localized: "Not in History; cannot be recovered right now.")
             )
         case .unreadable:
             entry = AttentionEntry(
-                title: String(localized: "A recording that cannot be read right now"), facts: "",
-                reason: String(localized: "AvaNevis cannot tell whether its audio can be recovered. Nothing can be done to repair it in the app now."),
+                title: String(localized: "Recording that cannot be read right now"), facts: "",
+                reason: String(localized: "AvaNevis can’t tell whether its audio can be recovered. It can’t be repaired in the app."),
                 place: place(capture.location, device: device)
             )
         case .noAudioFound:
             entry = AttentionEntry(
                 title: String(localized: "A damaged recording without audio"), facts: "",
-                reason: String(localized: "Its record is damaged and no audio was found in it. There is nothing to recover.")
+                reason: String(localized: "Damaged record with no audio to recover.")
             )
         case .newerVersion:
             entry = AttentionEntry(
-                title: String(localized: "A recording made by a newer version of AvaNevis"), facts: "",
-                reason: String(localized: "This version cannot read it. Update AvaNevis to recover it.")
+                title: String(localized: "Recording from a newer AvaNevis"), facts: "",
+                reason: String(localized: "Update AvaNevis to read and recover it.")
             )
         case .libraryUnavailable:
             entry = AttentionEntry(
-                title: String(localized: "A recording that may already be saved"), facts: "",
-                reason: String(localized: "AvaNevis could not check the library, so it is not offered as unsaved. It cannot be deleted until the library can be read."),
+                title: String(localized: "Recording may already be saved"), facts: "",
+                reason: String(localized: "Library unreadable, so this isn’t offered as unsaved and can’t be deleted yet."),
                 place: capture.canExportRawAudio ? nil : place(capture.location, device: device)
             )
         }
         entry.facts = facts(of: capture)
         if capture.deletion == .libraryUnavailable, capture.condition != .libraryUnavailable {
-            entry.reason += " " + String(localized: "It cannot be deleted until the library can be read, because it may already be saved.")
+            entry.reason += " " + String(localized: "Can’t delete until the library is readable; it may already be saved.")
         }
 
         if capture.canRecover { entry.actions.append(.recover) }
@@ -115,14 +115,14 @@ enum AttentionWording {
             AttentionEntry(
                 title: String(localized: "The library cannot be read right now"),
                 facts: String(localized: "No recording is listed"),
-                reason: String(localized: "Your recordings are not shown while this lasts. AvaNevis removes nothing meanwhile."),
+                reason: String(localized: "Recordings are hidden while this lasts. Nothing is removed."),
                 technical: [reason], actions: [.checkAgain]
             )
         case .listDamaged(let problem, let backup?, let kept):
             AttentionEntry(
                 title: String(localized: "The list of recordings was damaged"),
                 facts: recordingsKept(kept),
-                reason: String(localized: "An exact copy of the damaged file was kept: \(backup). Nothing more can be done with it in the app."),
+                reason: String(localized: "Copy of the damaged file kept: \(backup). Nothing more can be done in the app."),
                 place: place(library.recordingsLocation, device: device), technical: [problem]
             )
         case .listDamaged(let problem, nil, let kept):
@@ -137,22 +137,22 @@ enum AttentionWording {
                 title: String(localized: "“\(recording.title)” has no complete audio file"),
                 facts: line([date(recording.date), RecordWording.length(recording.duration)]),
                 reason: recording.transcription == .completed || recording.engineRun != nil
-                    ? String(localized: "It is in History, but its audio file is missing or incomplete. It is listed with a transcript.")
-                    : String(localized: "It is in History, but its audio file is missing or incomplete. It has no transcript."),
+                    ? String(localized: "In History with a transcript, but audio is missing or incomplete.")
+                    : String(localized: "In History with no transcript; audio is missing or incomplete."),
                 actions: [.open(recording.id), .deleteRecording(recording)]
             )
         case .filesKeptInDoubt(let count, let bytes):
             AttentionEntry(
                 title: String(localized: "Files that match no recording"),
                 facts: line([files(count), size(bytes)]),
-                reason: String(localized: "AvaNevis could not tell whether they belong to a recording, or could not add them to History, so it keeps them. Nothing can be done with them in the app."),
+                reason: String(localized: "Kept because AvaNevis couldn’t match or add them to History. Nothing can be done in the app."),
                 place: place(library.recordingsLocation, device: device)
             )
         case .earlierDamagedLists(let count, let bytes):
             AttentionEntry(
-                title: String(localized: "Copies of earlier damaged lists of recordings"),
+                title: String(localized: "Earlier damaged recording lists"),
                 facts: line([files(count), size(bytes)]),
-                reason: String(localized: "AvaNevis made them at earlier launches and does not need them. Nothing needs to be done."),
+                reason: String(localized: "Saved at earlier launches; no longer needed. No action required."),
                 tone: .neutral, place: place(library.recordingsLocation, device: device)
             )
         case .unreadableDeletedRecordings(let entries):
@@ -162,7 +162,7 @@ enum AttentionWording {
             AttentionEntry(
                 title: String(localized: "Work that could not be finished"),
                 facts: tasks(texts.count),
-                reason: String(localized: "It is from an earlier launch or from Recently Deleted. AvaNevis tries again the next time it starts. Nothing can be done in the app now."),
+                reason: String(localized: "From an earlier launch or Recently Deleted. Retries on next launch."),
                 technical: texts
             )
         }
@@ -174,9 +174,9 @@ enum AttentionWording {
         // Not the date of a recording, so it says what it is the date of.
         if let changed = unreadable.lastChanged { facts.append(String(localized: "folder last changed \(date(changed))")) }
         return AttentionEntry(
-            title: String(localized: "A deleted recording that AvaNevis cannot read"),
+            title: String(localized: "Unreadable deleted recording"),
             facts: line(facts),
-            reason: String(localized: "It is kept in Recently Deleted, uses storage and is not removed after \(RecentlyDeleted.keepingDays) days."),
+            reason: String(localized: "Kept in Recently Deleted. It uses storage and is not removed after \(RecentlyDeleted.keepingDays) days."),
             actions: [.removeUnreadable(unreadable)]
         )
     }
@@ -196,14 +196,14 @@ enum AttentionWording {
         switch notice.outcome {
         case .recovered(let recording):
             recording.endReason == .stopped
-                ? String(localized: "Recovered. It is in History now.")
-                : String(localized: "Recovered. It is in History now, marked as ended early.")
+                ? String(localized: "Recovered to History.")
+                : String(localized: "Recovered to History (ended early).")
         case .deleted: String(localized: "Deleted for good.")
         case .alreadySaved:
             notice.nothingWasDeleted
-                ? String(localized: "Nothing was deleted. Already saved: this capture is in History as a recording.")
-                : String(localized: "Already saved: this capture is in History as a recording.")
-        case .recordingDeleted: String(localized: "Its recording was deleted earlier, so the capture was removed.")
+                ? String(localized: "Not deleted; already saved in History.")
+                : String(localized: "Already saved in History.")
+        case .recordingDeleted: String(localized: "Capture removed; its recording was deleted earlier.")
         case .empty: String(localized: "It held no audio and was removed.")
         case .libraryReadable: String(localized: "The library can be read again.")
         case .audioIsBack: String(localized: "The audio file is back.")
@@ -211,13 +211,13 @@ enum AttentionWording {
         case .entryRemoved: String(localized: "Removed for good.")
         case .entryReadable:
             notice.nothingWasDeleted
-                ? String(localized: "Nothing was removed. It can be read again and is listed in Recently Deleted.")
-                : String(localized: "It can be read again and is listed in Recently Deleted.")
+                ? String(localized: "Not removed; readable again in Recently Deleted.")
+                : String(localized: "Readable again in Recently Deleted.")
         case .entryGone:
             notice.nothingWasDeleted
-                ? String(localized: "Nothing was removed now. It was no longer in Recently Deleted.")
+                ? String(localized: "Not removed; already gone from Recently Deleted.")
                 : String(localized: "It is no longer in Recently Deleted.")
-        case .unexplained: String(localized: "No longer needs attention. AvaNevis does not know why.")
+        case .unexplained: String(localized: "No longer needs attention (reason unknown).")
         }
     }
 
@@ -242,23 +242,23 @@ enum AttentionWording {
     /// Says what is lost. The button that follows is final.
     static func deleteMessage(for capture: KeptCapture, device: String) -> String {
         let what = if capture.condition == .noAudioFound {
-            String(localized: "No audio was found in it. What is left of it will be deleted from this \(device).")
+            String(localized: "No audio found. Remaining data will be deleted from this \(device).")
         } else if let duration = capture.audioDuration {
             String(localized: "Its audio (\(RecordWording.length(duration))) will be deleted from this \(device).")
         } else {
-            String(localized: "Everything in it will be deleted from this \(device). How much audio it holds is not known.")
+            String(localized: "Deletes everything in this capture from this \(device). Audio length is unknown.")
         }
-        return what + " " + String(localized: "It is not moved to Recently Deleted and cannot be recovered.")
+        return what + " " + String(localized: "Not moved to Recently Deleted. Cannot be recovered.")
     }
 
     /// Blunt on purpose: nobody can say what is lost.
     static func removeMessage(for entry: UnreadableDeletedEntry, device: String) -> String {
         let what = if let bytes = entry.byteCount {
-            String(localized: "Removing it deletes everything in it (\(size(bytes))) from this \(device).")
+            String(localized: "Deletes all contents (\(size(bytes))) from this \(device).")
         } else {
-            String(localized: "Removing it deletes everything in it from this \(device). Its size is not known.")
+            String(localized: "Deletes all contents from this \(device). Size unknown.")
         }
-        return String(localized: "AvaNevis cannot read this entry, so it cannot tell which recording it holds.")
+        return String(localized: "Can’t read this entry to see which recording it holds.")
             + " " + what + " " + String(localized: "This cannot be undone.")
     }
 
@@ -275,11 +275,11 @@ enum AttentionWording {
         guard let now else { return inUse(deleting: true) }
         let detail: String
         if now.canRecover, !asked.canRecover {
-            detail = String(localized: "Audio was found in this capture, so it can be recovered now. Decide again.")
+            detail = String(localized: "Audio found; this capture can now be recovered. Decide again.")
         } else if now.deletion != .allowed {
-            detail = String(localized: "This capture may already be saved, and AvaNevis could not check the library. It cannot be deleted until the library can be read.")
+            detail = String(localized: "Library unreadable; may already be saved. Cannot delete until the library is readable.")
         } else if now.condition != asked.condition || now.audioDuration != asked.audioDuration {
-            detail = String(localized: "This capture has changed since you were asked. Look at it again first.")
+            detail = String(localized: "Capture changed; review it again first.")
         } else {
             return nil
         }
@@ -290,7 +290,7 @@ enum AttentionWording {
     static func inUse(deleting: Bool) -> RecordWording.Message {
         RecordWording.Message(
             title: deleting ? String(localized: "Nothing was deleted") : String(localized: "Nothing was recovered"),
-            detail: String(localized: "This capture is in use right now. Try again in a moment.")
+            detail: String(localized: "Capture is in use. Try again shortly.")
         )
     }
 
@@ -298,30 +298,30 @@ enum AttentionWording {
 
     static func message(for error: RawAudioExportError) -> String {
         switch error {
-        case .notFound: String(localized: "This capture is no longer here. It was saved or deleted meanwhile.")
-        case .inUse: String(localized: "This capture is in use right now. Try again in a moment.")
-        case .noReadableAudio: String(localized: "No audio could be read from this capture, so there is no file to save.")
-        case .storageFull(let needed): String(localized: "There is not enough free storage. The file needs \(size(needed)).")
-        case .tooLong: String(localized: "This capture holds more audio than one WAV file can hold.")
+        case .notFound: String(localized: "Capture is gone; it was saved or deleted.")
+        case .inUse: String(localized: "Capture is in use. Try again shortly.")
+        case .noReadableAudio: String(localized: "No readable audio in this capture to save.")
+        case .storageFull(let needed): String(localized: "Not enough storage. Needs \(size(needed)).")
+        case .tooLong: String(localized: "Capture exceeds the maximum WAV file size.")
         case .failed(let detail): String(localized: "The file could not be written. \(detail)")
         }
     }
 
     static func unreadableParts(_ count: Int) -> String {
-        String(localized: "\(count) parts could not be read completely. They are missing from the file or cut short.")
+        String(localized: "\(count) parts could not be read. They are missing from the file or cut short.")
     }
 
     /// An export holds only what could be read from the raw pieces. `nil` when that is
     /// all the row speaks of, to the second.
     static func shorter(_ export: RawAudioExport, than capture: KeptCapture) -> String? {
         guard let whole = capture.audioDuration, export.duration <= whole - 1 else { return nil }
-        return String(localized: "This file holds less than the \(RecordWording.length(whole)) shown for this capture.")
+        return String(localized: "File is shorter than the \(RecordWording.length(whole)) shown.")
     }
 
     // MARK: - Parts
 
     private static func place(_ folder: String, device: String) -> String {
-        String(localized: "The files are in AvaNevis’s private storage on this \(device), in the folder \(folder). The Files app does not show it.")
+        String(localized: "In AvaNevis’s private storage on this \(device) (\(folder)), hidden from the Files app.")
     }
 
     static func size(_ bytes: Int64) -> String { bytes.formatted(.byteCount(style: .file)) }

@@ -39,45 +39,67 @@ struct SpeechSetup: View {
             if !model.isDeviceSupported {
                 InfoCard(
                     title: String(localized: "Apple Speech"),
-                    purpose: String(localized: "This \(model.deviceName) can’t run Apple’s on-device speech model. Your recordings are not affected.")
+                    purpose: String(localized: "This \(model.deviceName) can’t run Apple’s on-device speech model. Recordings are unaffected.")
                 ) { StatusLine(text: String(localized: "Not available on this \(model.deviceName)"), tone: .warning) }
             } else {
                 languageCard
                 if let presentation = model.presentation, let descriptor = model.descriptor {
-                    if let row = presentation.row { stateCard(presentation, row: row, descriptor: descriptor) }
-                    if let action = presentation.actions.first(where: \.startsDownload) {
-                        ConsentCard(model: descriptor, buttonTitle: action.title, download: { onAgree(); run(action) }) {
-                            Text("The language pack stays on this \(model.deviceName) and transcribes only here.")
+                    let action = presentation.actions.first(where: \.startsDownload)
+                    if action == nil, let row = presentation.row { stateCard(presentation, row: row, descriptor: descriptor) }
+                    notice
+                    if let action {
+                        // After a failure the same card says what happened, instead of two that name the pack.
+                        ConsentCard(
+                            model: descriptor, buttonTitle: action.title, status: presentation.row,
+                            download: { onAgree(); run(action) }
+                        ) {
+                            Text("Stays on this \(model.deviceName); transcribes only here.")
                                 .font(.footnote).foregroundStyle(AvaTheme.secondary)
                         }
                     }
-                } else if !model.hasLoaded || model.descriptor != nil {
-                    ProgressView("Checking what is installed").frame(maxWidth: .infinity)
+                    let canRelease = presentation.actions.contains(.release)
+                    if model.state == .ready || canRelease {
+                        VStack(alignment: .leading, spacing: AvaTheme.groupGap) {
+                            if model.state == .ready { EngineUse(engine: .appleSpeech) }
+                            if canRelease {
+                                Button(SpeechLanguagePresentation.Action.release.title, role: .destructive) { confirming = true }
+                                    .contentButton(.destructive, maxWidth: .infinity)
+                            }
+                        }
+                    }
+                } else {
+                    if !model.hasLoaded || model.descriptor != nil {
+                        ProgressView("Checking what is installed").frame(maxWidth: .infinity)
+                    }
+                    notice
                 }
-                if let notice = model.notice { StatusLine(text: notice) }
-                if model.state == .ready { EngineUse(engine: .appleSpeech) }
             }
         }
         .task(id: language) { await model.observe(language) }
         .confirmationDialog("Remove this language pack?", isPresented: $confirming, titleVisibility: .visible) {
             Button("Remove language pack", role: .destructive) { run(.release) }
         } message: {
-            Text("Recordings and transcripts stay. iOS deletes the pack later, when no other app uses it.")
+            Text("Recordings and transcripts stay. The system removes the pack when unused.")
         }
+    }
+
+    @ViewBuilder private var notice: some View {
+        if let notice = model.notice { StatusLine(text: notice) }
     }
 
     private var languageCard: some View {
         InfoCard(
             title: String(localized: "Language"),
-            purpose: String(localized: "Apple Speech needs to know the language, and one language pack for it.")
+            purpose: String(localized: "Apple Speech needs a language and its language pack.")
         ) {
             NavigationLink { LanguageScreen(engine: .appleSpeech) } label: {
                 Label(language.map(LanguageNames.name) ?? String(localized: "Choose a language"), systemImage: "globe")
+                    .contentLinkLabel(maxWidth: .infinity)
             }
-            .cardButton()
+            .contentLink()
             if model.isUnsupported, let language {
                 StatusLine(
-                    text: String(localized: "Apple Speech doesn’t support \(LanguageNames.name(language)). Your recordings are kept. The AvaNevis desktop app can transcribe more languages, but moving recordings between devices isn’t available yet."),
+                    text: String(localized: "Apple Speech doesn’t support \(LanguageNames.name(language)). Recordings are kept. The AvaNevis desktop app transcribes more languages, but recordings can’t be moved between devices yet."),
                     tone: .warning
                 )
             }
@@ -88,14 +110,12 @@ struct SpeechSetup: View {
         _ presentation: SpeechLanguagePresentation, row: ModelSetupState, descriptor: ModelDescriptor
     ) -> some View {
         InfoCard(title: descriptor.name, purpose: descriptor.purpose) {
-            ProgressRow(name: String(localized: "Status"), state: row)
+            ProgressRow(state: row)
             ForEach(presentation.notes, id: \.self) {
                 Text($0).font(.footnote).foregroundStyle(AvaTheme.secondary)
             }
-            ForEach(presentation.actions.filter { !$0.startsDownload }, id: \.self) { action in
-                Button(action.title) {
-                    if action == .release { confirming = true } else { run(action) }
-                }.cardButton()
+            if presentation.actions.contains(.cancel) {
+                Button(SpeechLanguagePresentation.Action.cancel.title) { run(.cancel) }.contentButton(.secondary, maxWidth: .infinity)
             }
         }
     }

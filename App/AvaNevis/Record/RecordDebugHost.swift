@@ -13,6 +13,20 @@ import SwiftUI
 struct RecordDebugHost: View {
     enum State: String {
         case idle, reminder, recording, paused, interrupted, noaudio, storage, saved, recovery
+        /// Saved with an engine chosen, and what became of the transcription.
+        case savedwaiting, savedfailed, savedtranscribed
+        case savedearly
+        /// The save fails, and the audio can be recovered.
+        case notsaved
+
+        var job: TranscriptionJobState? {
+            switch self {
+            case .savedwaiting: .waiting(.needsModelSetup)
+            case .savedfailed: .failed(code: "ENGINE_FAILED", message: "The model could not read the audio.")
+            case .savedtranscribed: .completed
+            default: nil
+            }
+        }
     }
 
     let state: State
@@ -28,10 +42,10 @@ struct RecordDebugHost: View {
         Group {
             if let stage {
                 TabView(selection: $tab) {
-                    Tab("Record", systemImage: "waveform", value: 0) {
+                    Tab("Record", systemImage: "mic", value: 0) {
                         RecordScreen(model: stage.model)
                     }
-                    Tab("History", systemImage: "clock", value: 1) { Text(verbatim: "Debug host") }
+                    Tab("History", systemImage: "clock.arrow.circlepath", value: 1) { Text(verbatim: "Debug host") }
                     Tab("Settings", systemImage: "gearshape", value: 2) { Text(verbatim: "Debug host") }
                 }
                 .recoveryOffer()
@@ -81,24 +95,29 @@ struct RecordDebugStage {
         let script: [SyntheticAudioSource.Step] = switch state {
         case .interrupted: [.audio(seconds: 4), .interruption(seconds: 3600, shouldResume: false), .audio(seconds: .infinity)]
         case .noaudio: [.audio(seconds: 4), .stall(seconds: 3600)]
+        case .savedearly: [.audio(seconds: 3), .interruption(seconds: 3600, shouldResume: false)]
         default: [.audio(seconds: .infinity)]
         }
         let library = FileRecordingLibrary(directories: directories)
+        var configuration = CaptureConfiguration()
+        if state == .savedearly { configuration.interruptionLimit = 1 }
         let recorder = CaptureRecorder(
             directories: directories,
-            encoders: OpusFileEncoderFactory(),
+            encoders: state == .notsaved ? NoEncoder() : OpusFileEncoderFactory(),
             library: library,
             makeSource: { SyntheticAudioSource(script: script) },
-            storage: state == .storage ? NearlyFullStorage() : VolumeFreeStorage()
+            storage: state == .storage ? NearlyFullStorage() : VolumeFreeStorage(),
+            configuration: configuration
         )
         let services = AppServices(
-            recorder: recorder, library: library, transcription: NoTranscription(), models: NoModels(),
+            recorder: recorder, library: library, transcription: NoTranscription(job: state.job), models: NoModels(),
             audioDecoder: AudioFileDecoder(), directories: directories
         )
         let suite = "RecordPreview"
         UserDefaults.standard.removePersistentDomain(forName: suite)
         let preferences = AppPreferences(defaults: UserDefaults(suiteName: suite) ?? .standard)
         preferences.recordingReminderSeen = state != .reminder
+        if state.job != nil { preferences.transcriptionEngine = .parakeetV3 }
         let model = RecordModel(services: services, preferences: preferences, system: system)
         let attention = NeedsAttentionModel(services: services)
         attention.follow()
@@ -116,7 +135,7 @@ struct RecordDebugStage {
         switch state {
         case .recording: await model.mark()
         case .paused: await model.togglePause()
-        case .saved: await model.stop()
+        case .saved, .savedwaiting, .savedfailed, .savedtranscribed, .notsaved: await model.stop()
         default: break
         }
     }
@@ -147,18 +166,29 @@ private struct NearlyFullStorage: FreeStorageProvider {
     func freeBytes(at url: URL) -> Int64? { 200_000_000 + 112_000 * 600 }
 }
 
-/// The debug host has no engine, and says so like the app does.
+private struct NoEncoder: AudioEncoderFactory {
+    let fileExtension = "opus"
+    func makeEncoder(at url: URL, format: PCMFormat) throws -> any IncrementalAudioEncoder {
+        throw CocoaError(.fileWriteUnknown)
+    }
+}
+
+/// The debug host has no engine, and says so like the app does. With `job` it takes every
+/// recording and always gives that answer.
 private struct NoTranscription: TranscriptionService {
-    func engines() async -> [EngineDescriptor] { [] }
+    var job: TranscriptionJobState?
+    func engines() async -> [EngineDescriptor] {
+        job == nil ? [] : [EngineDescriptor(id: .parakeetV3, name: "Parakeet v3", summary: "", languages: [], requiredModel: nil)]
+    }
     func availability(of engine: EngineID, language: String?) async -> EngineAvailability { .needsSetup }
     func enqueue(_ id: RecordingID, request: TranscriptionRequest) async throws(TranscriptionError) {
-        throw .engineUnavailable(request.engine, .needsSetup)
+        if job == nil { throw .engineUnavailable(request.engine, .needsSetup) }
     }
     func cancel(_ id: RecordingID) async {}
     func dropJobIfDeleted(_ id: RecordingID) async {}
     func resumePending() async {}
     func setAppActive(_ active: Bool) async {}
-    func jobState(for id: RecordingID) async -> TranscriptionJobState? { nil }
+    func jobState(for id: RecordingID) async -> TranscriptionJobState? { job }
     func jobStates() async -> [RecordingID: TranscriptionJobState] { [:] }
     func jobUpdates() async -> AsyncStream<TranscriptionJobUpdate> { AsyncStream { $0.finish() } }
 }

@@ -29,6 +29,7 @@ private struct EngineChoiceForm: View {
         Form {
             Group {
                 Section {
+                    if let message = model.unsupportedLanguageMessage { StatusLine(text: message, tone: .warning) }
                     choiceRow(isChosen: preferences.transcriptionEngine == nil, action: { model.chooseNone() }) {
                         Text("No engine for now").font(.headline)
                         Text("Recordings are saved and wait until you choose one.").foregroundStyle(AvaTheme.secondary)
@@ -36,11 +37,15 @@ private struct EngineChoiceForm: View {
                 } footer: {
                     if preferences.transcriptionEngine != nil { Text(model.summary) }
                 }
-                if let message = model.unsupportedLanguageMessage {
-                    Section { StatusLine(text: message, tone: .warning) }
-                }
                 ForEach(model.engines) { engine in
-                    Section { engineRows(engine) }
+                    Section { engineRows(engine) } footer: {
+                        VStack(alignment: .leading, spacing: AvaTheme.gap) {
+                            Text(engine.summary)
+                            // An engine that detects the language says so in its summary.
+                            if !engine.languages.isEmpty { Text("\(engine.languages.count) languages and regions") }
+                        }
+                        .foregroundStyle(AvaTheme.secondary)
+                    }
                 }
             }
             .listRowBackground(AvaTheme.surface)
@@ -60,12 +65,6 @@ private struct EngineChoiceForm: View {
         let wording = model.wording(for: engine.id)
         let details = VStack(alignment: .leading, spacing: AvaTheme.gap) {
             Text(engine.name).font(.headline)
-            Text(engine.summary).foregroundStyle(AvaTheme.secondary)
-            // An engine that detects the language says so in its summary.
-            if !engine.languages.isEmpty {
-                Text("\(engine.languages.count) languages and regions")
-                    .font(.footnote).foregroundStyle(AvaTheme.secondary)
-            }
             StatusLine(text: wording.text, tone: wording.tone, symbol: wording.symbol).font(AvaTheme.metadata)
         }
         switch model.availability[engine.id] {
@@ -144,7 +143,7 @@ private struct LanguageList: View {
                             dismiss()
                         }
                     } footer: {
-                        Text("Parakeet v3 detects the language by itself. For it, a language you choose is only a label.")
+                        Text("Parakeet v3 detects the language automatically; choosing one only labels it.")
                     }
                 }
                 if let lists {

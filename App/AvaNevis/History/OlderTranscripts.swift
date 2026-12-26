@@ -18,7 +18,8 @@ struct OlderTranscriptsButton: View {
             .padding(.horizontal, AvaTheme.inset)
             .padding(.vertical, AvaTheme.gap)
             .frame(maxWidth: .infinity, minHeight: AvaTheme.target)
-            .background(AvaTheme.surface, in: .rect(cornerRadius: AvaTheme.radius))
+            .background(AvaTheme.surface, in: .rect(cornerRadius: AvaTheme.contentRadius))
+            .padding(.horizontal, AvaTheme.gap)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -86,7 +87,7 @@ private struct OlderTranscriptsContent: View {
                 Section {
                     ForEach(model.versions) { row($0).listRowBackground(AvaTheme.surface) }
                 } header: {
-                    Text("These were kept when “\(recording.title)” was transcribed again. The current transcript is not in this list.")
+                    Text("Kept when “\(recording.title)” was re-transcribed. Current transcript not listed.")
                         .font(.subheadline)
                         .foregroundStyle(AvaTheme.secondary)
                         .textCase(nil)
@@ -116,7 +117,7 @@ private struct OlderTranscriptsContent: View {
             VStack(alignment: .leading, spacing: AvaTheme.gap) {
                 OlderTranscriptRow(version: version)
                 Button("Delete", systemImage: "trash", role: .destructive) { model.question = .delete(version) }
-                    .buttonStyle(.bordered).controlSize(.large)
+                    .contentButton(.destructive)
                     .padding(.bottom, AvaTheme.gap)
             }
             .swipeActions(edge: .trailing, allowsFullSwipe: false) { deleteButton(version) }
@@ -137,12 +138,12 @@ private struct OlderTranscriptsContent: View {
             } description: {
                 Text(verbatim: message)
             } actions: {
-                Button("Try again") { Task { await model.load() } }.buttonStyle(.bordered)
+                Button("Try again") { Task { await model.load() } }.contentButton(.secondary)
             }
         case .ready:
             if model.versions.isEmpty {
                 EmptyState(title: String(localized: "No older transcripts"), symbol: "clock.arrow.circlepath",
-                           message: String(localized: "When you transcribe this recording again and keep the old transcript, it appears here."))
+                           message: String(localized: "Transcripts you keep when transcribing again appear here."))
             }
         }
     }
@@ -157,7 +158,7 @@ private struct OlderTranscriptRow: View {
             Text(verbatim: HistoryText.engine(version.engineRun)).font(.headline).foregroundStyle(AvaTheme.ink)
             OlderTranscriptFacts(version: version)
             if !version.isReadable {
-                StatusLine(text: String(localized: "This transcript cannot be read. It can only be deleted."), tone: .error)
+                StatusLine(text: String(localized: "Unreadable transcript. Can only be deleted."), tone: .error)
             }
         }
         .lineLimit(nil)
@@ -225,7 +226,7 @@ private struct OlderTranscriptReader: View {
                     } description: {
                         Text(verbatim: message)
                     } actions: {
-                        Button("Try again") { Task { await load() } }.buttonStyle(.bordered)
+                        Button("Try again") { Task { await load() } }.contentButton(.secondary)
                     }
                 case .ready(let timeline): reader(timeline)
                 }
@@ -256,7 +257,7 @@ private struct OlderTranscriptReader: View {
                 header
                 if timeline.lines.isEmpty {
                     StatusLine(text: String(localized: "No speech transcribed"), symbol: "text.bubble")
-                        .padding(.horizontal, AvaTheme.inset)
+                        .padding(.horizontal, AvaTheme.gap)
                 }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) { PlayerBar(player: player, markers: timeline.markers) }
@@ -265,7 +266,7 @@ private struct OlderTranscriptReader: View {
 
         private var header: some View {
             VStack(alignment: .leading, spacing: AvaTheme.gap) {
-                StatusLine(text: String(localized: "This is an older transcript, not the current one"), symbol: "clock.arrow.circlepath")
+                StatusLine(text: String(localized: "Older transcript (not current)"), symbol: "clock.arrow.circlepath")
                     .font(.headline)
                     .accessibilityAddTraits(.isHeader)
                 Text(verbatim: recording.title).foregroundStyle(AvaTheme.ink)
@@ -283,7 +284,8 @@ private struct OlderTranscriptReader: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(AvaTheme.inset)
-            .background(AvaTheme.surface, in: .rect(cornerRadius: AvaTheme.radius))
+            .background(AvaTheme.surface, in: .rect(cornerRadius: AvaTheme.contentRadius))
+            .padding(.horizontal, AvaTheme.gap)
         }
 
         private func load() async {

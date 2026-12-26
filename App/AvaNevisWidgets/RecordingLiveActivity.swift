@@ -27,18 +27,17 @@ struct RecordingLiveActivity: Widget {
                 DynamicIslandExpandedRegion(.trailing) {
                     ActivityTimer(display: display)
                         .font(.title3.weight(.medium))
-                        .frame(maxWidth: 84, alignment: .trailing)
+                        // Fixed, because the words would take the width and cut the time off.
+                        .frame(width: 84, alignment: .trailing)
                         .padding(.trailing, 4)
                 }
                 DynamicIslandExpandedRegion(.center) {
-                    StatusWords(display: display)
+                    // The second line has no room between the symbol and the time.
+                    StatusWords(display: display, showsDetail: display.controls.isEmpty)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    HStack(spacing: 12) {
-                        if display.isLive { LevelBars(levels: display.levels).frame(height: 28) }
-                        ActivityControls(display: display, fillsWidth: !display.isLive)
-                    }
+                    IslandControls(display: display)
                 }
             } compactLeading: {
                 StatusSymbol(display: display)
@@ -62,6 +61,34 @@ struct RecordingLiveActivity: Widget {
     }
 }
 
+/// What stands below the title in the expanded island.
+private struct IslandControls: View {
+    let display: RecordingActivityDisplay
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        VStack(spacing: 6) {
+            if let detail = display.detail, !display.controls.isEmpty, typeSize < .xxLarge {
+                Text(detail)
+                    .font(.subheadline)
+                    .foregroundStyle(Color(.textSecondary))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    // The title above says it to VoiceOver.
+                    .accessibilityHidden(true)
+            }
+            HStack(spacing: 12) {
+                // As on the Lock Screen, the buttons matter more than the level when the
+                // text is large.
+                if display.isLive, typeSize < .xxLarge {
+                    LevelBars(levels: display.levels).frame(height: 28)
+                }
+                ActivityControls(display: display, fillsWidth: !display.isLive || typeSize >= .xxLarge)
+            }
+        }
+    }
+}
+
 /// The Lock Screen, and with it StandBy, the banner on devices without a Dynamic
 /// Island, and the Mac.
 struct RecordingBanner: View {
@@ -75,7 +102,7 @@ struct RecordingBanner: View {
                 StatusWords(display: display)
                 Spacer(minLength: 8)
                 ActivityTimer(display: display)
-                    .font(.title2.weight(.medium))
+                    .font(MonoFont.font(.title2, weight: .medium))
                     .foregroundStyle(Color(.textPrimary))
                     .frame(maxWidth: 110, alignment: .trailing)
             }
@@ -109,6 +136,7 @@ private struct StatusSymbol: View {
 
 private struct StatusWords: View {
     let display: RecordingActivityDisplay
+    var showsDetail = true
     @Environment(\.dynamicTypeSize) private var typeSize
 
     /// The system cuts off what is taller than 160 points, and at the bottom are the
@@ -122,7 +150,7 @@ private struct StatusWords: View {
             Text(display.title)
                 .font(longNotice ? .subheadline.bold() : .headline)
                 .foregroundStyle(Color(.textPrimary))
-            if let detail = display.detail, !isTight {
+            if let detail = display.detail, showsDetail, !isTight {
                 Text(detail)
                     .font(longNotice ? .footnote : .subheadline)
                     .foregroundStyle(Color(.textSecondary))
@@ -169,35 +197,6 @@ private struct ActivityTimer: View {
             Text(Duration.seconds(max(0, seconds.rounded(.down))), format: .units(allowed: [.hours, .minutes, .seconds], width: .wide))
         case .none: Text(verbatim: "")
         }
-    }
-}
-
-/// The level of the last few seconds, from real readings. Nothing in it moves by
-/// itself, so there is nothing to reduce for Reduce Motion.
-private struct LevelBars: View {
-    let levels: [Double]
-    @Environment(\.isLuminanceReduced) private var isDimmed
-
-    var body: some View {
-        GeometryReader { space in
-            let step = space.size.width / CGFloat(LevelHistory.barCount)
-            HStack(spacing: 0) {
-                // Newest at the right edge, as on the Record screen.
-                ForEach(0..<LevelHistory.barCount, id: \.self) { place in
-                    let index = place - (LevelHistory.barCount - levels.count)
-                    let level = levels.indices.contains(index) ? levels[index] : 0
-                    Capsule()
-                        .fill(level > 0 ? Color(.accent) : Color(.accentDeep))
-                        .frame(width: min(5, step * 0.55), height: max(2, space.size.height * level.squareRoot()))
-                        .frame(width: step)
-                }
-            }
-            .frame(maxHeight: .infinity)
-        }
-        .opacity(isDimmed ? 0.6 : 1)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Microphone level")
-        .accessibilityValue(levels.contains { $0 > 0 } ? Text("Audio arriving") : Text("Silent"))
     }
 }
 

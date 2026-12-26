@@ -31,7 +31,7 @@ final class BackupChoiceModel {
             problem = nil
             return true
         } catch {
-            problem = String(localized: "The backup choice could not be applied. Nothing was changed. Try again.")
+            problem = String(localized: "Could not update backup setting. Nothing changed; try again.")
             return false
         }
     }

@@ -205,13 +205,13 @@ private struct ShareRecordingContent: View {
                 if !audioOnly, isOlder || recording.engineRun != nil {
                     Section {
                         ForEach(ShareFormat.transcripts) { row($0) }
-                    } header: { Text(isOlder ? "Older transcript" : "Transcript") } footer: { Text("The copy is also kept in the Exports folder in the Files app. The app lock doesn’t cover it, and it follows this \(HistoryText.device)’s own backup.") }
+                    } header: { Text(isOlder ? "Older transcript" : "Transcript") } footer: { Text("Also saved to Exports in Files. Not covered by app lock; follows this \(HistoryText.device)’s backup.") }
                 }
                 if !isOlder {
                     Section {
                         ForEach(ShareFormat.audio) { row($0) }
                     } header: { Text("Audio") } footer: {
-                        Text("These are copies. They leave AvaNevis only when you share them.")
+                        Text("Copies leave AvaNevis only when you share them.")
                     }
                 }
             }
@@ -244,7 +244,7 @@ private struct ShareRecordingContent: View {
                     Text("Making a copy").foregroundStyle(AvaTheme.secondary)
                     Spacer()
                 }
-                Button("Cancel") { model.cancel() }.buttonStyle(.bordered)
+                Button("Cancel") { model.cancel() }.contentButton(.secondary)
             }
         } else {
             Button { model.prepare(recording, as: format) } label: {

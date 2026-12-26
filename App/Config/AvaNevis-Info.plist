@@ -10,6 +10,10 @@
 	<string>AvaNevis uses Face ID to unlock the app when you turn on the app lock.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
+	<key>UIAppFonts</key>
+	<array>
+		<string>CascadiaMono.ttf</string>
+	</array>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>

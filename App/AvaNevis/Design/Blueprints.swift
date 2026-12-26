@@ -18,7 +18,7 @@ struct Blueprint: View {
             if width == .regular {
                 NavigationSplitView(columnVisibility: .constant(.all)) {
                     List {
-                        Label("Record", systemImage: "waveform")
+                        Label("Record", systemImage: "mic")
                         Label("Settings", systemImage: "gearshape")
                         Section("History") {
                             if page != .empty { HistoryRows() }
@@ -36,10 +36,10 @@ struct Blueprint: View {
                 }.navigationSplitViewStyle(.balanced)
             } else {
                 TabView(selection: .constant(tab)) {
-                    Tab("Record", systemImage: "waveform", value: 0) {
+                    Tab("Record", systemImage: "mic", value: 0) {
                         NavigationStack { CapturePreview(page: page) }
                     }
-                    Tab("History", systemImage: "clock", value: 1) {
+                    Tab("History", systemImage: "clock.arrow.circlepath", value: 1) {
                         NavigationStack {
                             if page == .transcript { ReaderPreview() }
                             else { HistoryPreview(empty: page == .empty) }
@@ -85,7 +85,7 @@ private struct CapturePreview: View {
                 status.font(.headline)
                 RecordingTimer(seconds: state == .idle ? 0 : 754)
                 LiveWaveform(buffer: DesignSamples.levels, state: state)
-                    .frame(height: typeSize.isAccessibilitySize ? 100 : 180)
+                    .frame(height: typeSize.isAccessibilitySize ? 72 : 144)
                 VStack(spacing: AvaTheme.gap) {
                     Label("\(DesignSamples.device) microphone", systemImage: "mic")
                     Label("About 6 hours left", systemImage: "internaldrive")
@@ -93,8 +93,8 @@ private struct CapturePreview: View {
                 }.font(AvaTheme.metadata)
             }
             .multilineTextAlignment(.center)
-            .frame(maxWidth: 720)
-            .padding(.horizontal, AvaTheme.section)
+            .frame(maxWidth: AvaTheme.columnWidth)
+            .padding(.horizontal, AvaTheme.inset)
             .frame(maxWidth: .infinity)
         }
         .defaultScrollAnchor(.center, for: .alignment)
@@ -104,21 +104,28 @@ private struct CapturePreview: View {
                 if state == .idle {
                     RecordButton {}
                 } else {
-                    RecordControls(state: state, togglePause: {}, stop: {}, mark: {}) { confirming = true }
+                    RecordControls(state: state, togglePause: {}, stop: {}, mark: {})
                 }
             }
-            .padding(.vertical, typeSize.isAccessibilitySize ? 8 : AvaTheme.section)
+            .padding(.vertical, typeSize.isAccessibilitySize ? AvaTheme.gap : AvaTheme.inset)
             .frame(maxWidth: .infinity)
             .background(AvaTheme.background)
-            .confirmationDialog("Discard this recording?", isPresented: $confirming, titleVisibility: .visible) {
-                Button("Discard recording", role: .destructive) {}
-            } message: { Text("You can’t recover the audio after discarding it.") }
         }
         .background(AvaTheme.background)
         .navigationTitle("Record")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button("Microphone input", systemImage: "slider.horizontal.3") {}
+            }
+            if state != .idle {
+                ToolbarItem(placement: .primaryAction) {
+                    Menu("More recording actions", systemImage: "ellipsis") {
+                        Button("Discard recording…", systemImage: "trash", role: .destructive) { confirming = true }
+                    }
+                    .confirmationDialog("Discard this recording?", isPresented: $confirming, titleVisibility: .visible) {
+                        Button("Discard recording", role: .destructive) {}
+                    } message: { Text("You can’t recover the audio after discarding it.") }
+                }
             }
         }
     }
@@ -158,7 +165,7 @@ private struct HistoryPreview: View {
         .overlay {
             if empty {
                 EmptyState(title: "No recordings yet", symbol: "waveform",
-                           message: "Start a recording in Record. Your audio and transcripts will appear here.")
+                           message: "Start in Record. Audio and transcripts appear here.")
             }
         }
         .navigationTitle("History")
@@ -173,7 +180,7 @@ private struct ReaderPreview: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: AvaTheme.inset) {
-                EngineBadge(name: "Parakeet v3 on this \(DesignSamples.device)").padding(.horizontal)
+                EngineBadge(name: "Parakeet v3 on this \(DesignSamples.device)").padding(.horizontal, AvaTheme.gap)
                 ForEach(DesignSamples.lines, id: \.start) { line in
                     if line.start == 18 {
                         GapMarker(gap: .init(position: 18, duration: 42, reason: .interruption))
@@ -184,7 +191,7 @@ private struct ReaderPreview: View {
                         position = line.start
                     }
                 }
-            }.frame(maxWidth: 640).padding(.horizontal, AvaTheme.gap)
+            }.frame(maxWidth: AvaTheme.readingWidth).padding(.horizontal, AvaTheme.gap)
         }
         .frame(maxWidth: .infinity)
         .safeAreaInset(edge: .bottom) {
@@ -195,9 +202,9 @@ private struct ReaderPreview: View {
                         .controlSize(.large).buttonStyle(.glass)
                     Slider(value: $position, in: 0...1234) { Text("Playback position") }
                         .accessibilityValue(DurationText.spoken(position))
-                    DurationText(seconds: position).font(AvaTheme.metadata)
+                    DurationText(seconds: position).font(AvaTheme.playerTime)
                 }.padding(.horizontal)
-            }.frame(maxWidth: 640).frame(maxWidth: .infinity).background(AvaTheme.surface)
+            }.frame(maxWidth: AvaTheme.readingWidth).frame(maxWidth: .infinity).background(AvaTheme.surface)
         }
         .background(AvaTheme.background)
         .navigationTitle("Garden interview")
@@ -241,23 +248,22 @@ private struct FirstLaunchPreview: View {
                 case .backup:
                     InfoCard(title: "Include recordings in device backups?",
                              purpose: "Backups can restore your recordings if you replace this \(DesignSamples.device). If you use iCloud Backup, your audio and transcripts may be stored in iCloud.") {
-                        Button("Include recordings") {}.buttonStyle(.bordered).controlSize(.large)
-                        Button("Keep out of backups") {}.buttonStyle(.bordered).controlSize(.large)
+                        Button("Include recordings") {}.contentButton(.secondary, maxWidth: .infinity)
+                        Button("Keep out of backups") {}.contentButton(.secondary, maxWidth: .infinity)
                     }
                     Text("You can change this in Settings.").foregroundStyle(AvaTheme.secondary)
                 case .models:
-                    Button("Record audio only · No download") {}.buttonStyle(.bordered).controlSize(.large)
-                        .foregroundStyle(AvaTheme.ink)
+                    Button("Record audio only · No download") {}.contentButton(.secondary)
                     ConsentCard(model: DesignSamples.model(system: true)) {}
                     ConsentCard(model: DesignSamples.model(system: false)) {}
                 default:
                     InfoCard(title: "Before you record",
                              purpose: "Make sure everyone agrees to be recorded. AvaNevis records what the microphone hears.") {
                         RecordButton {}
-                        Button("Cancel") {}.frame(minHeight: AvaTheme.target)
+                        Button("Cancel") {}.contentButton(.quietest)
                     }
                 }
-            }.frame(maxWidth: 540).padding()
+            }.frame(maxWidth: AvaTheme.columnWidth).padding()
         }
         .frame(maxWidth: .infinity)
         .background(AvaTheme.background)

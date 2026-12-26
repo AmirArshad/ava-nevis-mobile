@@ -60,9 +60,31 @@
 		AA0000000000000000000407 /* AvaNevisWidgets-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "AvaNevisWidgets-Info.plist"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
+/* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		AA0000000000000000000511 /* Exceptions for "AvaNevis" folder in "AvaNevis" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Design/Fonts/README.md,
+			);
+			target = AA0000000000000000000010 /* AvaNevis */;
+		};
+		AA0000000000000000000512 /* Exceptions for "AvaNevis" folder in "AvaNevisWidgets" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Design/Fonts/CascadiaMono.ttf,
+				Design/Fonts/MonoFont.swift,
+			);
+			target = AA0000000000000000000012 /* AvaNevisWidgets */;
+		};
+/* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
+
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		AA0000000000000000000501 /* AvaNevis */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				AA0000000000000000000511 /* Exceptions for "AvaNevis" folder in "AvaNevis" target */,
+				AA0000000000000000000512 /* Exceptions for "AvaNevis" folder in "AvaNevisWidgets" target */,
+			);
 			path = AvaNevis;
 			sourceTree = "<group>";
 		};

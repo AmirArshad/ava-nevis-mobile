@@ -81,22 +81,12 @@ private extension View {
     /// The one main button of a step, above the bottom edge.
     func stepButton(_ title: LocalizedStringKey, isMain: Bool = true, action: @escaping () -> Void) -> some View {
         safeAreaInset(edge: .bottom) {
-            Group {
-                if isMain {
-                    Button(action: action) {
-                        Text(title).frame(maxWidth: 508, minHeight: AvaTheme.target).foregroundStyle(AvaTheme.background)
-                    }
-                    .buttonStyle(.borderedProminent).tint(AvaTheme.accent)
-                } else {
-                    Button(action: action) {
-                        Text(title).frame(maxWidth: 508, minHeight: AvaTheme.target).foregroundStyle(AvaTheme.ink)
-                    }
-                    .buttonStyle(.bordered)
-                }
-            }
-            .padding()
-            .frame(maxWidth: .infinity)
-            .background(AvaTheme.background)
+            Button(title, action: action)
+                .contentButton(isMain ? .primary : .secondary, minSize: RecordControls.soleSize, maxWidth: .infinity)
+                .frame(maxWidth: AvaTheme.columnWidth)
+                .padding()
+                .frame(maxWidth: .infinity)
+                .background(AvaTheme.background)
         }
     }
 
@@ -126,8 +116,8 @@ private struct WelcomeStep: View {
                     .accessibilityHidden(true)
             }
             point("mic", "It records what the microphone hears", "A room, a lecture, an interview or your own notes.")
-            point("phone.down", "It can’t record other apps or calls", "iOS keeps the sound of calls and other apps on the same \(device) away from every app.")
-            point("lock", "Your recordings stay on this \(device)", "Recordings are saved and transcribed here. Nothing is processed in the cloud. You decide next whether your device backup includes them.")
+            point("phone.down", "It can’t record other apps or calls", "The system blocks apps from recording calls or other apps on this \(device).")
+            point("lock", "Your recordings stay on this \(device)", "Saved and transcribed here. Nothing is processed in the cloud. Next, choose whether device backups include them.")
         }
         .defaultScrollAnchor(typeSize.isAccessibilitySize ? .top : .center, for: .alignment)
         .id(typeSize)
@@ -142,7 +132,7 @@ private struct WelcomeStep: View {
         HStack(alignment: .firstTextBaseline, spacing: AvaTheme.inset) {
             Image(systemName: symbol).font(.title2).foregroundStyle(AvaTheme.accent).frame(minWidth: 32).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: AvaTheme.small) {
-                Text(title).font(width == .regular ? .title3.bold() : .headline).foregroundStyle(AvaTheme.ink)
+                Text(title).font(width == .regular ? AvaTheme.heading : .headline).foregroundStyle(AvaTheme.ink)
                 Text(text).font(width == .regular ? .title3 : .body).foregroundStyle(AvaTheme.secondary)
             }
         }
@@ -159,21 +149,27 @@ private struct BackupStep: View {
         SetupPage {
             InfoCard(
                 title: String(localized: "Include recordings in device backup?"),
-                purpose: String(localized: "Include them, and a backup can bring them back if this \(device) is lost. With iCloud Backup on, they are uploaded to your iCloud.")
+                purpose: String(localized: "Backups can restore them if this \(device) is lost. With iCloud Backup on, they upload to your iCloud.")
             ) {
-                Text("Keep them out, and they exist only on this \(device). If it is lost, they are lost too.").foregroundStyle(AvaTheme.secondary)
-                Button("Include recordings") { choose(true) }.cardButton()
-                Button("Keep out of backups") { choose(false) }.cardButton()
+                Text("If excluded, they stay only on this \(device) and are lost with it.").foregroundStyle(AvaTheme.secondary)
+                VStack(spacing: AvaTheme.groupGap) {
+                    Button("Include recordings") { choose(true) }.contentButton(.secondary, maxWidth: .infinity)
+                    Button("Keep out of backups") { choose(false) }.contentButton(.secondary, maxWidth: .infinity)
+                }
                 if let problem = backup.problem { StatusLine(text: problem, tone: .error) }
             }
             .disabled(backup.isApplying)
-            Text(BackupWording.neverIncluded).foregroundStyle(AvaTheme.secondary)
-            Text("You can change this in Settings. If you skip it, iOS includes recordings in the backup.")
-                .foregroundStyle(AvaTheme.secondary)
-            Button("Decide later") { model.next() }.frame(minHeight: AvaTheme.target)
+            VStack(alignment: .leading, spacing: AvaTheme.gap) {
+                Text(BackupWording.neverIncluded)
+                Text("Change this anytime in Settings. If you skip, the system includes recordings in backups.")
+            }
+            .font(.subheadline)
+            .foregroundStyle(AvaTheme.secondary)
+            Button("Decide later") { model.next() }.contentButton(.quiet)
         }
         .navigationTitle("Device backup")
-        .centredTitleWhenWide()
+        // A large title would be cut off. The question in the card says it in full.
+        .centredTitleWhenWide(orLargeText: true)
         .skipButton(model)
     }
 

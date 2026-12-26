@@ -26,9 +26,10 @@ struct PlayerBar: View {
                 scrubber
                 controls
             }
+            // As wide as the words above.
+            .frame(maxWidth: AvaTheme.readingWidth - 2 * AvaTheme.gap)
             .padding(.horizontal, AvaTheme.inset)
             .padding(.vertical, AvaTheme.gap)
-            .frame(maxWidth: 640)
         }
         .frame(maxWidth: .infinity)
         .background(AvaTheme.surface)
@@ -48,6 +49,7 @@ struct PlayerBar: View {
                     scrubbing = nil
                 }
             }
+            .tint(AvaTheme.accent)
             .accessibilityValue("\(DurationText.spoken(shown)) of \(DurationText.spoken(player.duration))")
             .accessibilityAdjustableAction { direction in
                 switch direction {
@@ -63,7 +65,7 @@ struct PlayerBar: View {
                     .lineLimit(1).minimumScaleFactor(0.5)
                     .accessibilityLabel("Remaining: \(DurationText.spoken(remaining))")
             }
-            .font(AvaTheme.metadata)
+            .font(AvaTheme.playerTime)
             .foregroundStyle(AvaTheme.secondary)
         }
     }

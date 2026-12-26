@@ -29,7 +29,7 @@ struct RecordingNotifier: Sendable {
         case .interrupted:
             Alert(
                 title: String(localized: "Recording interrupted"),
-                body: String(localized: "Nothing is being recorded. It continues when the microphone is free again. If it does not, open AvaNevis.")
+                body: String(localized: "Nothing is being recorded. Resumes when the microphone is free; if not, open AvaNevis.")
             )
         case .resumedAfterInterruption(let gap):
             Alert(
@@ -52,7 +52,7 @@ struct RecordingNotifier: Sendable {
                     RecordWording.endedEarly(reason, device: device),
                     isRecoverable
                         ? String(localized: "The audio so far is on this \(device). Open AvaNevis to recover it.")
-                        : String(localized: "No audio that can be recovered was found."),
+                        : String(localized: "No recoverable audio was found."),
                 ].compactMap { $0 }.joined(separator: " ")
             )
         }

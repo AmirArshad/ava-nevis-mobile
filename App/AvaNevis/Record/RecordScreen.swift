@@ -64,9 +64,12 @@ private struct RecordContent: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.horizontalSizeClass) private var width
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openRecording) private var openRecording
     @State private var isConfirmingDiscard = false
     @State private var isShowingRecovery = false
     @State private var scroll = ScrollPosition(edge: .top)
+    /// Of everything between the bars.
+    @State private var height: CGFloat = 0
 
     /// What `refreshPlan()` depends on.
     private struct Choices: Equatable {
@@ -76,36 +79,33 @@ private struct RecordContent: View {
 
     var body: some View {
         let display = model.display
+        let notice = noticeContent
+        // A result to read takes the place of the empty timer and waveform. The page is then
+        // text, and all of it starts at one edge.
+        let isResult = display.controls == .start && notice != nil
         ScrollView {
-            VStack(spacing: typeSize.isAccessibilitySize ? AvaTheme.gap : AvaTheme.section) {
-                if let notice = model.notice {
-                    RecordNoticeCard(model: model, notice: notice) { isShowingRecovery = true }
-                }
-                RecordStatusBlock(line: display.line)
-                if model.shownStatus.phase == .interrupted {
-                    Button("Try to continue now", systemImage: "arrow.clockwise") {
-                        Task { await model.continueAfterInterruption() }
+            VStack(alignment: isResult ? .leading : .center, spacing: isLarge ? AvaTheme.gap : AvaTheme.section) {
+                if let notice, notice.place == .card { noticeView(notice) }
+                if isResult {
+                    VStack(alignment: .leading, spacing: isLarge ? AvaTheme.gap : AvaTheme.inset) {
+                        // At the largest sizes there is room for one of them.
+                        if !isLarge { RecordStatusBlock(line: display.line, isCentred: false) }
+                        if let notice, notice.place == .inline { noticeView(notice) }
+                        if isLarge { RecordStatusBlock(line: display.line, isCentred: false) }
                     }
-                    .buttonStyle(.bordered)
-                    .font(typeSize.isAccessibilitySize ? .subheadline : .body)
-                    .buttonBorderShape(.roundedRectangle(radius: AvaTheme.radius))
-                    .controlSize(.large)
-                    .foregroundStyle(AvaTheme.ink)
-                    .disabled(model.isChangingPause)
+                } else {
+                    instrument(display)
                 }
-                // A result to read takes the place of the empty timer and waveform.
-                if display.controls != .start || model.notice == nil {
-                    RecordingTimer(seconds: model.shownStatus.capturedDuration, expanded: width == .regular && !typeSize.isAccessibilitySize)
-                    RecordWaveform(model: model, state: display.waveform)
-                        .frame(height: waveformHeight(display))
-                }
-                markConfirmation(display)
-                facts(display)
+                facts
+                // In the free room, where it moves nothing. The largest text leaves none.
+                if !isLarge { retry }
                 if display.controls == .start { idleChoices }
             }
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: 720)
-            .padding(.horizontal, typeSize.isAccessibilitySize ? AvaTheme.inset : AvaTheme.section)
+            .multilineTextAlignment(isResult ? .leading : .center)
+            .frame(maxWidth: AvaTheme.columnWidth, alignment: isResult ? .leading : .center)
+            .padding(.horizontal, AvaTheme.inset)
+            .padding(.top, topSpace)
+            .padding(.bottom, AvaTheme.inset)
             .frame(maxWidth: .infinity)
         }
         .scrollPosition($scroll)
@@ -115,9 +115,15 @@ private struct RecordContent: View {
         .onChange(of: display.concern) { _, concern in
             if typeSize.isAccessibilitySize, concern != nil { scroll.scrollTo(edge: .top) }
         }
-        .defaultScrollAnchor(.center, for: .alignment)
         .scrollBounceBehavior(.basedOnSize)
         .safeAreaInset(edge: .bottom) { controls(display) }
+        // With the controls, whose place depends on it.
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+        .toolbar {
+            if display.controls == .session {
+                ToolbarItem(placement: .primaryAction) { more }
+            }
+        }
         .background(AvaTheme.background)
         .sensoryFeedback(trigger: model.haptic) { _, new in new.kind.feedback }
         .task { await model.activate() }
@@ -131,8 +137,9 @@ private struct RecordContent: View {
         .task(id: Choices(audioOnly: preferences.recordAudioOnly, request: preferences.transcriptionRequest)) {
             await model.refreshPlan()
         }
-        .onChange(of: model.notice == nil) { _, isGone in
-            if !isGone { scroll.scrollTo(edge: .top) }
+        // Not for the outcome of its transcription, which can change while the user reads.
+        .onChange(of: noticeContent.map { [$0.title, $0.detail] }) { _, words in
+            if words != nil { scroll.scrollTo(edge: .top) }
         }
         .onChange(of: display.controls) { _, controls in
             // The recording can end by itself while the question is open.
@@ -146,24 +153,89 @@ private struct RecordContent: View {
         }
     }
 
+    private var noticeContent: RecordNoticeContent? {
+        model.notice.map { RecordNoticeContent($0, device: model.device, canOpenHistory: openRecording != nil) }
+    }
+
+    private func noticeView(_ content: RecordNoticeContent) -> some View {
+        let id: RecordingID? = if case .saved(let saved) = model.notice { saved.id } else { nil }
+        return RecordNoticeView(model: model, content: content, recordingID: id) { isShowingRecovery = true }
+    }
+
     private var canSeeWaveform: Bool { scenePhase == .active && settings?.appLock.isLocked != true }
 
-    private func waveformHeight(_ display: RecordDisplay) -> CGFloat {
-        // Without sound there is only a line, and more words need the room.
-        if typeSize.isAccessibilitySize {
-            if width == .regular { return 144 }
-            return display.waveform == .live ? 84 : 60
+    private var isLarge: Bool { typeSize.isAccessibilitySize }
+
+    /// The room for the status and its sentence, the same in every state, so that the timer
+    /// stays where it is when a recording is paused. A longer warning takes more.
+    private static let statusHeight: CGFloat = 72
+
+    /// What the window has more than the page and its controls need. It depends on nothing
+    /// else, so that everything has the same place in every state.
+    private var freeHeight: CGFloat {
+        isLarge ? 0 : max(0, height - (width == .regular ? 680 : 600))
+    }
+
+    private var topSpace: CGFloat {
+        isLarge ? AvaTheme.gap : max(AvaTheme.inset, freeHeight * (width == .regular ? 0.4 : 0.5))
+    }
+
+    /// In a tall wide window the controls stay near what they control. On a phone they are
+    /// at the edge, near the thumb.
+    private var bottomSpace: CGFloat {
+        if isLarge { return AvaTheme.gap }
+        return AvaTheme.inset + (width == .regular ? freeHeight * 0.4 : 0)
+    }
+
+    /// Status, time and level.
+    private func instrument(_ display: RecordDisplay) -> some View {
+        VStack(spacing: isLarge ? AvaTheme.gap : AvaTheme.inset) {
+            RecordStatusBlock(line: display.line, isCentred: true)
+                .frame(minHeight: isLarge ? nil : Self.statusHeight, alignment: .top)
+            if isLarge { retry }
+            RecordingTimer(seconds: model.shownStatus.capturedDuration, expanded: width == .regular && !isLarge)
+            RecordWaveform(model: model, state: display.waveform).frame(height: waveformHeight)
+            markConfirmation(display)
         }
-        if display.waveform == .interrupted { return 100 }
-        return width == .regular ? 260 : 180
+    }
+
+    @ViewBuilder private var retry: some View {
+        if model.shownStatus.phase == .interrupted {
+            Button("Try to continue now", systemImage: "arrow.clockwise") {
+                Task { await model.continueAfterInterruption() }
+            }
+            .contentButton(.secondary)
+            .font(isLarge ? .subheadline : .body)
+            .disabled(model.isChangingPause)
+        }
+    }
+
+    private var waveformHeight: CGFloat {
+        if isLarge { return width == .regular ? 120 : 72 }
+        return width == .regular ? 200 : 144
+    }
+
+    private var more: some View {
+        Menu("More recording actions", systemImage: "ellipsis") {
+            Button("Discard recording…", systemImage: "trash", role: .destructive) { isConfirmingDiscard = true }
+        }
+        .disabled(model.isChangingPause)
+        .confirmationDialog("Discard this recording?", isPresented: $isConfirmingDiscard, titleVisibility: .visible) {
+            Button("Discard recording", role: .destructive) { Task { await model.discard() } }
+            Button("Keep recording", role: .cancel) {}
+        } message: {
+            Text("The audio will be deleted. It cannot be recovered.")
+        }
     }
 
     /// Keeps its place, so that nothing moves when a moment is marked. The largest
     /// text sizes need the room more.
     @ViewBuilder private func markConfirmation(_ display: RecordDisplay) -> some View {
-        if display.controls == .session, display.waveform != .interrupted {
+        if !isLarge || (display.controls == .session && (model.markedPosition != nil || model.lastGap != nil)) {
             ZStack {
-                if let position = model.markedPosition {
+                if display.controls != .session || display.waveform == .interrupted {
+                    Text(verbatim: " ").accessibilityHidden(true)
+                } else if let position = model.markedPosition {
                     Label("Marked at \(formatTranscriptTimestamp(position))", systemImage: "bookmark.fill")
                         .foregroundStyle(AvaTheme.accent)
                         .transition(.opacity)
@@ -173,18 +245,18 @@ private struct RecordContent: View {
                         systemImage: "scissors"
                     )
                     .foregroundStyle(AvaTheme.secondary)
-                } else if !typeSize.isAccessibilitySize {
+                } else {
                     Text(verbatim: " ").accessibilityHidden(true)
                 }
             }
             .font(AvaTheme.metadata)
-            .animation(typeSize.isAccessibilitySize || reduceMotion ? nil : .easeOut(duration: 0.2),
+            .animation(isLarge || reduceMotion ? nil : .easeOut(duration: 0.2),
                        value: model.markedPosition)
         }
     }
 
-    private func facts(_ display: RecordDisplay) -> some View {
-        VStack(spacing: AvaTheme.gap) {
+    private var facts: some View {
+        VStack(alignment: .leading, spacing: AvaTheme.gap) {
             if let input = model.inputName {
                 Label(input, systemImage: "mic")
                     .foregroundStyle(AvaTheme.ink)
@@ -203,12 +275,14 @@ private struct RecordContent: View {
                     .foregroundStyle(AvaTheme.secondary)
             }
         }
-        .font(width == .regular ? .body.monospacedDigit() : AvaTheme.metadata)
+        .multilineTextAlignment(.leading)
+        .labelStyle(RowLabelStyle())
+        .font(AvaTheme.metadata)
     }
 
     @ViewBuilder private var idleChoices: some View {
         @Bindable var preferences = preferences
-        VStack(alignment: .leading, spacing: AvaTheme.gap) {
+        VStack(alignment: .leading, spacing: AvaTheme.small) {
             Toggle("Record audio only", isOn: $preferences.recordAudioOnly)
                 .frame(minHeight: AvaTheme.target)
                 .foregroundStyle(AvaTheme.ink)
@@ -219,14 +293,12 @@ private struct RecordContent: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .multilineTextAlignment(.leading)
-        .frame(maxWidth: 480, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
         if !attention.unsaved.isEmpty {
             Button("Recordings to recover: \(attention.unsaved.count)", systemImage: "arrow.counterclockwise") {
                 isShowingRecovery = true
             }
-            .buttonStyle(.bordered)
-            .controlSize(.large)
-            .foregroundStyle(AvaTheme.ink)
+            .contentButton(.secondary)
         }
     }
 
@@ -241,40 +313,26 @@ private struct RecordContent: View {
                 }
             case .starting:
                 Button("Cancel") { Task { await model.cancelStart() } }
-                    .buttonStyle(.bordered)
-                    .controlSize(.large)
-                    .foregroundStyle(AvaTheme.ink)
+                    .contentButton(.secondary, minSize: RecordControls.soleSize)
             case .session:
                 RecordControls(
                     state: display.waveform,
                     togglePause: { Task { await model.togglePause() } },
                     stop: { Task { await model.stop() } },
-                    mark: { Task { await model.mark() } },
-                    requestDiscard: { isConfirmingDiscard = true }
+                    mark: { Task { await model.mark() } }
                 )
                 .disabled(model.isChangingPause)
                 .background { spaceKey(display) }
             case .finishing:
-                // The controls keep their place and cannot be pressed.
-                RecordControls(state: .interrupted, togglePause: {}, stop: {}, mark: {}, requestDiscard: {})
-                    .disabled(true)
-                    .opacity(0.4)
-                    .accessibilityHidden(true)
-                    .overlay {
-                        ProgressView().controlSize(.large).tint(AvaTheme.ink)
-                            .accessibilityLabel(display.line.text)
-                    }
+                ProgressView().controlSize(.large).tint(AvaTheme.ink)
+                    .frame(height: AvaTheme.controlHeight)
+                    .accessibilityLabel(display.line.text)
             }
         }
-        .padding(.vertical, typeSize.isAccessibilitySize ? 8 : AvaTheme.section)
+        .padding([.top, .horizontal], AvaTheme.inset)
+        .padding(.bottom, bottomSpace)
         .frame(maxWidth: .infinity)
         .background(AvaTheme.background)
-        .confirmationDialog("Discard this recording?", isPresented: $isConfirmingDiscard, titleVisibility: .visible) {
-            Button("Discard recording", role: .destructive) { Task { await model.discard() } }
-            Button("Keep recording", role: .cancel) {}
-        } message: {
-            Text("The audio will be deleted. It cannot be recovered.")
-        }
     }
 
     /// Space pauses and resumes. The visible button already has Command-P.
@@ -303,9 +361,10 @@ private struct RecordWaveform: View {
 private struct RecordStatusBlock: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     let line: RecordDisplay.Line
+    let isCentred: Bool
 
     var body: some View {
-        VStack(spacing: AvaTheme.small) {
+        VStack(alignment: isCentred ? .center : .leading, spacing: AvaTheme.small) {
             StatusLine(text: line.text, tone: line.tone, symbol: line.symbol)
                 .font(.headline)
                 .multilineTextAlignment(.leading)
@@ -329,110 +388,92 @@ struct SettingsButton: View {
             if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
         } label: {
             Label("Open Settings", systemImage: "gearshape")
-                .frame(minHeight: AvaTheme.target)
-                .foregroundStyle(AvaTheme.background)
         }
-        .buttonStyle(.borderedProminent)
-        .tint(AvaTheme.accent)
+        .contentButton(.primary, minSize: RecordControls.soleSize)
         .accessibilityHint("Opens the AvaNevis page in Settings")
     }
 }
 
-private struct RecordNoticeCard: View {
+/// A result, in the place its content asks for.
+private struct RecordNoticeView: View {
     let model: RecordModel
-    let notice: RecordNotice
+    let content: RecordNoticeContent
+    let recordingID: RecordingID?
     let showRecovery: () -> Void
     @Environment(\.openRecording) private var openRecording
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        InfoCard(title: title, purpose: purpose) {
-            if case .saved(let saved) = notice {
-                transcription(saved)
-                if model.canAskForNotifications {
-                    Button("Notify me if a recording is interrupted", systemImage: "bell") {
-                        Task { await model.allowNotifications() }
-                    }
-                    .buttonStyle(.bordered)
-                    .foregroundStyle(AvaTheme.ink)
+        Group {
+            switch content.place {
+            case .card:
+                InfoCard(title: content.title, purpose: content.detail, tone: content.tone) {
+                    outcome
+                    actions
+                    bell
                 }
+            case .inline:
+                VStack(alignment: .leading, spacing: AvaTheme.small) {
+                    VStack(alignment: .leading, spacing: AvaTheme.small) {
+                        HStack(alignment: .firstTextBaseline, spacing: AvaTheme.gap) {
+                            RowSymbol(name: content.tone.symbol).foregroundStyle(content.tone.color)
+                            Text(content.title).fontWeight(.semibold).foregroundStyle(AvaTheme.ink)
+                        }
+                        Text(content.detail).font(AvaTheme.metadata).foregroundStyle(AvaTheme.secondary)
+                            .besideRowSymbol()
+                    }
+                    .accessibilityElement(children: .combine)
+                    outcome
+                    actions.besideRowSymbol()
+                    bell.besideRowSymbol()
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .transition(reduceMotion ? .identity : .opacity.animation(.easeOut(duration: 0.15)))
             }
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: AvaTheme.inset) { actions }
-                VStack(alignment: .leading, spacing: AvaTheme.gap) { actions }
-            }
-            .controlSize(.large)
         }
         .multilineTextAlignment(.leading)
-        .frame(maxWidth: 540)
     }
 
-    private var title: String {
-        switch notice {
-        case .problem(let problem): problem.title
-        case .saved(let saved):
-            saved.endReason == .stopped ? String(localized: "Recording saved") : String(localized: "Recording ended early and was saved")
+    @ViewBuilder private var outcome: some View {
+        if let outcome = content.outcome {
+            StatusLine(text: outcome.text, tone: outcome.tone, symbol: outcome.symbol).font(.subheadline)
         }
     }
 
-    private var purpose: String {
-        switch notice {
-        case .problem(let problem): return problem.detail
-        case .saved(let saved):
-            let length = String(localized: "\(RecordWording.length(saved.duration)) of audio is on this \(model.device).")
-            guard let why = RecordWording.endedEarly(saved.endReason, device: model.device) else { return length }
-            return "\(why) \(length)"
-        }
-    }
-
-    @ViewBuilder private func transcription(_ saved: RecordNotice.Saved) -> some View {
-        if let outcome = saved.transcription {
-            StatusLine(text: outcome.text(device: model.device), tone: tone(outcome), symbol: symbol(outcome))
-                .font(.subheadline)
-        }
-    }
-
-    private func tone(_ outcome: TranscriptionOutcome) -> StatusLine.Tone {
-        switch outcome {
-        case .notQueued: .warning
-        case .queued(_, .failed): .error
-        case .queued(_, .completed): .success
-        default: .neutral
-        }
-    }
-
-    private func symbol(_ outcome: TranscriptionOutcome) -> String? {
-        switch outcome {
-        case .audioOnly: "waveform"
-        case .queued(_, .waiting): "clock"
-        case .queued(_, .preparing), .queued(_, .running): "hourglass"
-        default: nil
-        }
-    }
-
-    @ViewBuilder private var actions: some View {
-        switch notice {
-        case .saved(let saved):
-            if let openRecording {
-                Button { openRecording(saved.id) } label: {
-                    Text("Open in History").foregroundStyle(AvaTheme.background)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(AvaTheme.accent)
+    /// Its own row. Only a tap on it asks for the permission.
+    @ViewBuilder private var bell: some View {
+        if recordingID != nil, model.canAskForNotifications {
+            Button("Notify me if a recording is interrupted", systemImage: "bell") {
+                Task { await model.allowNotifications() }
             }
-        case .problem(let problem):
-            switch problem.remedy {
-            case .recovery:
-                Button { showRecovery() } label: {
-                    Text("Recover audio").foregroundStyle(AvaTheme.background)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(AvaTheme.accent)
-            case .settings: SettingsButton()
-            case .none: EmptyView()
+            .contentButton(.quiet)
+        }
+    }
+
+    private var actions: some View {
+        let isInline = content.place == .inline
+        return ViewThatFits(in: .horizontal) {
+            if !typeSize.isAccessibilitySize {
+                // Without a fill, only the space tells two buttons apart.
+                HStack(spacing: isInline ? AvaTheme.section : AvaTheme.groupGap) { buttons(isInline: isInline) }
+            }
+            VStack(alignment: .leading, spacing: isInline ? AvaTheme.small : AvaTheme.groupGap) { buttons(isInline: isInline) }
+        }
+    }
+
+    private func buttons(isInline: Bool) -> some View {
+        ForEach(content.actions, id: \.self) { action in
+            switch action {
+            case .openInHistory:
+                Button("Open in History") { if let recordingID { openRecording?(recordingID) } }
+                    .contentButton(isInline ? .quiet : .primary)
+            case .recoverAudio: Button("Recover audio", action: showRecovery).contentButton(.primary)
+            case .openSettings: SettingsButton()
+            case .dismiss:
+                Button("Dismiss") { model.dismissNotice() }.contentButton(isInline ? .quietest : .secondary)
             }
         }
-        Button("Dismiss") { model.dismissNotice() }
-            .buttonStyle(.bordered)
-            .foregroundStyle(AvaTheme.ink)
     }
 }

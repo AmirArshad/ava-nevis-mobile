@@ -1,11 +1,14 @@
 #if DEBUG
 import AVCore
 import AVIntents
-import Foundation
+import ActivityKit
+import UIKit
 
 /// Shows the Live Activity with a made-up state, to look at its layout in a
 /// simulator. No recorder, no microphone. Launch with `-LiveActivityFixture <name>`;
-/// see `states` for the names. Not in release builds.
+/// see `states` for the names. Add `-LiveActivityAlert YES` and leave the app within a few
+/// seconds: an alert then opens the expanded island on iPhone, and on iPad the same banner
+/// as on the Lock Screen. Not in release builds.
 @MainActor
 enum RecordingActivityDebug {
     static var isRequested: Bool { UserDefaults.standard.string(forKey: "LiveActivityFixture") != nil }
@@ -18,9 +21,26 @@ enum RecordingActivityDebug {
             let id = try sink.request(sessionID: CaptureSessionID(), startedAt: .now, state: state.outcome == nil ? state : live)
             if state.outcome != nil { await sink.end(id, with: state, dismissal: .system) }
             print("Live Activity fixture \(name): \(id)")
+            if state.outcome == nil, UserDefaults.standard.bool(forKey: "LiveActivityAlert") { await alert(id, with: state) }
         } catch {
             print("Live Activity fixture \(name) failed: \(error)")
         }
+    }
+
+    private static func alert(_ id: String, with state: RecordingActivityState) async {
+        // Without it the app may be suspended before the alert.
+        let background = UIApplication.shared.beginBackgroundTask()
+        try? await Task.sleep(for: .seconds(7))
+        await sendAlert(state, to: id)
+        UIApplication.shared.endBackgroundTask(background)
+    }
+
+    @concurrent private nonisolated static func sendAlert(_ state: RecordingActivityState, to id: String) async {
+        let words = LocalizedStringResource(stringLiteral: "Fixture")
+        await Activity<RecordingActivityAttributes>.activities.first { $0.id == id }?.update(
+            ActivityContent(state: state, staleDate: state.staleDate),
+            alertConfiguration: AlertConfiguration(title: words, body: words, sound: .default)
+        )
     }
 
     private static let bars = [0.05, 0.2, 0.45, 0.8, 0.35, 0.1, 0.25, 0.6, 0.9, 0.5, 0.3, 0.15, 0.4, 0.7, 0.3, 0.1]

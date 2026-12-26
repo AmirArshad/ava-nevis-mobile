@@ -1,22 +1,6 @@
 import AVCore
 import SwiftUI
 
-/// Reset for each session. Only append levels of the recorder, never from a timer.
-struct WaveformBuffer {
-    private var levels = Array(repeating: Float.zero, count: 100)
-    private var next = 0
-
-    mutating func append(_ level: AudioLevel) {
-        levels[next] = level.peak.isFinite ? min(1, max(0, level.peak)) : 0
-        next = (next + 1) % levels.count
-    }
-
-    var count: Int { levels.count }
-    subscript(age: Int) -> Float {
-        levels[(next + count - 1 - age) % count]
-    }
-}
-
 struct LiveWaveform: View {
     enum State: Equatable {
         case idle, live, paused, interrupted, noAudio
@@ -35,7 +19,7 @@ struct LiveWaveform: View {
             switch self {
             case .paused: "pause.fill"
             case .interrupted: "phone.down.fill"
-            case .noAudio: "mic.slash.fill"
+            case .noAudio: "mic.slash"
             default: nil
             }
         }
@@ -44,6 +28,8 @@ struct LiveWaveform: View {
     let buffer: WaveformBuffer
     let state: State
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.displayScale) private var scale
 
     private var description: String {
         switch state {
@@ -58,25 +44,16 @@ struct LiveWaveform: View {
     var body: some View {
         let color = state == .interrupted || state == .noAudio ? AvaTheme.warning : AvaTheme.secondary
         Canvas { context, size in
-            let mid = size.height / 2
-            var axis = Path()
-            axis.move(to: CGPoint(x: 0, y: mid))
-            axis.addLine(to: CGPoint(x: size.width, y: mid))
-            context.stroke(axis, with: .color(state == .live ? AvaTheme.deep : color),
-                           style: StrokeStyle(lineWidth: 1, dash: state == .interrupted ? [6, 5] : []))
-            guard state == .live, size.width > 0 else { return }
-            // With Reduce Motion show a stationary vertical level meter.
-            let count = reduceMotion ? 1 : max(1, min(buffer.count, Int(size.width / 4)))
-            let step = size.width / CGFloat(count)
-            var bars = Path()
-            for age in 0..<count where buffer[age] > 0 {
-                let height = CGFloat(buffer[age]).squareRoot() * mid * 0.95
-                let x = size.width - (CGFloat(age) + 0.5) * step
-                bars.move(to: CGPoint(x: x, y: mid - height))
-                bars.addLine(to: CGPoint(x: x, y: mid + height))
+            if state == .live {
+                let drawing = TraceDrawing(trace: buffer.trace, isStill: reduceMotion, isOpaque: contrast == .increased)
+                drawing.draw(in: &context, size: size, hairline: 1 / scale)
+            } else {
+                var axis = Path()
+                axis.move(to: CGPoint(x: 0, y: size.height / 2))
+                axis.addLine(to: CGPoint(x: size.width, y: size.height / 2))
+                context.stroke(axis, with: .color(color),
+                               style: StrokeStyle(lineWidth: 1, dash: state == .interrupted ? [6, 5] : []))
             }
-            context.stroke(bars, with: .color(AvaTheme.accent),
-                           style: StrokeStyle(lineWidth: min(6, step * 0.62), lineCap: .round))
         }
         .overlay {
             if let symbol = state.symbol {
@@ -89,4 +66,83 @@ struct LiveWaveform: View {
         .accessibilityValue(description)
         .accessibilityAddTraits([.isImage, .updatesFrequently])
     }
+}
+
+/// The trace while audio arrives: older bars fade to the left of a head that stays in its
+/// place, in a thin frame. The same trace always gives the same picture.
+private struct TraceDrawing {
+    let trace: LevelTrace
+    /// With Reduce Motion: a level that grows sideways, and nothing that travels.
+    let isStill: Bool
+    /// With Increase Contrast.
+    let isOpaque: Bool
+
+    private static let barWidth: CGFloat = 3
+    private static let lowestBar: CGFloat = 1.5
+    /// From the right edge to the middle of the head.
+    private static let headInset: CGFloat = 7
+
+    func draw(in context: inout GraphicsContext, size: CGSize, hairline: CGFloat) {
+        let bounds = CGRect(origin: .zero, size: size)
+        guard bounds.width > 2 * hairline, bounds.height > 2 * hairline else { return }
+        context.stroke(
+            Path(roundedRect: bounds.insetBy(dx: hairline / 2, dy: hairline / 2), cornerRadius: AvaTheme.Trace.frameRadius),
+            with: .color(AvaTheme.softHairline), lineWidth: hairline
+        )
+        let inside = bounds.insetBy(dx: hairline, dy: hairline)
+        if isStill { drawLevel(in: context, inside) } else { drawTrace(in: context, inside) }
+    }
+
+    private func drawLevel(in context: GraphicsContext, _ inside: CGRect) {
+        let rail = CGRect(x: inside.minX + 6, y: inside.midY - 2, width: max(0, inside.width - 12), height: 4)
+        guard rail.width > 0 else { return }
+        context.fill(Path(roundedRect: rail, cornerRadius: 2), with: .color(AvaTheme.accent.opacity(AvaTheme.Trace.rail)))
+        var fill = rail
+        fill.size.width *= trace.latest
+        guard fill.width >= Self.lowestBar else { return }
+        context.fill(Path(roundedRect: fill, cornerRadius: min(2, fill.width / 2)), with: .color(paint(AvaTheme.Trace.railFill)))
+    }
+
+    private func drawTrace(in context: GraphicsContext, _ inside: CGRect) {
+        let axis = CGRect(x: inside.minX, y: inside.midY - 0.5, width: inside.width, height: 1)
+        context.fill(Path(axis), with: .color(isOpaque ? AvaTheme.deep : AvaTheme.accent.opacity(AvaTheme.Trace.axis)))
+
+        let head = inside.maxX - Self.headInset
+        guard head > inside.minX else { return }
+        let past: GraphicsContext.Shading = isOpaque
+            ? .color(AvaTheme.accent)
+            : .linearGradient(AvaTheme.Trace.past, startPoint: CGPoint(x: inside.minX, y: 0), endPoint: CGPoint(x: head, y: 0))
+
+        var bars = Path()
+        for age in 0..<min(trace.barCount, LevelTrace.capacity(width: inside.width)) {
+            let distance = trace.distance(ofBar: age)
+            let x = head - distance
+            // Nearer than its own width a bar is still behind the head.
+            guard distance >= Self.barWidth, x + Self.barWidth / 2 >= inside.minX,
+                  let bar = bar(at: x, height: trace.bar(age), in: inside) else { continue }
+            if distance >= LevelTrace.pitch {
+                bars.addPath(bar)
+            } else {
+                var emerging = context
+                emerging.opacity = (distance - Self.barWidth) / (LevelTrace.pitch - Self.barWidth)
+                emerging.fill(bar, with: past)
+            }
+        }
+        context.fill(bars, with: past)
+        if let bar = bar(at: head, height: trace.envelope, in: inside) {
+            context.fill(bar, with: .color(paint(AvaTheme.Trace.head)))
+        }
+    }
+
+    /// `nil` when it would be too low to be seen as anything but noise.
+    private func bar(at x: CGFloat, height: Double, in inside: CGRect) -> Path? {
+        let height = height * max(0, inside.height)
+        guard height >= Self.lowestBar else { return nil }
+        return Path(
+            roundedRect: CGRect(x: x - Self.barWidth / 2, y: inside.midY - height / 2, width: Self.barWidth, height: height),
+            cornerRadius: min(Self.barWidth, height) / 2
+        )
+    }
+
+    private func paint(_ opacity: Double) -> Color { isOpaque ? AvaTheme.accent : AvaTheme.accent.opacity(opacity) }
 }

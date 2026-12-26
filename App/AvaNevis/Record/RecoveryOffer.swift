@@ -64,7 +64,7 @@ struct RecoverySheet: View {
                     ForEach(model.items) { row($0) }
                 } header: {
                     if !model.items.isEmpty {
-                        Text("These recordings were not saved. Their audio is still on this \(model.device).")
+                        Text("Not saved. Their audio is still on this \(model.device).")
                             .font(.subheadline)
                             .foregroundStyle(AvaTheme.secondary)
                             .textCase(nil)
@@ -116,26 +116,22 @@ struct RecoverySheet: View {
             AttentionProgressOrFailure(state: item.state)
             if !item.state.isBusy {
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: AvaTheme.inset) { buttonPair(item) }
-                    VStack(alignment: .leading, spacing: AvaTheme.gap) { buttonPair(item) }
+                    HStack(spacing: AvaTheme.groupGap) { buttonPair(item) }
+                    VStack(alignment: .leading, spacing: AvaTheme.groupGap) { buttonPair(item) }
                 }
-                .controlSize(.large)
+                .besideRowSymbol(always: false)
             }
         }
         .padding(.vertical, AvaTheme.gap)
+        .separatorFromEdge()
     }
 
     @ViewBuilder private func buttonPair(_ item: KeptCaptureItem) -> some View {
         if item.capture.canRecover {
-            Button { Task { await model.recover(item.id) } } label: {
-                Text("Recover").foregroundStyle(AvaTheme.background)
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(AvaTheme.accent)
+            Button("Recover") { Task { await model.recover(item.id) } }.contentButton(.primary)
         }
         if item.capture.deletion == .allowed {
-            Button("Discard", role: .destructive) { discarding = item.capture }
-                .buttonStyle(.bordered)
+            Button("Discard", role: .destructive) { discarding = item.capture }.contentButton(.destructive)
         }
     }
 }

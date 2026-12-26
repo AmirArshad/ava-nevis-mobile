@@ -18,19 +18,27 @@ struct EmptyState: View {
 struct InfoCard<Actions: View>: View {
     let title: String
     let purpose: String
+    /// Puts the symbol of a result before the title.
+    var tone: StatusLine.Tone?
     @ViewBuilder let actions: () -> Actions
 
     var body: some View {
         VStack(alignment: .leading, spacing: AvaTheme.inset) {
-            Text(title).font(.title3.bold()).accessibilityAddTraits(.isHeader)
-            Text(purpose).foregroundStyle(AvaTheme.secondary)
+            VStack(alignment: .leading, spacing: AvaTheme.gap) {
+                HStack(alignment: .firstTextBaseline, spacing: AvaTheme.gap) {
+                    if let tone { RowSymbol(name: tone.symbol).foregroundStyle(tone.color) }
+                    Text(title).accessibilityAddTraits(.isHeader)
+                }
+                .font(AvaTheme.heading)
+                Text(purpose).foregroundStyle(AvaTheme.secondary)
+            }
             actions()
         }
         .fixedSize(horizontal: false, vertical: true)
         .padding(AvaTheme.inset)
         .frame(maxWidth: .infinity, alignment: .leading)
         .foregroundStyle(AvaTheme.ink)
-        .background(AvaTheme.surface, in: .rect(cornerRadius: AvaTheme.radius))
+        .background(AvaTheme.surface, in: .rect(cornerRadius: AvaTheme.contentRadius))
         .accessibilityElement(children: .contain)
     }
 }
@@ -40,18 +48,21 @@ struct ConsentCard<Facts: View>: View {
     let model: ModelDescriptor
     var buttonTitle = String(localized: "Download")
     var isEnabled = true
+    /// What the last attempt came to, when it has no card of its own.
+    var status: ModelSetupState?
     let download: () -> Void
     @ViewBuilder let facts: () -> Facts
 
     var body: some View {
         InfoCard(title: model.name, purpose: model.purpose) {
+            if let status { ProgressRow(state: status) }
             if let source = model.source {
-                Text("From \(source)").font(.footnote).foregroundStyle(AvaTheme.secondary)
+                SourceLine(source: source)
             }
             if let bytes = model.downloadSize {
                 Text("Download size: \(bytes, format: .byteCount(style: .file))").font(.headline)
             } else if model.kind == .systemAsset {
-                Text("Apple doesn’t report the download size. After you install it, iOS keeps this language pack up to date by itself.")
+                Text("Apple doesn’t report the download size. Once installed, the system updates this pack automatically.")
             } else {
                 StatusLine(text: "Download unavailable until the size is known.", tone: .warning)
             }
@@ -59,16 +70,30 @@ struct ConsentCard<Facts: View>: View {
             if model.downloadSize != nil || model.kind == .systemAsset {
                 Button(action: download) {
                     Label(buttonTitle, systemImage: "arrow.down.circle")
-                        .frame(maxWidth: .infinity, minHeight: AvaTheme.target)
-                        .foregroundStyle(AvaTheme.background)
                 }
-                .buttonStyle(.borderedProminent).tint(AvaTheme.accent)
+                .contentButton(.primary, maxWidth: .infinity)
                 .disabled(!isEnabled)
                 .accessibilityLabel("\(buttonTitle), \(model.name)")
                 .accessibilityHint(model.purpose)
             }
         }
     }
+}
+
+/// Where a download comes from, always whole. An address says by itself what it is; a
+/// name needs the word before it, and VoiceOver says it for both.
+private struct SourceLine: View {
+    let source: String
+
+    var body: some View {
+        (source.contains("/") ? Text(verbatim: source) : spoken)
+            .font(.footnote)
+            .foregroundStyle(AvaTheme.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityLabel(spoken)
+    }
+
+    private var spoken: Text { Text("From \(source)") }
 }
 
 extension ConsentCard where Facts == EmptyView {
@@ -78,12 +103,31 @@ extension ConsentCard where Facts == EmptyView {
 }
 
 struct ProgressRow: View {
-    let name: String
+    /// Of a model. Without one the row is part of that model's card.
+    var name: String?
     let state: ModelSetupState
 
     var body: some View {
         VStack(alignment: .leading, spacing: AvaTheme.gap) {
-            Text(name).font(.headline).foregroundStyle(AvaTheme.ink)
+            if let name {
+                Text(name).font(.headline).foregroundStyle(AvaTheme.ink)
+            } else {
+                Text("Status")
+                    .font(AvaTheme.instrumentLabel).tracking(em: 0.08, of: .caption)
+                    .foregroundStyle(AvaTheme.ink)
+            }
+            ModelStatus(state: state)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The state of a model in a line, or its progress.
+struct ModelStatus: View {
+    let state: ModelSetupState
+
+    var body: some View {
+        Group {
             switch state {
             case .notInstalled: StatusLine(text: "Not installed", symbol: "arrow.down.circle")
             case .waiting(let reason):
@@ -98,6 +142,5 @@ struct ProgressRow: View {
             }
         }
         .font(AvaTheme.metadata)
-        .accessibilityElement(children: .combine)
     }
 }

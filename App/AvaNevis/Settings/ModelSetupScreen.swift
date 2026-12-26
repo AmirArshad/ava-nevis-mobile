@@ -24,18 +24,11 @@ struct SetupPage<Content: View>: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: AvaTheme.section) { content() }
-                .frame(maxWidth: 540, alignment: .leading)
+                .frame(maxWidth: AvaTheme.columnWidth, alignment: .leading)
                 .padding()
                 .frame(maxWidth: .infinity)
         }
         .background(AvaTheme.background)
-    }
-}
-
-extension View {
-    /// Buttons inside a card.
-    func cardButton() -> some View {
-        buttonStyle(.bordered).controlSize(.large).foregroundStyle(AvaTheme.ink)
     }
 }
 
@@ -74,9 +67,15 @@ struct ParakeetSetup: View {
         Group {
             if let presentation = model.presentation, model.hasLoaded {
                 if presentation.row != nil || presentation.title != nil { stateCard(presentation) }
-                if presentation.showsFacts { consentCard(presentation) }
                 if let notice = model.notice { StatusLine(text: notice) }
-                if model.state == .ready { EngineUse(engine: .parakeetV3) }
+                if presentation.showsFacts { consentCard(presentation) }
+                let maintenance = presentation.actions.filter(\.isMaintenance)
+                if model.state == .ready || !maintenance.isEmpty {
+                    VStack(alignment: .leading, spacing: AvaTheme.groupGap) {
+                        if model.state == .ready { EngineUse(engine: .parakeetV3) }
+                        buttons(maintenance)
+                    }
+                }
             } else {
                 ProgressView("Checking what is installed").frame(maxWidth: .infinity)
             }
@@ -103,15 +102,22 @@ struct ParakeetSetup: View {
             title: presentation.title ?? name,
             purpose: (presentation.title == nil ? model.facts?.purpose : presentation.notes.first) ?? ""
         ) {
-            if let row = presentation.row { ProgressRow(name: String(localized: "Status"), state: row) }
+            if let row = presentation.row { ProgressRow(state: row) }
             if let problem = presentation.problem { StatusLine(text: problem, tone: .error) }
             ForEach(presentation.title == nil ? presentation.notes : Array(presentation.notes.dropFirst()), id: \.self) {
                 Text($0).font(.footnote.monospacedDigit()).foregroundStyle(AvaTheme.secondary)
             }
             if presentation.showsMobileData, !presentation.showsFacts { mobileDataToggle }
-            ForEach(presentation.actions.filter { !$0.startsDownload }, id: \.self) { action in
-                Button(action.title) { tapped(action) }.cardButton()
+            ForEach(presentation.actions.filter { !$0.startsDownload && !$0.isMaintenance }, id: \.self) { action in
+                Button(action.title) { tapped(action) }.contentButton(.secondary, maxWidth: .infinity)
             }
+        }
+    }
+
+    private func buttons(_ actions: [ModelSetupPresentation.Action]) -> some View {
+        ForEach(actions, id: \.self) { action in
+            Button(action.title, role: action.isDestructive ? .destructive : nil) { tapped(action) }
+                .contentButton(action.isDestructive ? .destructive : .secondary, maxWidth: .infinity)
         }
     }
 
@@ -126,7 +132,7 @@ struct ParakeetSetup: View {
                 gateMessage
             }
         } else {
-            StatusLine(text: String(localized: "The details of this download are missing, so it can’t be started."), tone: .warning)
+            StatusLine(text: String(localized: "Download details are missing, so it can’t start."), tone: .warning)
         }
     }
 
@@ -135,13 +141,13 @@ struct ParakeetSetup: View {
         case .allowed:
             EmptyView()
         case .factsMissing:
-            StatusLine(text: String(localized: "The details of this download are missing, so it can’t be started."), tone: .warning)
+            StatusLine(text: String(localized: "Download details are missing, so it can’t start."), tone: .warning)
         case .notEnoughStorage(let needed, let free):
             StatusLine(
-                text: String(localized: "Not enough free storage. \(ModelSetupPresentation.bytes(needed - free)) more is needed."),
+                text: String(localized: "Not enough storage. \(ModelSetupPresentation.bytes(needed - free)) more needed."),
                 tone: .warning
             )
-            Button("Check storage again") { Task { await model.refresh() } }.cardButton()
+            Button("Check storage again") { Task { await model.refresh() } }.contentButton(.secondary, maxWidth: .infinity)
         }
     }
 
@@ -154,7 +160,7 @@ struct ParakeetSetup: View {
             })
             .tint(AvaTheme.deep)
             if let bytes = model.facts?.downloadBytes {
-                Text("The whole download is \(ModelSetupPresentation.bytes(bytes)). When this is off, it waits for Wi-Fi.")
+                Text("The whole download is \(ModelSetupPresentation.bytes(bytes)). When off, it waits for Wi-Fi.")
                     .font(.footnote).foregroundStyle(AvaTheme.secondary)
             }
         }
@@ -172,7 +178,7 @@ struct ParakeetSetup: View {
         if confirming == .deletePartial {
             return (
                 String(localized: "Delete the partial download?"),
-                String(localized: "This deletes what has arrived so far. Recordings and transcripts stay.")
+                String(localized: "Deletes downloaded files so far. Recordings and transcripts stay.")
             )
         }
         return (String(localized: "Remove \(name)?"), model.removalMessage)
@@ -206,10 +212,11 @@ private struct DownloadFacts: View {
                 fact("Exact size", ModelSetupPresentation.exactBytes(bytes))
             }
             fact("Revision", facts.revision)
+            // The revision of a mirror would stand here, below the one it copies.
             fact("Licence", facts.license)
             if let details { fact("Free space needed", ModelSetupPresentation.bytes(details.neededBytes)) }
-            fact("Free space available", freeBytes.map(ModelSetupPresentation.bytes) ?? String(localized: "Not reported by iOS"))
-            Text("The model stays on this \(deviceName) and is used only here.")
+            fact("Free space available", freeBytes.map(ModelSetupPresentation.bytes) ?? String(localized: "Not reported by the system"))
+            Text("Stays on this \(deviceName); used only here.")
         }
         .font(.subheadline.monospacedDigit())
         .foregroundStyle(AvaTheme.secondary)
@@ -218,7 +225,7 @@ private struct DownloadFacts: View {
     private func fact(_ label: LocalizedStringKey, _ value: String) -> some View {
         ViewThatFits(in: .horizontal) {
             HStack { Text(label); Spacer(); Text(value).foregroundStyle(AvaTheme.ink) }
-            VStack(alignment: .leading) { Text(label); Text(value).foregroundStyle(AvaTheme.ink) }
+            VStack(alignment: .leading, spacing: 0) { Text(label); Text(value).foregroundStyle(AvaTheme.ink) }
         }
         .accessibilityElement(children: .combine)
     }
@@ -232,12 +239,12 @@ struct EngineUse: View {
     @Environment(AppPreferences.self) private var preferences
 
     var body: some View {
-        VStack(alignment: .leading, spacing: AvaTheme.gap) {
+        VStack(alignment: .leading, spacing: AvaTheme.groupGap) {
             if preferences.transcriptionEngine == engine {
                 StatusLine(text: String(localized: "Chosen for new recordings"), tone: .success)
             } else {
-                Text("Installed, but not chosen for new recordings.").foregroundStyle(AvaTheme.secondary)
-                Button("Use for new recordings") { Task { await choose() } }.cardButton()
+                Text("Installed, not chosen for new recordings.").foregroundStyle(AvaTheme.secondary)
+                Button("Use for new recordings") { Task { await choose() } }.contentButton(.secondary, maxWidth: .infinity)
             }
             if let problem { StatusLine(text: problem, tone: .warning) }
         }

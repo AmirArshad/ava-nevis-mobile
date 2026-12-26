@@ -36,7 +36,7 @@ import Testing
     @Test func aTranscriptWithHandmadeChangesIsNeverReplacedFromHere() async {
         await queue.fail(.replacementNeedsAnswer(TranscriptHandwork(speakerNames: ["Sara"], textEdited: false, stamp: "s")))
         guard case .notQueued(let why) = await run(sample("a", request: parakeet)) else { Issue.record("something was queued"); return }
-        #expect(why.contains("It was kept."))
+        #expect(why.contains("Kept the edited transcript."))
         #expect(await queue.enqueued.isEmpty)
     }
 

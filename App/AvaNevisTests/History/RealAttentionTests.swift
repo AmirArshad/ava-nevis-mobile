@@ -76,7 +76,7 @@ import Testing
         let (real, capture) = try await cutOff(in: directories, request: .init(engine: .parakeetV3))
         await real.model.recover(capture.id)
         #expect(real.model.count == 0)
-        #expect(real.notices == ["Recovered. It is in History now, marked as ended early."])
+        #expect(real.notices == ["Recovered to History (ended early)."])
         let recordings = try await real.library.recordings()
         #expect(recordings.map(\.id) == [real.model.notices.first?.recordingID])
         #expect(await real.bench.queue.enqueued == recordings.map(\.id))
@@ -103,7 +103,7 @@ import Testing
         let (real, capture) = try await cutOff(in: directories)
         let saved = try await real.recorder.recover(capture.id)
         await real.model.delete(capture)
-        #expect(real.notices == ["Nothing was deleted. Already saved: this capture is in History as a recording."])
+        #expect(real.notices == ["Not deleted; already saved in History."])
         #expect(real.model.notices.first?.recordingID == saved.recordingID)
         #expect(try await real.library.recordings().map(\.id) == [saved.recordingID])
     }
@@ -124,7 +124,7 @@ import Testing
         await real.model.delete(unreadable)
         #expect(real.model.captures.first?.capture.condition == .cutOff)
         guard case .failed(let message) = real.model.captures.first?.state else { Issue.record("no reason"); return }
-        #expect(message.title == "Nothing was deleted" && message.detail.contains("Audio was found"))
+        #expect(message.title == "Nothing was deleted" && message.detail.contains("Audio found"))
     }
 
     @Test func anUnreadableDeletedRecordingCanBeRemovedAnyway() async throws {

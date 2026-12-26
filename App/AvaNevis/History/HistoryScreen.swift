@@ -21,7 +21,7 @@ struct HistoryScreen: View {
                     NavigationStack { HistoryPageView(page: page) }
                 } else {
                     EmptyState(title: String(localized: "No recording selected"), symbol: "waveform",
-                               message: String(localized: "Choose a recording to read its transcript or listen to it."))
+                               message: String(localized: "Choose a recording to read or listen."))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(AvaTheme.background)
                 }
@@ -180,19 +180,19 @@ private struct HistoryListContent: View {
                 Label("Recently Deleted", systemImage: "trash").foregroundStyle(AvaTheme.secondary)
             }
         }
-        .listRowBackground(page == .recentlyDeleted ? AvaTheme.elevated : AvaTheme.surface)
+        .listRowBackground(HistoryRowBackground(isSelected: page == .recentlyDeleted))
     }
 
     private var noRecordings: some View {
         EmptyState(title: String(localized: "No recordings yet"), symbol: "waveform",
-                   message: String(localized: "Start a recording in Record. Your audio and transcripts will appear here."))
+                   message: String(localized: "Start in Record. Audio and transcripts appear here."))
     }
 
     private func row(_ row: HistoryRow) -> some View {
         NavigationLink(value: HistoryPage.recording(HistorySelection(row.id))) {
             RecordingRow(recording: row.recording, job: row.job)
         }
-        .listRowBackground(selection?.id == row.id ? AvaTheme.elevated : AvaTheme.surface)
+        .listRowBackground(HistoryRowBackground(isSelected: selection?.id == row.id))
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             // Without the destructive role, which would take the row away before the answer.
             Button("Delete", systemImage: "trash") { actions.question = .delete(row.recording) }
@@ -232,8 +232,20 @@ private struct HistoryListContent: View {
         } description: {
             Text(verbatim: message)
         } actions: {
-            Button("Try again") { Task { await retry() } }.buttonStyle(.bordered)
+            Button("Try again") { Task { await retry() } }.contentButton(.secondary)
         }
+    }
+}
+
+/// The selected row is raised and has a line in its margin.
+private struct HistoryRowBackground: View {
+    let isSelected: Bool
+
+    var body: some View {
+        (isSelected ? AvaTheme.elevated : AvaTheme.surface)
+            .overlay(alignment: .leading) {
+                if isSelected { AvaTheme.accent.frame(width: 2).padding(.vertical, AvaTheme.gap) }
+            }
     }
 }
 

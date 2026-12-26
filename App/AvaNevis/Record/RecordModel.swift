@@ -137,7 +137,7 @@ final class RecordModel {
         if display.controls == .start, microphoneIsDenied {
             display.line = .init(
                 text: String(localized: "Microphone access is off"),
-                detail: String(localized: "AvaNevis cannot record until you allow it in Settings."),
+                detail: String(localized: "Allow microphone access in Settings to record."),
                 tone: .warning, symbol: "mic.slash"
             )
         }
@@ -207,8 +207,10 @@ final class RecordModel {
         guard me == follower, !Task.isCancelled else { return }
 
         // The last seconds, as if it had been looked at all along.
-        var refilled = WaveformBuffer()
-        for level in recent.levels.suffix(max(0, recent.total - begin)) { refilled.append(level) }
+        let sent = max(0, recent.total - begin)
+        let kept = recent.levels.suffix(sent)
+        var refilled = WaveformBuffer(skipped: sent - kept.count)
+        for level in kept { refilled.append(level) }
         waveform = refilled
         var count = recent.total
         levelsDrawn = count
@@ -295,7 +297,7 @@ final class RecordModel {
                 title: String(localized: "Recording ended early and was not saved"),
                 detail: isKept
                     ? String(localized: "\(why) The audio so far is on this \(device) and can be recovered.")
-                    : String(localized: "\(why) No audio that can be recovered was found."),
+                    : String(localized: "\(why) No recoverable audio was found."),
                 remedy: isKept ? .recovery : .none
             ))
         }

@@ -27,7 +27,7 @@ private func makeChoice(_ script: SettingsScript, deviceLanguages: [String] = ["
     }
 
     @Test func appleSpeechAsksForALanguageUnlessTheDeviceCannotRunIt() {
-        #expect(say(.ready, .appleSpeech, nil).text == "Needs a language. Choose one first.")
+        #expect(say(.ready, .appleSpeech, nil).text == "Choose a language first.")
         #expect(say(.unsupportedDevice(reason: "No."), .appleSpeech, nil).text == "No.")
         #expect(say(.ready, .parakeetV3, nil).text == "Ready on this iPhone")
     }
@@ -89,8 +89,8 @@ private func makeChoice(_ script: SettingsScript, deviceLanguages: [String] = ["
         await choice.load()
         let message = choice.unsupportedLanguageMessage
         #expect(message?.contains(LanguageNames.name("fa")) == true)
-        #expect(message?.contains("recordings are kept") == true)
-        #expect(message?.contains("moving recordings between devices isn’t available yet") == true)
+        #expect(message?.contains("Recordings are kept") == true)
+        #expect(message?.contains("recordings can’t be moved between devices yet") == true)
         await choice.chooseLanguage("de")
         #expect(choice.unsupportedLanguageMessage == nil)
     }
@@ -181,7 +181,7 @@ private func makeChoice(_ script: SettingsScript, deviceLanguages: [String] = ["
         #expect(await speech.cancelCalls == 1)
         await model.perform(.release)
         #expect(await speech.releaseCalls == 1)
-        #expect(model.notice?.contains("no longer keeps") == true)
+        #expect(model.notice == "Pack released. The system deletes it once no other app needs it.")
         watching.cancel()
     }
 }
@@ -190,7 +190,8 @@ private func makeChoice(_ script: SettingsScript, deviceLanguages: [String] = ["
     @Test @MainActor func everyNoticeIsInTheBuild() async throws {
         let entries = try LicenceEntry.all(models: await ScriptedModelStore().models())
         #expect(entries.map(\.name).prefix(4) == ["AvaNevis", "FluidAudio", "fastcluster", "Parakeet v3"])
-        #expect(entries.count == 8)
+        #expect(entries.count == 9)
+        #expect(entries.first { $0.name == "Cascadia Mono" }?.text?.contains("SIL OPEN FONT LICENSE Version 1.1") == true)
         #expect(entries.first { $0.name == "Parakeet v3" }?.credit?.contains("NVIDIA") == true)
         for entry in entries where entry.name != "Parakeet v3" { #expect((entry.text ?? "").count > 500, "\(entry.name)") }
     }

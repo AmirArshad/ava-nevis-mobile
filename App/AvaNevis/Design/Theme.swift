@@ -4,7 +4,6 @@ import SwiftUI
 enum AvaTheme {
     static let background = Color(.background)
     static let surface = Color(.surface1)
-    static let raised = Color(.surface2)
     static let elevated = Color(.surface3)
     static let hairline = Color(.hairline)
     static let softHairline = Color(.hairlineSoft)
@@ -20,18 +19,108 @@ enum AvaTheme {
     static let warning = Color(.warning)
     static let companion = Color(.companion)
 
-    static let timer = Font.largeTitle.scaled(by: 1.5).weight(.medium).monospacedDigit()
-    static let expandedTimer = Font.largeTitle.scaled(by: 2).weight(.medium).monospacedDigit()
-    static let timestamp = Font.subheadline.monospaced().weight(.medium)
+    /// Starting is the accent; red is only for a recording that runs. The light accent is
+    /// too faint under the button's label.
+    static let recordStart = adaptive { $0.userInterfaceStyle == .dark || $0.accessibilityContrast == .high ? .accent : .accentStrong }
+    /// Under the red words of a button that deletes. At full strength the system's wash takes
+    /// too much of their contrast.
+    static let destructiveWash = recording.opacity(0.5)
+    /// A timestamp that is not playing. Only on the background, where its contrast is measured.
+    static let timestampFill = accent.opacity(0.14)
+    static let timestampEdge = accent.opacity(0.18)
+    static let timestampInk = adaptive { $0.userInterfaceStyle == .dark && $0.accessibilityContrast != .high ? .accentStrong : .textPrimary }
+
+    /// The live trace. Decoration: words beside it always say the state. With Increase
+    /// Contrast its bars are drawn without these opacities.
+    enum Trace {
+        static let axis = 0.16
+        static let head = 0.98
+        static let rail = 0.12
+        static let railFill = 0.85
+        static let past = Gradient(stops: [
+            .init(color: accent.opacity(0.38), location: 0),
+            .init(color: accent.opacity(0.70), location: 0.2),
+            .init(color: accent.opacity(0.78), location: 0.8),
+            .init(color: accent.opacity(0.90), location: 1),
+        ])
+        static let frameRadius: CGFloat = 4
+    }
+
+    static let timer = MonoFont.font(.largeTitle, scale: timerScale, weight: .medium)
+    static let expandedTimer = MonoFont.font(.largeTitle, scale: expandedTimerScale, weight: .medium)
+    static let timerScale: CGFloat = 1.5
+    static let expandedTimerScale: CGFloat = 2
+    static let timestamp = MonoFont.font(.subheadline, weight: .semibold)
+    static let playerTime = MonoFont.font(.subheadline)
+    /// The name of a category above its value. Not for states, model names or prose.
+    static let instrumentLabel = MonoFont.font(.caption, weight: .medium)
+    /// Headings the app draws in its content. Navigation, lists and sheets keep the system's.
+    static let coverHeading = Font.title2.weight(.semibold)
+    static let heading = Font.title3.weight(.semibold)
     static let transcript = Font.body
     static let metadata = Font.subheadline.monospacedDigit()
 
+    // Space between things, from the closest to the most apart.
+    /// A title and what explains it.
     static let small: CGFloat = 4
+    /// Rows of one group, and a symbol and its words.
     static let gap: CGFloat = 8
+    /// Buttons beside or below each other.
+    static let groupGap: CGFloat = 12
+    /// Inside a card, and at the edges of the screen.
     static let inset: CGFloat = 16
+    /// Groups that have nothing to do with each other.
     static let section: CGFloat = 24
     static let radius: CGFloat = 16
+    /// Cards the app draws in its content.
+    static let contentRadius: CGFloat = 8
+    /// Buttons in the content. See `ContentButtonStyle`.
+    static let buttonRadius: CGFloat = 6
     static let target: CGFloat = 44
+    /// The buttons a recording is started and run with.
+    static let controlHeight: CGFloat = 48
+    /// The room of a symbol before words, so that the words of several rows start together.
+    static let iconColumn: CGFloat = 22
+    /// The one column of a page, and the most a transcript takes for easy reading.
+    static let columnWidth: CGFloat = 560
+    static let readingWidth: CGFloat = 640
+
+    private static func adaptive(_ choose: @escaping @Sendable (UITraitCollection) -> ColorResource) -> Color {
+        Color(uiColor: UIColor { UIColor(resource: choose($0)).resolvedColor(with: $0) })
+    }
+}
+
+extension View {
+    /// Letter spacing in parts of the type size, for a few short words or digits of the
+    /// app's own. Never for what a user typed. None at accessibility sizes, and none where
+    /// the interface runs right to left: spacing breaks joined letters.
+    func tracking(em: Double, of style: Font.TextStyle, scale: CGFloat = 1) -> some View {
+        modifier(EmTracking(em: em, style: style, scale: scale))
+    }
+}
+
+private struct EmTracking: ViewModifier {
+    let em: Double
+    let style: Font.TextStyle
+    let scale: CGFloat
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.layoutDirection) private var direction
+
+    func body(content: Content) -> some View {
+        content.tracking(typeSize.isAccessibilitySize || direction == .rightToLeft ? 0 : em * size)
+    }
+
+    private var size: CGFloat {
+        let style: UIFont.TextStyle = switch style {
+        case .largeTitle: .largeTitle
+        case .title2: .title2
+        case .title3: .title3
+        case .caption: .caption1
+        default: .body
+        }
+        let category = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
+        return UIFont.preferredFont(forTextStyle: style, compatibleWith: category).pointSize * scale
+    }
 }
 
 struct Hairline: View {
@@ -98,6 +187,7 @@ struct RecordingTimer: View {
     var body: some View {
         DurationText(seconds: seconds)
             .font(expanded ? AvaTheme.expandedTimer : AvaTheme.timer)
+            .tracking(em: -0.01, of: .largeTitle, scale: expanded ? AvaTheme.expandedTimerScale : AvaTheme.timerScale)
             .foregroundStyle(AvaTheme.ink)
             .accessibilityLabel("Elapsed time")
             .accessibilityValue(DurationText.spoken(seconds))
@@ -112,8 +202,8 @@ struct StatusLine: View {
             switch self {
             case .neutral: "info.circle"
             case .recording: "record.circle.fill"
-            case .warning: "exclamationmark.triangle.fill"
-            case .success: "checkmark.circle.fill"
+            case .warning: "exclamationmark.triangle"
+            case .success: "checkmark.circle"
             case .error: "xmark.octagon.fill"
             }
         }
@@ -134,12 +224,51 @@ struct StatusLine: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: AvaTheme.gap) {
-            Image(systemName: symbol ?? tone.symbol).accessibilityHidden(true)
+            RowSymbol(name: symbol ?? tone.symbol)
             Text(text).fixedSize(horizontal: false, vertical: true)
                 .foregroundStyle(tone == .recording || tone == .error ? AvaTheme.ink : tone.color)
         }
+        // Its lines start beside the symbol, also where the page is centred.
+        .multilineTextAlignment(.leading)
         .foregroundStyle(tone.color)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// A symbol before words, in a column as wide for every symbol.
+struct RowSymbol: View {
+    let name: String
+    @ScaledMetric(relativeTo: .subheadline) private var column = AvaTheme.iconColumn
+
+    var body: some View {
+        Image(systemName: name).fontWeight(.regular).frame(minWidth: column).accessibilityHidden(true)
+    }
+}
+
+/// A label whose words start where those of a `StatusLine` do.
+struct RowLabelStyle: LabelStyle {
+    @ScaledMetric(relativeTo: .subheadline) private var column = AvaTheme.iconColumn
+
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: AvaTheme.gap) {
+            configuration.icon.frame(minWidth: column)
+            configuration.title
+        }
+    }
+}
+
+extension View {
+    /// Starts where the words beside a `RowSymbol` start.
+    /// - Parameter always: `false` for long text, which needs the width at the largest sizes.
+    func besideRowSymbol(always: Bool = true) -> some View { modifier(BesideRowSymbol(always: always)) }
+}
+
+private struct BesideRowSymbol: ViewModifier {
+    let always: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .subheadline) private var column = AvaTheme.iconColumn
+    func body(content: Content) -> some View { 
+        content.padding(.leading, always || !typeSize.isAccessibilitySize ? column + AvaTheme.gap : 0)
     }
 }
 

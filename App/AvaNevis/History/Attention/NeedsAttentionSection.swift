@@ -64,47 +64,45 @@ struct NeedsAttentionSection: View {
             AttentionText(entry: entry)
             AttentionProgressOrFailure(state: state)
             if !state.isBusy, !entry.actions.isEmpty {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: AvaTheme.gap) { buttons(entry.actions, capture) }
-                    VStack(alignment: .leading, spacing: AvaTheme.gap) {
-                        HStack(spacing: AvaTheme.gap) { buttons(entry.actions.dropLast(), capture) }
-                        buttons(entry.actions.suffix(1), capture)
+                Group {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: AvaTheme.groupGap) { buttons(entry.actions, capture).lineLimit(1) }
+                        VStack(alignment: .leading, spacing: AvaTheme.groupGap) {
+                            HStack(spacing: AvaTheme.groupGap) { buttons(entry.actions.dropLast(), capture).lineLimit(1) }
+                            buttons(entry.actions.suffix(1), capture)
+                        }
+                        VStack(alignment: .leading, spacing: AvaTheme.groupGap) { buttons(entry.actions, capture) }
                     }
-                    VStack(alignment: .leading, spacing: AvaTheme.gap) { buttons(entry.actions, capture) }
+                    if entry.actions.contains(.checkAgain), let checkedAt = model.checkedAt, !model.isChecking {
+                        Text("Last checked at \(checkedAt, format: .dateTime.hour().minute().second()).")
+                            .font(.footnote).foregroundStyle(AvaTheme.secondary)
+                    }
                 }
-                if entry.actions.contains(.checkAgain), let checkedAt = model.checkedAt, !model.isChecking {
-                    Text("Last checked at \(checkedAt, format: .dateTime.hour().minute().second()).")
-                        .font(.footnote).foregroundStyle(AvaTheme.secondary)
-                }
+                .besideRowSymbol(always: false)
             }
         }
         .padding(.vertical, AvaTheme.gap)
+        .separatorFromEdge()
     }
 
     private func buttons(_ actions: some Sequence<AttentionAction>, _ capture: KeptCapture?) -> some View {
-        ForEach(Array(actions), id: \.self) { button($0, capture).lineLimit(1) }
+        ForEach(Array(actions), id: \.self) { button($0, capture) }
     }
 
     @ViewBuilder private func button(_ action: AttentionAction, _ capture: KeptCapture?) -> some View {
         switch action {
         case .recover:
-            Button { if let capture { Task { await model.recover(capture.id) } } } label: {
-                Text("Recover").foregroundStyle(AvaTheme.background)
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .font(.subheadline)
-            .tint(AvaTheme.accent)
+            Button("Recover") { if let capture { Task { await model.recover(capture.id) } } }.attentionButton(.primary)
         case .saveRawAudio:
             Button("Save raw audio") { questions.exporting = capture }.attentionButton()
         case .deleteCapture:
-            Button("Delete", role: .destructive) { questions.deleting = capture }.attentionButton(AvaTheme.recording)
+            Button("Delete", role: .destructive) { questions.deleting = capture }.attentionButton(.destructive)
         case .open(let id):
             Button("Open") { open(id) }.attentionButton()
         case .deleteRecording(let recording):
-            Button("Delete", role: .destructive) { deleteRecording(recording) }.attentionButton(AvaTheme.recording)
+            Button("Delete", role: .destructive) { deleteRecording(recording) }.attentionButton(.destructive)
         case .removeUnreadable(let entry):
-            Button("Remove anyway", role: .destructive) { questions.removing = entry }.attentionButton(AvaTheme.recording)
+            Button("Remove anyway", role: .destructive) { questions.removing = entry }.attentionButton(.destructive)
         case .checkAgain:
             Button("Check again") { Task { await checkAgain() } }
                 .attentionButton()
@@ -119,6 +117,7 @@ struct NeedsAttentionSection: View {
             Spacer(minLength: 0)
             DismissButton { model.dismissImported() }
         }
+        .separatorFromEdge()
     }
 }
 
@@ -135,17 +134,18 @@ struct UnreadableEntryRow: View {
             AttentionProgressOrFailure(state: state)
             if !state.isBusy {
                 Button("Remove anyway", role: .destructive) { questions.removing = entry }
-                    .attentionButton(AvaTheme.recording)
+                    .attentionButton(.destructive)
+                    .besideRowSymbol(always: false)
             }
         }
         .padding(.vertical, AvaTheme.gap)
+        .separatorFromEdge()
     }
 }
 
 private extension View {
-    /// Tinted, because the plain one has no visible fill on a light sidebar row.
-    func attentionButton(_ color: Color = AvaTheme.ink) -> some View {
-        buttonStyle(.bordered).controlSize(.large).font(.subheadline).tint(color)
+    func attentionButton(_ role: ContentButtonStyle.Role = .secondary) -> some View {
+        contentButton(role).font(.subheadline)
     }
 }
 
@@ -156,15 +156,18 @@ struct AttentionText: View {
     var body: some View {
         VStack(alignment: .leading, spacing: AvaTheme.small) {
             HStack(alignment: .firstTextBaseline, spacing: AvaTheme.gap) {
-                Image(systemName: entry.tone.symbol).foregroundStyle(entry.tone.color).accessibilityHidden(true)
+                RowSymbol(name: entry.tone.symbol).foregroundStyle(entry.tone.color)
                 Text(verbatim: entry.title).foregroundStyle(entry.tone == .neutral ? AvaTheme.secondary : AvaTheme.ink)
             }
             .font(entry.tone == .neutral ? .subheadline.bold() : .headline)
-            Text(verbatim: entry.facts).font(AvaTheme.metadata)
-            Text(verbatim: entry.reason).font(.subheadline)
-                .foregroundStyle(entry.tone == .neutral ? AvaTheme.secondary : AvaTheme.ink)
-            if let place = entry.place { Text(verbatim: place).font(.footnote) }
-            ForEach(entry.technical, id: \.self) { Text(verbatim: $0).font(.footnote) }
+            Group {
+                Text(verbatim: entry.facts).font(AvaTheme.metadata)
+                Text(verbatim: entry.reason).font(.subheadline)
+                    .foregroundStyle(entry.tone == .neutral ? AvaTheme.secondary : AvaTheme.ink)
+                if let place = entry.place { Text(verbatim: place).font(.footnote) }
+                ForEach(entry.technical, id: \.self) { Text(verbatim: $0).font(.footnote) }
+            }
+            .besideRowSymbol(always: false)
         }
         .foregroundStyle(AvaTheme.secondary)
         // A sidebar otherwise limits text to one line.
@@ -182,7 +185,7 @@ struct AttentionProgressOrFailure: View {
         switch state {
         case .idle: EmptyView()
         case .recovering:
-            AttentionProgress(text: String(localized: "Saving the audio. A long recording can take minutes. You can close this; keep AvaNevis open."))
+            AttentionProgress(text: String(localized: "Saving audio. Long recordings can take minutes. You can close this; keep AvaNevis open."))
         case .exporting: AttentionProgress(text: String(localized: "Preparing the audio"))
         case .deleting: AttentionProgress(text: String(localized: "Deleting"))
         case .failed(let message):
@@ -218,22 +221,26 @@ struct AttentionNoticeRow: View {
                 VStack(alignment: .leading, spacing: AvaTheme.small) {
                     StatusLine(text: AttentionWording.text(for: notice), tone: AttentionWording.tone(of: notice))
                         .font(.subheadline.bold())
-                    Text(verbatim: AttentionWording.subject(of: notice, in: model.library, device: model.device))
-                        .font(.footnote.monospacedDigit())
-                    if let detail = notice.detail { Text(verbatim: detail).font(.footnote) }
+                    Group {
+                        Text(verbatim: AttentionWording.subject(of: notice, in: model.library, device: model.device))
+                            .font(.footnote.monospacedDigit())
+                        if let detail = notice.detail { Text(verbatim: detail).font(.footnote) }
+                    }
+                    .besideRowSymbol(always: false)
                 }
                 .foregroundStyle(AvaTheme.secondary)
                 .lineLimit(nil)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityElement(children: .combine)
                 if let open, let id = notice.recordingID {
-                    Button(openTitle) { open(id) }.attentionButton()
+                    Button(openTitle) { open(id) }.attentionButton().besideRowSymbol(always: false)
                 }
             }
             .padding(.vertical, AvaTheme.gap)
             Spacer(minLength: 0)
             if let dismiss { DismissButton(action: dismiss) }
         }
+        .separatorFromEdge()
     }
 }
 
@@ -243,10 +250,7 @@ private struct DismissButton: View {
     var body: some View {
         Button("Dismiss", systemImage: "xmark", action: action)
             .labelStyle(.iconOnly)
-            .buttonStyle(.borderless)
-            .foregroundStyle(AvaTheme.secondary)
-            .frame(width: AvaTheme.target, height: AvaTheme.target)
-            .contentShape(.rect)
+            .contentButton(.quietest)
     }
 }
 

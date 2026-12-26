@@ -54,7 +54,7 @@ struct DesignGallery: View {
     static var device: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone" }
     static let levels: WaveformBuffer = {
         var buffer = WaveformBuffer()
-        for i in 0..<100 {
+        for i in 0..<200 {
             let t = Double(i)
             let envelope = pow(sin(t * 0.12 + sin(t * 0.14)), 4) * (0.7 + 0.3 * cos(t * 0.21))
             let peak = Float(envelope * (0.45 + 0.4 * sin(t * 2.3)) + 0.002)
@@ -106,7 +106,7 @@ struct ComponentsPreview: View {
                         RecordingTimer(seconds: 3737)
                         LiveWaveform(buffer: DesignSamples.levels, state: .live).frame(height: 120)
                         RecordButton {}
-                        RecordControls(state: .live, togglePause: {}, stop: {}, mark: {}, requestDiscard: {})
+                        RecordControls(state: .live, togglePause: {}, stop: {}, mark: {})
                     }.frame(maxWidth: .infinity)
                 case .statuses:
                     StatusLine(text: "Ready", symbol: "mic")
@@ -133,7 +133,7 @@ struct ComponentsPreview: View {
                     TranscriptLine(segment: .init(start: 20, end: 28, text: "هل نبدأ الآن؟"), isRightToLeft: true, state: .upcoming) {}
                 }
             }
-            .frame(maxWidth: 640, alignment: .leading).padding()
+            .frame(maxWidth: AvaTheme.readingWidth, alignment: .leading).padding()
         }
         .frame(maxWidth: .infinity)
         .background(AvaTheme.background)

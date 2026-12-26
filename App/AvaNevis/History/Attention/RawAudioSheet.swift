@@ -93,7 +93,7 @@ struct RawAudioSheet: View {
                     .padding(.vertical, AvaTheme.gap)
                     .listRowBackground(AvaTheme.surface)
                 } footer: {
-                    Text("This is the raw audio as a WAV file. The capture stays here unchanged and still needs a decision.")
+                    Text("Raw audio as WAV. The capture stays here unchanged.")
                 }
             }
             .scrollContentBackground(.hidden)
@@ -127,17 +127,13 @@ struct RawAudioSheet: View {
             }
             if let text = AttentionWording.shorter(export, than: capture) { StatusLine(text: text, tone: .warning) }
             Button { model.isSharing = true } label: {
-                Label("Share the file", systemImage: "square.and.arrow.up").foregroundStyle(AvaTheme.background)
+                Label("Share the file", systemImage: "square.and.arrow.up")
             }
-            .buttonStyle(.borderedProminent)
-            .tint(AvaTheme.accent)
-            .controlSize(.large)
+            .contentButton(.primary)
         case .failed(let message):
             StatusLine(text: message, tone: .error)
             Button("Try again") { Task { await model.prepare() } }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
-                .foregroundStyle(AvaTheme.ink)
+                .contentButton(.secondary)
         }
     }
 }

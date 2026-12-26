@@ -34,15 +34,15 @@ struct SpeechLanguagePresentation: Hashable {
         case .waiting, .downloading:
             row = state
             notes = [
-                String(localized: "iOS reports progress but not the size."),
-                String(localized: "If you cancel, iOS may still finish a download it shares with other apps."),
+                String(localized: "The system reports progress, not size."),
+                String(localized: "Cancelling may not stop a download the system shares with other apps."),
             ]
             actions = [.cancel]
         case .verifying, .preparing, .removing:
             row = state
         case .ready:
             row = state
-            notes = [String(localized: "Installed on this \(deviceName). iOS keeps it up to date by itself.")]
+            notes = [String(localized: "Installed on this \(deviceName). The system updates it automatically.")]
             actions = [.release]
         case .failed(code: Self.unsupportedCode, _):
             row = state
@@ -93,7 +93,7 @@ final class SpeechLanguageModel {
         guard !Task.isCancelled else { return }
         if var found {
             // The system's sentence repeats what the card says about the size.
-            found.purpose = String(localized: "Turns recordings in \(LanguageNames.name(language)) into text on this \(deviceName). iOS downloads the language pack from Apple.")
+            found.purpose = String(localized: "Transcribes \(LanguageNames.name(language)) on this \(deviceName). The system downloads the pack from Apple.")
             descriptor = found
         }
         hasLoaded = true
@@ -110,13 +110,13 @@ final class SpeechLanguageModel {
         switch action {
         case .download, .tryAgain:
             do { try await speech.install(language: language) } catch {
-                if error == .busy { notice = String(localized: "The language pack is busy. Try again in a moment.") }
+                if error == .busy { notice = String(localized: "Language pack is busy. Try again shortly.") }
             }
         case .cancel:
             await speech.cancel(language: language)
         case .release:
             await speech.release(language: language)
-            notice = String(localized: "AvaNevis no longer keeps this language pack. iOS deletes it when no other app uses it, so it can stay ready for a while.")
+            notice = String(localized: "Pack released. The system deletes it once no other app needs it.")
         }
     }
 }

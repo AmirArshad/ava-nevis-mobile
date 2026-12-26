@@ -100,13 +100,13 @@ private struct RecentlyDeletedContent: View {
             } description: {
                 Text(verbatim: message)
             } actions: {
-                Button("Try again") { Task { await model.load() } }.buttonStyle(.bordered)
+                Button("Try again") { Task { await model.load() } }.contentButton(.secondary)
             }
             .background(AvaTheme.background)
         case .ready:
             if model.entries.isEmpty, model.unreadableCount == 0, notices.isEmpty {
                 EmptyState(title: String(localized: "Nothing in Recently Deleted"), symbol: "trash",
-                           message: String(localized: "A recording you delete in History is kept here for \(RecentlyDeleted.keepingDays) days. After that it is deleted for good."))
+                           message: String(localized: "Deleted recordings stay here for \(RecentlyDeleted.keepingDays) days before permanent deletion."))
             }
         }
     }
@@ -118,8 +118,10 @@ private struct DeletedRecordingRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: AvaTheme.gap) {
-            Text(verbatim: entry.recording.title).font(.headline).foregroundStyle(AvaTheme.ink)
-            RecordingFacts(recording: entry.recording)
+            VStack(alignment: .leading, spacing: AvaTheme.small) {
+                Text(verbatim: entry.recording.title).font(.headline).foregroundStyle(AvaTheme.ink)
+                RecordingFacts(recording: entry.recording)
+            }
             ViewThatFits(in: .horizontal) {
                 HStack { status; Spacer(minLength: 4); size }
                 VStack(alignment: .leading, spacing: AvaTheme.gap) { status; size }
@@ -128,7 +130,8 @@ private struct DeletedRecordingRow: View {
         .lineLimit(nil)
         .fixedSize(horizontal: false, vertical: true)
         .font(AvaTheme.metadata)
-        .padding(.vertical, AvaTheme.gap)
+        .padding(.vertical, AvaTheme.small)
+        .separatorFromEdge()
         .accessibilityElement(children: .combine)
     }
 
@@ -170,7 +173,7 @@ private struct RecentlyDeletedQuestions: ViewModifier {
                 }
             } message: { question in
                 switch question {
-                case .deleteNow: Text("The audio and transcript are deleted from this \(HistoryText.device) for good. This cannot be undone.")
+                case .deleteNow: Text("Deletes audio and transcript from this \(HistoryText.device) permanently. Cannot be undone.")
                 case .deleteAll(let ids): Text(HistoryText.deleteAllMessage(count: ids.count))
                 case .problem(_, let message): Text(verbatim: message)
                 }

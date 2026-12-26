@@ -38,7 +38,9 @@ private let everyStatus: [RecorderStatus] = phases.flatMap { phase in
             #expect(shown.concern == .noAudio)
             #expect(shown.line.tone == .warning)
             #expect(shown.line.text == (status.warnings.contains(.noAudioArriving) ? "No audio arriving" : "Waiting for audio"))
-            #expect(shown.line.detail?.contains("open") == true)
+            #expect(shown.line.detail == (status.warnings.contains(.noAudioArriving)
+                ? "Nothing is being recorded. Check the microphone."
+                : "The recording is open, but no audio is arriving yet."))
         }
     }
 
@@ -104,8 +106,8 @@ private let everyStatus: [RecorderStatus] = phases.flatMap { phase in
     @Test func aFailedSaveIsNeverCalledSaved() throws {
         let message = try #require(RecordWording.message(for: .saveFailed("Disk."), during: .stop, device: "iPhone"))
         #expect(message.title == "Recording not saved")
-        #expect(message.detail.contains("safe on this iPhone"))
-        #expect(message.detail.contains("offered for recovery"))
+        #expect(message.detail.contains("kept on this iPhone"))
+        #expect(message.detail.contains("for recovery"))
         let discard = try #require(RecordWording.message(for: .saveFailed("Disk."), during: .discard, device: "iPhone"))
         #expect(discard.title == "Recording not discarded")
     }
@@ -116,14 +118,18 @@ private let everyStatus: [RecorderStatus] = phases.flatMap { phase in
         #expect(message.detail.contains("Nothing was recorded"))
         let resume = try #require(RecordWording.message(for: .startFailed("Busy."), during: .resume, device: "iPhone"))
         #expect(!resume.detail.contains("Nothing was recorded"))
-        #expect(resume.detail.contains("audio so far is on this iPhone"))
+        #expect(resume.detail.contains("Audio so far is on this iPhone"))
     }
 
     @Test(arguments: [CaptureEndReason.interruptionNotResumed, .inputLost, .storageFull, .recoveredAfterInterruption])
     func anEarlyEndSaysSoAndIsNeverACrash(_ reason: CaptureEndReason) throws {
-        let text = try #require(RecordWording.endedEarly(reason, device: "iPhone"))
-        #expect(text.contains("ended early"))
-        #expect(!text.lowercased().contains("crash"))
+        let why = try #require(RecordWording.endedEarly(reason, device: "iPhone"))
+        // The title says that it ended early, the text below it says why.
+        let event = RecorderEvent.endedEarly(.init(recordingID: .init("1"), duration: 60, endReason: reason))
+        let alert = RecordingNotifier.alert(for: event, recordingTitle: nil, isRecoverable: false, device: "iPhone")
+        #expect(alert.title.contains("ended early"))
+        #expect(alert.body.contains(why))
+        #expect(!"\(alert.title) \(alert.body)".lowercased().contains("crash"))
     }
 
     @Test func anOrdinaryStopIsNotAnEarlyEnd() {
@@ -144,6 +150,7 @@ private let everyStatus: [RecorderStatus] = phases.flatMap { phase in
         #expect(open.body.contains("Salary talk"))
         #expect(!open.title.contains("Salary talk"))
         #expect(!hidden.body.contains("Salary talk"))
-        #expect(hidden.body.contains("ended early"))
+        #expect(hidden.title == "Recording ended early and was saved")
+        #expect(hidden.body.contains("The microphone was lost"))
     }
 }
