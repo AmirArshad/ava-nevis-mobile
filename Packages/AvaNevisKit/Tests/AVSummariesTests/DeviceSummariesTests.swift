@@ -247,12 +247,42 @@ import Testing
         await eventually("It does not run") { await model.running == 1 }
         await library.set(source: speech(200, hash: "sha256:2"))
         await model.hold(false)
+        // It begins once more with the text there is now.
+        #expect(await finish(service) == nil)
+        #expect(await library.saved.map(\.source.hash) == ["sha256:2"])
+    }
+
+    @Test func aTranscriptThatKeepsChangingEndsIt() async {
+        let library = StandInLibrary(speech(200))
+        let service = service(library)
+        await model.hold(true)
+        await service.start(id)
+        for round in 1...2 {
+            await eventually("It does not run") { await model.pieces.count == round }
+            await library.set(source: speech(200, hash: "sha256:\(round + 1)"))
+            // The next piece is of the new text and is held again.
+            await model.hold(true, after: round)
+        }
+        await model.hold(false)
         #expect(await finish(service) == .failed(.transcriptChanged))
-        // Seen after one piece, not after all of them.
-        #expect(await model.pieces.count == 1)
+        // Seen after one piece each, not after all of them.
+        #expect(await model.pieces.count == 2)
         #expect(await library.saved.isEmpty)
         await service.cancel(id)
         #expect(await service.jobState(for: id) == nil)
+    }
+
+    /// The labels of the speakers change the text, and they are found right after a transcription.
+    @Test func speakersAreFoundWhileItWaits() async throws {
+        let library = StandInLibrary(speech(40))
+        let service = service(library)
+        let lease = try await gate.acquire(owner: "speakers")
+        await service.start(id)
+        await eventually("It does not wait") { await service.jobState(for: id) == .waiting(.deviceBusy) }
+        await library.set(source: speech(40, hash: "sha256:labelled"))
+        await gate.release(lease)
+        #expect(await finish(service) == nil)
+        #expect(await library.saved.map(\.source.hash) == ["sha256:labelled"])
     }
 
     @Test func savingFails() async {

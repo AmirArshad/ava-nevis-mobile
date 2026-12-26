@@ -87,7 +87,10 @@ private struct HistoryListContent: View {
         self.isColumn = isColumn
         self.attention = attention
         _model = State(initialValue: HistoryModel(library: services.library, transcription: services.transcription))
-        _actions = State(initialValue: RecordingActions(library: services.library, transcription: services.transcription))
+        _actions = State(initialValue: RecordingActions(
+            library: services.library, transcription: services.transcription,
+            summaries: services.summaryService, speakers: services.speakerService
+        ))
     }
 
     private struct SearchKey: Hashable {

@@ -58,7 +58,9 @@ enum TranscriptMarkdown {
     static func replacingLines(of markdown: String, with segments: [TranscriptSegment]) -> String? {
         let text = TextRules.normalizedNewlines(markdown)
         let head = header.firstMatch(in: text)?[0] ?? ""
-        let old = String(decoding: text.utf8.dropFirst(head.utf8.count), as: UTF8.self)
+        // The desktop writes "Unknown" where nobody could be told. That is no word anybody said.
+        let old = TextRules.lines(String(decoding: text.utf8.dropFirst(head.utf8.count), as: UTF8.self))
+            .map { unknownSpeaker.firstMatch(in: $0).map { ($0[1] ?? "") + ($0[2] ?? "") } ?? String($0) }.joined(separator: "\n")
         let lines = parse(markdown)
         guard !lines.isEmpty, lines.allSatisfy({ $0.start != nil && $0.end != nil }) else { return nil }
         let rebuilt = body(Self.segments(markdown))
@@ -115,6 +117,9 @@ enum TranscriptMarkdown {
     /// The form of early releases: `**[00:06] SPEAKER_01:** text`.
     private static let startOnly = TextPattern(#"^\*\*\[(\#(clock))\]\s+([^*\n:]{1,64}):\*\*\s*(.*)$"#)
     private static let boldSpeaker = TextPattern(#"^\*\*([^*\n:]{1,64}):\*\*\s*(.*)$"#)
+    private static let unknownSpeaker = TextPattern(
+        #"^(\s*(?:(?:\*\*)?\[\#(clock)\s+-\s+\#(clock)\](?:\*\*)?\s*)?)\*\*Unknown:\*\*(.*)$"#, options: .caseInsensitive
+    )
     private static let plainSpeaker = TextPattern(#"^(Speaker\s+[0-9]+|Unknown):\s*(.*)$"#, options: .caseInsensitive)
     private static let heading = TextPattern(#"^#{1,6}(?:\s|$)"#)
 

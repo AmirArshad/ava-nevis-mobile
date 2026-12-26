@@ -72,7 +72,8 @@ extension FileRecordingLibrary: SummaryLibrary {
             madeAt: text("generatedAt").flatMap(naming.parse),
             // Also when a speaker has another name by now: the summary still has the old one.
             isOutdated: madeFrom.map { $0.lowercased() != transcriptHash } ?? false
-                || text("speakerNamesHash").map { $0.lowercased() != namesHash } ?? false,
+                // Without a stored hash it knew no names, as on the desktop.
+                || (text("speakerNamesHash") ?? "").lowercased() != namesHash,
             missing: file.map { SummaryFile.missing($0.metadata) } ?? [],
             languageIsUnsure: text("languageCheck") == "unsure"
         )

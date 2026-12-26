@@ -82,6 +82,11 @@ extension FileRecordingLibrary: SpeakerLibrary {
             plain.speaker = nil
             return plain
         }
+        // Nothing to add and nothing to take off: not a second of a time may change either.
+        let hasLabels = TranscriptMarkdown.parse(markdown).contains { $0.speaker != nil }
+        func unchanged(_ labelled: SpeakerLabelling.Labelled) -> Relabelled? {
+            hasLabels || labelled.speakerCount > 1 ? nil : Relabelled(markdown: markdown, captions: nil, labelled: labelled)
+        }
         func letters(_ segments: [TranscriptSegment]) -> [Unicode.Scalar] { segments.flatMap { SpeakerLabelling.letters($0.text) } }
 
         let labelled: SpeakerLabelling.Labelled
@@ -92,6 +97,7 @@ extension FileRecordingLibrary: SpeakerLibrary {
                 SpeakerLabelling.Piece(segment: $1, continues: sidecar.splits[$0] != nil, spaced: sidecar.splits[$0] ?? true)
             })
             labelled = SpeakerLabelling.label(whole.map { SpeakerLabelling.line($0) }, with: turns)
+            if let unchanged = unchanged(labelled) { return unchanged }
             let pieces = labelled.pieces.map(\.segment)
             sidecar.segments = pieces
             sidecar.splits = Dictionary(uniqueKeysWithValues: labelled.pieces.enumerated().compactMap { $1.continues ? ($0, $1.spaced) : nil })
@@ -105,6 +111,7 @@ extension FileRecordingLibrary: SpeakerLibrary {
         // Made by the desktop. Its timing file keeps everything but the labels.
         let aligned = sidecar.flatMap { SpeakerLabelling.lines(lines, cues: $0.cues) }
         labelled = SpeakerLabelling.label(aligned?.map(\.line) ?? lines.map { SpeakerLabelling.line($0, partsAreWords: false) }, with: turns)
+        if let unchanged = unchanged(labelled) { return unchanged }
         guard let text = text(markdown, labelled.pieces.map(\.segment)) else { throw SpeakerSaveError.notLabelable }
         if let sidecar {
             var labels = [String?](repeating: nil, count: sidecar.cues.count)

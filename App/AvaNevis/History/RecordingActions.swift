@@ -37,10 +37,17 @@ final class RecordingActions {
 
     @ObservationIgnored private let library: any RecordingLibrary
     @ObservationIgnored private let transcription: any TranscriptionService
+    @ObservationIgnored private let summaries: any SummaryService
+    @ObservationIgnored private let speakers: any SpeakerService
 
-    init(library: any RecordingLibrary, transcription: any TranscriptionService) {
+    init(
+        library: any RecordingLibrary, transcription: any TranscriptionService,
+        summaries: any SummaryService = NoSummaries(), speakers: any SpeakerService = NoSpeakers()
+    ) {
         self.library = library
         self.transcription = transcription
+        self.summaries = summaries
+        self.speakers = speakers
     }
 
     func askRename(_ recording: Recording) {
@@ -81,6 +88,10 @@ final class RecordingActions {
         // Recently Deleted is still waiting when it is restored. When it has been restored
         // by now, the job goes on.
         await transcription.dropJobIfDeleted(recording.id)
+        if await !isListed(recording.id) {
+            await summaries.cancel(recording.id)
+            await speakers.cancel(recording.id)
+        }
     }
 
     /// Also when that cannot be told.

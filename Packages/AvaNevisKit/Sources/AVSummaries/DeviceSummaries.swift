@@ -149,14 +149,18 @@ public actor DeviceSummaries: SummaryService {
 
     /// Returns why there is no summary. After a cancel the answer is not used.
     private func make(_ id: RecordingID, _ token: UUID, _ lease: inout HeavyWorkGate.Lease?) async -> SummaryFailure? {
-        let source: SummarySource
+        var source: SummarySource
         do {
             guard let found = try await library.summarySource(for: id) else { return .unavailable(.tooLittleSpeech) }
             source = found
         } catch { return .storage(ErrorReason.text(error)) }
-        let (availability, language) = await availability(of: source)
-        guard let language else { return .unavailable(availability) }
+        var language: String
+        switch await begun(source) {
+        case .success(let begun): language = begun
+        case .failure(let reason): return reason
+        }
         var work = SummaryWork(source: source, language: language, model: model, tuning: tuning, sleep: sleep)
+        var hasPieces = false, hasBegunAgain = false
 
         while work.result == nil {
             guard isCurrent(id, token) else { return nil }
@@ -180,7 +184,21 @@ public actor DeviceSummaries: SummaryService {
             }
             do {
                 // No work for a text that is no longer there.
-                guard try await library.summarySource(for: id)?.hash == source.hash else { return .transcriptChanged }
+                guard let current = try await library.summarySource(for: id) else { return .transcriptChanged }
+                if current.hash != source.hash {
+                    // Speakers can have been found while this waited, and their labels are part of
+                    // the text. It begins with the new one; what was made already is lost only once.
+                    guard !hasPieces || !hasBegunAgain else { return .transcriptChanged }
+                    if hasPieces { hasBegunAgain = true }
+                    hasPieces = false
+                    source = current
+                    switch await begun(source) {
+                    case .success(let begun): language = begun
+                    case .failure(let reason): return reason
+                    }
+                    work = SummaryWork(source: source, language: language, model: model, tuning: tuning, sleep: sleep)
+                    continue
+                }
             } catch { return .storage(ErrorReason.text(error)) }
             guard isCurrent(id, token), !isRecording, isActive else { continue }
             let progress = work.progress
@@ -192,6 +210,7 @@ public actor DeviceSummaries: SummaryService {
                 // Off screen the system can stop the model with any error. Such a step does not count.
                 if departures != departuresBefore, next.troubles > work.troubles { continue }
                 work = next
+                hasPieces = true
             case .failed(let failure):
                 if departures != departuresBefore { continue }
                 return failure
@@ -213,6 +232,14 @@ public actor DeviceSummaries: SummaryService {
             return .storage(ErrorReason.text(error))
         }
     }
+
+    /// The language to work in, or why there can be no summary of this text.
+    private func begun(_ source: SummarySource) async -> Begun {
+        let (availability, language) = await availability(of: source)
+        return language.map(Begun.success) ?? .failure(.unavailable(availability))
+    }
+
+    private enum Begun { case success(String), failure(SummaryFailure) }
 
     private func step(_ work: SummaryWork, _ id: RecordingID, _ token: UUID) async -> StepResult {
         let task = Task { () -> StepResult in

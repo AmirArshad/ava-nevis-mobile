@@ -246,7 +246,39 @@ private let phone = SummaryDevice(model: "iPhone18,2", name: "iPhone", osVersion
         await #expect(throws: SpeakerSaveError.notLabelable) { try await library.speakerSource(for: self.id) }
     }
 
+    /// 4.9997 s is shown as 00:04, also once it was in a file that counts in milliseconds.
+    @Test func timesStayTheSameSecond() async throws {
+        let line = TranscriptSegment(
+            start: 0.9996, end: 4.9997, text: "Are you coming?",
+            words: [WordTiming(start: 0.9996, end: 2, text: "Are you"), WordTiming(start: 2, end: 4.9997, text: "coming?")]
+        )
+        let (files, library) = try await made(Transcript(segments: [line], language: "en", duration: 65, engineRun: run))
+        let before = try files.text(files.file("transcriptPath"))
+        #expect(before.contains("[00:00 - 00:04]"))
+        try await library.saveSpeakers(found(library, [SpeakerTurn(start: 0, end: 5, voice: 0)]), for: id, replacing: nil)
+        #expect(try files.text(files.file("transcriptPath")) == before)
+        // Split, and put together again.
+        let turns = [SpeakerTurn(start: 0, end: 2, voice: 0), SpeakerTurn(start: 2, end: 5, voice: 1)]
+        for _ in 1...3 {
+            try await library.saveSpeakers(found(library, turns), for: id, replacing: nil)
+            #expect(try await library.speakers(for: id)?.speakers.count == 2)
+            try await library.removeSpeakers(from: id, stamp: #require(await library.speakers(for: id)).handwork.stamp)
+            #expect(try files.text(files.file("transcriptPath")) == before)
+        }
+    }
+
     // MARK: From the desktop
+
+    @Test func aLineOfNobodyDoesNotStandInTheWay() async throws {
+        let files = try desktop()
+        let name = try files.file("transcriptPath")
+        try files.write(files.text(name) + "\n**[00:12 - 00:14]** **Unknown:**\nWho was that?\n", to: name)
+        let library = files.open()
+        #expect(try await library.speakerSource(for: desktopID) != nil)
+        try await library.removeSpeakers(from: desktopID, stamp: #require(await library.speakers(for: desktopID)).handwork.stamp)
+        #expect(try await lines(library, desktopID).last == "-: Who was that?")
+        #expect(try await library.speakers(for: desktopID)?.speakers.isEmpty == true)
+    }
 
     private func desktop(cues: String? = nil) throws -> TestLibrary {
         let files = try TestLibrary()

@@ -134,6 +134,23 @@ import Testing
         return files
     }
 
+    /// Older desktop releases did not say which names a summary knew: then it knew none.
+    @Test func aNameMakesASummaryWithoutNamesOutdated() async throws {
+        let files = try desktop()
+        var rows = try files.rows()
+        for name in [nil, "Zoë"] {
+            var ai = try #require(rows[0]["ai"]?.objectValue)
+            ai["diarization"] = .object(JSONObject([("speakerNames", .object(JSONObject(name.map { [("Speaker 1", .string($0))] } ?? [])))]))
+            var stored = try #require(ai["summary"]?.objectValue)
+            stored["sourceTranscriptHash"] = .string(TextRules.transcriptHash(desktopTranscript))
+            stored["speakerNamesHash"] = nil
+            ai["summary"] = .object(stored)
+            rows[0]["ai"] = .object(ai)
+            try files.write(String(decoding: JSONValue.array(rows.map(JSONValue.object)).serialized(), as: UTF8.self), to: "meetings.json")
+            #expect(try await files.open().summaries(for: Self.desktopID).first?.isOutdated == (name != nil))
+        }
+    }
+
     @Test func aDesktopSummaryOfAnotherFormat() async throws {
         let summary = try #require(await desktop().open().summaries(for: Self.desktopID).first)
         #expect(summary.isFromDesktop && summary.model == "Qwen" && summary.isOutdated)

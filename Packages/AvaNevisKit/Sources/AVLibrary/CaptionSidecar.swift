@@ -40,11 +40,11 @@ struct CaptionSidecar: Hashable, Sendable {
         if let segments {
             object["mobileSegments"] = .array(segments.enumerated().map { index, segment in
                 guard case .object(var item) = Self.timedObject(
-                    Self.milliseconds(segment.start), Self.milliseconds(segment.end), segment.text, segment.speaker
+                    Self.wholeMilliseconds(segment.start), Self.wholeMilliseconds(segment.end), segment.text, segment.speaker
                 ) else { return .null }
                 if let words = segment.words {
                     item["words"] = .array(words.map {
-                        Self.timedObject(Self.milliseconds($0.start), Self.milliseconds($0.end), $0.text, nil)
+                        Self.timedObject(Self.wholeMilliseconds($0.start), Self.wholeMilliseconds($0.end), $0.text, nil)
                     })
                 }
                 if let spaced = splits[index] { item["continues"] = .string(spaced ? "space" : "none") }
@@ -140,6 +140,13 @@ struct CaptionSidecar: Hashable, Sendable {
     }
 
     static func seconds(_ milliseconds: Int) -> TimeInterval { Double(milliseconds) / 1000 }
+
+    /// Never past the time itself: the transcript shows whole seconds, and the same ones must come
+    /// out when it is written again from these. The small addition keeps a time that was read from
+    /// here as it is.
+    private static func wholeMilliseconds(_ seconds: TimeInterval) -> Int {
+        Int((TextRules.seconds(seconds) * 1000 + 0.0001).rounded(.down))
+    }
 
     static func milliseconds(_ seconds: TimeInterval) -> Int {
         Int((TextRules.seconds(seconds) * 1000).rounded(.toNearestOrEven))

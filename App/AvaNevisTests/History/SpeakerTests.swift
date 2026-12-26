@@ -161,6 +161,15 @@ private func speakers(_ names: [String?], lines: [String?], count: Int? = nil, m
         }
     }
 
+    @Test(arguments: [false, true]) func deletingStopsTheWork(isKept: Bool) async throws {
+        let speakers = SpeakersDouble()
+        let library = LibraryDouble([sample("a")])
+        let actions = RecordingActions(library: library, transcription: TranscriptionDouble(), speakers: speakers)
+        if isKept { await library.set(failure: .writeFailed("Full")) }
+        await actions.delete(sample("a"))
+        #expect(await speakers.calls == (isKept ? [] : ["cancel"]))
+    }
+
     @Test func aNameIsForTheTranscriptItWasGivenIn() async throws {
         await double.set(found: speakers([nil, nil], lines: ["Speaker 1", "Speaker 2"], count: 2))
         await page.load()
