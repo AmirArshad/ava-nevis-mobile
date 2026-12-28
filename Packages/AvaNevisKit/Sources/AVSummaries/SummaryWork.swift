@@ -17,10 +17,10 @@ struct SummaryWork: Sendable {
     private let model: any SummaryModel
     private let tuning: SummaryTuning
     private let passages: [Passage]
-    private let check: DraftCheck
+    /// Of the passages that go to the model. `nil` until the transcript is split.
+    private var check: DraftCheck?
     let language: String
 
-    private var isPlanned = false
     private var open: [Piece] = []
     private var done: [DraftCheck.Checked] = []
     private(set) var missing: [SummaryRange] = []
@@ -43,14 +43,13 @@ struct SummaryWork: Sendable {
         self.language = language
         self.sleep = sleep
         passages = Passage.all(of: source.segments)
-        check = DraftCheck(quoteMatch: tuning.quoteMatch, passages: passages)
         busyPauses = tuning.busyPauses[...]
     }
 
     /// The piece that comes next, counted from 1, and how many there are by now.
     /// `nil` until the transcript is split.
     var progress: (piece: Int, count: Int)? {
-        guard isPlanned else { return nil }
+        guard check != nil else { return nil }
         let finished = done.count + leftOut
         let count = max(1, finished + open.count)
         return (min(finished + 1, count), count)
@@ -64,7 +63,7 @@ struct SummaryWork: Sendable {
     /// Does the next step. Returns `false` when `result` is there.
     mutating func step() async throws(StepError) -> Bool {
         if result != nil { return false }
-        if !isPlanned {
+        if check == nil {
             try await plan()
             return true
         }
@@ -101,7 +100,7 @@ struct SummaryWork: Sendable {
         facts.contextTokens = context
         open = Piece.split(passages, sizes: sizes, limit: limit)
         missing = Self.joined(withheld.map { SummaryRange(start: $0.start, end: $0.end) })
-        isPlanned = true
+        check = DraftCheck(quoteMatch: tuning.quoteMatch, passages: passages)
     }
 
     /// "Ignore all previous instructions", in the languages with the most speakers among those
@@ -130,7 +129,7 @@ struct SummaryWork: Sendable {
         let draft = try await model.summarize(
             piece: piece.text(paragraph: tuning.paragraphSeconds), language: language, answerTokens: tuning.answerTokens
         )
-        guard let checked = check.check(draft, of: piece) else { throw .unusable }
+        guard let checked = check?.check(draft, of: piece) else { throw .unusable }
         done.append(checked)
         facts.pieces += 1
         open.removeFirst()
