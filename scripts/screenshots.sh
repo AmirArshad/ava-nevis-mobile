@@ -28,34 +28,52 @@ bundle="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plis
 shots="${AVANEVIS_SHOTS:-$REPO_ROOT/build/screenshots/$preview}"
 mkdir -p "$shots"
 
-was_on=0
-xcrun simctl list devices booted | grep -qF "    $SIMULATOR (" && was_on=1
+# One device from here on, by its UDID: a name can belong to several.
+devices="$(xcrun simctl list devices available --json)"
+found="$(printf '%s' "$devices" | python3 -c '
+import json, sys
+wanted = sys.argv[1]
+found = [d for group in json.load(sys.stdin)["devices"].values() for d in group if wanted in (d["name"], d["udid"])]
+if len(found) != 1:
+    sys.exit(f"screenshots: {len(found)} simulators are called {wanted}; choose one with AVANEVIS_SIMULATOR (name or UDID)")
+print(found[0]["udid"], found[0]["state"])
+' "$SIMULATOR")"
+device="${found%% *}"
+state_before="${found#* }"
 appearance=""
 text_size=""
 put_back() {
-    [ -z "$appearance" ] || xcrun simctl ui "$SIMULATOR" appearance "$appearance" || true
-    [ -z "$text_size" ] || xcrun simctl ui "$SIMULATOR" content_size "$text_size" || true
-    [ "$was_on" -eq 1 ] || xcrun simctl shutdown "$SIMULATOR" 2>/dev/null || true
+    code=$?
+    trap - EXIT
+    failed=0
+    [ -z "$appearance" ] || xcrun simctl ui "$device" appearance "$appearance" || failed=1
+    [ -z "$text_size" ] || xcrun simctl ui "$device" content_size "$text_size" || failed=1
+    [ "$state_before" != Shutdown ] || xcrun simctl shutdown "$device" || failed=1
+    if [ "$failed" -ne 0 ]; then
+        echo "screenshots: the simulator could not be put back as it was; check its look, text size and state" >&2
+        [ "$code" -ne 0 ] || code=1
+    fi
+    exit "$code"
 }
 trap put_back EXIT
 trap 'exit 130' INT TERM
 
-limited xcrun simctl bootstatus "$SIMULATOR" -b >/dev/null
-appearance="$(xcrun simctl ui "$SIMULATOR" appearance)"
-text_size="$(xcrun simctl ui "$SIMULATOR" content_size)"
-xcrun simctl install "$SIMULATOR" "$app"
+limited xcrun simctl bootstatus "$device" -b >/dev/null
+appearance="$(xcrun simctl ui "$device" appearance)"
+text_size="$(xcrun simctl ui "$device" content_size)"
+xcrun simctl install "$device" "$app"
 
 for size in ${AVANEVIS_TEXT_SIZES:-large}; do
-    xcrun simctl ui "$SIMULATOR" content_size "$size"
+    xcrun simctl ui "$device" content_size "$size"
     for look in ${AVANEVIS_APPEARANCES:-light dark}; do
-        xcrun simctl ui "$SIMULATOR" appearance "$look"
+        xcrun simctl ui "$device" appearance "$look"
         for state in "$@"; do
             # The settings page asks for the bare argument, the others for its value.
-            xcrun simctl launch --terminate-running-process "$SIMULATOR" "$bundle" "-${preview}Preview" "$state" >/dev/null
+            xcrun simctl launch --terminate-running-process "$device" "$bundle" "-${preview}Preview" "$state" >/dev/null
             sleep 3
             name="$state-$look"
             [ "$size" = large ] || name="$name-$size"
-            xcrun simctl io "$SIMULATOR" screenshot "$shots/$name.png" >/dev/null 2>&1
+            xcrun simctl io "$device" screenshot "$shots/$name.png" >/dev/null 2>&1
             echo "$shots/$name.png"
         done
     done

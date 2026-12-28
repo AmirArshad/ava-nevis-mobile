@@ -82,14 +82,15 @@ run_sim_half() {
     fi
     # The package's tests, on iOS this time. All of them: leaving out the targets
     # without code for iOS only would save a few seconds of about four minutes.
-    (cd "$PACKAGE_DIR" && limited xcodebuild test -quiet \
+    # No subshell around it: with-limit.py stops the run when this script is stopped.
+    limited sh -c 'cd "$1" && shift && exec "$@"' sh "$PACKAGE_DIR" xcodebuild test -quiet \
         -scheme AvaNevisKit-Package \
         -destination "platform=iOS Simulator,name=$SIMULATOR" \
         -derivedDataPath "$DERIVED_DATA-package" \
         -packageAuthorizationProvider netrc \
         -skipPackageUpdates \
         CODE_SIGNING_ALLOWED=NO \
-        COMPILER_INDEX_STORE_ENABLE=NO "$@")
+        COMPILER_INDEX_STORE_ENABLE=NO "$@"
 }
 
 case "$mode" in
