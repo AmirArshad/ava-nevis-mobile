@@ -13,6 +13,37 @@ import Testing
         DeviceSummaries(library: library, gate: gate, device: device, model: model, sleep: { _ in try Task.checkCancellation() })
     }
 
+    /// Three overviews at a time, so a long talk takes several groups and more than one round.
+    private func merging(_ model: StandInModel, _ library: StandInLibrary, sleep: (@Sendable () async -> Void)? = nil) async -> DeviceSummaries {
+        await model.answer { text throws(SummaryModelError) in
+            var draft = StandInModel.honest(text)
+            // A sentence of its own for each piece, so the groups can be told apart.
+            draft.overview = "Line \(text.firstMatch(of: /number (\d+)/)?.1 ?? "") came."
+            return draft
+        }
+        await model.merge(Self.together)
+        var tuning = SummaryTuning()
+        tuning.mergedAtOnce = 3
+        return DeviceSummaries(library: library, gate: gate, device: device, model: model, tuning: tuning, sleep: { _ in
+            await sleep?()
+            try Task.checkCancellation()
+        })
+    }
+
+    private static let together: @Sendable ([String]) throws(SummaryModelError) -> String = { list throws(SummaryModelError) in list.joined(separator: " ") }
+
+    /// What an undisturbed run asks for, and the text it saves.
+    private func undisturbed() async throws -> (groups: [[String]], text: SummaryText, rounds: Int) {
+        let model = StandInModel(), library = StandInLibrary(speech(720))
+        let service = await merging(model, library)
+        await service.start(id)
+        #expect(await finish(service) == nil)
+        let saved = try #require(await library.saved.first)
+        let groups = await model.merges
+        #expect(groups.count > 3 && saved.facts.merges > 1)
+        return (groups, saved.text, saved.facts.merges)
+    }
+
     private func finish(_ service: DeviceSummaries) async -> SummaryJobState? {
         await eventually("The job did not end") {
             switch await service.jobState(for: id) {
@@ -101,6 +132,94 @@ import Testing
         #expect(await finish(service) == nil)
         let saved = try #require(await library.saved.first)
         #expect(saved.text.overview.components(separatedBy: "Somebody spoke.").count == saved.facts.pieces + 1)
+    }
+
+    // MARK: Group by group
+
+    @Test func aBusyLaterGroupIsAskedAgainAlone() async throws {
+        let expected = try await undisturbed()
+        let library = StandInLibrary(speech(720))
+        let third = expected.groups[2]
+        let model = model
+        let service = await merging(model, library, sleep: { await model.merge(Self.together) })
+        await model.merge { list throws(SummaryModelError) in
+            if list == third { throw .busy }
+            return list.joined(separator: " ")
+        }
+        await service.start(id)
+        #expect(await finish(service) == nil)
+        #expect(await model.merges == Array(expected.groups[...2] + expected.groups[2...]))
+        let saved = try #require(await library.saved.first)
+        #expect(saved.text == expected.text && saved.facts.merges == expected.rounds && saved.facts.retries == 1)
+    }
+
+    @Test func aRecordingKeepsTheGroupsThatAreDone() async throws {
+        let expected = try await undisturbed()
+        let library = StandInLibrary(speech(720))
+        let service = await merging(model, library)
+        await model.holdMerges(true, after: 2)
+        await service.start(id)
+        await eventually("No third group") { await model.merges.count == 3 }
+        await service.setRecording(true)
+        await eventually("It goes on") { await service.jobState(for: id) == .waiting(.recording) }
+        await eventually("The gate is held") { await gate.holder == nil }
+        await model.holdMerges(false)
+        await service.setRecording(false)
+        #expect(await finish(service) == nil)
+        #expect(await model.merges == Array(expected.groups[...2] + expected.groups[2...]))
+        #expect(await library.saved.first?.text == expected.text)
+    }
+
+    /// Off screen the call in hand may finish, and what it brings is kept. No other one starts.
+    @Test(arguments: [true, false]) func leavingTheAppWhileItMerges(_ callSucceeds: Bool) async throws {
+        let expected = try await undisturbed()
+        let library = StandInLibrary(speech(720))
+        let service = await merging(model, library)
+        await model.holdMerges(true, after: 1)
+        await service.start(id)
+        await eventually("No second group") { await model.merges.count == 2 }
+        await service.setAppActive(false)
+        if !callSucceeds { await model.merge { _ throws(SummaryModelError) in throw .unusable } }
+        await model.holdMerges(false)
+        await eventually("It does not wait") { await service.jobState(for: id) == .waiting(.appNotActive) }
+        await eventually("The gate is held") { await gate.holder == nil }
+        #expect(await model.merges.count == 2)
+        await model.merge(Self.together)
+        await service.setAppActive(true)
+        #expect(await finish(service) == nil)
+        #expect(await model.merges == (callSucceeds ? expected.groups : Array(expected.groups[...1] + expected.groups[1...])))
+        #expect(await library.saved.first?.text == expected.text)
+    }
+
+    @Test func cancelledWhileItMerges() async {
+        let library = StandInLibrary(speech(720))
+        let service = await merging(model, library)
+        await model.holdMerges(true, after: 2)
+        await service.start(id)
+        await eventually("No third group") { await model.merges.count == 3 }
+        await service.cancel(id)
+        await eventually("The gate is held") { await gate.holder == nil }
+        await eventually("A call goes on") { await model.running == 0 }
+        #expect(await model.merges.count == 3)
+        #expect(await library.saved.isEmpty)
+    }
+
+    @Test func aCancelledStepAsksForNothing() async throws {
+        var tuning = SummaryTuning()
+        tuning.mergedAtOnce = 3
+        var work = SummaryWork(source: speech(720), language: "en", model: model, tuning: tuning)
+        while await model.merges.isEmpty { _ = try await work.step() }
+        let asked = (pieces: await model.pieces.count, merges: await model.merges.count)
+        let before = work
+        let task = Task { () -> Bool in
+            withUnsafeCurrentTask { $0?.cancel() }
+            var next = before
+            do throws(SummaryWork.StepError) { _ = try await next.step() } catch { return error == .interrupted }
+            return false
+        }
+        #expect(await task.value)
+        #expect(await model.pieces.count == asked.pieces)
+        #expect(await model.merges.count == asked.merges)
     }
 
     // MARK: The language

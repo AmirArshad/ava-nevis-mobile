@@ -31,6 +31,8 @@ struct SummaryWork: Sendable {
     private var busyPauses: ArraySlice<Duration>
     /// Overviews still to be brought together.
     private var overviews: [String]?
+    /// The groups of them that are still to do, and what came of the others.
+    private var round: (groups: ArraySlice<[String]>, merged: [String])?
     private(set) var result: SummaryText?
     private let sleep: @Sendable (Duration) async throws -> Void
 
@@ -67,6 +69,7 @@ struct SummaryWork: Sendable {
             try await plan()
             return true
         }
+        if Task.isCancelled { throw .interrupted }
         do throws(SummaryModelError) {
             if let piece = open.first {
                 try await summarize(piece)
@@ -167,15 +170,63 @@ struct SummaryWork: Sendable {
 
     // MARK: Bringing them together
 
+    /// Brings one group together. `step` returns after each call of the model, so a group that
+    /// is done is kept, whatever happens to the next one.
     private mutating func merge() async throws(SummaryModelError) {
         guard done.count > 1 else {
             result = text(overview: done.first?.overview ?? "")
             return
         }
+        var now: (groups: ArraySlice<[String]>, merged: [String])
+        if let round { now = round } else { now = (await groups(of: overviews ?? done.map(\.overview))[...], []) }
+        // A group of one stays as it is.
+        func passOn() {
+            while let group = now.groups.first, group.count == 1 {
+                now.merged += group
+                now.groups.removeFirst()
+            }
+        }
+        passOn()
+        if let group = now.groups.first {
+            // The groups are formed once, also when this call fails.
+            round = now
+            // `handle` makes this an interruption.
+            if Task.isCancelled { throw .unusable }
+            do throws(SummaryModelError) {
+                now.merged.append(try await model.overview(of: group, language: language, answerTokens: tuning.overviewTokens))
+            } catch {
+                switch error {
+                case .busy, .unavailable: throw error
+                case .tooLong, .refused, .unusable:
+                    if Task.isCancelled { throw error }
+                    unmerged += 1
+                    now.merged.append(Self.openings(group))
+                }
+            }
+            now.groups.removeFirst()
+            passOn()
+        }
+        guard now.groups.isEmpty else {
+            round = now
+            return
+        }
+        round = nil
+        facts.merges += 1
+        overviews = now.merged
+        guard now.merged.count == 1 else { return }
+        // Nothing that is in none of the pieces.
+        let numbers = Words.numbers(done.map(\.overview).joined(separator: " "))
+        let overview = DraftCheck.sentences(now.merged[0]).filter { Words.numbers($0).isSubset(of: numbers) }.joined(separator: " ")
+        guard !overview.isEmpty, !DraftCheck.deniesTranscript(overview) else { throw .unusable }
+        result = text(overview: overview)
+    }
+
+    /// Which overviews are brought together, in their order.
+    private func groups(of overviews: [String]) async -> [[String]] {
         let limit = await model.contextTokens() - tuning.overviewTokens - tuning.reserveTokens * 2
         var groups: [[String]] = [[]]
         var used = 0
-        for overview in overviews ?? done.map(\.overview) {
+        for overview in overviews {
             let size = await model.tokens(in: overview) + 4
             // Two at least, or it would never end.
             if used + size > limit || groups[groups.count - 1].count == tuning.mergedAtOnce, groups[groups.count - 1].count > 1 {
@@ -185,29 +236,7 @@ struct SummaryWork: Sendable {
             groups[groups.count - 1].append(overview)
             used += size
         }
-        var merged: [String] = []
-        for group in groups {
-            guard group.count > 1 else { merged += group; continue }
-            do throws(SummaryModelError) {
-                merged.append(try await model.overview(of: group, language: language, answerTokens: tuning.overviewTokens))
-            } catch {
-                switch error {
-                case .busy, .unavailable: throw error
-                case .tooLong, .refused, .unusable:
-                    if Task.isCancelled { throw error }
-                    unmerged += 1
-                    merged.append(Self.openings(group))
-                }
-            }
-        }
-        facts.merges += 1
-        overviews = merged
-        guard merged.count == 1 else { return }
-        // Nothing that is in none of the pieces.
-        let numbers = Words.numbers(done.map(\.overview).joined(separator: " "))
-        let overview = DraftCheck.sentences(merged[0]).filter { Words.numbers($0).isSubset(of: numbers) }.joined(separator: " ")
-        guard !overview.isEmpty, !DraftCheck.deniesTranscript(overview) else { throw .unusable }
-        result = text(overview: overview)
+        return groups
     }
 
     private static func openings(_ overviews: [String]) -> String {

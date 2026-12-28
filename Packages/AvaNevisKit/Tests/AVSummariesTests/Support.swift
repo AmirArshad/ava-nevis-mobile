@@ -24,6 +24,10 @@ actor StandInModel: SummaryModel {
     /// The next calls do not come back until they are let go or cancelled.
     func hold(_ held: Bool, after count: Int = 0) { free = held ? count : .max }
 
+    private var freeMerges = Int.max
+    /// The same for the calls that bring overviews together.
+    func holdMerges(_ held: Bool, after count: Int = 0) { freeMerges = held ? count : .max }
+
     /// Quotes the first line of the piece.
     static func honest(_ text: String) -> PieceDraft {
         let quote = text.split(whereSeparator: \.isNewline).first.map { String($0.prefix(60)) } ?? ""
@@ -50,6 +54,13 @@ actor StandInModel: SummaryModel {
 
     func overview(of overviews: [String], language: String, answerTokens: Int) async throws(SummaryModelError) -> String {
         merges.append(overviews)
+        running += 1
+        defer { running -= 1 }
+        let call = merges.count
+        while call > freeMerges {
+            if Task.isCancelled { throw .unusable }
+            try? await Task.sleep(for: .milliseconds(2))
+        }
         return try merged(overviews)
     }
 }
