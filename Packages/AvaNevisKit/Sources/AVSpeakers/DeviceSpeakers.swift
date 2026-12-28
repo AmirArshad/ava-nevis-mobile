@@ -158,6 +158,7 @@ public actor DeviceSpeakers: SpeakerService {
 
     /// Returns why no speakers were saved. After a cancel the answer is not used.
     private func find(_ id: RecordingID, _ token: UUID, _ lease: inout HeavyWorkGate.Lease?) async -> SpeakerFailure? {
+        var hasBegunAgain = false
         while let request = jobs[id]?.request, isCurrent(id, token) {
             if isRecording || !isActive {
                 set(.waiting(isRecording ? .recording : .appNotActive), id, token)
@@ -208,7 +209,11 @@ public actor DeviceSpeakers: SpeakerService {
                 jobs[id]?.isSaving = false
                 let failure = Self.failure(error)
                 // A new transcript came while this worked on the old one, and it wants speakers too.
-                if failure == .transcriptChanged, request.replacement == nil, let new = try? await library.speakerSource(for: id), new.hash != source.hash {
+                // Only once, or one that changes again and again keeps the engine busy. After that
+                // `run` says nothing about work that nobody asked for, and that is accepted.
+                if failure == .transcriptChanged, !hasBegunAgain, request.replacement == nil,
+                   let new = try? await library.speakerSource(for: id), new.hash != source.hash {
+                    hasBegunAgain = true
                     continue
                 }
                 return failure

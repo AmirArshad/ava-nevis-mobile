@@ -16,7 +16,12 @@ actor StandInEngine: SpeakerEngine {
 
     func set(ready: Bool) { self.ready = ready }
     func set(answer: [SpeakerTurn]) { self.answer = answer }
-    func hold(_ held: Bool) { self.held = held }
+    /// Runs after this many are held again.
+    private var free = Int.max
+    func hold(_ held: Bool, thenHoldAfter count: Int = .max) {
+        self.held = held
+        free = count
+    }
     func fail(_ error: (any Error)?) { failure = error }
 
     func revision() -> String { "rev" }
@@ -27,7 +32,8 @@ actor StandInEngine: SpeakerEngine {
         running += 1
         defer { running -= 1 }
         progress(0.42)
-        while held {
+        let call = asked.count
+        while held || call > free {
             try Task.checkCancellation()
             try? await Task.sleep(for: .milliseconds(2))
         }
@@ -45,7 +51,10 @@ actor StandInLibrary: SpeakerLibrary {
     private var sourceError: (any Error)?
     private var result: RecordingSpeakers.Result?
 
+    private var changesLeft = 0
     func set(hash: String) { self.hash = hash }
+    /// The next saves each find that the transcript is another one.
+    func changeAtSaves(_ count: Int) { changesLeft = count }
     func refuse(_ error: (any Error)?) { refusal = error }
     func refuseSource(_ error: (any Error)?) { sourceError = error }
 
@@ -60,6 +69,10 @@ actor StandInLibrary: SpeakerLibrary {
 
     func saveSpeakers(_ found: FoundSpeakers, for id: RecordingID, replacing answer: ReplacementAnswer?) throws {
         if let refusal { throw refusal }
+        if changesLeft > 0 {
+            changesLeft -= 1
+            hash += "+"
+        }
         guard found.sourceHash == hash else { throw SpeakerSaveError.transcriptChanged }
         saved.append(found)
         answers.append(answer)

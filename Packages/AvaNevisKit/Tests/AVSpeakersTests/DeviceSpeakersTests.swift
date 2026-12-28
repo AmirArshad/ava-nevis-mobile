@@ -181,6 +181,31 @@ import Testing
         await eventually("Nothing was saved") { await library.saved.map(\.sourceHash) == ["sha256:2"] }
     }
 
+    /// Twice and no more, or a transcript that is changed again and again keeps the engine busy.
+    @Test(arguments: [false, true]) func everNewTranscriptsEndIt(_ isAutomatic: Bool) async {
+        await library.changeAtSaves(5)
+        if isAutomatic { await service.transcriptWasSaved(for: id) } else { await service.start(id, SpeakerRequest()) }
+        // Nobody asked for the other one, so it ends without a word.
+        await eventually("It did not run") { await !engine.asked.isEmpty }
+        await reaches(isAutomatic ? nil : .failed(.transcriptChanged))
+        await eventually("The gate stays taken") { await gate.holder == nil }
+        #expect(await engine.asked.count == 2)
+        #expect(await library.saved.isEmpty)
+    }
+
+    @Test func theSecondRunCanBeCancelled() async {
+        await engine.hold(true)
+        await service.start(id, SpeakerRequest())
+        await reaches(.running(fraction: 0.42))
+        await library.changeAtSaves(1)
+        await engine.hold(false, thenHoldAfter: 1)
+        await eventually("It does not run again") { await engine.asked.count == 2 }
+        await service.cancel(id)
+        #expect(await service.jobState(for: id) == nil)
+        await eventually("The gate stays taken") { await gate.holder == nil }
+        #expect(await library.saved.isEmpty)
+    }
+
     @Test func anAnswerAboutNamesCountsForItsTranscriptOnly() async {
         await engine.hold(true)
         await service.start(id, SpeakerRequest(replacement: ReplacementAnswer(choice: .replace, stamp: "s")))
