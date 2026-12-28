@@ -63,6 +63,23 @@ private struct ReadableForm: ViewModifier {
     }
 }
 
+/// What the app's folders take, measured when asked.
+@MainActor
+@Observable
+final class StorageUsageModel {
+    private(set) var usage: StorageUsage?
+    @ObservationIgnored private let measuring = InTurn()
+
+    func refresh(_ storage: any StorageReporting) async {
+        await measuring.run { self.usage = await storage.usage() }
+    }
+
+    /// A model's first answer is no change: what it takes is measured on opening.
+    /// A new language starts over without an answer, and the engines are read for
+    /// the language itself.
+    static func isChange(from old: Bool?, to new: Bool?) -> Bool { old != nil && new != nil && old != new }
+}
+
 private struct SettingsForm: View {
     @State var engines: EngineChoiceModel
     @State var parakeet: ModelSetupModel
@@ -70,7 +87,8 @@ private struct SettingsForm: View {
     @State var speech: SpeechLanguageModel
     @State var backup: BackupChoiceModel
     @State var exports: ExportsModel
-    @State private var usage: StorageUsage?
+    @State private var measured = StorageUsageModel()
+    private var usage: StorageUsage? { measured.usage }
     @State private var exportsProblem = false
     @State var showsExports = false
     @State var showsPrivacy = false
@@ -99,20 +117,21 @@ private struct SettingsForm: View {
         .onChange(of: exportsProblem || exports.problem != nil) { _, failed in
             if failed { showsExports = true }
         }
-        .onChange(of: parakeet.state?.isBusy) { refresh() }
-        .onChange(of: speakers.state?.isBusy) { refresh() }
-        .onChange(of: speech.state?.isBusy) { refresh() }
+        .onChange(of: parakeet.state?.isBusy) { refresh(from: $0, to: $1) }
+        .onChange(of: speakers.state?.isBusy) { refresh(from: $0, to: $1) }
+        .onChange(of: speech.state?.isBusy) { refresh(from: $0, to: $1) }
         .task {
             do { try await dependencies.storage.prepareExports() } catch { exportsProblem = true }
             await exports.load()
-            usage = await dependencies.storage.usage()
+            await measured.refresh(dependencies.storage)
         }
     }
 
-    private func refresh() {
+    private func refresh(from old: Bool?, to new: Bool?) {
+        guard StorageUsageModel.isChange(from: old, to: new) else { return }
         Task {
             await engines.load()
-            usage = await dependencies.storage.usage()
+            await measured.refresh(dependencies.storage)
         }
     }
 
@@ -243,7 +262,7 @@ private struct SettingsForm: View {
                     Button("Delete exported files", role: .destructive) {
                         Task {
                             await exports.delete()
-                            usage = await dependencies.storage.usage()
+                            await measured.refresh(dependencies.storage)
                         }
                     }
                 } message: { Text(exports.question) }

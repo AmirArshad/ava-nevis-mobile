@@ -75,6 +75,23 @@ protocol EngineChoices: AnyObject {
 
 extension AppPreferences: EngineChoices {}
 
+/// Runs one at a time, in the order asked, so an older and slower answer never
+/// overwrites a newer one. A caller returns once its own work is done.
+@MainActor
+final class InTurn {
+    private var last: Task<Void, Never>?
+
+    func run(_ work: @escaping @MainActor () async -> Void) async {
+        let previous = last
+        let task = Task {
+            await previous?.value
+            await work()
+        }
+        last = task
+        await task.value
+    }
+}
+
 /// Which engine and language new recordings use. It only ever changes on a tap
 /// and never downloads.
 @MainActor
@@ -98,6 +115,7 @@ final class EngineChoiceModel {
     private let transcription: any TranscriptionService
     private let preferences: any EngineChoices
     private let deviceLanguages: [String]
+    @ObservationIgnored private let loading = InTurn()
 
     private(set) var engines: [EngineDescriptor] = []
     private(set) var availability: [EngineID: EngineAvailability] = [:]
@@ -119,7 +137,9 @@ final class EngineChoiceModel {
 
     var chosen: EngineDescriptor? { engines.first { $0.id == preferences.transcriptionEngine } }
 
-    func load() async {
+    func load() async { await loading.run { await self.read() } }
+
+    private func read() async {
         let engines = await transcription.engines()
         var found: [EngineID: EngineAvailability] = [:]
         for engine in engines {

@@ -219,6 +219,7 @@ final class ModelSetupModel {
     /// An answer that is not a state of the model, for example "busy".
     private(set) var notice: String?
     @ObservationIgnored private var restarting = false
+    @ObservationIgnored private let reading = InTurn()
 
     init(
         model: ModelID = ModelCatalogue.parakeetV3,
@@ -282,18 +283,22 @@ final class ModelSetupModel {
 
     /// Follows the model until the task is cancelled. Never starts anything.
     func observe() async {
-        await refresh()
+        // The stream starts with the current state. Its first value reads the facts
+        // again, also when the page is opened again.
+        var isFirst = true
         for await next in await setup.stateStream(of: model) {
-            let changedKind = state.map { !$0.isSameKind(as: next) } ?? true
             // Read before the state is shown, so a kept part is known when
             // "not installed" appears.
-            if changedKind { await refresh() }
+            if isFirst || state?.isSameKind(as: next) != true { await refresh() }
+            isFirst = false
             state = next
         }
     }
 
     /// Reads the facts again, for example after the user made room.
-    func refresh() async {
+    func refresh() async { await reading.run { await self.read() } }
+
+    private func read() async {
         facts = await detailsProvider.facts(for: model, deviceName: deviceName)
         details = await detailsProvider.progressDetails(of: model)
         freeBytes = await storage.freeBytes()
