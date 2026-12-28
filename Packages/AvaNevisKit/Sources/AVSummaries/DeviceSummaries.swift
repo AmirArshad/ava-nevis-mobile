@@ -245,6 +245,8 @@ public actor DeviceSummaries: SummaryService {
 
     private func step(_ work: SummaryWork, _ id: RecordingID, _ token: UUID) async -> StepResult {
         let task = Task { () -> StepResult in
+            // The app can have left between the last look and the start of this task.
+            guard isActive else { return .interrupted }
             var next = work
             let began = ContinuousClock.now
             do throws(SummaryWork.StepError) { _ = try await next.step() } catch {

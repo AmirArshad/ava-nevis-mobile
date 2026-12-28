@@ -191,6 +191,40 @@ import Testing
         #expect(await library.saved.first?.text == expected.text)
     }
 
+    /// The groups are formed by counting, which can take a while. No answer is asked for after it
+    /// when the app has left meanwhile.
+    @Test(arguments: [true, false]) func leavingWhileTheGroupsAreFormed(_ leavesTheApp: Bool) async throws {
+        let expected = try await undisturbed()
+        let library = StandInLibrary(speech(720))
+        let service = await merging(model, library)
+        await model.holdOverviewCounts(true)
+        await service.start(id)
+        await eventually("Nothing is counted") { await model.overviewCounts == 1 }
+        if leavesTheApp { await service.setAppActive(false) } else { await service.setRecording(true) }
+        await model.holdOverviewCounts(false)
+        await eventually("It does not wait") { await service.jobState(for: id) == .waiting(leavesTheApp ? .appNotActive : .recording) }
+        await eventually("The gate is held") { await gate.holder == nil }
+        #expect(await model.merges.isEmpty)
+        if leavesTheApp { await service.setAppActive(true) } else { await service.setRecording(false) }
+        #expect(await finish(service) == nil)
+        #expect(await model.merges == expected.groups)
+        let saved = try #require(await library.saved.first)
+        #expect(saved.text == expected.text && saved.facts.merges == expected.rounds)
+    }
+
+    @Test func cancelledWhileTheGroupsAreFormed() async {
+        let library = StandInLibrary(speech(720))
+        let service = await merging(model, library)
+        await model.holdOverviewCounts(true)
+        await service.start(id)
+        await eventually("Nothing is counted") { await model.overviewCounts == 1 }
+        await service.cancel(id)
+        await model.holdOverviewCounts(false)
+        await eventually("The gate is held") { await gate.holder == nil }
+        #expect(await model.merges.isEmpty)
+        #expect(await library.saved.isEmpty)
+    }
+
     @Test func cancelledWhileItMerges() async {
         let library = StandInLibrary(speech(720))
         let service = await merging(model, library)

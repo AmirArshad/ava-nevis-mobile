@@ -170,15 +170,21 @@ struct SummaryWork: Sendable {
 
     // MARK: Bringing them together
 
-    /// Brings one group together. `step` returns after each call of the model, so a group that
-    /// is done is kept, whatever happens to the next one.
+    /// Forms the groups of a round, or brings one group together. `step` returns after each, so
+    /// a group that is done is kept, whatever happens to the next one, and no answer is asked for
+    /// before somebody has looked whether the app is still on screen: counting can take a while.
     private mutating func merge() async throws(SummaryModelError) {
         guard done.count > 1 else {
             result = text(overview: done.first?.overview ?? "")
             return
         }
-        var now: (groups: ArraySlice<[String]>, merged: [String])
-        if let round { now = round } else { now = (await groups(of: overviews ?? done.map(\.overview))[...], []) }
+        guard var now = round else {
+            let groups = await groups(of: overviews ?? done.map(\.overview))
+            // `handle` makes this an interruption.
+            if Task.isCancelled { throw .unusable }
+            round = (groups[...], [])
+            return
+        }
         // A group of one stays as it is.
         func passOn() {
             while let group = now.groups.first, group.count == 1 {
@@ -188,10 +194,8 @@ struct SummaryWork: Sendable {
         }
         passOn()
         if let group = now.groups.first {
-            // The groups are formed once, also when this call fails.
+            // Kept also when this call fails.
             round = now
-            // `handle` makes this an interruption.
-            if Task.isCancelled { throw .unusable }
             do throws(SummaryModelError) {
                 now.merged.append(try await model.overview(of: group, language: language, answerTokens: tuning.overviewTokens))
             } catch {

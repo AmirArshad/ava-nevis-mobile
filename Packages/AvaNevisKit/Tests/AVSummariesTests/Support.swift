@@ -38,7 +38,19 @@ actor StandInModel: SummaryModel {
     func supports(language: String) -> Bool { languages.contains(language) }
     func contextTokens() -> Int { context }
     func pieceOverhead(language: String) -> Int { 700 }
-    func tokens(in text: String) -> Int { text.utf8.count / 4 + 1 }
+    func tokens(in text: String) async -> Int {
+        if holdsOverviewCounts, text.hasSuffix(" came.") {
+            overviewCounts += 1
+            while holdsOverviewCounts { try? await Task.sleep(for: .milliseconds(2)) }
+        }
+        return text.utf8.count / 4 + 1
+    }
+
+    private var holdsOverviewCounts = false
+    /// How many counts of an overview were held.
+    private(set) var overviewCounts = 0
+    /// The counts of overviews do not come back until they are let go, not even when cancelled.
+    func holdOverviewCounts(_ held: Bool) { holdsOverviewCounts = held }
 
     func summarize(piece: String, language: String, answerTokens: Int) async throws(SummaryModelError) -> PieceDraft {
         pieces.append(piece)
