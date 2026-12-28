@@ -620,14 +620,24 @@ import Testing
     func aBackupChoiceThatFailsHalfwayChangesNothing(included: Bool) async throws {
         let files = try TestLibrary()
         let library = files.open()
+        let folders = [files.directories.recordings, files.directories.recentlyDeleted]
+        func excluded() throws -> [Bool?] {
+            try folders.map { try URL(fileURLWithPath: $0.path).resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup }
+        }
         try await library.setIncludedInDeviceBackup(!included)
+        let before = try excluded()
+        #expect(before == [included, included], "the first choice, of the recordings and of Recently Deleted")
         let locked = files.directories.recentlyDeleted
         #expect(chflags(locked.path, UInt32(UF_IMMUTABLE)) == 0)
         defer { chflags(locked.path, 0) }
         await #expect(throws: LibraryError.self) { try await library.setIncludedInDeviceBackup(included) }
-        for folder in [files.directories.recordings, locked] {
-            let values = try URL(fileURLWithPath: folder.path).resourceValues(forKeys: [.isExcludedFromBackupKey])
-            #expect(values.isExcludedFromBackup == included)
+        // Two changes within milliseconds: macOS sometimes brings the first one back for a
+        // moment, also without this library. What counts is where it settles.
+        var after = try excluded()
+        for _ in 0..<200 where after != before {
+            try await Task.sleep(for: .milliseconds(50))
+            after = try excluded()
         }
+        #expect(after == before, "the recordings and Recently Deleted")
     }
 }
