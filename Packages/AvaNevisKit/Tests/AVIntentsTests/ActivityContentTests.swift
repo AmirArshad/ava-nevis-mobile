@@ -34,6 +34,7 @@ private func text(_ resource: LocalizedStringResource?) -> String { resource.map
     @Test(arguments: [
         (RecorderWarning.noAudioArriving, false, "No audio arriving"),
         (.writeFailed, false, "Audio cannot be written"),
+        (.storageSlow, false, "Storage is not keeping up"),
         (.storageCritical, true, "Storage is almost full."),
         (.storageLow, true, "Storage is running low."),
         (.liveEncodingFailed, true, "Recording"),
@@ -46,8 +47,30 @@ private func text(_ resource: LocalizedStringResource?) -> String { resource.map
     }
 
     @Test func theMostSeriousWarningWins() {
-        let shown = display(status(.recording, arriving: true, warnings: [.storageLow, .noAudioArriving, .writeFailed]))
+        let shown = display(status(
+            .recording, arriving: true, warnings: [.storageLow, .noAudioArriving, .storageSlow, .writeFailed]
+        ))
         #expect(text(shown.title) == "Audio cannot be written")
+    }
+
+    @Test(arguments: [
+        (RecorderPhase.recording, false, [RecordingActivityDisplay.Control.pause, .stop]),
+        (.recording, true, [.pause, .stop]),
+        (.paused, false, [.resume, .stop]),
+    ])
+    func slowStorageNeverLooksLive(
+        _ phase: RecorderPhase, _ arriving: Bool, _ controls: [RecordingActivityDisplay.Control]
+    ) {
+        // With no audio too: slow storage is the reason, so the advice is not the microphone's.
+        let shown = display(status(phase, arriving: arriving, warnings: [.storageSlow, .noAudioArriving, .storageLow]))
+        #expect(!shown.isLive)
+        #expect(shown.levels.isEmpty)
+        #expect(shown.timer == .still(90))
+        #expect(shown.tone == .warning)
+        #expect(shown.symbol == "exclamationmark.triangle.fill")
+        #expect(text(shown.title) == "Storage is not keeping up")
+        #expect(text(shown.detail) == "Audio is held in memory and some may be lost.")
+        #expect(shown.controls == controls)
     }
 
     @Test(arguments: [
@@ -119,6 +142,11 @@ private func text(_ resource: LocalizedStringResource?) -> String { resource.map
         #expect(live.showsSame(as: later))
         for other in [status(.recording), status(.paused), status(.recording, arriving: true, warnings: [.storageLow])] {
             #expect(!live.showsSame(as: RecordingActivityState(status: other, at: now)))
+        }
+        // Slow storage shows also where nothing was live before.
+        for phase in [RecorderPhase.recording, .paused] {
+            let before = RecordingActivityState(status: status(phase), at: now)
+            #expect(!before.showsSame(as: RecordingActivityState(status: status(phase, warnings: [.storageSlow]), at: now)))
         }
     }
 

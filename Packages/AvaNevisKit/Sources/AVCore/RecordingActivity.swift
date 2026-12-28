@@ -59,7 +59,8 @@ public struct RecordingActivityState: Codable, Hashable, Sendable {
 
     /// Audio is being recorded as far as this state knows. Nothing else may look live.
     public var isLive: Bool {
-        phase == .recording && audioArriving && outcome == nil && warning != .noAudioArriving && warning != .writeFailed
+        phase == .recording && audioArriving && outcome == nil
+            && ![.writeFailed, .storageSlow, .noAudioArriving].contains(warning)
     }
 
     /// How long a live state may be believed without a new one. The app renews it

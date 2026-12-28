@@ -17,10 +17,12 @@ import Testing
     private let session = CaptureSessionID()
 
     private func makeController(
-        saved: RecordingActivityController.SavedRecording? = nil, eventWait: Duration = .milliseconds(200)
+        saved: RecordingActivityController.SavedRecording? = nil, eventWait: Duration = .milliseconds(200),
+        keepaliveInterval: TimeInterval = 30
     ) async -> RecordingActivityController {
         var timing = RecordingActivityController.Timing()
         timing.eventWait = eventWait
+        timing.keepaliveInterval = keepaliveInterval
         let controller = RecordingActivityController(sink: sink, timing: timing) { [clock] in clock.now }
         controller.start(recorder: recorder) { _ in saved }
         #expect(await becomesTrue { await recorder.isWatched })
@@ -71,6 +73,44 @@ import Testing
         await recorder.send(status(.recording, arriving: true, duration: 20))
         #expect(await becomesTrue { sink.updates.count == 4 })
         #expect(sink.updates.last?.capturedDuration == 20)
+        withExtendedLifetime(controller) {}
+    }
+
+    @Test func aWarningIsRenewedEveryHalfTrustAndNotWithEveryTick() async {
+        let controller = await makeController()
+        await beginRecording()
+        await recorder.send(status(.recording, warnings: [.noAudioArriving]))
+        #expect(await becomesTrue { sink.updates.count == 1 })
+        for _ in 0..<5 {
+            clock.now += 5
+            await recorder.send(status(.recording, warnings: [.noAudioArriving]))
+        }
+        clock.now += 5
+        await recorder.send(status(.recording, warnings: [.noAudioArriving]))
+        #expect(await becomesTrue { sink.updates.count == 2 })
+        #expect(sink.updates.map(\.sentAt) == [clock.now - 30, clock.now])
+        withExtendedLifetime(controller) {}
+    }
+
+    /// A disk that hangs sends the warning once and then nothing.
+    @Test func aWarningDoesNotGoStaleWhenNoMoreStatusesCome() async throws {
+        let controller = await makeController(keepaliveInterval: 0.02)
+        await beginRecording()
+        // A live state is left to go stale.
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(sink.updates.isEmpty)
+
+        await recorder.send(status(.recording, warnings: [.storageSlow]))
+        #expect(await becomesTrue { !sink.updates.isEmpty })
+        clock.now += 30
+        #expect(await becomesTrue { sink.updates.last?.sentAt == clock.now })
+        #expect(sink.updates.last?.warning == .storageSlow)
+
+        await recorder.send(.idle)
+        #expect(await becomesTrue { !sink.ends.isEmpty })
+        let sent = sink.updates.count
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(sink.updates.count == sent)
         withExtendedLifetime(controller) {}
     }
 

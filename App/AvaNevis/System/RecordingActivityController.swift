@@ -16,6 +16,9 @@ final class RecordingActivityController {
         /// Between two updates that only carry a new level. Well inside
         /// `RecordingActivityState.trustedFor`, because it also renews the stale date.
         var levelInterval: TimeInterval = 5
+        /// How often a state that is not live is renewed before it goes stale. A disk
+        /// that hangs sends no more statuses, so this has its own timer.
+        var keepaliveInterval = RecordingActivityState.trustedFor / 2
         /// Between two attempts to show a recording that has no activity.
         var requestInterval: TimeInterval = 30
         /// The system ends an activity after eight hours and leaves its last state on
@@ -53,6 +56,9 @@ final class RecordingActivityController {
     private var savedRecording: (@Sendable (CaptureSessionID) async -> SavedRecording?)?
 
     private var shown: Shown?
+    /// Takes the statuses and the keepalive's turns (`nil`), one after the other.
+    private let turns = AsyncStream.makeStream(of: RecorderStatus?.self, bufferingPolicy: .bufferingNewest(64))
+    private var keepalive: Task<Void, Never>?
     /// How many levels the recorder had sent when the bars last began from nothing. The
     /// levels are not followed: twenty readings per second for one update every few
     /// seconds. The recorder keeps the last ones, and they are read for an update.
@@ -95,16 +101,22 @@ final class RecordingActivityController {
             Task { [weak self] in
                 for await event in await recorder.eventStream() { self?.receive(event) }
             },
-            // One status after the other, so that updates cannot overtake each other.
-            Task { [weak self] in
+            Task { [turn = turns.continuation] in
+                for await status in await recorder.statusStream() { turn.yield(status) }
+            },
+            // One turn after the other, so that updates cannot overtake each other.
+            Task { [weak self, turns = turns.stream] in
                 await self?.endLeftovers(leftovers)
-                for await status in await recorder.statusStream() { await self?.receive(status) }
+                for await status in turns {
+                    if let status { await self?.receive(status) } else { await self?.keepAlive() }
+                }
             },
         ]
     }
 
     isolated deinit {
         for task in tasks { task.cancel() }
+        keepalive?.cancel()
         backgroundTime?.end()
     }
 
@@ -145,9 +157,33 @@ final class RecordingActivityController {
         if shown == nil {
             await requestIfPossible(status, state)
         } else if let current = shown, isDue(state, after: current.state) {
-            shown?.state = state
-            await sink.update(current.id, to: withLevels(state))
+            await update(current.id, to: state)
         }
+    }
+
+    private func update(_ id: String, to state: RecordingActivityState) async {
+        shown?.state = state
+        await sink.update(id, to: withLevels(state))
+        keepAliveLater(state)
+    }
+
+    /// A live state is renewed only by the recorder's statuses: without them it must
+    /// go stale. A warning stays true for as long as this process runs.
+    private func keepAliveLater(_ state: RecordingActivityState) {
+        keepalive?.cancel()
+        guard !state.isLive, state.staleDate != nil else { return }
+        keepalive = Task { [turn = turns.continuation, interval = timing.keepaliveInterval] in
+            guard (try? await Task.sleep(for: .seconds(interval))) != nil else { return }
+            turn.yield(nil)
+        }
+    }
+
+    private func keepAlive() async {
+        // A status handled in the meantime may have made the state live.
+        guard let current = shown, !current.state.isLive, current.state.staleDate != nil else { return }
+        var state = current.state
+        state.sentAt = now()
+        await update(current.id, to: state)
     }
 
     /// The state with its bars, or with none when the recorder does not answer in time.
@@ -174,7 +210,8 @@ final class RecordingActivityController {
     private func isDue(_ state: RecordingActivityState, after last: RecordingActivityState) -> Bool {
         guard state.showsSame(as: last) else { return true }
         // Without a stale date there is nothing to renew, and the time stands still.
-        return state.staleDate != nil && state.sentAt.timeIntervalSince(last.sentAt) >= timing.levelInterval
+        let interval = state.isLive ? timing.levelInterval : timing.keepaliveInterval
+        return state.staleDate != nil && state.sentAt.timeIntervalSince(last.sentAt) >= interval
     }
 
     /// Fails harmlessly when Live Activities are off, when there are too many, or when
@@ -188,6 +225,7 @@ final class RecordingActivityController {
         do {
             let activity = try sink.request(sessionID: id, startedAt: status.startedAt ?? now(), state: state)
             shown = Shown(id: activity, session: id, requestedAt: now(), state: state)
+            keepAliveLater(state)
         } catch {
             log.notice("No Live Activity for this recording: \(error)")
         }
@@ -217,6 +255,7 @@ final class RecordingActivityController {
         }
         guard let current = shown, current.session == last.sessionID else { return }
         shown = nil
+        keepalive?.cancel()
         // Discarded: nothing is left, so nothing is shown.
         guard last.phase != .cancelling else {
             await sink.end(current.id, with: nil, dismissal: .immediate)
