@@ -1,3 +1,4 @@
+import SwiftUI
 import Testing
 @testable import AvaNevis
 
@@ -25,6 +26,21 @@ import Testing
         #expect(await eventually { !place.isKept })
         #expect(first == 0)
         #expect(kept == [true, true, true])
+    }
+
+    /// Speakers can arrive in the middle of a drag.
+    @Test(arguments: [ScrollPhase.tracking, .interacting, .decelerating])
+    func thePageIsLeftAloneWhileItIsMovedByHand(phase: ScrollPhase) async {
+        let place = ReadingPlace()
+        var scrolls: [String] = []
+        place.phaseChanged(to: phase)
+        place.keep { scrolls.append("during") }
+        #expect(!place.isKept)
+        // A drag that ends without running on is idle at once.
+        place.phaseChanged(to: .idle)
+        place.keep { scrolls.append("after") }
+        #expect(await eventually { !place.isKept })
+        #expect(scrolls == ["after", "after", "after"])
     }
 
     @Test func nothingScrollsAfterACancel() async throws {

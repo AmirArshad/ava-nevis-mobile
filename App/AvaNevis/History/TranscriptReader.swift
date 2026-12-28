@@ -62,10 +62,8 @@ struct TranscriptReader<Header: View>: View {
             .contentMargins(.top, typeSize.isAccessibilitySize ? AvaTheme.gap : 0, for: .scrollContent)
             .scrollDismissesKeyboard(.interactively)
             .onScrollPhaseChange { _, phase in
-                guard phase == .tracking || phase == .interacting else { return }
-                isFollowing = false
-                // The page is the person's now.
-                place.cancel()
+                place.phaseChanged(to: phase)
+                if phase == .tracking || phase == .interacting { isFollowing = false }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { place.height = $0 }
             .onAppear { open(on: page) }
@@ -73,6 +71,7 @@ struct TranscriptReader<Header: View>: View {
             .onDisappear {
                 if place.isOpening { hasOpened = false }
                 place.cancel()
+                place.phaseChanged(to: .idle)
             }
             .onChange(of: player.cursor?.index) { _, index in
                 // Only the numbers of the lines have changed, and not what is playing.
@@ -161,16 +160,27 @@ final class ReadingPlace {
     /// The passage is being held where it is; playback does not move the page meanwhile.
     var isKept: Bool { move == .keeping }
 
+    /// The person moves the page, also while it runs on after the finger has left.
+    private var isMovedByHand = false
+
+    /// A touch ends whatever scroll is on its way: the page is the person's now.
+    func phaseChanged(to phase: ScrollPhase) {
+        // A drag can end without running on, and is then idle at once.
+        isMovedByHand = phase == .tracking || phase == .interacting || phase == .decelerating
+        if phase == .tracking || phase == .interacting { cancel() }
+    }
+
     /// Takes the place of whatever scroll is on its way.
     func open(_ scroll: @escaping @MainActor () -> Void) {
         // The lazy column has to exist before it can be scrolled.
         start(.opening, after: [50], scroll)
     }
 
-    /// Nothing while another scroll is on its way.
+    /// Nothing while another scroll is on its way, or while the person moves the page: it would
+    /// be pulled from under the finger, and the passage to keep is no longer the one from before.
     func keep(_ scroll: @escaping @MainActor () -> Void) {
         // Once the new lines are there, and again when they have their heights.
-        if move == nil { start(.keeping, after: [0, 60, 120], scroll) }
+        if move == nil, !isMovedByHand { start(.keeping, after: [0, 60, 120], scroll) }
     }
 
     func cancel() {
