@@ -146,17 +146,16 @@ extension RecordNoticeContent {
     init(_ result: ImportResult, device: String, canOpenHistory: Bool) {
         switch result {
         case .saved(let saved):
-            self.init(
-                place: .banner, tone: saved.recording.isSilent ? .warning : .success, title: ImportWording.saved,
-                detail: saved.recording.isSilent ? ImportWording.silent : nil,
-                outcome: saved.transcription.map { Outcome($0, device: device) },
-                actions: canOpenHistory ? [.openInHistory, .dismiss] : [.dismiss]
+            self = .saved(
+                title: ImportWording.saved,
+                caution: saved.recording.isSilent ? (line: ImportWording.silent, detail: ImportWording.silent) : nil,
+                outcome: saved.transcription, device: device, canOpenHistory: canOpenHistory
             )
         case .refused(let sentence):
-            self.init(place: .card, tone: .error, title: ImportWording.refused, detail: sentence, actions: [.dismiss])
+            self = .card(.error, title: ImportWording.refused, detail: sentence, actions: [.dismiss])
         case .unfinished(let titles):
-            self.init(place: .card, tone: .warning, title: ImportWording.unfinished(titles),
-                      detail: ImportWording.chooseAgain(count: titles.count), actions: [.dismiss])
+            self = .card(.warning, title: ImportWording.unfinished(titles),
+                         detail: ImportWording.chooseAgain(count: titles.count), actions: [.dismiss])
         }
     }
 }

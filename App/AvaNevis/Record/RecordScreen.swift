@@ -69,6 +69,8 @@ private struct RecordContent: View {
     @State private var scroll = ScrollPosition(edge: .top)
     /// Of everything between the bars.
     @State private var height: CGFloat = 0
+    /// Of the status and the notice above it.
+    @State private var usedHeadHeight: CGFloat = 0
 
     /// What `refreshPlan()` depends on.
     private struct Choices: Equatable {
@@ -101,7 +103,8 @@ private struct RecordContent: View {
             .multilineTextAlignment(.center)
             .frame(maxWidth: AvaTheme.columnWidth)
             .padding(.horizontal, AvaTheme.inset)
-            .padding(.top, topSpace)
+            // A tall card grows into the room above before it moves the timer.
+            .padding(.top, isLarge ? topSpace : max(AvaTheme.gap, topSpace - max(0, usedHeadHeight - headHeight)))
             .padding(.bottom, AvaTheme.inset)
             .frame(maxWidth: .infinity)
         }
@@ -168,9 +171,12 @@ private struct RecordContent: View {
     private var isLarge: Bool { typeSize.isAccessibilitySize }
 
     /// The room above the timer, the same in every state: for the status, and above it the
-    /// banner of a saved recording or the sentence of a warning. The timer and all below it
+    /// notice of a saved recording or the sentence of a warning. The timer and all below it
     /// stay where they are when a recording starts, pauses or is saved.
     @ScaledMetric private var headHeight: CGFloat = 174
+    /// The upper part of that room, in whose middle the row of a saved recording stands,
+    /// however many lines it has.
+    @ScaledMetric private var noticeRoom: CGFloat = 112
     /// What the page and its controls take on a phone without the trace.
     @ScaledMetric private var heightWithoutTrace: CGFloat = 472
 
@@ -195,12 +201,22 @@ private struct RecordContent: View {
 
     /// The status, close to the timer, and above it what the last recording came to.
     private func head(_ display: RecordDisplay, _ notice: RecordNoticeContent?) -> some View {
-        // A banner with a reason is taller, and takes some of the room below it.
-        VStack(spacing: isLarge ? AvaTheme.inset : notice?.detail == nil ? 28 : 20) {
-            if let notice { noticeView(notice) }
-            RecordStatusBlock(line: display.line)
+        let status = RecordStatusBlock(line: display.line)
+        return Group {
+            if let notice, notice.place == .row, !isLarge {
+                VStack(spacing: 0) {
+                    noticeView(notice).frame(maxWidth: .infinity, minHeight: noticeRoom)
+                    status.frame(minHeight: headHeight - noticeRoom, alignment: .bottom)
+                }
+            } else {
+                VStack(spacing: AvaTheme.inset) {
+                    if let notice { noticeView(notice) }
+                    status
+                }
+                .frame(minHeight: isLarge ? nil : headHeight, alignment: .bottom)
+            }
         }
-        .frame(minHeight: isLarge ? nil : headHeight, alignment: .bottom)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { usedHeadHeight = $0 }
     }
 
     @ViewBuilder private var retry: some View {
@@ -397,6 +413,7 @@ private struct RecordStatusBlock: View {
 }
 
 struct SettingsButton: View {
+    var minSize = RecordControls.soleSize
     @Environment(\.openURL) private var openURL
 
     var body: some View {
@@ -405,7 +422,7 @@ struct SettingsButton: View {
         } label: {
             Label("Open Settings", systemImage: "gearshape")
         }
-        .contentButton(.primary, minSize: RecordControls.soleSize)
+        .contentButton(.primary, minSize: minSize)
         .accessibilityHint("Opens the AvaNevis page in Settings")
     }
 }

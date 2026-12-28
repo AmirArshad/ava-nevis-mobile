@@ -15,6 +15,8 @@ struct RecordDebugHost: View {
         case idle, reminder, recording, paused, interrupted, noaudio, storage, saved, recovery
         /// Saved with an engine chosen, and what became of the transcription.
         case savedwaiting, savedfailed, savedtranscribed
+        /// Waiting for its turn, running, done without a word, and not queued.
+        case savedqueued, savedtranscribing, savednospeech, savednotqueued
         case savedearly
         /// The save fails, and the audio can be recovered.
         case notsaved
@@ -23,7 +25,10 @@ struct RecordDebugHost: View {
             switch self {
             case .savedwaiting: .waiting(.needsModelSetup)
             case .savedfailed: .failed(code: "ENGINE_FAILED", message: "The model could not read the audio.")
-            case .savedtranscribed: .completed
+            case .savedtranscribed, .savednospeech: .completed
+            case .savedqueued: .waiting(.deviceBusy)
+            case .savedtranscribing: .running(fraction: 0.4)
+            case .savednotqueued: .waiting(.queued)
             default: nil
             }
         }
@@ -111,7 +116,13 @@ struct RecordDebugStage {
             configuration: configuration
         )
         let services = AppServices(
-            recorder: recorder, library: library, transcription: NoTranscription(job: state.job), models: NoModels(),
+            recorder: recorder, library: library,
+            transcription: NoTranscription(
+                job: state.job,
+                silentLibrary: state == .savednospeech ? library : nil,
+                refuses: state == .savednotqueued
+            ),
+            models: NoModels(),
             audioDecoder: AudioFileDecoder(), directories: directories
         )
         let suite = "RecordPreview"
@@ -136,7 +147,9 @@ struct RecordDebugStage {
         switch state {
         case .recording: await model.mark()
         case .paused: await model.togglePause()
-        case .saved, .savedwaiting, .savedfailed, .savedtranscribed, .notsaved: await model.stop()
+        case .saved, .savedwaiting, .savedfailed, .savedtranscribed, .savedqueued, .savedtranscribing,
+             .savednospeech, .savednotqueued, .notsaved:
+            await model.stop()
         default: break
         }
     }
@@ -178,13 +191,24 @@ private struct NoEncoder: AudioEncoderFactory {
 /// recording and always gives that answer.
 private struct NoTranscription: TranscriptionService {
     var job: TranscriptionJobState?
+    /// Gets a transcript without a word for every recording it takes.
+    var silentLibrary: (any RecordingLibrary)?
+    var refuses = false
     func engines() async -> [EngineDescriptor] {
         job == nil ? [] : [EngineDescriptor(id: .parakeetV3, name: "Parakeet v3", summary: "", languages: [], requiredModel: nil)]
     }
     func availability(of engine: EngineID, language: String?) async -> EngineAvailability { .needsSetup }
     func enqueue(_ id: RecordingID, request: TranscriptionRequest) async throws(TranscriptionError) {
         if job == nil { throw .engineUnavailable(request.engine, .needsSetup) }
+        if refuses { throw .engineFailed("The engine stopped before it could start.") }
+        try? await silentLibrary?.saveTranscript(Self.silence, for: id)
     }
+
+    private static let silence = Transcript(
+        segments: [], language: nil, duration: 4,
+        engineRun: EngineRun(engine: .parakeetV3, engineLabel: "Parakeet v3", model: "preview",
+            deviceModel: "preview", osVersion: "26", appVersion: "1", completedAt: .now)
+    )
     func cancel(_ id: RecordingID) async {}
     func dropJobIfDeleted(_ id: RecordingID) async {}
     func resumePending() async {}

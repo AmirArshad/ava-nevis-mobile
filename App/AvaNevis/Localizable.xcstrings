@@ -1,6 +1,42 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Choice saved, but unfinished recordings and temporary files may still be in backups. AvaNevis will try again when it next opens." : {
+
+    },
+    "Choose an engine to transcribe" : {
+
+    },
+    "Collapsed" : {
+
+    },
+    "Couldn’t write audio to storage" : {
+
+    },
+    "Cut off before you stopped it" : {
+
+    },
+    "Ended early, saved" : {
+
+    },
+    "Expanded" : {
+
+    },
+    "Interrupted and couldn’t continue" : {
+
+    },
+    "Set up %@ to transcribe" : {
+
+    },
+    "The microphone was lost" : {
+
+    },
+    "Transcribing…" : {
+
+    },
+    "Transcript ready" : {
+
+    },
     "“%@” has no complete audio file" : {
 
     },
@@ -649,9 +685,6 @@
 
     },
     "Checking what is installed" : {
-
-    },
-    "Choice saved, but unfinished recordings and temporary files may still be in backups. AvaNevis tries again when it next starts." : {
 
     },
     "Choose a language" : {

@@ -127,25 +127,35 @@ import UniformTypeIdentifiers
 
     // MARK: Results
 
-    @Test func aSavedImportIsTheBannerOfRecord() {
+    @Test func aSavedImportIsTheRowOfRecord() {
         func content(_ outcome: TranscriptionOutcome?, isSilent: Bool = false, canOpenHistory: Bool = true) -> RecordNoticeContent {
             var recording = ScriptedImporter.sampleRecording
             recording.isSilent = isSilent
             return RecordNoticeContent(.saved(.init(recording: recording, transcription: outcome)), device: "iPhone", canOpenHistory: canOpenHistory)
         }
         let plain = content(.queued(engine: "P", state: .waiting(.queued)))
-        #expect(plain.place == .banner)
-        #expect(plain.tone == .success)
+        #expect(plain.place == .row)
+        #expect(plain.tone == .neutral)
+        #expect(plain.symbol == "clock")
         #expect(plain.title == "Import saved")
+        #expect(plain.line == "Waiting to transcribe")
+        #expect(plain.spoken == "Import saved. Waiting to transcribe on this iPhone with P.")
         #expect(plain.detail == nil)
-        #expect(plain.outcome == .init(.queued(engine: "P", state: .waiting(.queued)), device: "iPhone"))
         #expect(plain.actions == [.openInHistory, .dismiss])
-        #expect(content(nil, canOpenHistory: false).actions == [.dismiss])
+
+        let unknown = content(nil, canOpenHistory: false)
+        #expect(unknown.line == nil)
+        #expect(unknown.symbol == "checkmark.circle")
+        #expect(unknown.spoken == "Import saved.")
+        #expect(unknown.actions == [.dismiss])
 
         let silent = content(.audioOnly, isSilent: true)
-        #expect(silent.place == .banner)
+        #expect(silent.place == .row)
         #expect(silent.tone == .warning)
+        #expect(silent.symbol == "exclamationmark.triangle")
+        #expect(silent.line == "This file has no audible sound.")
         #expect(silent.detail == "This file has no audible sound.")
+        #expect(silent.spoken == "Import saved. This file has no audible sound. Audio only, not transcribed.")
         #expect(silent.actions == [.openInHistory, .dismiss])
     }
 
@@ -153,11 +163,15 @@ import UniformTypeIdentifiers
         let refused = RecordNoticeContent(.refused("Why."), device: "iPhone", canOpenHistory: true)
         #expect(refused.place == .card)
         #expect(refused.tone == .error)
+        #expect(refused.title == "Not imported")
+        #expect(refused.line == "Why.")
         #expect(refused.detail == "Why.")
+        #expect(refused.spoken == "Not imported Why.")
         #expect(refused.actions == [.dismiss])
         let one = RecordNoticeContent(.unfinished(["X"]), device: "iPhone", canOpenHistory: true)
         #expect(one.title == "The import of “X” did not finish.")
-        #expect(one.detail == "Choose the file again to import it.")
+        #expect(one.symbol == "exclamationmark.triangle")
+        #expect(one.line == "Choose the file again to import it.")
         #expect(RecordNoticeContent(.unfinished(["X", "Y"]), device: "iPhone", canOpenHistory: true).title
             == "The imports of “X” and “Y” did not finish.")
     }
