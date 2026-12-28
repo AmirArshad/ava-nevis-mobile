@@ -28,6 +28,7 @@ import Testing
         let others: [RecordingReply] = [
             .startedWithoutAudio, .startWaitsInApp, .startNotShown, .startWaitsForUnlock, .startNeedsSetup, .nothingToSave, .nothingRecording, .paused,
             .alreadyPaused, .notMarkedWhile(.paused), .notMarkedWhile(.interrupted), .busy(.starting), .busy(.stopping),
+            .endedUnsaved,
         ]
         for reply in claims { #expect(String(localized: reply.text).hasPrefix("Recording")) }
         for reply in others {

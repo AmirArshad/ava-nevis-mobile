@@ -690,7 +690,7 @@ import Testing
             let saved = try #require(bench.library.saved.first)
             #expect(result == .marked(try #require(saved.capture.markers.first)))
         } else {
-            #expect(result == .notMarked(.stopping))
+            #expect(result == .endedUnsaved)
             #expect(bench.library.saved.isEmpty)
         }
     }

@@ -170,6 +170,15 @@ private struct CannotOpen: Error {}
         await app.set(mark: .notMarked(.paused))
         #expect(await RecordingCommands(app).mark() == .notMarkedWhile(.paused))
     }
+
+    /// Nothing is being saved then, so it must not be said.
+    @Test func aRecordingThatEndedWithoutAudioIsNotCalledBeingSaved() async {
+        let app = ActionsDouble(.recording)
+        await app.set(mark: .endedUnsaved)
+        let reply = await RecordingCommands(app).mark()
+        #expect(reply == .endedUnsaved)
+        #expect(String(localized: reply.text).contains("nothing was saved"))
+    }
 }
 
 @Suite struct ToggleTests {

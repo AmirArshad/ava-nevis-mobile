@@ -406,13 +406,13 @@ public actor CaptureRecorder: Recorder {
         // Can change the phase, or end the recording.
         drain()
         guard let s = current else { return .notMarked(.idle) }
-        guard s.phase == .recording else { return .notMarked(s.phase) }
+        guard s.phase == .recording else { return s.endedWithoutAudio ? .endedUnsaved : .notMarked(s.phase) }
         let position = s.position
         mark(s)
         // Writing can have ended the recording. The marker goes into what is saved then,
         // unless no audio ever reached the disk: then nothing is saved.
         guard s.storageRanOut else { return .marked(position) }
-        guard s.writer.manifest.frames > 0 else { return .notMarked(s.phase) }
+        guard !s.endedWithoutAudio else { return .endedUnsaved }
         return .marked(min(position, s.writer.manifest.duration))
     }
 
@@ -1696,6 +1696,8 @@ private final class Session {
     var liveEncoderIsGone = false
     /// No write is tried any more.
     var storageRanOut = false
+    /// And none was successful before: there is nothing to save.
+    var endedWithoutAudio: Bool { storageRanOut && writer.manifest.frames == 0 }
 
     /// When the last chunk ended, on the recorder's clock.
     var audioEnd: TimeInterval

@@ -19,6 +19,8 @@ public enum RecordingReply: Hashable, Sendable {
     case resumed
     case marked(TimeInterval)
     case notMarkedWhile(RecorderPhase)
+    /// Audio could not be written, and none had been.
+    case endedUnsaved
     /// Nothing was changed because the recorder is between two states.
     case busy(RecorderPhase)
 
@@ -52,6 +54,7 @@ public enum RecordingReply: Hashable, Sendable {
         case .marked(let position): "Moment marked at \(Self.spoken(position))."
         case .notMarkedWhile(.paused): "Not marked. The recording is paused."
         case .notMarkedWhile: "Not marked. The recording is interrupted."
+        case .endedUnsaved: "Not marked. Audio could not be written, so the recording ended and nothing was saved."
         }
     }
 

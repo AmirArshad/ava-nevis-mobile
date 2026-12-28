@@ -118,6 +118,7 @@ public struct RecordingCommands: Sendable {
         // nothing is being recorded, so it is said instead.
         switch await actions.mark() {
         case .marked(let position): .marked(position)
+        case .endedUnsaved: .endedUnsaved
         case .notMarked(.idle): .nothingRecording
         case .notMarked(let phase) where phase == .paused || phase == .interrupted: .notMarkedWhile(phase)
         case .notMarked(let phase): .busy(phase)

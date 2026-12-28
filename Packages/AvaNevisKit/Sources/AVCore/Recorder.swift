@@ -233,6 +233,9 @@ public enum MarkResult: Hashable, Sendable {
     case marked(TimeInterval)
     /// Nothing was marked: the recorder was in this phase, not recording.
     case notMarked(RecorderPhase)
+    /// Nothing was marked: audio could not be written, which ended the recording before any
+    /// of it reached the disk. Nothing is saved.
+    case endedUnsaved
 }
 
 /// Something the recorder did by itself that the user must be told about, also
