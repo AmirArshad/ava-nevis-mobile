@@ -315,7 +315,7 @@ private struct ImportFilePage: View {
     }
 
     private func space(_ candidate: ImportCandidate) -> some View {
-        let size = candidate.neededBytes.map(ImportWording.size)
+        let size = candidate.neededBytes.map { ImportWording.size($0) }
         return fact("Space needed", symbol: "internaldrive", spoken: size) {
             if let size { Text(verbatim: size) } else { Text("Unknown") }
         }

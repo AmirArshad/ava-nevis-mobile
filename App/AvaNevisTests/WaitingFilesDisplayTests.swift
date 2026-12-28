@@ -163,8 +163,8 @@ import Testing
         #expect(olderText.contains("2026"))
         #expect(olderText.contains("9:15"))
 
-        let size = ImportWording.size(41_200_000)
-        #expect(size.contains("41") && size.contains("MB"), "\(size)")
+        #expect(ImportWording.size(41_200_000, locale: locale) == "41.2 MB")
+        #expect(ImportWording.size(41_200_000, locale: Locale(identifier: "de_DE")).contains("41,2"))
     }
 
     @Test func copyUsesPlainBritishWordingAndNeverNamesPlatform() {

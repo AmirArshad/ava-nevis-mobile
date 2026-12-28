@@ -94,7 +94,7 @@ enum ImportWording {
             : String(localized: "This file has \(candidate.audioTrackCount) audio tracks. The first one is imported.")
     }
 
-    static func size(_ bytes: Int64) -> String { bytes.formatted(.byteCount(style: .file)) }
+    static func size(_ bytes: Int64, locale: Locale = .current) -> String { bytes.formatted(.byteCount(style: .file).locale(locale)) }
 
     static func noRoom(_ candidate: ImportCandidate, device: String) -> String {
         guard let needed = candidate.neededBytes, let free = candidate.freeBytes else {
