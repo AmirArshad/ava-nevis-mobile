@@ -319,7 +319,7 @@ extension FileRecordingLibrary {
     /// Some files could not go back, because others have their names.
     private struct NamesTaken: LocalizedError {
         var names: [String]
-        var errorDescription: String? { "other files have these names: \(names.joined(separator: ", "))" }
+        var errorDescription: String? { "Other files have these names: \(names.joined(separator: ", "))." }
     }
 
     /// Brings every entry in line with the list. All use of Recently Deleted starts here,
@@ -342,7 +342,7 @@ extension FileRecordingLibrary {
             do throws(POSIXError) { data = try place.contents(DeletedEntry.recordName) } catch {
                 // Only "not found" is certain. Without access nothing is known.
                 guard error.code == .ENOENT else {
-                    keepUnread(token, "could not be read and was kept: \(token): \(error.localizedDescription)")
+                    keepUnread(token, "could not be read and was kept: \(token): \(ErrorReason.text(error))")
                     continue
                 }
                 // The record is written first and removed last. Without one the folder is empty.
@@ -362,7 +362,7 @@ extension FileRecordingLibrary {
                 }
             } catch {
                 if error is NamesTaken { settled.conflicting.append(entry) } else { settled.stuck.append(entry) }
-                settled.problems.append("An entry of Recently Deleted could not be settled: \(token): \(error.localizedDescription)")
+                settled.problems.append("An entry of Recently Deleted could not be settled: \(token): \(ErrorReason.text(error))")
             }
         }
         entryState.stuck = Set(settled.stuck.map(\.token))
@@ -491,7 +491,7 @@ extension FileRecordingLibrary {
             guard !settled.isUnsure else { return nil }
             return settled.held.union(settled.stuck.flatMap { $0.files.map(\.name) + ($0.plan?.files.map(\.newName) ?? []) })
         } catch {
-            report.problems.append("Recently Deleted could not be read: \(error.localizedDescription)")
+            report.problems.append("Recently Deleted could not be read: \(ErrorReason.text(error))")
             return nil
         }
     }
@@ -503,7 +503,7 @@ extension FileRecordingLibrary {
             let id = RecordMapping.id(row)
             return try !settleEntries(try load()).stuck.contains { RecordMapping.id($0.row) == id || $0.plan?.id == id }
         } catch {
-            throw error as? LibraryError ?? .writeFailed("Recently Deleted could not be read: \(error.localizedDescription)")
+            throw error as? LibraryError ?? .writeFailed("Recently Deleted could not be read: \(ErrorReason.text(error))")
         }
     }
 
@@ -514,7 +514,7 @@ extension FileRecordingLibrary {
         var rows = try load()
         guard let index = rows.firstIndex(where: { RecordMapping.id($0) == id.rawValue }) else { throw LibraryError.notFound(id) }
         func failure(_ error: any Error) -> LibraryError {
-            error as? LibraryError ?? .writeFailed("The recording could not be deleted: \(error.localizedDescription)")
+            error as? LibraryError ?? .writeFailed("The recording could not be deleted: \(ErrorReason.text(error))")
         }
         // Some of its files can still be in an entry that an earlier try could not undo. What
         // only finds its name taken does not come back by waiting: that entry then stays one of
@@ -826,7 +826,7 @@ extension FileRecordingLibrary {
         func attempt(_ step: () throws -> Void) throws {
             do { try step() } catch {
                 putBack()
-                throw error as? LibraryError ?? .writeFailed("The recording could not be restored: \(error.localizedDescription)")
+                throw error as? LibraryError ?? .writeFailed("The recording could not be restored: \(ErrorReason.text(error))")
             }
         }
 
@@ -1026,7 +1026,7 @@ extension FileRecordingLibrary {
         let rows = try load()
         let settled: Settled
         do { settled = try settleEntries(rows) } catch {
-            throw error as? LibraryError ?? .writeFailed("Recently Deleted could not be read: \(error.localizedDescription)")
+            throw error as? LibraryError ?? .writeFailed("Recently Deleted could not be read: \(ErrorReason.text(error))")
         }
         // The token comes from the folder, so what was passed in is never used as a path.
         guard let token = settled.unreadable.first(where: { $0 == id.rawValue }) else {
@@ -1046,7 +1046,7 @@ extension FileRecordingLibrary {
         }
         let names: [String]
         do { names = try place.names() } catch {
-            throw LibraryError.writeFailed("The entry cannot be opened, so it was not removed: \(error.localizedDescription)")
+            throw LibraryError.writeFailed("The entry cannot be opened, so it was not removed: \(ErrorReason.text(error))")
         }
         guard !rows.contains(where: { misses(names, $0) }) else {
             throw LibraryError.writeFailed("The entry holds files that a recording in the library is missing, so it was not removed.")
@@ -1080,7 +1080,7 @@ extension FileRecordingLibrary {
         // The entry itself will no longer say that a leftover capture is deleted.
         if let session = RecordMapping.sessionID(entry.row), !rows.contains(where: { RecordMapping.sessionID($0) == session }) {
             do { try rememberDeletedCapture(session) } catch {
-                throw LibraryError.writeFailed("The recording could not be removed: \(error.localizedDescription)")
+                throw LibraryError.writeFailed("The recording could not be removed: \(ErrorReason.text(error))")
             }
         }
         try removeForGood(entry.token)
@@ -1098,7 +1098,7 @@ extension FileRecordingLibrary {
                 throw error
             }
         } catch {
-            throw LibraryError.writeFailed("The recording could not be removed: \(error.localizedDescription)")
+            throw LibraryError.writeFailed("The recording could not be removed: \(ErrorReason.text(error))")
         }
         try folder.hooks.cut(.removalDecided)
         try removeContents(removing)

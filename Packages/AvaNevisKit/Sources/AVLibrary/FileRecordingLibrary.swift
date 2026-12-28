@@ -118,7 +118,7 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
         do {
             try DurableFile.createDirectory(url)
         } catch {
-            throw LibraryError.writeFailed("The folder \(url.lastPathComponent) could not be made: \(error.localizedDescription)")
+            throw LibraryError.writeFailed("The folder \(url.lastPathComponent) could not be made: \(ErrorReason.text(error))")
         }
         LibraryFolder.protect(url)
     }
@@ -208,20 +208,20 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
                 let backup = try secureDamage()
                 damage?.backupName = backup
             } catch {
-                throw .notSaved(.damaged("The library file is damaged and could not be backed up, so it was not changed: \(error.localizedDescription)"))
+                throw .notSaved(.damaged("The library file is damaged and could not be backed up, so it was not changed: \(ErrorReason.text(error))"))
             }
         } else if !folder.exists(LibraryFolder.libraryName) {
             // The list was lost, or this is a new library. Old leftovers cannot be judged by it.
-            do { try rememberLeftoversInDoubt() } catch { throw .notSaved(.writeFailed(error.localizedDescription)) }
+            do { try rememberLeftoversInDoubt() } catch { throw .notSaved(.writeFailed(ErrorReason.text(error))) }
         } else {
-            do { try judgeLeftoversByEmptyList() } catch { throw .notSaved(.writeFailed(error.localizedDescription)) }
+            do { try judgeLeftoversByEmptyList() } catch { throw .notSaved(.writeFailed(ErrorReason.text(error))) }
         }
         let data = LibraryContents.serialize(rows)
         cache = nil
         do {
             try folder.write(data, to: LibraryFolder.libraryName)
         } catch {
-            let failure = LibraryError.writeFailed("The library could not be saved: \(error.localizedDescription)")
+            let failure = LibraryError.writeFailed("The library could not be saved: \(ErrorReason.text(error))")
             // The write can fail after its rename. Then the new list is the library already.
             let present = try? Data(contentsOf: folder[LibraryFolder.libraryName])
             if present == data || (present == nil && folder.exists(LibraryFolder.libraryName)) { throw .inDoubt(failure) }
@@ -487,7 +487,7 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
             } catch let error as LibraryError {
                 throw error
             } catch {
-                throw LibraryError.writeFailed("The recording could not be saved: \(error.localizedDescription)")
+                throw LibraryError.writeFailed("The recording could not be saved: \(ErrorReason.text(error))")
             }
             if let bytes = RecordMapping.audioBytes(known), let size = folder.info(audio)?.size, size != bytes {
                 // Encoded again, so the replacement has another size.
@@ -501,7 +501,7 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
         // Deletion is the user's last word.
         let isDeleted: Bool
         do { isDeleted = try isDeletedImport(session) || isDeletedCapture(session) } catch {
-            throw LibraryError.writeFailed("The recording could not be saved: \(error.localizedDescription)")
+            throw LibraryError.writeFailed("The recording could not be saved: \(ErrorReason.text(error))")
         }
         guard !isDeleted else {
             throw LibraryError.writeFailed("This recording was deleted.")
@@ -531,7 +531,7 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
             let intent = CommitIntent(sessionID: session, recordingID: id, audioName: audioName)
             try folder.write(JSONEncoder().encode(intent), to: intentName)
         } catch {
-            throw LibraryError.writeFailed("The recording could not be saved: \(error.localizedDescription)")
+            throw LibraryError.writeFailed("The recording could not be saved: \(ErrorReason.text(error))")
         }
         try folder.hooks.cut(.commitStarted)
 
@@ -545,7 +545,7 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
             )
             try folder.write(Data(note.utf8), to: noteName)
         } catch let error where error is CocoaError || error is POSIXError || error is DurableFile.Failure {
-            throw LibraryError.writeFailed("The recording could not be saved: \(error.localizedDescription)")
+            throw LibraryError.writeFailed("The recording could not be saved: \(ErrorReason.text(error))")
         }
         try folder.hooks.cut(.noteWritten)
 
@@ -585,7 +585,7 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
             try DurableFile.sync(folder[LibraryFolder.libraryName])
             try folder.sync()
         } catch {
-            throw LibraryError.writeFailed("The recording could not be saved: \(error.localizedDescription)")
+            throw LibraryError.writeFailed("The recording could not be saved: \(ErrorReason.text(error))")
         }
         let intentName = CommitIntent.fileName(sessionID: session)
         if folder.exists(intentName) { try removeIntent(intentName) }
@@ -636,7 +636,7 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
             try folder.remove(intentName)
             try folder.sync()
         } catch {
-            throw LibraryError.writeFailed("The unfinished recording could not be removed: \(error.localizedDescription)")
+            throw LibraryError.writeFailed("The unfinished recording could not be removed: \(ErrorReason.text(error))")
         }
     }
 
@@ -652,7 +652,7 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
             try folder.remove(name)
             try folder.sync()
         } catch {
-            throw LibraryError.writeFailed("The recording was saved, but finishing up failed: \(error.localizedDescription)")
+            throw LibraryError.writeFailed("The recording was saved, but finishing up failed: \(ErrorReason.text(error))")
         }
     }
 
@@ -780,7 +780,7 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
             try folder.write(sidecar.serialized(), to: captionsName)
         } catch {
             removeNewFiles()
-            throw LibraryError.writeFailed("The transcript could not be saved: \(error.localizedDescription)")
+            throw LibraryError.writeFailed("The transcript could not be saved: \(ErrorReason.text(error))")
         }
         try folder.hooks.cut(.transcriptWritten)
 
@@ -1064,7 +1064,7 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
                 return url
             } catch {
                 unlink(url.path)
-                throw LibraryError.writeFailed("The export could not be written: \(error.localizedDescription)")
+                throw LibraryError.writeFailed("The export could not be written: \(ErrorReason.text(error))")
             }
         }
     }
@@ -1085,7 +1085,7 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
         do {
             for folder in folders { try Self.setExcludedFromBackup(!included, folder) }
         } catch {
-            throw LibraryError.writeFailed("The backup choice could not be applied: \(error.localizedDescription)")
+            throw LibraryError.writeFailed("The backup choice could not be applied: \(ErrorReason.text(error))")
         }
         includedInBackup = included
     }

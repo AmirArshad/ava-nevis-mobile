@@ -28,10 +28,10 @@ extension FileRecordingLibrary {
                 report.problems.append("Audio files that no recording lists were not looked for.")
             }
             do { try pruneDeletedCaptures(rows) } catch {
-                report.problems.append("The list of deleted captures could not be tidied up: \(error.localizedDescription)")
+                report.problems.append("The list of deleted captures could not be tidied up: \(ErrorReason.text(error))")
             }
             do { try tidyUpNamesInDoubt() } catch {
-                report.problems.append("The list of files to keep could not be tidied up: \(error.localizedDescription)")
+                report.problems.append("The list of files to keep could not be tidied up: \(ErrorReason.text(error))")
             }
             // Write the sound rows back, now that the damaged file has its copy.
             if damage?.backupName != nil, report.imported.isEmpty { try save(rows) }
@@ -195,7 +195,7 @@ extension FileRecordingLibrary {
                     changed = true
                 }
             } catch {
-                report.problems.append("\(original) could not be settled: \(error.localizedDescription)")
+                report.problems.append("\(original) could not be settled: \(ErrorReason.text(error))")
             }
         }
         let left = condemned.filter(folder.exists)
@@ -204,7 +204,7 @@ extension FileRecordingLibrary {
             // Without its note a file could only be kept, so the note goes last.
             if let deleted, left.isDisjoint(with: deleted) { try folder.remove(DeletionNote.name) }
         } catch {
-            report.problems.append("An interrupted delete could not be finished: \(error.localizedDescription)")
+            report.problems.append("An interrupted delete could not be finished: \(ErrorReason.text(error))")
         }
         return left
     }
@@ -296,7 +296,7 @@ extension FileRecordingLibrary {
                     try folder.remove(name)
                     continue
                 } catch {
-                    report.problems.append("\(intent.audioName) could not be settled: \(error.localizedDescription)")
+                    report.problems.append("\(intent.audioName) could not be settled: \(ErrorReason.text(error))")
                 }
             }
             waiting.insert(intent.audioName)

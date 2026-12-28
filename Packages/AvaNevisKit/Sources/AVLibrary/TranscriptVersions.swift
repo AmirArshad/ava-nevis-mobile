@@ -39,7 +39,7 @@ extension FileRecordingLibrary {
         if let text = transcriptText(row) { return text }
         if let name = RecordMapping.fileName(row, "transcriptPath"), folder.info(name) != nil {
             do throws(POSIXError) { _ = try folder.contents(name) } catch {
-                throw LibraryError.writeFailed("The saved transcript could not be read: \(error.localizedDescription)")
+                throw LibraryError.writeFailed("The saved transcript could not be read: \(ErrorReason.text(error))")
             }
         }
         return nil
@@ -161,7 +161,7 @@ extension FileRecordingLibrary {
             try folder.write(JSONEncoder().encode(note), to: name)
         } catch {
             // An earlier note is still right, and one that got its name removes nothing that is used.
-            throw LibraryError.writeFailed("The transcripts of this recording could not be changed: \(error.localizedDescription)")
+            throw LibraryError.writeFailed("The transcripts of this recording could not be changed: \(ErrorReason.text(error))")
         }
     }
 
