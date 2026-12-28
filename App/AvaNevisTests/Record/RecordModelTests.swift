@@ -1,6 +1,7 @@
 import AVCore
 import Foundation
 import Testing
+import os
 @testable import AvaNevis
 
 @MainActor
@@ -411,6 +412,46 @@ import Testing
         // `handle` returns when everything is done, so an empty list is final.
         await alerts.handle(.interrupted)
         #expect(await sent.alerts.count == (isActive ? 0 : 2))
+    }
+
+    /// "It resumes when the microphone is free" is not true after the user's pause.
+    @Test func aPauseTakesBackTheInterruptionNotificationAndNothingElse() async {
+        let sent = Mailbox()
+        let withdrawn = OSAllocatedUnfairLock(initialState: 0)
+        let bench = await RecordBench.recording()
+        let alerts = RecordingAlerts(
+            services: bench.services,
+            notifier: RecordingNotifier(post: { await sent.add($0) }, withdraw: { withdrawn.withLock { $0 += 1 } }),
+            isAppActive: { false }
+        )
+        var count: Int { withdrawn.withLock { $0 } }
+        /// The follower has seen a status once the recorder has another listener for it.
+        let listeners = await bench.recorder.statusStreams
+        alerts.start()
+        #expect(await eventually { await bench.recorder.statusStreams > listeners })
+        var status = await bench.recorder.status()
+        func enter(_ phase: RecorderPhase) async {
+            status.phase = phase
+            await bench.recorder.set(status)
+        }
+
+        await enter(.interrupted)
+        await alerts.handle(.interrupted)
+        #expect(count == 0)
+        await enter(.paused)
+        #expect(await eventually { count == 1 })
+
+        // The pause came first: the notification goes as soon as it is out.
+        await alerts.handle(.interrupted)
+        #expect(count == 2)
+
+        await enter(.interrupted)
+        await alerts.handle(.interrupted)
+        await alerts.handle(.endedEarlyUnsaved(CaptureSessionID(), .storageFull))
+        await enter(.paused)
+        try? await Task.sleep(for: .milliseconds(200))
+        #expect(count == 2, "\"ended early\" stays")
+        #expect(await sent.alerts.count == 4)
     }
 
     @Test(arguments: [true, false])

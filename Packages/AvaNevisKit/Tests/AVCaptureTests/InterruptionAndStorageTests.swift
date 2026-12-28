@@ -553,6 +553,66 @@ import Testing
         #expect(gaps.map(\.reason) == [.interruption] && near(gaps.first?.duration, 3600))
     }
 
+    /// Everything that was sent until the recording ends, which a full disk brings about.
+    private func eventsToTheEnd(
+        _ events: AsyncStream<RecorderEvent>, _ bench: Bench, _ recorder: CaptureRecorder
+    ) async -> [RecorderEvent] {
+        bench.disk.failAllWrites(ENOSPC)
+        await bench.record(recorder, seconds: 2)
+        var sent: [RecorderEvent] = []
+        for await event in events {
+            if case .endedEarly = event { break }
+            sent.append(event)
+        }
+        return sent
+    }
+
+    /// Also when the microphone reopened by itself and nothing has arrived from it yet.
+    @Test(arguments: [false, true]) func aResumeAfterTheUsersPauseIsNotAnInterruptionThatEnded(reopened: Bool) async throws {
+        let bench = Bench()
+        let recorder = bench.recorder()
+        let events = await recorder.eventStream()
+        _ = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        bench.source.send(.interruptionBegan)
+        await recorder.settle()
+        if reopened {
+            await bench.pass(recorder, seconds: 5)
+            bench.source.send(.interruptionEnded(shouldResume: true))
+            await recorder.settle()
+            #expect(await recorder.status().phase == .recording)
+        }
+        try await recorder.pause()
+        await bench.pass(recorder, seconds: 5)
+        try await recorder.resume()
+        await bench.record(recorder, seconds: 1)
+        #expect(await eventsToTheEnd(events, bench, recorder) == [.interrupted])
+    }
+
+    /// The pause comes while the interrupted microphone still closes: nobody has been told
+    /// yet, and "it resumes by itself" would be wrong now.
+    @Test func aPauseBeforeTheInterruptionIsToldLeavesItUntold() async throws {
+        let bench = Bench()
+        let source = GatedSource(bench.source)
+        let recorder = bench.recorder(source: source)
+        let events = await recorder.eventStream()
+        let id = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        let closing = source.holdNextClose()
+        bench.source.send(.interruptionBegan)
+        try await until("the microphone closes") { closing.isReached }
+        let pause = Task { try await recorder.pause() }
+        try await until("the pause is taken") { await recorder.status().phase == .paused }
+        closing.open()
+        try await pause.value
+        await bench.pass(recorder, seconds: 5)
+        try await recorder.resume()
+        await bench.record(recorder, seconds: 1)
+        #expect(try bench.manifest(id).gaps.map(\.reason) == [.interruption])
+        #expect(await eventsToTheEnd(events, bench, recorder) == [])
+    }
+
+    /// Audio is dropped only when the disk hangs for a minute, and then it shows.
     @Test func theQueueIsBoundedAndKeepsTheOrder() {
         let clock = ManualClock()
         let inbox = AudioInbox(clock: clock, sampleLimit: 10)

@@ -309,6 +309,11 @@ public actor CaptureRecorder: Recorder {
         commitAndCount(s)
         // That write can have ended the recording.
         guard s.phase == .recording || s.phase == .interrupted else { throw .invalidState(s.phase) }
+        // The user's pause ends what an interruption had to say: that it began, when nobody
+        // has heard that yet, and that the recording goes on by itself. Before `newPlan`,
+        // which sends what is untold.
+        s.interruptionIsUntold = false
+        s.interruptionAnnounced = false
         newPlan(s)
         enter(.paused, s)
         s.outage = nil
