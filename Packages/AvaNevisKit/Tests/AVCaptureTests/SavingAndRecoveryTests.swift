@@ -156,6 +156,49 @@ import Testing
 
     /// The library may have this recording, or may have had it until the user deleted
     /// it, and cannot say. It is not offered then, and a late Recover changes nothing.
+    /// A damaged manifest must not get a folder, or a file elsewhere, taken for the
+    /// recording: the raw pieces are still there.
+    @Test(arguments: ["", ".", "..", "a link", "a folder"])
+    func onlyAPlainFileInTheFolderIsTakenForTheEncodedOne(_ named: String) async throws {
+        let bench = Bench()
+        let crash = CrashPoint(.markedEncoded)
+        let recorder = bench.recorder(hook: crash.hook)
+        let id = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 2)
+        Task { _ = try? await recorder.stop() }
+        await crash.wait()
+
+        var manifest = try bench.manifest(id)
+        var encoded = try #require(manifest.encoded)
+        let folder = bench.folder(id)
+        switch named {
+        case "a link":
+            // To a file elsewhere of the same size.
+            let elsewhere = bench.root.appendingPathComponent("elsewhere")
+            try Data(count: Int(encoded.bytes)).write(to: elsewhere)
+            let file = folder.appendingPathComponent(encoded.fileName)
+            try FileManager.default.removeItem(at: file)
+            try FileManager.default.createSymbolicLink(at: file, withDestinationURL: elsewhere)
+        default:
+            encoded.fileName = named == "a folder" ? "inner" : named
+            if named == "a folder" {
+                try FileManager.default.createDirectory(at: folder.appendingPathComponent("inner"), withIntermediateDirectories: false)
+            }
+            var info = stat()
+            #expect(stat(folder.appendingPathComponent(encoded.fileName).path, &info) == 0)
+            encoded.bytes = Int64(info.st_size)
+            // An empty folder can have no size, and the manifest asks for one.
+            try #require(encoded.bytes > 0 || named == "a folder")
+        }
+        manifest.encoded = encoded
+        try manifest.data().write(to: folder.appendingPathComponent(CaptureFolder.manifestName))
+
+        let next = bench.recorder()
+        #expect(await next.recoverableCaptures().map(\.id) == [id])
+        _ = try await next.recover(id)
+        #expect(isPattern(bench.library.saved.first?.samples, seconds: 2))
+    }
+
     @Test(arguments: [true, false]) func nothingIsRecoveredWhileTheLibraryCannotAnswer(fileIsWhole: Bool) async throws {
         let bench = Bench()
         let crash = CrashPoint(.markedEncoded)

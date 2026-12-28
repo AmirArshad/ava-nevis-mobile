@@ -198,11 +198,16 @@ extension CaptureFolder {
         return isWhole ? total : nil
     }
 
-    /// The encoded file, when the manifest vouches for it and it is unchanged.
+    /// The encoded file, when the manifest vouches for it and it is unchanged. Only a plain
+    /// file in the folder itself: a damaged manifest must not name a folder, and a link
+    /// is not followed.
     private func completeEncodedFile(of manifest: CaptureManifest) -> EncodedAudioFile? {
         guard manifest.state == .encoded, let encoded = manifest.encoded, encoded.bytes > 0,
-              !encoded.fileName.contains("/"),
-              (try? size(of: encoded.fileName)) == encoded.bytes
+              !["", ".", ".."].contains(encoded.fileName), !encoded.fileName.contains("/")
+        else { return nil }
+        var info = stat()
+        guard lstat(url.appendingPathComponent(encoded.fileName).path, &info) == 0,
+              info.st_mode & S_IFMT == S_IFREG, info.st_size == encoded.bytes
         else { return nil }
         return EncodedAudioFile(
             url: url.appendingPathComponent(encoded.fileName),
