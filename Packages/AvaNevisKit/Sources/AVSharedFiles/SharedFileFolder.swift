@@ -114,15 +114,18 @@ public final class SharedFileFolder: SharedFileShelf, @unchecked Sendable {
     /// Sets backup exclusion and file protection on the shared folder if it exists, or creates
     /// nothing if no file has ever been shared. Call at app launch.
     public func ensureProtectedAndExcluded() throws {
-        guard let kind = Self.fileType(of: root) else { return }
+        guard let kind = try Self.presentFileType(of: root) else { return }
         guard kind == S_IFDIR else { throw SharedFileShelfError.unsafePath }
         // Every folder is tried, and then the first error is thrown.
         var failure: (any Error)?
-        for folder in [root, incomingURL, waitingURL, removingURL] where Self.fileType(of: folder) == S_IFDIR {
-            do { try Self.protectAndExclude(folder) } catch {
-                // Gone meanwhile: the Share Extension is another process.
-                if Self.fileType(of: folder) != nil { failure = failure ?? error }
-            }
+        for folder in [root, incomingURL, waitingURL, removingURL] {
+            do {
+                guard try Self.presentFileType(of: folder) == S_IFDIR else { continue }
+                do { try Self.protectAndExclude(folder) } catch {
+                    // Gone meanwhile: the Share Extension is another process.
+                    if try Self.presentFileType(of: folder) != nil { throw error }
+                }
+            } catch { failure = failure ?? error }
         }
         if let failure { throw failure }
     }
@@ -644,6 +647,14 @@ public final class SharedFileFolder: SharedFileShelf, @unchecked Sendable {
         var info = stat()
         guard lstat(url.path, &info) == 0 else { return nil }
         return info.st_mode & S_IFMT
+    }
+
+    /// `nil` only when there is nothing. Any other failure to look is thrown: it says
+    /// nothing about whether there is something.
+    private static func presentFileType(of url: URL) throws -> mode_t? {
+        if let kind = fileType(of: url) { return kind }
+        guard errno == ENOENT else { throw SharedFileShelfError.notReadable }
+        return nil
     }
 
     private static func assertNotSymlink(_ url: URL) throws {

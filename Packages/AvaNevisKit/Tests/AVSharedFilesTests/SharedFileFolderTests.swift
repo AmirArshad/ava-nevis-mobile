@@ -195,6 +195,27 @@ struct SharedFileFolderTests {
         }
     }
 
+    @Test func aSharedFolderThatIsGoneIsNoFailure() async throws {
+        let box = try TempBox()
+        let shelf = SharedFileFolder(root: box.shelfRoot)
+        try shelf.ensureProtectedAndExcluded()
+        _ = try await shelf.receive(from: try box.makeSource())
+        try FileManager.default.removeItem(at: box.shelfRoot.appendingPathComponent("incoming"))
+        try shelf.ensureProtectedAndExcluded()
+    }
+
+    /// Without the right to search a folder, nothing can be said about what is in it.
+    @Test(arguments: [true, false])
+    func aSharedFolderThatCannotBeLookedAtIsAFailure(isTheRootItself: Bool) async throws {
+        let box = try TempBox()
+        let shelf = SharedFileFolder(root: box.shelfRoot)
+        _ = try await shelf.receive(from: try box.makeSource())
+        let closed = isTheRootItself ? box.shelfRoot.deletingLastPathComponent() : box.shelfRoot
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: closed.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: closed.path) }
+        #expect(throws: SharedFileShelfError.notReadable) { try shelf.ensureProtectedAndExcluded() }
+    }
+
     @Test func stopAtEveryStepOfTakingAndRemoving() async throws {
         // Every pre-commit step leaves nothing listed and cleans up on error.
         let preCommitSteps: [SharedFileFolder.Step] = [.incomingFolderCreated, .fileCopied, .fileSynced, .noteWritten]
