@@ -394,14 +394,19 @@ final class ModelSetupModel {
 
     /// Whether the queue is using `engine` right now.
     static func isTranscribing(_ engine: EngineID, services: AppServices) async -> Bool {
-        guard let recordings = try? await services.library.recordings() else { return false }
-        for recording in recordings where recording.transcription == .pending && recording.transcriptionRequest?.engine == engine {
-            switch await services.transcription.jobState(for: recording.id) {
-            case .preparing, .running: return true
-            default: continue
+        let working = await services.transcription.jobStates().filter {
+            switch $0.value {
+            case .preparing, .running: true
+            default: false
             }
         }
-        return false
+        if working.isEmpty { return false }
+        // A job runs and its engine cannot be told. Waiting costs less than removing
+        // a model that is in use.
+        guard let recordings = try? await services.library.recordings() else { return true }
+        return recordings.contains {
+            working[$0.id] != nil && $0.transcription == .pending && $0.transcriptionRequest?.engine == engine
+        }
     }
 }
 
