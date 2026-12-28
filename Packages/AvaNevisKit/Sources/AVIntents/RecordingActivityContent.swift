@@ -150,6 +150,9 @@ public struct RecordingActivityDisplay: Equatable, Sendable {
         case .recording:
             Self("record.circle.fill", .recording, "Recording", Self.storageNote(state.warning),
                  timer: .running(state.timerRange), controls: [.pause, .stop], levels: state.levels)
+        case .paused where state.warning == .writeFailed:
+            Self("exclamationmark.triangle.fill", .warning, "Audio cannot be written", "Paused. Open AvaNevis.",
+                 timer: still, controls: [.resume, .stop])
         case .paused: Self("pause.fill", .neutral, "Paused", timer: still, controls: [.resume, .stop])
         case .interrupted:
             Self("phone.down.fill", .warning, "Interrupted", "Nothing is being recorded.",

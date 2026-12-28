@@ -61,6 +61,16 @@ private func text(_ resource: LocalizedStringResource?) -> String { resource.map
         #expect(!shown.isLive)
     }
 
+    /// A pause does not take a failed write away, and the Record screen says both.
+    @Test func aPauseAfterAFailedWriteSaysSo() {
+        let shown = display(status(.paused, warnings: [.writeFailed]))
+        #expect(text(shown.title) == "Audio cannot be written")
+        #expect(text(shown.detail) == "Paused. Open AvaNevis.")
+        #expect(shown.tone == .warning)
+        #expect(shown.timer == .still(90))
+        #expect(shown.controls == [.resume, .stop])
+    }
+
     @Test(arguments: [
         (RecorderPhase.recording, false, [RecordingActivityDisplay.Control.pause, .stop]),
         (.recording, true, [.pause, .stop]),
