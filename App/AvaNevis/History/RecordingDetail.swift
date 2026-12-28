@@ -45,6 +45,8 @@ final class RecordingDetailModel {
     /// Loads can overtake each other: only one asked for after the last that counted is used.
     @ObservationIgnored private var asked = 0
     @ObservationIgnored private var answered = 0
+    /// Loads that have not ended.
+    @ObservationIgnored private var loading = 0
 
     @ObservationIgnored private let library: any RecordingLibrary
     @ObservationIgnored private let transcription: any TranscriptionService
@@ -68,7 +70,8 @@ final class RecordingDetailModel {
             group.addTask {
                 for await change in changes {
                     switch change {
-                    case .updated(self.id), .deleted(self.id), .reloaded: await self.load()
+                    case .updated(self.id): await self.load(isUpdate: true)
+                    case .deleted(self.id), .reloaded: await self.load()
                     default: break
                     }
                 }
@@ -86,14 +89,24 @@ final class RecordingDetailModel {
         if job == state { failureDetail = detail }
     }
 
-    func load() async {
+    /// - Parameter isUpdate: the library said this recording changed. Without it,
+    ///   everything is read.
+    func load(isUpdate: Bool = false) async {
         asked += 1
         let turn = asked
+        loading += 1
+        defer { loading -= 1 }
         do {
             guard let loaded = try await library.recording(id) else {
                 guard turn > answered else { return }
                 answered = turn
                 phase = .gone
+                return
+            }
+            if isUpdate, onlyNameChanged(to: loaded) {
+                guard turn > answered else { return }
+                answered = turn
+                recording = loaded
                 return
             }
             var text: Transcript?
@@ -102,22 +115,46 @@ final class RecordingDetailModel {
             let found = text == nil ? nil : try? await speakerLibrary.speakers(for: id)
             let canFind = text?.segments.isEmpty == false ? (try? await speakerLibrary.speakerSource(for: id)) != nil : false
             let older = try? await library.transcriptVersionCount(for: id)
+            let comparedWith = answered
+            let page = await Self.page(text, found, loaded, shown: (transcript, timeline))
             guard turn > answered else { return }
+            // Another load answered during the comparison, which is then of no use.
+            let isStale = answered != comparedWith
             answered = turn
+            // No await from here on: what is shown together changes together.
             recording = loaded
             if olderCount != older { olderCount = older }
-            if transcript != text { transcript = text }
+            if isStale || page.isNewText { transcript = text }
             if speakers != found { speakers = found }
             if canFindSpeakers != canFind { canFindSpeakers = canFind }
             transcriptProblem = problem
-            let next = ReadingTimeline(segments: text?.segments ?? [], gaps: loaded.gaps, markers: loaded.markers, labels: found?.lines ?? [])
-            if timeline != next { timeline = next }
+            if isStale || page.isNewTimeline { timeline = page.timeline }
             phase = .ready
         } catch {
             guard turn > answered else { return }
             answered = turn
             phase = .failed(HistoryText.message(for: error))
         }
+    }
+
+    /// The name or the tag explains the whole change, and the content stays as read.
+    /// An equal recording changed somewhere it does not show: speakers, a summary, a
+    /// kept transcript. Not while another load is on its way, whose content this one
+    /// would overtake.
+    private func onlyNameChanged(to loaded: Recording) -> Bool {
+        guard loading == 1, phase == .ready, transcriptProblem == nil, var known = recording, known != loaded else { return false }
+        known.title = loaded.title
+        known.tag = loaded.tag
+        return known == loaded
+    }
+
+    /// Off the main actor: hours of text take a while to put in order and to compare.
+    @concurrent private nonisolated static func page(
+        _ text: Transcript?, _ found: RecordingSpeakers?, _ recording: Recording, shown: (Transcript?, ReadingTimeline)
+    ) async -> (timeline: ReadingTimeline, isNewText: Bool, isNewTimeline: Bool) {
+        let timeline = ReadingTimeline(segments: text?.segments ?? [], gaps: recording.gaps, markers: recording.markers,
+                                       labels: found?.lines ?? [])
+        return (timeline, text != shown.0, timeline != shown.1)
     }
 }
 

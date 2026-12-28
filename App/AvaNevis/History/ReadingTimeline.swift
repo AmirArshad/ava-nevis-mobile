@@ -81,6 +81,11 @@ struct ReadingTimeline: Hashable, Sendable {
             .map(\.element.1)
     }
 
+    /// Made off the main actor, for hours of text.
+    @concurrent static func made(segments: [TranscriptSegment], gaps: [CaptureGap], markers: [TimeInterval]) async -> ReadingTimeline {
+        ReadingTimeline(segments: segments, gaps: gaps, markers: markers)
+    }
+
     /// The line a search hit at `position` points to.
     func lineIndex(startingNear position: TimeInterval) -> Int? {
         LineCursor(at: position + 0.001, in: lines)?.index

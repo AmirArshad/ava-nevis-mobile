@@ -169,6 +169,63 @@ private func line(_ start: Double, _ end: Double, _ text: String = "x", speaker:
     }
 }
 
+@MainActor @Suite struct RecordingDetailUpdateTests {
+    private let id = RecordingID("a")
+    private let library = LibraryDouble([sample("a", title: "Old", status: .completed)])
+
+    private func text(_ words: String) -> Transcript {
+        Transcript(segments: [line(0, 1, words)], language: nil, duration: 1, engineRun: run)
+    }
+
+    private func following(_ body: (RecordingDetailModel) async throws -> Void) async throws {
+        await library.set(text("before"), for: id)
+        let model = RecordingDetailModel(id: id, library: library, transcription: TranscriptionDouble())
+        let task = Task { await model.run() }
+        defer { task.cancel() }
+        #expect(await eventually { model.phase == .ready })
+        try await body(model)
+    }
+
+    @Test func aRenameDoesNotReadTheTranscriptAgain() async throws {
+        try await following { model in
+            try await library.rename(id, to: "New")
+            #expect(await eventually { model.recording?.title == "New" })
+            // The next change is read in full, so by then the rename has been dealt with.
+            await library.set(text("after"), for: id)
+            await library.send(.updated(id))
+            #expect(await eventually { model.timeline.lines.first?.text == "after" })
+            #expect(await library.transcriptReads == 2)
+        }
+    }
+
+    /// A speaker named in another window, say: the recording is the same as before.
+    @Test func anUpdateThatDoesNotShowInTheRecordingReadsEverything() async throws {
+        try await following { model in
+            await library.set(text("after"), for: id)
+            await library.send(.updated(id))
+            #expect(await eventually { model.transcript?.segments.first?.text == "after" })
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aLoadOvertakenByARenameStillArrives() async throws {
+        await library.set(text("before"), for: id)
+        let model = RecordingDetailModel(id: id, library: library, transcription: TranscriptionDouble())
+        await model.load()
+        await library.set(text("after"), for: id)
+        var held = await library.holdNextTranscript().makeAsyncIterator()
+        let older = Task { await model.load() }
+        let answer = try #require(await held.next())
+
+        try await library.rename(id, to: "New")
+        await model.load(isUpdate: true)
+        answer.resume()
+        await older.value
+        #expect(model.recording?.title == "New")
+        #expect(model.transcript?.segments.first?.text == "after")
+        #expect(model.timeline.lines.first?.text == "after")
+    }
+}
+
 @MainActor @Suite struct ShareTests {
     @Test func fileNamesAreSafe() {
         #expect(ShareModel.fileName("Plan: A/B?") == "Plan A B")

@@ -296,7 +296,7 @@ private struct OlderTranscriptReader: View {
         private func load() async {
             do {
                 let transcript = try await model.transcript(version.id)
-                let timeline = ReadingTimeline(segments: transcript.segments, gaps: recording.gaps, markers: recording.markers)
+                let timeline = await ReadingTimeline.made(segments: transcript.segments, gaps: recording.gaps, markers: recording.markers)
                 player.show(timeline.lines)
                 phase = .ready(timeline)
             } catch {
