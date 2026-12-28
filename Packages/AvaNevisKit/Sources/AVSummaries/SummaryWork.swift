@@ -261,10 +261,35 @@ struct SummaryWork: Sendable {
 enum SpokenLanguage {
     /// From the words, and from what the transcript says when the words do not tell.
     static func of(_ source: SummarySource) -> String? {
-        let text = source.segments.lazy.map(\.text).joined(separator: " ")
-        let found = guess(String(text.prefix(20_000)))
+        let found = guess(sample(source.segments.lazy.map(\.text), characters: 20_000))
         if let found, found.confidence > 0.65 { return found.language }
         return source.language ?? found?.language
+    }
+
+    /// The first characters of the texts with spaces between them, without putting together
+    /// more of a long transcript than that takes.
+    static func sample(_ texts: some Sequence<String>, characters: Int) -> String {
+        var sample = ""
+        // Added up from the parts. Two characters can become one where parts meet, so the
+        // whole is counted once this says there is enough.
+        var about = 0
+        var wanted = characters + 1
+        var isFirst = true
+        for text in texts {
+            if !isFirst {
+                sample += " "
+                about += 1
+            }
+            isFirst = false
+            sample += text
+            about += text.count
+            guard about >= wanted else { continue }
+            let count = sample.count
+            // One more than is taken: what follows can still change the last one.
+            if count > characters { break }
+            wanted = about + characters + 1 - count
+        }
+        return String(sample.prefix(characters))
     }
 
     static func guess(_ text: String) -> (language: String, confidence: Double)? {

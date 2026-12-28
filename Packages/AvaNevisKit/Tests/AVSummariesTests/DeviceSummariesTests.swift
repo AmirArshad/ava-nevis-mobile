@@ -103,6 +103,30 @@ import Testing
         #expect(saved.text.overview.components(separatedBy: "Somebody spoke.").count == saved.facts.pieces + 1)
     }
 
+    // MARK: The language
+
+    @Test func theSampleIsTheStartOfTheJoinedText() {
+        // Among them parts where two characters become one at the space between them.
+        let parts = ["", "Hello there.", "\u{301}", "a\r", "\nb", "\u{600}", "né", "👨‍👩‍👧", "\u{200D}x", "", String(repeating: "long ", count: 30), "end"]
+        let lists = [[], [""], ["", ""], parts, Array(parts.reversed()), Array(repeating: "\u{301}", count: 40), Array(repeating: "\u{600}", count: 40)]
+        for list in lists {
+            let joined = list.joined(separator: " ")
+            for limit in 0...(joined.count + 2) {
+                #expect(SpokenLanguage.sample(list, characters: limit).unicodeScalars.elementsEqual(joined.prefix(limit).unicodeScalars), "\(list) \(limit)")
+            }
+        }
+    }
+
+    @Test func theSampleReadsNoMoreThanItNeeds() {
+        var read = 0
+        let texts = (0..<100_000).lazy.map { _ in
+            read += 1
+            return "0123456789"
+        }
+        #expect(SpokenLanguage.sample(texts, characters: 20_000).count == 20_000)
+        #expect(read < 2000)
+    }
+
     // MARK: Questions
 
     @Test func aQuestionMarkInAWithheldLineDoesNotCount() async throws {
