@@ -634,19 +634,22 @@ import Testing
         report(0.75)
         try await eventually("the next report") { await shown() == 0.75 }
         for worse in [0.6, -1, .nan, .infinity, 0.751] { report(worse) }
-        report(1)
-        try await eventually("the end") { await shown() == 1 }
         await assets.cancel(language: "de")
         await #expect(throws: ModelSetupError.cancelled) { try await first.value }
 
-        report(0.9)
+        report(0.8)
         #expect(await shown() == nil)
         let second = Task { try await assets.install(language: "de") }
         try await eventually("the second install reports") { await shown() == 0.5 }
-        // From the first install: ignored by the newer one.
+        // From the first install, and news to it: ignored by the newer one, or its own next
+        // report would be a step back.
         report(0.95)
         try await Task.sleep(for: .milliseconds(20))
-        #expect(await shown() == 0.5)
+        let own = try #require(await system.reports.last)
+        own(0.6)
+        try await eventually("the second install's own report") { await shown() == 0.6 }
+        own(1)
+        try await eventually("the end") { await shown() == 1 }
         await assets.cancel(language: "de")
         await #expect(throws: ModelSetupError.cancelled) { try await second.value }
     }
