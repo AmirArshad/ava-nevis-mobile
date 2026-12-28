@@ -495,4 +495,20 @@ import Testing
         try await library.setIncludedInDeviceBackup(true)
         #expect(try excluded(files.directories.recordings) == false)
     }
+
+    /// A locked folder refuses the attribute.
+    @Test(arguments: [true, false])
+    func aBackupChoiceThatFailsHalfwayChangesNothing(included: Bool) async throws {
+        let files = try TestLibrary()
+        let library = files.open()
+        try await library.setIncludedInDeviceBackup(!included)
+        let locked = files.directories.recentlyDeleted
+        #expect(chflags(locked.path, UInt32(UF_IMMUTABLE)) == 0)
+        defer { chflags(locked.path, 0) }
+        await #expect(throws: LibraryError.self) { try await library.setIncludedInDeviceBackup(included) }
+        for folder in [files.directories.recordings, locked] {
+            let values = try URL(fileURLWithPath: folder.path).resourceValues(forKeys: [.isExcludedFromBackupKey])
+            #expect(values.isExcludedFromBackup == included)
+        }
+    }
 }

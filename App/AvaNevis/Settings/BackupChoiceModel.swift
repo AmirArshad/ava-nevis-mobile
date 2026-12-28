@@ -19,7 +19,8 @@ final class BackupChoiceModel {
     var isAnswered: Bool { preferences.includeRecordingsInDeviceBackup != nil }
 
     /// Applies first and remembers after, so the screen never claims a choice
-    /// that did not reach the files. Returns whether it did.
+    /// that did not reach the recordings. Returns whether it did. There can be a
+    /// `problem` all the same: temporary files are never part of the choice.
     @discardableResult
     func choose(_ included: Bool) async -> Bool {
         guard !isApplying else { return false }
@@ -27,12 +28,14 @@ final class BackupChoiceModel {
         defer { isApplying = false }
         do {
             try await backup.setIncludedInDeviceBackup(included)
-            preferences.includeRecordingsInDeviceBackup = included
             problem = nil
-            return true
+        } catch is TemporaryFilesNotExcluded {
+            problem = String(localized: "Choice saved, but unfinished recordings and temporary files may still be in backups. AvaNevis tries again when it next starts.")
         } catch {
             problem = String(localized: "Could not update backup setting. Nothing changed. Try again.")
             return false
         }
+        preferences.includeRecordingsInDeviceBackup = included
+        return true
     }
 }

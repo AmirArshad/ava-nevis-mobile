@@ -1078,13 +1078,20 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
     /// reset it. The library never replaces the folders and sets the flag again
     /// after each change, but only while it knows the choice: call this at every
     /// launch. The search index is always left out. Exported files are in
-    /// Documents and are not covered.
+    /// Documents and are not covered. When it throws, both folders are as they were.
     public func setIncludedInDeviceBackup(_ included: Bool) throws {
         let folders = [directories.recordings, directories.recentlyDeleted]
         for folder in folders { try makeFolder(folder) }
+        var changed: [(folder: URL, wasExcluded: Bool)] = []
         do {
-            for folder in folders { try Self.setExcludedFromBackup(!included, folder) }
+            for folder in folders {
+                // A new URL, because the values are cached in the old one.
+                let before = try URL(fileURLWithPath: folder.path).resourceValues(forKeys: [.isExcludedFromBackupKey])
+                try Self.setExcludedFromBackup(!included, folder)
+                changed.append((folder, before.isExcludedFromBackup ?? false))
+            }
         } catch {
+            for (folder, wasExcluded) in changed { try? Self.setExcludedFromBackup(wasExcluded, folder) }
             throw LibraryError.writeFailed("The backup choice could not be applied: \(ErrorReason.text(error))")
         }
         includedInBackup = included

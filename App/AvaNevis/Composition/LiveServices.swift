@@ -217,7 +217,7 @@ final class LiveServices {
     func launch() async {
         await launchSequence.run(LaunchSequence.Steps(
             startLibrary: { self.libraryReport = try? await self.library.start() },
-            applyBackupChoice: { try? await self.backup.applyAtLaunch(self.preferences.includeRecordingsInDeviceBackup) },
+            applyBackupChoice: { await self.backup.applyAtLaunch(self.preferences.includeRecordingsInDeviceBackup) },
             settleCaptures: { await self.recorder.housekeeping() },
             followRecorder: {
                 self.activity.start(recorder: self.recorder, library: self.library)

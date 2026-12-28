@@ -3,6 +3,7 @@ import AVLibrary
 import AVModels
 import AVSharedFiles
 import AVTranscription
+import os
 import SwiftUI
 
 // What the setup screens need beyond the interfaces in `AVCore`. Each protocol
@@ -52,8 +53,14 @@ protocol SpeechLanguageSetup: Sendable {
 }
 
 protocol BackupSettingApplying: Sendable {
+    /// When it throws, the recordings are as they were, with one exception:
+    /// `TemporaryFilesNotExcluded`. Then they follow the choice.
     func setIncludedInDeviceBackup(_ included: Bool) async throws
 }
+
+/// A folder with temporary copies of recordings could not be left out of backups. It
+/// says nothing about the saved recordings.
+struct TemporaryFilesNotExcluded: Error {}
 
 struct StorageUsage: Hashable, Sendable {
     /// Saved and unfinished recordings, without what was deleted.
@@ -120,6 +127,7 @@ struct DeviceBackupSetting: BackupSettingApplying {
     let library: any BackupSettingApplying
     let directories: AppDirectories
     let sharedFiles: SharedFileFolder?
+    private static let log = Logger(subsystem: "AvaNevis", category: "backup")
 
     init(library: any BackupSettingApplying, directories: AppDirectories, sharedFiles: SharedFileFolder? = nil) {
         self.library = library
@@ -128,33 +136,43 @@ struct DeviceBackupSetting: BackupSettingApplying {
     }
 
     /// A folder that fails does not keep the choice from the others or from the
-    /// library. The first error is thrown.
+    /// library. What fails is logged here. The library's error is the one that is
+    /// thrown: only without it did the recordings take the choice.
     func setIncludedInDeviceBackup(_ included: Bool) async throws {
-        var failure: (any Error)?
-        do { try excludeWorkingFolders() } catch { failure = error }
-        do { try await library.setIncludedInDeviceBackup(included) } catch { failure = failure ?? error }
-        if let failure { throw failure }
+        let allExcluded = excludeWorkingFolders()
+        do { try await library.setIncludedInDeviceBackup(included) } catch {
+            Self.log.error("Backup choice not applied to the recordings: \(FailureCodes.text(error), privacy: .public)")
+            throw error
+        }
+        if !allExcluded { throw TemporaryFilesNotExcluded() }
     }
 
     /// Call at every launch, as Apple advises. `nil`: not answered yet, and then
-    /// only the working folders are left out.
-    func applyAtLaunch(_ choice: Bool?) async throws {
-        if let choice { try await setIncludedInDeviceBackup(choice) } else { try excludeWorkingFolders() }
+    /// only the working folders are left out. A failure is logged and stops nothing.
+    func applyAtLaunch(_ choice: Bool?) async {
+        if let choice { try? await setIncludedInDeviceBackup(choice) } else { _ = excludeWorkingFolders() }
     }
 
-    private func excludeWorkingFolders() throws {
-        var failure: (any Error)?
+    /// Whether every folder is left out of backups now.
+    private func excludeWorkingFolders() -> Bool {
+        var allExcluded = true
+        func attempt(_ name: String, _ work: () throws -> Void) {
+            do { try work() } catch {
+                allExcluded = false
+                Self.log.error("Not left out of backups: \(name, privacy: .public), \(FailureCodes.text(error), privacy: .public)")
+            }
+        }
         for folder in [directories.captures, directories.transcriptionJobs, directories.importStaging] {
-            do {
+            attempt(folder.lastPathComponent) {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 var url = folder
                 var values = URLResourceValues()
                 values.isExcludedFromBackup = true
                 try url.setResourceValues(values)
-            } catch { failure = failure ?? error }
+            }
         }
-        do { try sharedFiles?.ensureProtectedAndExcluded() } catch { failure = failure ?? error }
-        if let failure { throw failure }
+        attempt("shared files") { try sharedFiles?.ensureProtectedAndExcluded() }
+        return allExcluded
     }
 }
 

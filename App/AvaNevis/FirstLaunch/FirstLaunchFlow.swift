@@ -171,7 +171,8 @@ private struct BackupStep: View {
     }
 
     private func choose(_ included: Bool) {
-        Task { if await backup.choose(included) { model.next() } }
+        // A problem is shown on this page only, so it stays. "Decide later" and Skip go on.
+        Task { if await backup.choose(included), backup.problem == nil { model.next() } }
     }
 }
 

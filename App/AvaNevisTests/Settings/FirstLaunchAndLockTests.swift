@@ -28,6 +28,63 @@ import Testing
         #expect(script.preferences.includeRecordingsInDeviceBackup == nil)
         #expect(choice.problem != nil)
     }
+
+    /// The real library and folders. A locked folder refuses the attribute.
+    private func withRealFolders(
+        lock locked: (AppDirectories) -> URL, _ work: (DeviceBackupSetting, AppDirectories) async throws -> Void
+    ) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let directories = AppDirectories(root: root, exports: root.appendingPathComponent("Exports"))
+        let setting = DeviceBackupSetting(library: FileRecordingLibrary(directories: directories), directories: directories)
+        let folder = locked(directories)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer {
+            chflags(folder.path, 0)
+            try? FileManager.default.removeItem(at: root)
+        }
+        try await work(setting, directories)
+    }
+
+    private func isInBackups(_ folder: URL) throws -> Bool {
+        try URL(fileURLWithPath: folder.path).resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup != true
+    }
+
+    @Test(arguments: [true, false])
+    func aTemporaryFolderThatFailsDoesNotHideWhereTheRecordingsAre(included: Bool) async throws {
+        try await withRealFolders(lock: \.captures) { (setting, directories) async throws in
+            let script = SettingsScript { $0.includeRecordingsInDeviceBackup = !included }
+            await setting.applyAtLaunch(!included)
+            #expect(chflags(directories.captures.path, UInt32(UF_IMMUTABLE)) == 0)
+
+            let choice = BackupChoiceModel(backup: setting, preferences: script.preferences)
+            #expect(await choice.choose(included))
+            #expect(choice.isIncluded == included)
+            #expect(try isInBackups(directories.recordings) == included)
+            #expect(choice.problem?.contains("Nothing changed") == false)
+            // The next launch does not take the choice back.
+            await setting.applyAtLaunch(script.preferences.includeRecordingsInDeviceBackup)
+            #expect(try isInBackups(directories.recordings) == included)
+
+            chflags(directories.captures.path, 0)
+            #expect(await choice.choose(included))
+            #expect(choice.problem == nil)
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func aLibraryThatFailsKeepsTheOldChoiceOnScreenAndOnDisk(included: Bool) async throws {
+        try await withRealFolders(lock: \.recentlyDeleted) { (setting, directories) async throws in
+            let script = SettingsScript { $0.includeRecordingsInDeviceBackup = !included }
+            await setting.applyAtLaunch(!included)
+            #expect(chflags(directories.recentlyDeleted.path, UInt32(UF_IMMUTABLE)) == 0)
+
+            let choice = BackupChoiceModel(backup: setting, preferences: script.preferences)
+            #expect(await choice.choose(included) == false)
+            #expect(choice.isIncluded == !included)
+            #expect(try isInBackups(directories.recordings) == !included)
+            #expect(choice.problem?.contains("Nothing changed") == true)
+        }
+    }
 }
 
 @Suite struct RealFolderTests {
@@ -42,12 +99,12 @@ import Testing
     @Test func theChoiceMovesTheRecordingsAndNeverTheWorkingFolders() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let setting = DeviceBackupSetting(library: FileRecordingLibrary(directories: directories), directories: directories)
-        try await setting.applyAtLaunch(nil)
+        await setting.applyAtLaunch(nil)
         #expect(try isExcluded(directories.captures) == true)
         #expect(try isExcluded(directories.transcriptionJobs) == true)
         #expect(try isExcluded(directories.importStaging) == true)
         for included in [false, true] {
-            try await setting.applyAtLaunch(included)
+            await setting.applyAtLaunch(included)
             #expect(try isExcluded(directories.recordings) == !included)
             #expect(try isExcluded(directories.captures) == true)
             #expect(try isExcluded(directories.transcriptionJobs) == true)
@@ -75,7 +132,7 @@ import Testing
                 try? url.setResourceValues(values)
             }
             #expect(chflags(locked.path, UInt32(UF_IMMUTABLE)) == 0)
-            await #expect(throws: (any Error).self) { try await setting.setIncludedInDeviceBackup(false) }
+            await #expect(throws: TemporaryFilesNotExcluded.self) { try await setting.setIncludedInDeviceBackup(false) }
             #expect(try isExcluded(directories.transcriptionJobs) == true)
             #expect(try isExcluded(directories.importStaging) == true)
             #expect(try isExcluded(shared.root) == true)
