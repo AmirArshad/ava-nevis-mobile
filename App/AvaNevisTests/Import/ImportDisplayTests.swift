@@ -189,6 +189,7 @@ import UniformTypeIdentifiers
             #expect(try Data(contentsOf: file) == Data("video".utf8))
         }
         #expect(throws: ImportError.notReadable) { try HandedOverVideo.take(video, isOriginal: false, into: inbox) }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: inbox.path).count == 2, "a folder of the one that failed stayed")
     }
 
     /// The likely reason why videos from Photos failed on an iPhone but not in the simulator.
@@ -220,7 +221,7 @@ import UniformTypeIdentifiers
         #expect(throws: ImportError.cancelled) {
             try HandedOverVideo.take(video, isOriginal: true, into: inbox) { asked += 1; return asked < 3 }
         }
-        #expect(try FileManager.default.subpathsOfDirectory(atPath: inbox.path).filter { $0.hasSuffix("MP4") }.isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: inbox.path).isEmpty)
     }
 
     /// Rename and clone are both refused, so the content of the copy that Photos made is read.

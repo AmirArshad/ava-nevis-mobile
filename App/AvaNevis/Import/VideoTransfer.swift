@@ -134,7 +134,10 @@ struct HandedOverVideo: Transferable, Sendable {
         let copy = folder.appending(path: file.lastPathComponent, directoryHint: .notDirectory)
         let source = file.path(percentEncoded: false), target = copy.path(percentEncoded: false)
         guard mkdir(folder.path(percentEncoded: false), 0o700) == 0 else { throw refusal("folder", errno) }
-        try bring(file, isOriginal: isOriginal, from: source, to: target, isWanted)
+        do { try bring(file, isOriginal: isOriginal, from: source, to: target, isWanted) } catch {
+            try? FileManager.default.removeItem(at: folder)
+            throw error
+        }
         guard isWanted() else {
             try? FileManager.default.removeItem(at: folder)
             throw .cancelled
@@ -163,10 +166,7 @@ struct HandedOverVideo: Transferable, Sendable {
             unlock(target)
             unlink(target)
         }
-        do { try copyContent(of: source, to: target, isWanted) } catch {
-            unlink(target)
-            throw error
-        }
+        try copyContent(of: source, to: target, isWanted)
     }
 
     /// A locked video would stay locked in the inbox, and could never be removed from there.
