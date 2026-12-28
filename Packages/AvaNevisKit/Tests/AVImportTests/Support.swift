@@ -49,15 +49,32 @@ struct TestStorage: FreeStorageProvider {
 final class MadeSource: SoundSource, @unchecked Sendable {
     let read: @Sendable (Int) throws -> [Int16]?
     private var count = 0
-    init(_ read: @escaping @Sendable (Int) throws -> [Int16]?) { self.read = read }
+    private let closed: @Sendable () -> Void
+    init(_ read: @escaping @Sendable (Int) throws -> [Int16]?, closed: @escaping @Sendable () -> Void = {}) {
+        self.read = read
+        self.closed = closed
+    }
     func next() throws -> [Int16]? {
         count += 1
         return try read(count)
     }
-    func close() {}
+    func close() { closed() }
 }
 
 extension OpenedSound {
+    /// `pieces` seconds of a tone, with what happens at the start and at each read, and with
+    /// the closes counted.
+    static func watched(
+        pieces: Int = 3, closes: Locked<Int> = Locked(0),
+        starting: @escaping @Sendable () -> Void = {}, reading: @escaping @Sendable (Int) -> Void = { _ in }
+    ) -> OpenedSound {
+        let tone = Made.tone(seconds: 1).map { Int16($0 * 32_767) }
+        return OpenedSound(kind: .audio, claimed: Double(pieces), expected: nil, longest: 1e6) {
+            starting()
+            return MadeSource({ reading($0); return $0 <= pieces ? tone : nil }, closed: { closes.change { $0 += 1 } })
+        }
+    }
+
     /// `pieces` seconds of a tone, one after the other.
     static func made(pieces: Int, duration: TimeInterval? = nil, longest: TimeInterval = 1e6, read: (@Sendable (Int) throws -> [Int16]?)? = nil) -> OpenedSound {
         let tone = Made.tone(seconds: 1).map { Int16($0 * 32_767) }
@@ -65,6 +82,66 @@ extension OpenedSound {
             MadeSource(read ?? { $0 <= pieces ? tone : nil })
         }
     }
+}
+
+/// The ticks of `Patience`, given by hand, so that no test depends on the clock.
+final class Ticker: @unchecked Sendable {
+    private static let tick = Duration.seconds(3_600)
+    private let condition = NSCondition()
+    private var sleepers: [(number: Int, wake: AsyncStream<Void>.Continuation)] = []
+    private var number = 0
+
+    func use(in environment: inout ImportEnvironment, limit: Int) {
+        environment.patience.tick = Self.tick
+        environment.patience.limit = limit
+        environment.patience.sleep = { [self] in
+            if $0 == Self.tick { try await sleep() } else { try await Task.sleep(for: $0) }
+        }
+    }
+
+    private func sleep() async throws {
+        try Task.checkCancellation()
+        let (woken, wake) = AsyncStream.makeStream(of: Void.self)
+        let mine = condition.withLock {
+            number += 1
+            sleepers.append((number, wake))
+            condition.broadcast()
+            return number
+        }
+        wake.onTermination = { [self] _ in condition.withLock { sleepers.removeAll { $0.number == mine } } }
+        for await _ in woken { return }
+        throw CancellationError()
+    }
+
+    /// One tick. Blocks until it has been dealt with, which shows by the next sleep.
+    /// - Parameter isLast: the tick that ends the watching, after which nobody sleeps again.
+    func tick(isLast: Bool = false) {
+        let deadline = Date(timeIntervalSinceNow: 30)
+        condition.lock()
+        while sleepers.isEmpty {
+            guard condition.wait(until: deadline) else {
+                condition.unlock()
+                Issue.record("Nobody waits for a tick")
+                return
+            }
+        }
+        let wake = sleepers.removeFirst().wake
+        let seen = number
+        condition.unlock()
+        wake.yield()
+        wake.finish()
+        guard !isLast else { return }
+        condition.lock()
+        defer { condition.unlock() }
+        while number == seen {
+            guard condition.wait(until: deadline) else {
+                Issue.record("The tick was not dealt with")
+                return
+            }
+        }
+    }
+
+    func ticks(_ count: Int) { for _ in 0..<count { tick() } }
 }
 
 /// The app's folders in a place of their own, with the real library, encoder and decoder.

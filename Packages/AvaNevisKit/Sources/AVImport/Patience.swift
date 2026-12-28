@@ -1,5 +1,6 @@
 import AVCore
 import Foundation
+import Synchronization
 
 /// Waits for work that may block for ever: a file on a drive that does not answer, or the
 /// system's reader. The answer comes when the work is done, at once when the calling task is
@@ -42,11 +43,81 @@ struct Patience: Sendable {
     }
 }
 
-extension DispatchQueue {
-    /// Runs blocking work here, so that it never holds a thread that tasks share.
-    func result<Value: Sendable>(of work: @escaping @Sendable () throws -> Value) async throws -> Value {
-        try await withCheckedThrowingContinuation { continuation in
-            async { continuation.resume(with: Result { try autoreleasepool(invoking: work) }) }
+extension Patience {
+    /// Looks after the reads of one `Watch`, tick by tick, until the returned task is cancelled.
+    func watchdog(over watch: Watch) -> Task<Void, Never> {
+        Task.detached(priority: .utility) {
+            while (try? await sleep(tick)) != nil {
+                if await !isRecording() { watch.tick(limit: limit) }
+            }
+        }
+    }
+
+    /// The same patience for many pieces of blocking work one after the other, with one
+    /// watchdog for all of them. Only the time in which a piece is running counts, and each
+    /// piece begins at zero.
+    final class Watch: Sendable {
+        private struct Pending {
+            var number: Int
+            /// The first tick was already partly over when the work began, so it counts for nothing.
+            var ticks = -1
+            var fail: @Sendable (any Error) -> Void
+        }
+
+        private struct State {
+            var number = 0
+            var isCancelled = false
+            /// Whoever takes this out answers it, so it is answered once.
+            var pending: Pending?
+        }
+
+        private let state = Mutex(State())
+
+        /// Runs blocking work on the queue, so that it never holds a thread that tasks share.
+        /// Answers at once when the calling task is cancelled, and with `ImportError.stalled`
+        /// when the work takes too long. The work goes on then, and what it returns is dropped.
+        /// One call at a time.
+        func run<Value: Sendable>(on queue: DispatchQueue, _ work: @escaping @Sendable () throws -> Value) async throws -> Value {
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { continuation in
+                    let number: Int? = state.withLock { state in
+                        guard !state.isCancelled else { return nil }
+                        state.number += 1
+                        state.pending = Pending(number: state.number) { continuation.resume(throwing: $0) }
+                        return state.number
+                    }
+                    guard let number else { return continuation.resume(throwing: CancellationError()) }
+                    queue.async {
+                        let result = Result { try autoreleasepool(invoking: work) }
+                        if self.take(number) { continuation.resume(with: result) }
+                    }
+                }
+            } onCancel: {
+                let pending = state.withLock { state in
+                    state.isCancelled = true
+                    defer { state.pending = nil }
+                    return state.pending
+                }
+                pending?.fail(CancellationError())
+            }
+        }
+
+        fileprivate func tick(limit: Int) {
+            let stalled: Pending? = state.withLock { state in
+                state.pending?.ticks += 1
+                guard let pending = state.pending, pending.ticks >= limit else { return nil }
+                state.pending = nil
+                return pending
+            }
+            stalled?.fail(ImportError.stalled)
+        }
+
+        private func take(_ number: Int) -> Bool {
+            state.withLock { state in
+                guard state.pending?.number == number else { return false }
+                state.pending = nil
+                return true
+            }
         }
     }
 }

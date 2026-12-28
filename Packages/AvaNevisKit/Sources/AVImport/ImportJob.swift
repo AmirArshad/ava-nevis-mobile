@@ -55,6 +55,20 @@ struct ImportEnvironment: Sendable {
     }
 }
 
+/// The source of one attempt. Used only on the reading queue, which runs the start before the
+/// close that is queued after it.
+private final class OpenedSource: @unchecked Sendable {
+    private var source: (any SoundSource)?
+
+    func start(_ opened: OpenedSound) throws { source = try opened.start() }
+    func next() throws -> [Int16]? { try source?.next() }
+
+    func close() {
+        source?.close()
+        source = nil
+    }
+}
+
 /// One import from the first byte to the saved recording.
 struct ImportJob: Sendable {
     let environment: ImportEnvironment
@@ -141,9 +155,14 @@ struct ImportJob: Sendable {
         try checkStorage(needed: needed ?? ImportEnvironment.reserve, known: needed)
         progress(.converting(seconds: 0, total: opened.duration))
 
-        let source = try await patience.wait { try await queue.result { try opened.start() } }
-        // On its queue: a call that never came back still uses it.
+        // Before the first wait, so that a source is closed also when nobody took the answer of
+        // its start. On its queue: a call that never came back still uses it.
+        let source = OpenedSource()
         defer { queue.async { source.close() } }
+        let watch = Patience.Watch()
+        let watchdog = patience.watchdog(over: watch)
+        defer { watchdog.cancel() }
+        try await watch.run(on: queue) { try source.start(opened) }
         let audio = folder.appendingPathComponent("audio.\(environment.encoders.fileExtension)", isDirectory: false)
         let encoder = try writing { try environment.encoders.makeEncoder(at: audio, format: .capture) }
         var isFinished = false
@@ -157,7 +176,7 @@ struct ImportJob: Sendable {
         var lastProgress = ContinuousClock.now
         while true {
             let waited = try await waitForRecording()
-            guard let samples = try await patience.wait(for: { try await queue.result { try source.next() } }) else { break }
+            guard let samples = try await watch.run(on: queue, { try source.next() }) else { break }
             frames += Int64(samples.count)
             let seconds = PCMFormat.capture.duration(ofFrames: frames)
             guard seconds <= environment.maxDuration else { throw ImportError.tooLong }

@@ -27,6 +27,11 @@ private actor Gate {
     }
 }
 
+/// Blocking work of a test, off the threads that tasks share.
+private func offTheTasks(_ work: @escaping @Sendable () -> Void) async {
+    await withCheckedContinuation { done in DispatchQueue.global().async { done.resume(returning: work()) } }
+}
+
 /// What happens around the converting: storage, time, recordings, ends of every kind.
 @Suite struct ImportFlowTests {
     let app = try! TestApp()
@@ -182,6 +187,130 @@ private actor Gate {
             }
         }
         _ = try await importer.inspect(file())
+    }
+
+    /// The first tick of a read was partly over when it began, so it counts for nothing, and
+    /// the read after it begins at zero.
+    @Test func manyReadsThatAreEachShortEnoughDoNotStall() async throws {
+        let ticker = Ticker()
+        let importer = importer {
+            ticker.use(in: &$0, limit: 3)
+            $0.open = { _ in .watched(pieces: 10, reading: { _ in ticker.ticks(3) }) }
+        }
+        #expect(abs(try await app.run(file(), with: importer).duration - 10) < 0.05)
+    }
+
+    @Test func aReadThatTakesTooLongStallsAndItsSourceIsClosedAfterIt() async throws {
+        let ticker = Ticker(), closes = Locked(0), release = DispatchSemaphore(value: 0)
+        let importer = importer {
+            ticker.use(in: &$0, limit: 3)
+            $0.open = { _ in .watched(closes: closes, reading: { piece in
+                guard piece == 2 else { return }
+                ticker.ticks(3)
+                ticker.tick(isLast: true)
+                _ = release.wait(timeout: .now() + 60)
+            }) }
+        }
+        #expect(await app.failure(try file(), with: importer) == .stalled)
+        #expect(closes.value == 0, "not while it reads")
+        release.signal()
+        try await until { closes.value == 1 }
+    }
+
+    /// Waiting for a recording and saving a piece are no reading, however long they take.
+    @Test func onlyTheTimeInARead() async throws {
+        let ticker = Ticker(), recorder = app.recorder
+        let importer = importer {
+            ticker.use(in: &$0, limit: 3)
+            $0.open = { _ in .watched(pieces: 4, reading: { piece in
+                guard piece == 4 else { return }
+                // Ticks during a recording, in the middle of a read.
+                let set = DispatchSemaphore(value: 0)
+                Task { await recorder.set(.recording); set.signal() }
+                set.wait()
+                ticker.ticks(10)
+                Task { await recorder.set(.idle); set.signal() }
+                set.wait()
+            }) }
+            $0.reached = { step in
+                if step == .pieceEncoded(1) { await offTheTasks { ticker.ticks(10) } }
+                if step == .pieceEncoded(2) { await recorder.set(.recording) }
+            }
+        }
+        let file = try file()
+        let importing = Task { try await app.run(file, with: importer) }
+        try await until { app.progress.value.last == .waitingForRecording }
+        await offTheTasks { ticker.ticks(10) }
+        await recorder.set(.idle)
+        #expect(abs(try await importing.value.duration - 4) < 0.05)
+    }
+
+    @Test func oneWatchdogForAllTheReads() async throws {
+        let sleeps = Locked(0), closes = Locked(0)
+        let importer = importer {
+            $0.patience.sleep = { _ in
+                sleeps.change { $0 += 1 }
+                try await Task.sleep(for: .seconds(600))
+            }
+            $0.open = { _ in .watched(pieces: 200, closes: closes) }
+        }
+        _ = try await app.run(file(), with: importer)
+        try await until { closes.value == 1 }
+        try await Task.sleep(for: .milliseconds(300))
+        // For the look at the file, for its opening, and for all of its reading.
+        #expect(sleeps.value <= 3)
+        #expect(closes.value == 1)
+    }
+
+    @Test func cancelledWhileTheSourceStarts() async throws {
+        let closes = Locked(0), isStarting = Locked(false), release = DispatchSemaphore(value: 0)
+        let importer = importer {
+            $0.open = { _ in .watched(closes: closes, starting: {
+                isStarting.change { $0 = true }
+                _ = release.wait(timeout: .now() + 60)
+            }) }
+        }
+        let file = try file()
+        let importing = Task { await app.failure(file, with: importer) }
+        try await until { isStarting.value }
+        importing.cancel()
+        #expect(await importing.value == .cancelled)
+        #expect(closes.value == 0)
+        release.signal()
+        try await until { closes.value == 1 }
+    }
+
+    @Test func stalledWhileTheSourceStarts() async throws {
+        let ticker = Ticker(), closes = Locked(0), release = DispatchSemaphore(value: 0)
+        let importer = importer {
+            ticker.use(in: &$0, limit: 3)
+            $0.open = { _ in .watched(closes: closes, starting: {
+                ticker.ticks(3)
+                ticker.tick(isLast: true)
+                _ = release.wait(timeout: .now() + 60)
+            }) }
+        }
+        #expect(await app.failure(try file(), with: importer) == .stalled)
+        release.signal()
+        try await until { closes.value == 1 }
+    }
+
+    /// The source is there, and the cancel comes before anybody has taken it.
+    @Test func cancelledAsTheSourceHasStarted() async throws {
+        let closes = Locked(0), importing = Locked<Task<ImportError?, Never>?>(nil)
+        let importer = importer {
+            $0.open = { _ in .watched(closes: closes, starting: { importing.value?.cancel() }) }
+        }
+        let file = try file(), gate = Gate()
+        importing.change {
+            $0 = Task {
+                await gate.pass()
+                return await app.failure(file, with: importer)
+            }
+        }
+        await gate.open()
+        #expect(await importing.value?.value == .cancelled)
+        try await until { closes.value == 1 }
     }
 
     /// Codes that the system gives when it takes the reading away.
@@ -357,7 +486,7 @@ private actor Gate {
         }
         let importer = importer {
             $0.open = { _ in
-                if isOpening, !isBlocked.value { try await DispatchQueue(label: "drive").result { block() } }
+                if isOpening, !isBlocked.value { await withCheckedContinuation { done in DispatchQueue(label: "drive").async { done.resume(returning: block()) } } }
                 return .made(pieces: 3) { count in
                     if !isBlocked.value { block() }
                     return count > 3 ? nil : [Int16](repeating: 9_000, count: 48_000)
