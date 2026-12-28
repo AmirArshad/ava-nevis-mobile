@@ -1,3 +1,4 @@
+import AVLibrary
 import AVTranscription
 import UIKit
 
@@ -8,6 +9,10 @@ protocol MemoryPressureHandling: Sendable {
 
 extension TranscriptionQueue: MemoryPressureHandling {}
 
+extension FileRecordingLibrary: MemoryPressureHandling {
+    func handleMemoryPressure() { releaseCaches() }
+}
+
 /// Passes the system's memory warning on. Without it a loaded model stays in memory
 /// until the system ends the app, and with it a running recording.
 @MainActor
@@ -15,12 +20,15 @@ final class MemoryWarnings {
     private let center: NotificationCenter
     private let observer: any NSObjectProtocol
 
-    init(center: NotificationCenter = .default, handler: any MemoryPressureHandling) {
+    /// Each handler is told on its own: none waits for another.
+    init(center: NotificationCenter = .default, handlers: [any MemoryPressureHandling]) {
         self.center = center
         observer = center.addObserver(
             forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: nil
         ) { _ in
-            Task { await handler.handleMemoryPressure() }
+            for handler in handlers {
+                Task { await handler.handleMemoryPressure() }
+            }
         }
     }
 

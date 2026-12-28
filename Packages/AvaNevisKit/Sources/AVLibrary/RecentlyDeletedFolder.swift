@@ -620,6 +620,7 @@ extension FileRecordingLibrary {
             deletedSources.insert(source)
         }
         do { try openIndex().remove(id.rawValue) } catch { discardIndex() }
+        releaseCaches()
         repeatBackupChoice(directories.recentlyDeleted)
         broadcaster.send(.deleted(id))
         broadcaster.send(.recentlyDeletedChanged)

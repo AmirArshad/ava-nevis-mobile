@@ -125,7 +125,7 @@ final class LiveServices {
             speakers: library,
             speakerService: speakerService
         )
-        memoryWarnings = MemoryWarnings(handler: transcription)
+        memoryWarnings = MemoryWarnings(handlers: [transcription, library])
         needsAttention = NeedsAttentionModel(services: services)
 
         let preferences = AppPreferences()

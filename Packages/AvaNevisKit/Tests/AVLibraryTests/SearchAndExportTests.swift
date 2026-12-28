@@ -381,6 +381,32 @@ import Testing
     }
 }
 
+@Suite struct LibraryMemoryTests {
+    private func read() async throws -> (FileRecordingLibrary, RecordingID, RecordingID) {
+        let files = try TestLibrary()
+        let library = files.open()
+        let first = try await library.commit(files.capture("one"))
+        let second = try await library.commit(files.capture("two", at: TestLibrary.clock + 60))
+        try await library.saveTranscript(transcript([(0, 1, "budget")]), for: first)
+        #expect(try await library.transcript(for: first) != nil)
+        #expect(await library.lastRead != nil)
+        return (library, first, second)
+    }
+
+    @Test func theLastTranscriptIsGivenBackWhenAskedTo() async throws {
+        let (library, first, _) = try await read()
+        await library.releaseCaches()
+        #expect(await library.lastRead == nil)
+        #expect(try await library.transcript(for: first)?.segments.map(\.text) == ["budget"])
+    }
+
+    @Test(arguments: [true, false]) func aDeleteGivesTheLastTranscriptBack(_ isTheOneRead: Bool) async throws {
+        let (library, first, second) = try await read()
+        try await library.delete(isTheOneRead ? first : second)
+        #expect(await library.lastRead == nil)
+    }
+}
+
 @Suite struct ExportTests {
     let id = RecordingID("20260302_101500")
 

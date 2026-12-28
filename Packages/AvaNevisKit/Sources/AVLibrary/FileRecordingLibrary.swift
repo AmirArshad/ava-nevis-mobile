@@ -62,7 +62,7 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
     /// Makes the first index. Every search that comes in the meantime waits for it.
     private var building: Task<Void, Never>?
     var includedInBackup: Bool?
-    private var lastRead: ReadTranscript?
+    private(set) var lastRead: ReadTranscript?
 
     public init(directories: AppDirectories) {
         self.init(directories: directories, hooks: LibraryHooks())
@@ -369,6 +369,9 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
         lastRead = state != nil && data == nil ? nil : read
         return read
     }
+
+    /// Gives back what is only kept to be fast: a long transcript is megabytes.
+    public func releaseCaches() { lastRead = nil }
 
     func canBeLabelled(_ row: JSONObject, markdown: String) -> Bool {
         let read = read(row, markdown: markdown)
