@@ -56,21 +56,19 @@ private actor SlowStorage: StorageReporting {
     func deleteExportedFiles() {}
 }
 
-@MainActor private final class Flag { var isSet = false }
-
-/// Asks while an older question is unanswered, then lets the older answer arrive.
+/// Asks while an older question is unanswered. The newer answer does not wait for it, and
+/// the older one, when it arrives at last, changes nothing.
 @MainActor
-private func overlap(_ storage: SlowStorage, _ ask: @escaping @MainActor () async -> Void) async {
+private func overlap(_ storage: SlowStorage, _ ask: @escaping @MainActor () async -> Void, _ check: @MainActor () -> Bool) async {
     let older = Task { await ask() }
     #expect(await eventually { await storage.isHolding })
     await storage.set(2)
-    let newerDone = Flag()
-    let newer = Task { await ask(); newerDone.isSet = true }
-    // Time for the newer question to be answered first, if nothing holds it back.
-    _ = await eventually(within: .seconds(2)) { newerDone.isSet }
+    let newer = Task { await ask() }
+    #expect(await eventually(check), "one that hangs holds back the next")
     await storage.release()
     await older.value
     await newer.value
+    #expect(check())
 }
 
 @Suite @MainActor struct SettingsReadingTests {
@@ -112,23 +110,64 @@ private func overlap(_ storage: SlowStorage, _ ask: @escaping @MainActor () asyn
     @Test func anOlderReadingOfTheFactsDoesNotOverwriteANewerOne() async {
         let storage = SlowStorage()
         let model = makeModel(SettingsScript(), storage: storage)
-        await overlap(storage) { await model.refresh() }
-        #expect(model.freeBytes == 2)
+        await overlap(storage) { await model.refresh() } _: { model.freeBytes == 2 }
     }
 
     @Test func anOlderMeasurementDoesNotOverwriteANewerOne() async {
         let storage = SlowStorage()
         let measured = StorageUsageModel()
-        await overlap(storage) { await measured.refresh(storage) }
-        #expect(measured.usage?.recordings == 2)
+        await overlap(storage) { await measured.refresh(storage) } _: { measured.usage?.recordings == 2 }
     }
 
     @Test func aFirstAnswerIsNoChange() {
-        #expect(!StorageUsageModel.isChange(from: nil, to: false))
-        #expect(!StorageUsageModel.isChange(from: nil, to: true))
-        #expect(!StorageUsageModel.isChange(from: false, to: nil))
-        #expect(StorageUsageModel.isChange(from: true, to: false))
-        #expect(StorageUsageModel.isChange(from: false, to: true))
+        let none = ModelNews(nil), ready = ModelNews(.ready), busy = ModelNews(.verifying)
+        #expect(!ready.needsReading(after: none))
+        #expect(!busy.needsReading(after: none))
+        #expect(!none.needsReading(after: ready))
+        #expect(ready.needsReading(after: busy))
+        #expect(busy.needsReading(after: ready))
+        #expect(!busy.needsReading(after: ModelNews(.preparing)))
+    }
+
+    @Test(arguments: [
+        (ModelSetupState.ready, EngineAvailability.ready, false), (.notInstalled, .needsSetup, false), (.updateRequired, .needsSetup, false),
+        (.ready, .needsSetup, true), (.notInstalled, .ready, true),
+        // Between two states, or about something else.
+        (.removing, .ready, false), (.verifying, .needsSetup, false), (.ready, .unsupportedLanguage, false),
+    ])
+    func aModelThatContradictsItsEngineIsNews(state: ModelSetupState, engine: EngineAvailability, isNews: Bool) {
+        let news = ModelNews(state, engine: engine)
+        // Whichever of the two answers comes last.
+        #expect(news.needsReading(after: ModelNews(state)) == isNews)
+        #expect(news.needsReading(after: ModelNews(nil, engine: engine)) == isNews)
+        // Once: an engine that keeps to its answer is not asked for ever.
+        #expect(!news.needsReading(after: news))
+    }
+
+    /// The engine answers with what was true just before the install finished, and the first
+    /// state of the model is "ready" already.
+    @Test func anInstallThatFinishesBetweenTheTwoAnswersIsNoticed() async {
+        let transcription = SlowEngines()
+        let engines = EngineChoiceModel(
+            transcription: transcription, preferences: SettingsScript().preferences, deviceName: "iPhone", deviceLanguages: []
+        )
+        let model = makeModel(SettingsScript(models: ScriptedModelStore(.ready)))
+        func news() -> ModelNews { ModelNews(model.state, engine: engines.availability[.parakeetV3]) }
+        let opening = Task { await engines.load() }
+        #expect(await eventually { await transcription.isHolding })
+        await transcription.set(.ready)
+        let watching = Task { await model.observe() }
+        defer { watching.cancel() }
+        #expect(await eventually { model.state == .ready })
+        let before = news()
+        await transcription.release()
+        await opening.value
+        #expect(engines.availability[.parakeetV3] == .needsSetup)
+        let stale = news()
+        #expect(stale.needsReading(after: before))
+        await engines.load()
+        #expect(engines.availability[.parakeetV3] == .ready)
+        #expect(!news().needsReading(after: stale))
     }
 
     @Test func anOlderReadingOfTheEnginesDoesNotOverwriteANewerOne() async {
@@ -140,9 +179,8 @@ private func overlap(_ storage: SlowStorage, _ ask: @escaping @MainActor () asyn
         let older = Task { await model.load() }
         #expect(await eventually { await transcription.isHolding })
         await transcription.set(.ready)
-        let newerDone = Flag()
-        let newer = Task { await model.load(); newerDone.isSet = true }
-        _ = await eventually(within: .seconds(2)) { newerDone.isSet }
+        let newer = Task { await model.load() }
+        #expect(await eventually { model.availability[.parakeetV3] == .ready })
         await transcription.release()
         await older.value
         await newer.value

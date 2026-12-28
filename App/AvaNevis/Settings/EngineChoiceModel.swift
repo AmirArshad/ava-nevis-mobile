@@ -75,20 +75,45 @@ protocol EngineChoices: AnyObject {
 
 extension AppPreferences: EngineChoices {}
 
-/// Runs one at a time, in the order asked, so an older and slower answer never
-/// overwrites a newer one. A caller returns once its own work is done.
+/// Questions can overtake each other: an answer is used only when no later question has been
+/// answered yet. None waits for another, so one that hangs holds back nothing.
 @MainActor
-final class InTurn {
-    private var last: Task<Void, Never>?
+final class NewestAnswer {
+    private var asked = 0
+    private var answered = 0
 
-    func run(_ work: @escaping @MainActor () async -> Void) async {
-        let previous = last
-        let task = Task {
-            await previous?.value
-            await work()
+    func ask<Answer>(_ question: @MainActor () async -> Answer, use: @MainActor (Answer) -> Void) async {
+        asked += 1
+        let turn = asked
+        let answer = await question()
+        guard turn > answered else { return }
+        answered = turn
+        use(answer)
+    }
+}
+
+/// When Settings has to read the engines and sizes again because of a model.
+struct ModelNews: Equatable {
+    private let isBusy: Bool?
+    private let contradictsEngine: Bool
+
+    /// - Parameter engine: what the engine of this model said about itself.
+    init(_ state: ModelSetupState?, engine: EngineAvailability? = nil) {
+        isBusy = state?.isBusy
+        // Only a model at rest can be compared.
+        contradictsEngine = switch (state, engine) {
+        case (let state?, .ready) where !state.isBusy: state != .ready
+        case (.ready, .needsSetup): true
+        default: false
         }
-        last = task
-        await task.value
+    }
+
+    /// A model's first answer is no change: everything is read on opening. A new language
+    /// starts over without an answer, and the engines are read for the language itself.
+    /// But the model can have become ready after its engine was asked and before its own
+    /// first answer: then the two contradict each other.
+    func needsReading(after old: ModelNews) -> Bool {
+        (old.isBusy != nil && isBusy != nil && old.isBusy != isBusy) || (contradictsEngine && !old.contradictsEngine)
     }
 }
 
@@ -115,7 +140,7 @@ final class EngineChoiceModel {
     private let transcription: any TranscriptionService
     private let preferences: any EngineChoices
     private let deviceLanguages: [String]
-    @ObservationIgnored private let loading = InTurn()
+    @ObservationIgnored private let loading = NewestAnswer()
 
     private(set) var engines: [EngineDescriptor] = []
     private(set) var availability: [EngineID: EngineAvailability] = [:]
@@ -137,9 +162,11 @@ final class EngineChoiceModel {
 
     var chosen: EngineDescriptor? { engines.first { $0.id == preferences.transcriptionEngine } }
 
-    func load() async { await loading.run { await self.read() } }
+    func load() async {
+        await loading.ask(read) { (engines, availability, unsupportedLanguage) = $0 }
+    }
 
-    private func read() async {
+    private func read() async -> ([EngineDescriptor], [EngineID: EngineAvailability], String?) {
         let engines = await transcription.engines()
         var found: [EngineID: EngineAvailability] = [:]
         for engine in engines {
@@ -151,9 +178,7 @@ final class EngineChoiceModel {
             for engine in engines where await has(engine.id, language) { supported = true }
             if !supported, !engines.isEmpty { missing = language }
         }
-        self.engines = engines
-        availability = found
-        unsupportedLanguage = missing
+        return (engines, found, missing)
     }
 
     func wording(for engine: EngineID) -> AvailabilityWording {

@@ -68,16 +68,11 @@ private struct ReadableForm: ViewModifier {
 @Observable
 final class StorageUsageModel {
     private(set) var usage: StorageUsage?
-    @ObservationIgnored private let measuring = InTurn()
+    @ObservationIgnored private let measuring = NewestAnswer()
 
     func refresh(_ storage: any StorageReporting) async {
-        await measuring.run { self.usage = await storage.usage() }
+        await measuring.ask { await storage.usage() } use: { usage = $0 }
     }
-
-    /// A model's first answer is no change: what it takes is measured on opening.
-    /// A new language starts over without an answer, and the engines are read for
-    /// the language itself.
-    static func isChange(from old: Bool?, to new: Bool?) -> Bool { old != nil && new != nil && old != new }
 }
 
 private struct SettingsForm: View {
@@ -117,9 +112,9 @@ private struct SettingsForm: View {
         .onChange(of: exportsProblem || exports.problem != nil) { _, failed in
             if failed { showsExports = true }
         }
-        .onChange(of: parakeet.state?.isBusy) { refresh(from: $0, to: $1) }
-        .onChange(of: speakers.state?.isBusy) { refresh(from: $0, to: $1) }
-        .onChange(of: speech.state?.isBusy) { refresh(from: $0, to: $1) }
+        .onChange(of: ModelNews(parakeet.state, engine: engines.availability[.parakeetV3])) { refresh(from: $0, to: $1) }
+        .onChange(of: ModelNews(speakers.state)) { refresh(from: $0, to: $1) }
+        .onChange(of: ModelNews(speech.state, engine: engines.availability[.appleSpeech])) { refresh(from: $0, to: $1) }
         .task {
             do { try await dependencies.storage.prepareExports() } catch { exportsProblem = true }
             await exports.load()
@@ -127,8 +122,8 @@ private struct SettingsForm: View {
         }
     }
 
-    private func refresh(from old: Bool?, to new: Bool?) {
-        guard StorageUsageModel.isChange(from: old, to: new) else { return }
+    private func refresh(from old: ModelNews, to new: ModelNews) {
+        guard new.needsReading(after: old) else { return }
         Task {
             await engines.load()
             await measured.refresh(dependencies.storage)

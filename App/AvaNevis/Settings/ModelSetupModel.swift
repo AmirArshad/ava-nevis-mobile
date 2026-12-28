@@ -219,7 +219,7 @@ final class ModelSetupModel {
     /// An answer that is not a state of the model, for example "busy".
     private(set) var notice: String?
     @ObservationIgnored private var restarting = false
-    @ObservationIgnored private let reading = InTurn()
+    @ObservationIgnored private let reading = NewestAnswer()
 
     init(
         model: ModelID = ModelCatalogue.parakeetV3,
@@ -296,13 +296,15 @@ final class ModelSetupModel {
     }
 
     /// Reads the facts again, for example after the user made room.
-    func refresh() async { await reading.run { await self.read() } }
-
-    private func read() async {
-        facts = await detailsProvider.facts(for: model, deviceName: deviceName)
-        details = await detailsProvider.progressDetails(of: model)
-        freeBytes = await storage.freeBytes()
-        hasLoaded = true
+    func refresh() async {
+        await reading.ask {
+            (await detailsProvider.facts(for: model, deviceName: deviceName),
+             await detailsProvider.progressDetails(of: model),
+             await storage.freeBytes())
+        } use: {
+            (facts, details, freeBytes) = $0
+            hasLoaded = true
+        }
     }
 
     /// - Parameter willDownload: called when the checks have let a download through,
