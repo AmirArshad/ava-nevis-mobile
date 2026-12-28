@@ -120,7 +120,7 @@ private struct HistoryListContent: View {
             } else if case .found(let groups) = model.search {
                 ForEach(groups) { group in
                     Section {
-                        row(group.row)
+                        row(model.current(group))
                         ForEach(group.lines) { SearchLine(hit: $0) }
                     }
                 }

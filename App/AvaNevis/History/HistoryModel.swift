@@ -221,6 +221,10 @@ final class HistoryModel {
 
     // MARK: - Search
 
+    /// The row of a search result as it is now: a transcription goes on while the results are
+    /// on screen. One that has left the list stays as found until the next search.
+    func current(_ group: SearchGroup) -> HistoryRow { rows.first { $0.id == group.id } ?? group.row }
+
     func search(_ query: String) async {
         guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             search = .idle

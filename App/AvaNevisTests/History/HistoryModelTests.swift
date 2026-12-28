@@ -282,6 +282,10 @@ import Testing
             #expect(groups.map(\.titleMatches) == [true, false])
             #expect(groups.map { $0.lines.map(\.position) } == [[4], [9]])
 
+            // A result follows its transcription without another search.
+            model.apply(TranscriptionJobUpdate(recordingID: RecordingID("b"), engine: .parakeetV3, state: .running(fraction: 0.6)))
+            #expect(model.current(groups[0]).job == .running(fraction: 0.6))
+
             await library.set(failure: .writeFailed("Broken"))
             await model.search("t")
             #expect(model.search == .failed("Broken"))
