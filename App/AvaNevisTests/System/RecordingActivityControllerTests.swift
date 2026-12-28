@@ -211,6 +211,29 @@ import Testing
         withExtendedLifetime(controller) {}
     }
 
+    /// A question to a recorder that hangs cannot be taken back, so there is only ever one.
+    @Test func aRecorderThatHangsIsAskedForLevelsOnce() async {
+        let controller = await makeController()
+        await beginRecording()
+        await recorder.hang()
+        for update in 1...5 {
+            clock.now += 5
+            await recorder.send(status(.recording, arriving: true, duration: 10 + Double(update)))
+            #expect(await becomesTrue { sink.updates.count == update })
+        }
+        #expect(await recorder.unanswered == 1)
+        #expect(sink.updates.allSatisfy { $0.isLive && $0.levels.isEmpty })
+
+        await recorder.recoverFromHang()
+        for _ in 0..<12 { await recorder.send(AudioLevel(peak: 0.5, rms: 0.1)) }
+        #expect(await becomesTrue {
+            clock.now += 5
+            await recorder.send(status(.recording, arriving: true))
+            return sink.updates.last?.levels.isEmpty == false
+        })
+        withExtendedLifetime(controller) {}
+    }
+
     /// The level is looked at for an update, not with every status.
     @Test func levelsAreReadOnlyForAnUpdate() async {
         let controller = await makeController()

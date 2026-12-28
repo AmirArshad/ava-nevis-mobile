@@ -63,6 +63,12 @@ final class RecordingActivityController {
     /// levels are not followed: twenty readings per second for one update every few
     /// seconds. The recorder keeps the last ones, and they are read for an update.
     private var levelsBegin = Task { 0 }
+    /// At most one question about levels is on its way to the recorder: one that hangs does
+    /// not end when it is cancelled, so every further one would stay as well.
+    private var isAskingWhereLevelsBegin = false
+    private var isReadingLevels = false
+    /// The bars should have begun again while an earlier read had not answered.
+    private var mustBeginLevels = false
     /// The last snapshot of a session that is still open.
     private var session: RecorderStatus?
     private var lastRequest: (session: CaptureSessionID, at: Date)?
@@ -149,7 +155,7 @@ final class RecordingActivityController {
         }
         let state = RecordingActivityState(status: status, at: now())
         // Old bars must not come back as if they were new sound.
-        if isNew || !state.isLive { levelsBegin = Task { [recorder] in await recorder?.recentLevels().total ?? 0 } }
+        if isNew || !state.isLive { beginLevels() }
 
         if let current = shown, now().timeIntervalSince(current.requestedAt) >= timing.lifetime {
             await renew(current)
@@ -186,17 +192,38 @@ final class RecordingActivityController {
         await update(current.id, to: state)
     }
 
-    /// The state with its bars, or with none when the recorder does not answer in time.
+    /// The bars begin from nothing, at what the recorder has sent by now.
+    private func beginLevels() {
+        // The answer that is still on its way is from now or later.
+        guard !isAskingWhereLevelsBegin else { return }
+        guard !isReadingLevels else { return mustBeginLevels = true }
+        mustBeginLevels = false
+        isAskingWhereLevelsBegin = true
+        levelsBegin = Task { [weak self, recorder] in
+            let total = await recorder?.recentLevels().total ?? 0
+            self?.isAskingWhereLevelsBegin = false
+            return total
+        }
+    }
+
+    /// The state with its bars, or with none when the recorder does not answer in time,
+    /// and at once with none while it has not answered an earlier time.
     private func withLevels(_ state: RecordingActivityState) async -> RecordingActivityState {
-        guard state.isLive, let recorder else { return state }
+        guard state.isLive, let recorder, !isReadingLevels else { return state }
+        if mustBeginLevels { beginLevels() }
+        isReadingLevels = true
         let (answers, answer) = AsyncStream.makeStream(of: [Double].self)
-        Task { [levelsBegin] in
+        Task { [weak self, levelsBegin] in
             let begin = await levelsBegin.value
-            answer.yield(LevelHistory(await recorder.recentLevels(), after: begin).levels)
+            let levels = LevelHistory(await recorder.recentLevels(), after: begin).levels
+            self?.isReadingLevels = false
+            answer.yield(levels)
+            answer.finish()
         }
         let limit = Task { [timing] in
             guard (try? await Task.sleep(for: timing.levelWait)) != nil else { return }
             answer.yield([])
+            answer.finish()
         }
         defer { limit.cancel() }
         var state = state
