@@ -33,7 +33,7 @@ public struct RecordingActivityState: Codable, Hashable, Sendable {
     /// When this state was sent. While the state is live, the timer counts on
     /// from here; otherwise it stands still.
     public var sentAt: Date
-    /// The most serious warning that changes what the user should know.
+    /// The warning that matters most now, of those that change what the user should know.
     public var warning: RecorderWarning?
     /// Recent levels of real incoming audio, 0...1, oldest first. Empty unless live.
     public var levels: [Double]

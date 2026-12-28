@@ -46,11 +46,19 @@ private func text(_ resource: LocalizedStringResource?) -> String { resource.map
         #expect([text(shown.title), text(shown.detail)].contains(expected))
     }
 
-    @Test func theMostSeriousWarningWins() {
-        let shown = display(status(
-            .recording, arriving: true, warnings: [.storageLow, .noAudioArriving, .storageSlow, .writeFailed]
-        ))
-        #expect(text(shown.title) == "Audio cannot be written")
+    /// As on the Record screen: a failed write stays set, so it must not hide what is happening now.
+    @Test(arguments: [
+        (RecorderPhase.recording, true, [.storageSlow, .writeFailed], "Storage is not keeping up"),
+        (.recording, true, [.storageSlow, .writeFailed, .noAudioArriving, .storageLow], "Storage is not keeping up"),
+        (.paused, false, [.storageSlow, .writeFailed], "Storage is not keeping up"),
+        (.recording, true, [.noAudioArriving, .writeFailed], "No audio arriving"),
+        (.recording, false, [.writeFailed], "No audio arriving"),
+        (.recording, true, [.writeFailed, .storageCritical], "Audio cannot be written"),
+    ] as [(RecorderPhase, Bool, Set<RecorderWarning>, String)])
+    func whatIsHappeningNowComesFirst(_ phase: RecorderPhase, _ arriving: Bool, _ warnings: Set<RecorderWarning>, _ title: String) {
+        let shown = display(status(phase, arriving: arriving, warnings: warnings))
+        #expect(text(shown.title) == title)
+        #expect(!shown.isLive)
     }
 
     @Test(arguments: [

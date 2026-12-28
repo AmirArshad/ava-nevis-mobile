@@ -21,11 +21,12 @@ extension RecordingActivityState {
         self.init(phase: .idle, audioArriving: false, capturedDuration: duration, sentAt: now, outcome: outcome)
     }
 
-    /// Most serious first. `liveEncodingFailed` is left out: the raw audio goes on and
-    /// there is nothing for the user to do.
+    /// The order of the Record screen (`RecordConcern`): what is happening now comes
+    /// first, and `writeFailed` stays set until the recording ends. `liveEncodingFailed`
+    /// is left out: the raw audio goes on and there is nothing for the user to do.
     private static func shownWarning(_ status: RecorderStatus) -> RecorderWarning? {
         guard [.recording, .paused, .interrupted].contains(status.phase) else { return nil }
-        let order: [RecorderWarning] = [.writeFailed, .storageSlow, .noAudioArriving, .storageCritical, .storageLow]
+        let order: [RecorderWarning] = [.storageSlow, .noAudioArriving, .writeFailed, .storageCritical, .storageLow]
         return order.first(where: status.warnings.contains)
     }
 
@@ -136,16 +137,16 @@ public struct RecordingActivityDisplay: Equatable, Sendable {
             return
         }
         self = switch state.phase {
-        case .recording where state.warning == .writeFailed:
-            Self("exclamationmark.triangle.fill", .warning, "Audio cannot be written", "Open AvaNevis.",
-                 timer: still, controls: [.stop])
         case .recording where state.warning == .storageSlow, .paused where state.warning == .storageSlow:
             Self("exclamationmark.triangle.fill", .warning, "Storage is not keeping up",
                  "Audio is held in memory and some may be lost.",
                  timer: still, controls: [state.phase == .paused ? .resume : .pause, .stop])
-        case .recording where !state.isLive:
+        case .recording where !state.audioArriving || state.warning == .noAudioArriving:
             Self("mic.slash.fill", .warning, "No audio arriving", "Nothing is being recorded.",
                  timer: still, controls: [.pause, .stop])
+        case .recording where state.warning == .writeFailed:
+            Self("exclamationmark.triangle.fill", .warning, "Audio cannot be written", "Open AvaNevis.",
+                 timer: still, controls: [.stop])
         case .recording:
             Self("record.circle.fill", .recording, "Recording", Self.storageNote(state.warning),
                  timer: .running(state.timerRange), controls: [.pause, .stop], levels: state.levels)
