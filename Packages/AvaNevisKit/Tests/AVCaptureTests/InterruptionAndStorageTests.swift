@@ -553,7 +553,6 @@ import Testing
         #expect(gaps.map(\.reason) == [.interruption] && near(gaps.first?.duration, 3600))
     }
 
-    /// Audio is dropped only when the disk hangs for a minute, and then it shows.
     @Test func theQueueIsBoundedAndKeepsTheOrder() {
         let clock = ManualClock()
         let inbox = AudioInbox(clock: clock, sampleLimit: 10)
@@ -768,6 +767,24 @@ private final class ClosingSource: AudioSource, @unchecked Sendable {
         #expect(near(recording.duration, committed))
         #expect(bench.disk.writeAttempts == attempts + 2)
         #expect(isPattern(bench.library.saved.first?.samples, seconds: committed))
+    }
+
+    /// Much audio in one write, as after a slow disk, and then ordinary seconds again,
+    /// one of them through a failed write: every sample once.
+    @Test func aLongStretchInOneWriteAndWhatFollowsAreAllThere() async throws {
+        let bench = Bench()
+        let recorder = bench.recorder()
+        let id = try await recorder.start(RecordingOptions())
+        bench.clock.advance(10)
+        bench.source.deliver(seconds: 10)
+        await recorder.settle()
+        await bench.record(recorder, seconds: 2)
+        bench.disk.failWrites([EIO])
+        await bench.record(recorder, seconds: 2)
+        #expect(await recorder.status().phase == .recording)
+        _ = try await recorder.stop()
+        #expect(!bench.exists(id))
+        #expect(isPattern(bench.library.saved.first?.samples, seconds: 14))
     }
 
     @Test func aFailedManifestIsWrittenWithTheNextCommit() async throws {

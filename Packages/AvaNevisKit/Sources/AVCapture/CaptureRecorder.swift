@@ -392,7 +392,7 @@ public actor CaptureRecorder: Recorder {
         s.writer.manifest.markers.append(s.position)
         // The audio that waits goes first: when there is no room for the manifest,
         // nothing is written any more, and the open piece may still have taken it.
-        watchingTheDisk { if s.pending.isEmpty { writeManifest(s) } else { write(s.pending, s) } }
+        watchingTheDisk { if s.pending.isEmpty { writeManifest(s) } else { write(s) } }
         publish()
     }
 
@@ -1382,7 +1382,7 @@ public actor CaptureRecorder: Recorder {
     /// Forces the waiting audio to disk, then counts it, then encodes it.
     private func commit(_ s: Session) {
         guard !s.pending.isEmpty, !s.storageRanOut else { return }
-        watchingTheDisk { write(s.pending, s) }
+        watchingTheDisk { write(s) }
     }
 
     /// Before a stretch without new audio, or the end: the manifest then also has the
@@ -1412,7 +1412,11 @@ public actor CaptureRecorder: Recorder {
         if board.writeEnded() { publish() }
     }
 
-    private func write(_ samples: [Int16], _ s: Session) {
+    /// Writes what is pending. It is taken out of the session, not copied: a second
+    /// reference would make the emptied buffer a new allocation at every commit.
+    private func write(_ s: Session) {
+        var samples: [Int16] = []
+        swap(&samples, &s.pending)
         let interval = Signposts.begin("capture.commit")
         defer { Signposts.end("capture.commit", interval) }
         do {
@@ -1431,9 +1435,14 @@ public actor CaptureRecorder: Recorder {
                 return stopWriting(s)
             }
         }
-        s.pending.removeAll(keepingCapacity: true)
         s.lastCommit = clock.seconds()
         encode(samples, s)
+        // The buffer is used again, but not one that grew while the disk was slow. Before
+        // the manifest, whose failure can end the recording: `stopWriting` has the last word.
+        if samples.count <= 2 * PCMFormat.capture.sampleRate {
+            samples.removeAll(keepingCapacity: true)
+            swap(&samples, &s.pending)
+        }
         writeManifest(s, evenIfOnlyCounted: false)
         s.writer.rollIfNeeded()
         publish()
