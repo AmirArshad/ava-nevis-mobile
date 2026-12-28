@@ -143,7 +143,9 @@ public protocol SystemErrorCarrying: Error {
 }
 
 /// The `errno` behind an error, however it was wrapped.
-public func underlyingErrno(_ error: any Error) -> Int32? {
+public func underlyingErrno(_ error: any Error) -> Int32? { underlyingErrno(error, depth: 0) }
+
+private func underlyingErrno(_ error: any Error, depth: Int) -> Int32? {
     if let error = error as? POSIXError { return error.code.rawValue }
     if let error = error as? DurableFile.Failure {
         switch error {
@@ -153,9 +155,10 @@ public func underlyingErrno(_ error: any Error) -> Int32? {
     if let error = error as? any SystemErrorCarrying { return error.systemErrorCode }
     let error = error as NSError
     if error.domain == NSPOSIXErrorDomain { return Int32(error.code) }
-    if let underlying = error.userInfo[NSUnderlyingErrorKey] as? any Error { return underlyingErrno(underlying) }
     if error.domain == NSCocoaErrorDomain, error.code == CocoaError.fileWriteOutOfSpace.rawValue { return ENOSPC }
-    return nil
+    // An error can name itself as its cause.
+    guard depth < 8, let underlying = error.userInfo[NSUnderlyingErrorKey] as? any Error else { return nil }
+    return underlyingErrno(underlying, depth: depth + 1)
 }
 
 public func isOutOfSpace(_ error: any Error) -> Bool {

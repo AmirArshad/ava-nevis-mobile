@@ -32,6 +32,28 @@ import Testing
         #expect(ErrorReason.text(POSIXError(.ENOSPC)) == "There is not enough free storage.")
     }
 
+    @Test func aDiskThatFillsUpDuringTheWriteIsSaidAsSuch() {
+        for code in [ENOSPC, EDQUOT] {
+            let error = #expect(throws: (any Error).self) {
+                try DurableFile.writeAll(Data([1]), path: "/nowhere/.meetings.json.tmp-1") { _ in errno = code; return -1 }
+            }
+            #expect(error.map(ErrorReason.text) == "There is not enough free storage.")
+        }
+        let behind = NSError(domain: "com.example.disk", code: 5)
+        #expect(ErrorReason.text(CocoaError(.fileWriteOutOfSpace)) == "There is not enough free storage.")
+        #expect(ErrorReason.text(CocoaError(.fileWriteOutOfSpace, userInfo: [NSUnderlyingErrorKey: behind])) == "There is not enough free storage.")
+    }
+
+    /// The names of the app's own files say nothing to people.
+    @Test func aReasonNamesNoFile() {
+        let error = #expect(throws: (any Error).self) {
+            try DurableFile.writeAll(Data([1]), path: "/nowhere/.meetings.json.tmp-1") { _ in errno = EIO; return -1 }
+        }
+        let text = error.map(ErrorReason.text) ?? ""
+        #expect(!text.contains("meetings") && !text.contains("tmp"), "\(text)")
+        #expect(text.hasSuffix("."))
+    }
+
     @Test func theLibrarysOwnReasonIsPassedOn() {
         #expect(ErrorReason.text(LibraryError.writeFailed("The library could not be saved.")) == "The library could not be saved.")
     }

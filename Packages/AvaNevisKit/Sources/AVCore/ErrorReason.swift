@@ -6,6 +6,8 @@ import Foundation
 public enum ErrorReason {
     public static func text(_ error: any Error) -> String {
         switch error {
+        // However it was wrapped: Cocoa's own sentence would only say that a file could not be saved.
+        case _ where isOutOfSpace(error): "There is not enough free storage."
         case let error as LibraryError: library(error)
         case DurableFile.Failure.open(_, let code), DurableFile.Failure.sync(_, let code), DurableFile.Failure.makeDirectory(_, let code):
             system(NSError(domain: NSPOSIXErrorDomain, code: Int(code)))
@@ -39,10 +41,9 @@ public enum ErrorReason {
     /// Only these two domains have sentences of their own. The others give a type name and a number.
     private static func system(_ error: NSError) -> String {
         switch error.domain {
-        case NSPOSIXErrorDomain where error.code == Int(ENOSPC), NSPOSIXErrorDomain where error.code == Int(EDQUOT):
-            "There is not enough free storage."
         case NSPOSIXErrorDomain: "\(String(cString: strerror(Int32(truncatingIfNeeded: error.code))))."
-        case NSCocoaErrorDomain: error.localizedDescription
+        // The sentence for the code alone. With its details it names the app's own files, also temporary ones.
+        case NSCocoaErrorDomain: NSError(domain: error.domain, code: error.code).localizedDescription
         default: unexpected
         }
     }

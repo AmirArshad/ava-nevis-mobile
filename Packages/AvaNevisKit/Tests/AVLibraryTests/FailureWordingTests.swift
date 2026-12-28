@@ -38,6 +38,23 @@ import Testing
         #expect(await reason { _ = try await library.commit(capture) } == sentence)
     }
 
+    /// `DurableFile` wraps the error of a write that had begun, with the name of its temporary file.
+    @Test(arguments: [(POSIXErrorCode.ENOSPC, true), (.EIO, false)])
+    func aDiskThatFillsUpDuringASaveIsNamedAndTheTemporaryFileIsNot(code: POSIXErrorCode, isFull: Bool) async throws {
+        let files = try TestLibrary()
+        let hooks = LibraryHooks(willWrite: { name in
+            guard name == "meetings.json" else { return }
+            throw CocoaError(.fileWriteUnknown, userInfo: [
+                NSFilePathErrorKey: "/nowhere/.meetings.json.tmp-1", NSUnderlyingErrorKey: POSIXError(code),
+            ])
+        })
+        let library = FileRecordingLibrary(directories: files.directories, hooks: hooks, timeZone: { TestLibrary.zone }, now: { files.time.now })
+        let capture = try files.capture()
+        let said = try #require(await reason { _ = try await library.commit(capture) })
+        #expect((said == "The library could not be saved: There is not enough free storage.") == isFull)
+        #expect(!said.contains("meetings.json"), "\(said)")
+    }
+
     @Test func aRestoreThatTheDiskRefusesSaysWhy() async throws {
         let files = try TestLibrary(), disk = FullDisk()
         let library = open(files, disk)
