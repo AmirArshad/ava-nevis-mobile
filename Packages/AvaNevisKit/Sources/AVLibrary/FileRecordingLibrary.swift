@@ -60,7 +60,7 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
     var deletedSources: Set<String> = []
     private var index: SearchIndex?
     /// Makes the first index. Every search that comes in the meantime waits for it.
-    private var building: Task<Void, Never>?
+    private var building: Task<Bool, Never>?
     var includedInBackup: Bool?
     private(set) var lastRead: ReadTranscript?
 
@@ -933,15 +933,16 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
         guard !words.isEmpty else { return [] }
         try start()
         if let hits = try hits(words, mayWait: true) { return hits }
-        await building?.value
-        return try hits(words, mayWait: false) ?? []
+        let diskIsFull = await building?.value ?? false
+        return try hits(words, mayWait: false, withIndex: !diskIsFull) ?? []
     }
 
     /// Brings the index in line with the library and asks it, without giving up the actor in
     /// between: the answer is always that of the whole library.
     ///
     /// - Parameter mayWait: without any index `nil` is returned, and `building` is under way.
-    private func hits(_ words: [String], mayWait: Bool) throws -> [SearchHit]? {
+    /// - Parameter withIndex: `false` when there was no room for one a moment ago.
+    private func hits(_ words: [String], mayWait: Bool, withIndex: Bool = true) throws -> [SearchHit]? {
         if mayWait, building != nil { return nil }
         let state = Signposts.begin("library.searchQuery")
         defer { Signposts.end("library.searchQuery", state) }
@@ -950,13 +951,14 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
         let signatures = rows.mapValues(signature)
         if mayWait, !signatures.isEmpty, isIndexEmpty() {
             building = Task {
-                await buildIndex(signatures.keys.sorted())
+                let diskIsFull = await buildIndex(signatures.keys.sorted())
                 building = nil
+                return diskIsFull
             }
             return nil
         }
         var found: [String: [SearchableLine]]?
-        for _ in 0..<2 where found == nil {
+        for _ in 0..<2 where found == nil && withIndex {
             do {
                 let index = try openIndex()
                 try folder.hooks.cut(.indexUpdating)
@@ -988,8 +990,9 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
     /// Makes the first index in a file of its own, outside of the actor: everything else in the
     /// library goes on, and nothing can ask an index that is not whole. The file takes its place
     /// when it is done. It says for which state of each recording it stands, so the search that
-    /// waits brings in what has changed since. Without it that search makes the index itself.
-    private func buildIndex(_ ids: [String]) async {
+    /// waits brings in what has changed since. Without it that search makes the index itself,
+    /// unless the disk is full, which is what this answers.
+    private func buildIndex(_ ids: [String]) async -> Bool {
         let state = Signposts.begin("library.searchColdBuild")
         defer { Signposts.end("library.searchColdBuild", state) }
         let url = newIndexURL
@@ -999,8 +1002,10 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
             LibraryFolder.protect(url)
             discardIndex()
             try FileManager.default.moveItem(at: url, to: indexURL)
+            return false
         } catch {
             Self.removeIndex(url)
+            return (error as? SearchIndex.Failure)?.isDiskFull == true
         }
     }
 

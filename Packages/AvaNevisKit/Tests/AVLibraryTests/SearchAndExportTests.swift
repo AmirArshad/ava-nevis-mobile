@@ -371,6 +371,24 @@ import Testing
         #expect(tries.items.count == (isFull ? 1 : 2))
     }
 
+    /// Making the first index has read every file already. Without room for it the search that
+    /// waited does not begin again: it reads the transcripts, which have whole seconds.
+    @Test(arguments: [true, false]) func aFirstIndexOnAFullDiskIsNotTriedAgain(_ isFull: Bool) async throws {
+        let (files, _, _) = try await seeded()
+        let tries = Log<Int>()
+        try FileManager.default.removeItem(at: files.directories.search)
+        let library = FileRecordingLibrary(
+            directories: files.directories,
+            hooks: LibraryHooks(cut: { step in
+                if step == .indexUpdating { tries.add(1) }
+                if case .indexPartRead = step { throw SearchIndex.Failure(message: "refused", isDiskFull: isFull) }
+            }),
+            timeZone: { TestLibrary.zone }, now: { files.time.now }
+        )
+        #expect(try await library.search("کتاب").map(\.position) == [isFull ? 2 : 2.5])
+        #expect(tries.items.count == (isFull ? 0 : 1))
+    }
+
     @Test func aFullIndexSaysSo() throws {
         let files = try TestLibrary()
         let index = try SearchIndex(url: files.base.appendingPathComponent("index.sqlite"))
