@@ -116,12 +116,15 @@ public final class SharedFileFolder: SharedFileShelf, @unchecked Sendable {
     public func ensureProtectedAndExcluded() throws {
         guard let kind = Self.fileType(of: root) else { return }
         guard kind == S_IFDIR else { throw SharedFileShelfError.unsafePath }
-        try Self.protectAndExclude(root)
-        for sub in [incomingURL, waitingURL, removingURL] {
-            if Self.fileType(of: sub) == S_IFDIR {
-                try? Self.protectAndExclude(sub)
+        // Every folder is tried, and then the first error is thrown.
+        var failure: (any Error)?
+        for folder in [root, incomingURL, waitingURL, removingURL] where Self.fileType(of: folder) == S_IFDIR {
+            do { try Self.protectAndExclude(folder) } catch {
+                // Gone meanwhile: the Share Extension is another process.
+                if Self.fileType(of: folder) != nil { failure = failure ?? error }
             }
         }
+        if let failure { throw failure }
     }
 
     /// Total allocated bytes of regular files inside `root`, without following symlinks.

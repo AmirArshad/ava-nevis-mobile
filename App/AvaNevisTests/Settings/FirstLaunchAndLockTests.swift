@@ -1,6 +1,7 @@
 import AVCore
 import AVIntents
 import AVLibrary
+import AVSharedFiles
 import Foundation
 import LocalAuthentication
 import Testing
@@ -52,6 +53,35 @@ import Testing
             #expect(try isExcluded(directories.transcriptionJobs) == true)
             #expect(try isExcluded(directories.importStaging) == true)
         }
+    }
+
+    /// A locked folder refuses the attribute that keeps it out of backups.
+    @Test func aFolderThatCannotBeLeftOutIsReportedAndTheRestStillApplies() async throws {
+        let shared = SharedFileFolder(root: root.appendingPathComponent("SharedFiles"))
+        let waiting = shared.root.appendingPathComponent("waiting")
+        defer {
+            for folder in [directories.captures, waiting] { chflags(folder.path, 0) }
+            try? FileManager.default.removeItem(at: root)
+        }
+        try FileManager.default.createDirectory(at: waiting, withIntermediateDirectories: true)
+        let library = ScriptedBackup()
+        let setting = DeviceBackupSetting(library: library, directories: directories, sharedFiles: shared)
+        for locked in [directories.captures, waiting] {
+            try FileManager.default.createDirectory(at: locked, withIntermediateDirectories: true)
+            for folder in [directories.captures, directories.transcriptionJobs, directories.importStaging, shared.root] {
+                var url = URL(fileURLWithPath: folder.path)
+                var values = URLResourceValues()
+                values.isExcludedFromBackup = false
+                try? url.setResourceValues(values)
+            }
+            #expect(chflags(locked.path, UInt32(UF_IMMUTABLE)) == 0)
+            await #expect(throws: (any Error).self) { try await setting.setIncludedInDeviceBackup(false) }
+            #expect(try isExcluded(directories.transcriptionJobs) == true)
+            #expect(try isExcluded(directories.importStaging) == true)
+            #expect(try isExcluded(shared.root) == true)
+            chflags(locked.path, 0)
+        }
+        #expect(await library.applied == [false, false])
     }
 
     @Test func storageIsMeasuredFromTheFolders() async throws {

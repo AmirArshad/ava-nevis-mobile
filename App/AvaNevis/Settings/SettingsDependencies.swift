@@ -127,9 +127,13 @@ struct DeviceBackupSetting: BackupSettingApplying {
         self.sharedFiles = sharedFiles
     }
 
+    /// A folder that fails does not keep the choice from the others or from the
+    /// library. The first error is thrown.
     func setIncludedInDeviceBackup(_ included: Bool) async throws {
-        try excludeWorkingFolders()
-        try await library.setIncludedInDeviceBackup(included)
+        var failure: (any Error)?
+        do { try excludeWorkingFolders() } catch { failure = error }
+        do { try await library.setIncludedInDeviceBackup(included) } catch { failure = failure ?? error }
+        if let failure { throw failure }
     }
 
     /// Call at every launch, as Apple advises. `nil`: not answered yet, and then
@@ -139,14 +143,18 @@ struct DeviceBackupSetting: BackupSettingApplying {
     }
 
     private func excludeWorkingFolders() throws {
+        var failure: (any Error)?
         for folder in [directories.captures, directories.transcriptionJobs, directories.importStaging] {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            var url = folder
-            var values = URLResourceValues()
-            values.isExcludedFromBackup = true
-            try url.setResourceValues(values)
+            do {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                var url = folder
+                var values = URLResourceValues()
+                values.isExcludedFromBackup = true
+                try url.setResourceValues(values)
+            } catch { failure = failure ?? error }
         }
-        try? sharedFiles?.ensureProtectedAndExcluded()
+        do { try sharedFiles?.ensureProtectedAndExcluded() } catch { failure = failure ?? error }
+        if let failure { throw failure }
     }
 }
 

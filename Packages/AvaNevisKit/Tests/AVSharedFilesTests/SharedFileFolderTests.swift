@@ -173,6 +173,28 @@ struct SharedFileFolderTests {
         #expect(after.isExcludedFromBackup == true)
     }
 
+    @Test func aFolderThatCannotBeLeftOutOfBackupsIsReportedAfterTheOthers() async throws {
+        let box = try TempBox()
+        let shelf = SharedFileFolder(root: box.shelfRoot)
+        _ = try await shelf.receive(from: try box.makeSource())
+        let folders = [box.shelfRoot] + ["incoming", "waiting", "removing"].map { box.shelfRoot.appendingPathComponent($0) }
+        for folder in folders {
+            var url = URL(fileURLWithPath: folder.path)
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = false
+            try url.setResourceValues(values)
+        }
+        let locked = folders[1]
+        #expect(chflags(locked.path, UInt32(UF_IMMUTABLE)) == 0)
+        defer { chflags(locked.path, 0) }
+
+        #expect(throws: (any Error).self) { try shelf.ensureProtectedAndExcluded() }
+        for folder in folders where folder != locked {
+            let values = try URL(fileURLWithPath: folder.path).resourceValues(forKeys: [.isExcludedFromBackupKey])
+            #expect(values.isExcludedFromBackup == true)
+        }
+    }
+
     @Test func stopAtEveryStepOfTakingAndRemoving() async throws {
         // Every pre-commit step leaves nothing listed and cleans up on error.
         let preCommitSteps: [SharedFileFolder.Step] = [.incomingFolderCreated, .fileCopied, .fileSynced, .noteWritten]
