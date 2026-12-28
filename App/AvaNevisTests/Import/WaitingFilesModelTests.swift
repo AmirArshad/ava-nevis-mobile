@@ -174,7 +174,7 @@ import Testing
         var straight: [ImportID] = [], confirmed: [ImportID] = []
         let waiting = WaitingFilesModel(shelf: shelf, access: { access.value },
                                         openForConfirm: { confirmed.append($0.id) }, openStraight: { straight.append($0.id) })
-        await waiting.openTapped(file.id)
+        await waiting.openTapped(file.id)?.value
         await waiting.refreshAndAct()
         #expect(straight.isEmpty)
         access.value = .open
@@ -184,7 +184,7 @@ import Testing
         #expect(confirmed.isEmpty)
         #expect(waiting.takeTabSwitch())
         // Also one that was shown before.
-        await waiting.openTapped(other.id)
+        await waiting.openTapped(other.id)?.value
         #expect(straight == [file.id, other.id])
     }
 
@@ -192,7 +192,7 @@ import Testing
     @Test func aTapLeavesAnUnreadNotice() async {
         var straight: [ImportID] = []
         let waiting = WaitingFilesModel(shelf: ScriptedShelf([file]), hasUnreadNotice: { true }, openStraight: { straight.append($0.id) })
-        await waiting.openTapped(file.id)
+        await waiting.openTapped(file.id)?.value
         #expect(straight.isEmpty)
         #expect(waiting.takeTabSwitch())
         #expect(waiting.canImport(file.id))
@@ -202,7 +202,7 @@ import Testing
         let shelf = ScriptedShelf([])
         var straight: [ImportID] = []
         let waiting = WaitingFilesModel(shelf: shelf, openStraight: { straight.append($0.id) })
-        await waiting.openTapped(file.id)
+        await waiting.openTapped(file.id)?.value
         #expect(straight.isEmpty)
         #expect(!waiting.takeTabSwitch())
     }

@@ -33,7 +33,7 @@ final class WaitingFilesModel {
     @ObservationIgnored private let openForConfirm: @MainActor (SharedFile) -> Void
     @ObservationIgnored private let openStraight: @MainActor (SharedFile) -> Void
     /// The file whose notification was tapped, until it can be opened.
-    @ObservationIgnored private var tapped: ImportID?
+    @ObservationIgnored private(set) var tapped: ImportID?
     @ObservationIgnored private var watch: Task<Void, Never>?
     /// The latest reading of the folder. Each waits for the one before it, so that an older
     /// list never replaces a newer one.
@@ -137,13 +137,19 @@ final class WaitingFilesModel {
         await actOnArrivals()
     }
 
-    /// The notification for this file was tapped. While the app is starting or locked it waits.
-    func openTapped(_ id: ImportID) async {
+    /// The notification for this file was tapped. The tap is kept before this returns; reading
+    /// the folder can take longer than the system waits for an answer. While the app is
+    /// starting or locked the tap waits.
+    /// - Returns: The work that opens the file, when it can begin now.
+    @discardableResult
+    func openTapped(_ id: ImportID) -> Task<Void, Never>? {
         tapped = id
-        guard access() == .open else { return }
-        await refreshAndAct()
-        // Imported or removed already, or it would open much later.
-        if access() == .open, tapped == id { tapped = nil }
+        guard access() == .open else { return nil }
+        return Task {
+            await refreshAndAct()
+            // Imported or removed already, or it would open much later.
+            if access() == .open, tapped == id { tapped = nil }
+        }
     }
 
     /// Acts on newly arrived files at most once, and only when the app is unlocked, first launch

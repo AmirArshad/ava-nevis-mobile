@@ -169,7 +169,7 @@ final class LiveServices {
             openForConfirm: { imports.choose($0) },
             openStraight: { imports.openStraight($0) }
         )
-        bannerTaps = ReadyBannerTaps { id in Task { await waitingFiles.openTapped(id) } }
+        bannerTaps = ReadyBannerTaps { waitingFiles.openTapped($0) }
         UNUserNotificationCenter.current().delegate = bannerTaps
         imports.onSavedSharedFile = { await waitingFiles.tidyAfterSave() }
         appLock.onUnlock = { Task { await waitingFiles.actOnArrivals() } }
