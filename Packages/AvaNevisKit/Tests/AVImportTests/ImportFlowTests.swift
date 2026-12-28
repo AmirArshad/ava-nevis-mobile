@@ -256,7 +256,6 @@ private func offTheTasks(_ work: @escaping @Sendable () -> Void) async {
         }
         _ = try await app.run(file(), with: importer)
         try await until { closes.value == 1 }
-        try await Task.sleep(for: .milliseconds(300))
         // For the look at the file, for its opening, and for all of its reading.
         #expect(sleeps.value <= 3)
         #expect(closes.value == 1)

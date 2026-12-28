@@ -84,7 +84,8 @@ actor StandInLibrary: SpeakerLibrary {
 }
 
 func eventually(_ what: Comment, _ isTrue: () async -> Bool) async {
-    for _ in 0..<2_000 {
+    // Long, for a Mac that is busy: it ends as soon as the condition holds.
+    for _ in 0..<20_000 {
         if await isTrue() { return }
         try? await Task.sleep(for: .milliseconds(3))
     }

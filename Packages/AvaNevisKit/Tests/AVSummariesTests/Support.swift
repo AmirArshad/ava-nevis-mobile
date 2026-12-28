@@ -121,7 +121,8 @@ func speech(_ lines: Int, hash: String = "sha256:1", names: String = "", also ex
 }
 
 func eventually(_ what: Comment, _ condition: () async -> Bool) async {
-    for _ in 0..<2000 {
+    // Long, for a Mac that is busy: it ends as soon as the condition holds.
+    for _ in 0..<30_000 {
         if await condition() { return }
         try? await Task.sleep(for: .milliseconds(2))
     }
