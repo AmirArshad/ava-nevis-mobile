@@ -103,6 +103,85 @@ import Testing
         #expect(labelled.pieces.flatMap { $0.segment.words ?? [] } == lines.flatMap { $0.words ?? [] })
     }
 
+    /// The same answers as looking through every turn, also just inside and outside of reach.
+    @Test(arguments: 0..<300) func theSameVoiceAsFoundAmongAllTurns(seed: Int) {
+        var random = Linear(state: UInt64(seed) &* 104_729 &+ 7)
+        // On a grid of tenths, so that equal starts and exact distances happen.
+        func time(_ range: ClosedRange<Int>) -> Double { Double(Int.random(in: range, using: &random)) / 10 }
+        let turns = (0..<Int.random(in: 0...40, using: &random)).map { _ -> SpeakerTurn in
+            let start = time(0...1000)
+            // A few long ones, which hold others.
+            let length = Int.random(in: 0..<8, using: &random) == 0 ? time(100...600) : time(0...30)
+            return turn(start, start + length, Int.random(in: 0...3, using: &random))
+        }
+        var times = (0..<300).map { _ -> (Double, Double) in
+            let start = time(0...1100)
+            return (start, start + time(0...20))
+        }
+        for turn in turns {
+            for distance in [SpeakerLabelling.reach, SpeakerLabelling.reach.nextUp, 0.501, 0] {
+                times.append((turn.end + distance, turn.end + distance))
+                times.append((turn.start - distance, turn.start - distance))
+            }
+        }
+        let voices = SpeakerLabelling.Voices(turns)
+        let all = AllTurns(turns)
+        for (start, end) in times {
+            #expect(voices.word(start, end) == all.word(start, end), "word \(start) \(end)")
+            #expect(voices.stretch(start, end) == all.stretch(start, end), "stretch \(start) \(end)")
+        }
+    }
+
+    /// The rules of `Voices` with nothing left out before they are applied.
+    private struct AllTurns {
+        let turns: [SpeakerTurn]
+
+        init(_ turns: [SpeakerTurn]) { self.turns = turns.filter { $0.end > $0.start }.sorted { $0.start < $1.start } }
+
+        private func near(_ end: Double) -> [SpeakerTurn] { turns.filter { $0.start <= end + SpeakerLabelling.reach } }
+
+        private func shares(_ start: Double, _ end: Double) -> [(voice: Int, time: Double)] {
+            var shares: [Int: Double] = [:]
+            for turn in near(end) where min(turn.end, end) > max(turn.start, start) {
+                shares[turn.voice, default: 0] += min(turn.end, end) - max(turn.start, start)
+            }
+            return shares.map { ($0.key, $0.value) }.sorted { ($0.time, $1.voice) > ($1.time, $0.voice) }
+        }
+
+        func word(_ start: Double, _ end: Double) -> Int? {
+            let end = max(end, start + 0.02)
+            let shares = shares(start, end)
+            if let first = shares.first {
+                return shares.count > 1 && shares[1].time >= SpeakerLabelling.rival * first.time ? nil : first.voice
+            }
+            return near(end).map { (voice: $0.voice, away: max($0.start - end, start - $0.end)) }
+                .filter { $0.away <= SpeakerLabelling.reach }.min { $0.away < $1.away }?.voice
+        }
+
+        func stretch(_ start: Double, _ end: Double) -> Int? {
+            let shares = shares(start, max(end, start + 0.02))
+            guard let first = shares.first else { return nil }
+            return first.time >= SpeakerLabelling.majority * shares.reduce(0) { $0 + $1.time } ? first.voice : nil
+        }
+    }
+
+    /// Three hours: one person for an hour, then questions and answers of two seconds.
+    @Test func aLongMonologueDoesNotMakeEveryLaterWordLookBackThroughIt() {
+        let turns = [turn(0, 3600, 0)] + (0..<3600).map { turn(3600 + Double($0) * 2, 3602 + Double($0) * 2, ($0 + 1) % 2) }
+        let words = (0..<27_000).map { WordTiming(start: Double($0) * 0.4, end: Double($0) * 0.4 + 0.35, text: "word") }
+        let voices = SpeakerLabelling.Voices(turns)
+        let looked = words.reduce(0) { $0 + voices.near($1.start, $1.end).count }
+        // A few turns for each word. Counted, so that the speed of the machine does not matter.
+        #expect(looked < 5 * words.count)
+        let lines = stride(from: 0, to: words.count, by: 10).map { first -> TranscriptSegment in
+            let part = Array(words[first..<first + 10])
+            return TranscriptSegment(start: part[0].start, end: part[9].end, text: part.map(\.text).joined(separator: " "), words: part)
+        }
+        let labelled = label(lines, turns)
+        #expect(labelled.speakerCount == 2)
+        #expect(labelled.pieces.first?.segment.speaker == "Speaker 1" && labelled.pieces.last?.segment.speaker == "Speaker 1")
+    }
+
     private struct Linear: RandomNumberGenerator {
         var state: UInt64
         mutating func next() -> UInt64 {

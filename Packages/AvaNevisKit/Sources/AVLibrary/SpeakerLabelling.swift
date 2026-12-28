@@ -99,24 +99,32 @@ enum SpeakerLabelling {
     /// The turns, ready to be asked about one time after another.
     struct Voices {
         private let turns: [SpeakerTurn]
-        private let longest: TimeInterval
+        /// For each turn, the latest end of it and all before it.
+        private let latestEnds: [TimeInterval]
 
         init(_ turns: [SpeakerTurn]) {
             self.turns = turns.filter { $0.start.isFinite && $0.end.isFinite && $0.end > $0.start }.sorted { $0.start < $1.start }
-            longest = self.turns.map { $0.end - $0.start }.max() ?? 0
+            var latest = -TimeInterval.infinity
+            latestEnds = self.turns.map {
+                latest = max(latest, $0.end)
+                return latest
+            }
         }
 
-        private func near(_ start: TimeInterval, _ end: TimeInterval) -> ArraySlice<SpeakerTurn> {
-            func firstIndex(_ isPast: (SpeakerTurn) -> Bool) -> Int {
+        /// The turns that can matter for this time, and some that do not.
+        func near(_ start: TimeInterval, _ end: TimeInterval) -> ArraySlice<SpeakerTurn> {
+            func firstIndex(_ isPast: (Int) -> Bool) -> Int {
                 var low = 0, high = turns.count
                 while low < high {
                     let middle = (low + high) / 2
-                    if isPast(turns[middle]) { high = middle } else { low = middle + 1 }
+                    if isPast(middle) { high = middle } else { low = middle + 1 }
                 }
                 return low
             }
-            let from = firstIndex { $0.start >= start - longest - reach }
-            return turns[from..<max(from, firstIndex { $0.start > end + reach })]
+            // Before this every turn has ended too early. The millisecond to spare is for rounding:
+            // what asks compares the distance, `start - turn.end <= reach`.
+            let from = firstIndex { latestEnds[$0] >= start - reach - 0.001 }
+            return turns[from..<max(from, firstIndex { turns[$0].start > end + reach })]
         }
 
         /// How long each voice speaks in this time, the longest first.
