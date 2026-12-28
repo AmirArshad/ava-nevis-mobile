@@ -139,7 +139,10 @@ extension RecognizedFile {
             let body = offset + 8
             switch String(decoding: header[0..<4], as: UTF8.self) {
             case "ds64":
-                let stated = try Int64(bitPattern: littleEndian(file.read(16, at: body).dropFirst(8)))
+                // It gives the size of the audio in the second eight of its bytes.
+                let sizes = try file.read(16, at: body)
+                guard size >= 16, sizes.count == 16 else { return true }
+                let stated = Int64(bitPattern: littleEndian(sizes.dropFirst(8)))
                 // More than a disk can hold: the header is wrong.
                 guard stated >= 0 else { return true }
                 longSize = stated

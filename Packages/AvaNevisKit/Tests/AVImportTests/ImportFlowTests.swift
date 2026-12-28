@@ -387,6 +387,18 @@ private func offTheTasks(_ work: @escaping @Sendable () -> Void) async {
         await #expect(throws: ImportError.notReadable) { try await app.importer().inspect(file) }
     }
 
+    // MARK: Damage that only the file's own words show
+
+    /// The chunk says that it is too short to hold the size of the sound. Read all the same,
+    /// its bytes would say that the sound is empty, and nothing would be missing.
+    @Test func aChunkWithTheLongSizeThatIsTooShort() async throws {
+        let sound = Made.wav([Made.silence(seconds: 1)], claiming: .max)
+        // The chunk goes between the format and the audio.
+        let start = Data("RIFF".utf8) + UInt32.max.little + sound[8..<36]
+        let file = try app.pick(start + Data("ds64".utf8) + UInt32(0).little + sound[36...], as: "Long.wav")
+        await #expect(throws: ImportError.damaged) { try await app.importer().inspect(file) }
+    }
+
     // MARK: Recordings go first
 
     @Test func aRecordingInTheMiddle() async throws {
