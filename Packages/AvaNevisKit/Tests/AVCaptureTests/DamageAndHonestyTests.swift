@@ -74,35 +74,46 @@ import Testing
         }
     }
 
-    /// The disk hangs in a write. No audio reaches it, and the app should be told.
+    /// The disk hangs in a write. No audio reaches it, and the app should be told. The
+    /// recorder itself is stuck in that write, so only its watchdog can do it.
     @Test func aHangingDiskIsNoticed() async throws {
         let bench = Bench()
         let hang = DispatchSemaphore(value: 0)
         // A test that fails half way must not leave the recorder's queue blocked.
         defer { hang.signal() }
-        let hangs = Flag()
-        var files = CaptureFileOperations.live
+        let hangs = Flag(), isHanging = Flag()
+        var files = bench.disk.operations
+        let write = files.write
         files.write = { fd, bytes in
-            if hangs.isSet { hang.wait(); hangs.isSet = false }
-            return try CaptureFileOperations.live.write(fd, bytes)
+            if hangs.isSet { hangs.isSet = false; isHanging.isSet = true; hang.wait() }
+            return try write(fd, bytes)
         }
         var configuration = CaptureConfiguration()
         configuration.watchdogInterval = 0.2
         configuration.tickInterval = 0.05
         configuration.commitInterval = 0
-        let source = SyntheticAudioSource(script: [.audio(seconds: .infinity)])
+        // Nothing is dropped, however long the watchdog takes to get its turn.
+        configuration.memoryLimit = 100_000
         let recorder = CaptureRecorder(
-            directories: bench.directories, encoders: bench.encoders, library: bench.library, makeSource: { source },
-            clock: SystemCaptureClock(), storage: bench.storage, configuration: configuration, files: files, hook: nil
+            directories: bench.directories, encoders: bench.encoders, library: bench.library, makeSource: { bench.source },
+            clock: bench.clock, storage: bench.storage, configuration: configuration, files: files, hook: nil
         )
         let last = LastStatus()
         let stream = await recorder.statusStream()
         let listener = Task { for await status in stream { last.value = status } }
         defer { listener.cancel() }
         _ = try await recorder.start(RecordingOptions())
+        // Time passes only here, and always with audio.
+        func deliver() { bench.clock.advance(0.1); bench.source.deliver(seconds: 0.1) }
+        deliver()
         try await until("audio") { last.value?.audioArriving == true }
         hangs.isSet = true
-        try await until("the warning") { last.value?.warnings == [.storageSlow] }
+        deliver()
+        try await until("the hanging write") { isHanging.isSet }
+        try await until("the warning") {
+            deliver()
+            return last.value?.warnings == [.storageSlow]
+        }
         #expect(last.value?.audioArriving == false)
         #expect(last.value?.phase == .recording)
         // Somebody who asks now, or looks for the first time, hears the same.
@@ -114,8 +125,7 @@ import Testing
         // Writes flow again.
         hang.signal()
         try await until("the end of the warning") { last.value?.warnings == [] && last.value?.audioArriving == true }
-        // On a busy computer a pause of 0.2 seconds can bring the warning back for a moment.
-        try await until("no warning for somebody who asks") { await recorder.status().warnings.isEmpty }
+        #expect(await recorder.status().warnings.isEmpty)
         #expect(await recorder.status().gaps.isEmpty)
         try await recorder.discard()
     }
