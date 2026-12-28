@@ -1,0 +1,220 @@
+#!/bin/sh
+# Tests check-bundle.sh and build.sh, with small apps made in a temporary folder
+# and a stand-in for xcodebuild. It takes seconds and builds nothing of ours.
+#
+#   scripts/test-scripts.sh
+#
+# Exit 0: every case passed.
+set -eu
+export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+scripts="$(cd "$(dirname "$0")" && pwd)"
+
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+src="$tmp/src"
+mkdir "$src"
+
+failures=0
+cases=0
+
+# A program built from a line of C. -g is not needed: the symbol table counts.
+program() { # name, C source, further clang options
+    name="$1"
+    echo "$2" >"$src/$name.c"
+    shift 2
+    xcrun clang "$@" -o "$src/$name" "$src/$name.c"
+}
+
+program clean 'static int helper(int x) { return x + 1; } int main(int c, char **v) { return helper(c); }'
+program other 'static int another(int x) { return x * 3; } int main(int c, char **v) { return another(c) + another(2); }'
+program defined 'static int helper(void) { return 0; } int nemo_normalize(void) { return 1; } int main(void) { return helper() + nemo_normalize(); }'
+program referenced 'extern int nemo_normalize(void); static int helper(void) { return nemo_normalize(); } int main(void) { return helper(); }' \
+    -Wl,-undefined,dynamic_lookup
+# Only a local symbol: stripping leaves no trace of it in the program.
+program hidden 'static int nemo_hidden(int x) { return x + 1; } int main(int c, char **v) { return nemo_hidden(c); }'
+program nemo_swift 'static int helper(void) __asm__("_$s18NemoTextProcessing3fooyyF"); static int helper(void) { return 0; } int main(void) { return helper(); }'
+program lux_swift 'static int helper(void) __asm__("_$s18LuxTtsG2pResources3fooyyF"); static int helper(void) { return 0; } int main(void) { return helper(); }'
+program both "$(cat "$src/clean.c")" -arch arm64 -arch x86_64
+: >"$src/empty.c"
+xcrun clang -dynamiclib -o "$src/codeless.dylib" "$src/empty.c"
+echo 'int shown(int x) { return x; }' >"$src/code.c"
+xcrun clang -dynamiclib -o "$src/code.dylib" "$src/code.c"
+
+# Makes an app for one case, in a folder with a space in its name, and names it
+# in $app. Without a program the app has no binary.
+new_app() { # case name, program
+    app="$tmp/$1/with space/AvaNevis.app"
+    mkdir -p "$app"
+    echo text >"$app/Info.plist"
+    [ $# -lt 2 ] || cp "$src/$2" "$app/AvaNevis"
+}
+
+dsym_of() { # program, folder for the dSYM
+    mkdir -p "$2"
+    xcrun dsymutil "$1" -o "$2/AvaNevis.app.dSYM" 2>/dev/null
+}
+
+strip_all() {
+    xcrun strip "$@" 2>/dev/null
+}
+
+# Runs a command and compares its exit code and one line of its output.
+expect() { # case name, exit code, text in the output, command
+    name="$1" code="$2" text="$3"
+    shift 3
+    cases=$((cases + 1))
+    status=0
+    "$@" >"$tmp/output" 2>&1 || status=$?
+    if [ "$status" -eq "$code" ] && grep -qF -e "$text" "$tmp/output"; then return 0; fi
+    echo "test-scripts: FAILED: $name (exit $status, expected $code with \"$text\")" >&2
+    sed 's/^/    /' "$tmp/output" >&2
+    failures=$((failures + 1))
+}
+
+check() { # case name, exit code, text
+    expect "$1" "$2" "$3" "$scripts/check-bundle.sh" "$app"
+}
+
+ok="no excluded FluidAudio parts"
+symbols="symbols of excluded FluidAudio parts"
+parts="excluded FluidAudio parts are in the app"
+
+new_app clean clean
+check "a clean app passes" 0 "$ok"
+
+new_app lux clean
+mkdir "$app/LuxTtsG2pResources.bundle"
+check "the lexicon bundle fails" 1 "$parts"
+
+new_app nemo clean
+mkdir -p "$app/Frameworks/NemoTextProcessing.framework"
+check "the normalization framework fails" 1 "$parts"
+
+for kind in defined referenced hidden nemo_swift lux_swift; do
+    new_app "$kind" "$kind"
+    check "a $kind symbol fails" 1 "$symbols"
+done
+
+new_app stripped-dsym hidden
+dsym_of "$app/AvaNevis" "$app/.."
+strip_all "$app/AvaNevis"
+check "a stripped program is judged by its dSYM" 1 "$symbols"
+
+new_app stripped-referenced referenced
+dsym_of "$app/AvaNevis" "$app/.."
+strip_all "$app/AvaNevis"
+check "a stripped program that references a symbol fails" 1 "$symbols"
+
+new_app symbols-and-dsym clean
+cp "$src/hidden" "$tmp/with-symbol"
+dsym_of "$tmp/with-symbol" "$app/.."
+cp "$tmp/with-symbol" "$app/AvaNevis"
+xcrun strip -S "$app/AvaNevis" 2>/dev/null
+check "a program that kept its symbols fails on them" 1 "$symbols"
+
+new_app stripped-alone clean
+strip_all "$app/AvaNevis"
+check "a stripped program without a dSYM fails" 1 "no dSYM of this build"
+
+new_app stripped-x clean
+strip_all -x "$app/AvaNevis"
+check "a program stripped of locals only fails without a dSYM" 1 "no dSYM of this build"
+
+new_app stale clean
+dsym_of "$src/other" "$app/.."
+strip_all "$app/AvaNevis"
+check "a dSYM of another build proves nothing" 1 "no dSYM of this build"
+
+new_app stripped-clean clean
+dsym_of "$app/AvaNevis" "$app/.."
+strip_all "$app/AvaNevis"
+check "a clean stripped program with its dSYM passes" 0 "$ok"
+
+new_app empty-dsym clean
+strip_all "$app/AvaNevis"
+dsym_of "$app/AvaNevis" "$app/.."
+check "a dSYM without local symbols proves nothing" 1 "its dSYM has none either"
+
+app="$tmp/archive/with space/x.xcarchive/Products/Applications/AvaNevis.app"
+mkdir -p "$app"
+cp "$src/clean" "$app/AvaNevis"
+dsym_of "$app/AvaNevis" "$app/../../../dSYMs"
+strip_all "$app/AvaNevis"
+check "the dSYM of an archive is found" 0 "$ok"
+
+new_app universal both
+dsym_of "$app/AvaNevis" "$app/.."
+strip_all "$app/AvaNevis"
+check "a universal program with its dSYM passes" 0 "$ok"
+
+new_app half-dsym both
+xcrun lipo "$src/both" -thin arm64 -output "$tmp/thin"
+dsym_of "$tmp/thin" "$app/.."
+strip_all "$app/AvaNevis"
+check "a dSYM must cover every architecture" 1 "no dSYM of this build"
+
+new_app preview clean
+cp "$src/codeless.dylib" "$app/__preview.dylib"
+check "a preview library without code passes" 0 "$ok"
+
+new_app preview-code clean
+cp "$src/code.dylib" "$app/__preview.dylib"
+strip_all -x "$app/__preview.dylib"
+check "a preview library with code is not excused" 1 "no dSYM of this build"
+
+new_app codeless clean
+cp "$src/codeless.dylib" "$app/Other.dylib"
+check "only a preview library may be without symbols" 1 "no dSYM of this build"
+
+new_app no-binary
+check "an app without a binary fails" 1 "nothing to check"
+
+new_app broken clean
+head -c 600 "$src/clean" >"$app/Broken.dylib"
+check "a binary that cannot be read fails" 1 "could not read the symbols"
+
+app="$tmp/missing/AvaNevis.app"
+check "a missing app gives 2" 2 "no app at"
+
+# build.sh, with an xcodebuild that only succeeds.
+mkdir "$tmp/bin"
+printf '#!/bin/sh\nexit 0\n' >"$tmp/bin/xcodebuild"
+chmod +x "$tmp/bin/xcodebuild"
+
+# Puts an app of one configuration into the build folder of a case.
+built() { # case name, configuration, "clean" or "dirty"
+    product="$tmp/$1/derived data/Build/Products/$2-iphonesimulator/AvaNevis.app"
+    mkdir -p "$product"
+    cp "$src/clean" "$product/AvaNevis"
+    [ "$3" = clean ] || mkdir "$product/LuxTtsG2pResources.bundle"
+}
+
+build() { # case name, exit code, text, arguments of build.sh
+    name="$1" code="$2" text="$3"
+    shift 3
+    expect "build.sh: $name" "$code" "$text" env PATH="$tmp/bin:$PATH" \
+        AVANEVIS_DERIVED_DATA="$tmp/$name/derived data" "$scripts/build.sh" "$@"
+}
+
+built default Debug clean
+build default 0 "$ok"
+
+built release Debug dirty
+built release Release clean
+build release 0 "$ok" -configuration Release
+
+built release-dirty Debug clean
+built release-dirty Release dirty
+build release-dirty 1 "$parts" -configuration Release
+
+built last Release dirty
+built last Debug clean
+build last 0 "$ok" -configuration Release -configuration Debug
+
+built no-release Debug clean
+build no-release 1 "no app at" -configuration Release
+
+build nothing-built 1 "no app at"
+
+echo "test-scripts: $((cases - failures)) of $cases cases passed"
+[ "$failures" -eq 0 ]
