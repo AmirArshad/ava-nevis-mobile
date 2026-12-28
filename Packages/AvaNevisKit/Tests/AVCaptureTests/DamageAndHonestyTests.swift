@@ -196,6 +196,88 @@ import Testing
         #expect(capture.gaps == [CaptureGap(position: 1, duration: 0, reason: .unknown)])
     }
 
+    enum FalsePiece: CaseIterable { case link, brokenLink, pipe, folder }
+
+    private func put(_ kind: FalsePiece, at piece: URL, _ bench: Bench) throws {
+        try? FileManager.default.removeItem(at: piece)
+        switch kind {
+        case .link:
+            // To audio that is not this recording's.
+            let elsewhere = bench.root.appendingPathComponent("elsewhere")
+            try Data(repeating: 1, count: 96_000).write(to: elsewhere)
+            try FileManager.default.createSymbolicLink(at: piece, withDestinationURL: elsewhere)
+        case .brokenLink:
+            try FileManager.default.createSymbolicLink(at: piece, withDestinationURL: bench.root.appendingPathComponent("nowhere"))
+        case .pipe: #expect(mkfifo(piece.path, 0o644) == 0)
+        case .folder: try FileManager.default.createDirectory(at: piece, withIntermediateDirectories: false)
+        }
+    }
+
+    /// Only a plain file is a piece. Anything else counts as a missing one: the others are
+    /// recovered, and the gap shows.
+    @Test(arguments: FalsePiece.allCases, [true, false])
+    func whatIsNoPlainFileIsAMissingPiece(_ kind: FalsePiece, hasManifest: Bool) async throws {
+        let bench = Bench()
+        let recorder = bench.recorder(configure: { $0.pieceDuration = 1; $0.commitInterval = 0 })
+        let id = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 3.5)
+        try put(kind, at: bench.pieceURL(id, 2), bench)
+        if !hasManifest { try FileManager.default.removeItem(at: bench.folder(id).appendingPathComponent("manifest.json")) }
+        _ = try await bench.recorder().recover(id)
+        let saved = try #require(bench.library.saved.first)
+        #expect(saved.capture.gaps.count == 1)
+        #expect(near(saved.capture.gaps.first?.position, 1) && near(saved.capture.gaps.first?.duration, hasManifest ? 1 : 0))
+        #expect(saved.samples == SyntheticAudioSource.samples(0..<48_000) + SyntheticAudioSource.samples(96_000..<168_000))
+    }
+
+    /// Alone in the folder it is no audio, but not "nothing was recorded" either: that folder
+    /// would be deleted.
+    @Test(arguments: FalsePiece.allCases, [true, false])
+    func aFolderWithOnlyAFalsePieceIsKept(_ kind: FalsePiece, hasManifest: Bool) async throws {
+        let bench = Bench()
+        let folder = CaptureFolder(captures: bench.directories.captures, id: CaptureSessionID(), files: .live)
+        try FileManager.default.createDirectory(at: folder.url, withIntermediateDirectories: true)
+        if hasManifest { try CaptureManifest(sessionID: folder.id, startedAt: ManualClock.start, audioOnly: false).data().write(to: folder.manifestURL) }
+        guard case .empty = folder.inspect() else { Issue.record("empty without the piece"); return }
+        try put(kind, at: folder.pieceURL(1), bench)
+        guard case .damaged(.noAudioFound, _) = folder.inspect() else { Issue.record("\(folder.inspect())"); return }
+        _ = await bench.recorder().recoverableCaptures()
+        #expect(bench.exists(folder.id))
+    }
+
+    /// It takes the place of a piece after the folder was looked at.
+    @Test(arguments: FalsePiece.allCases) func aFalsePieceIsNotRead(_ kind: FalsePiece) throws {
+        let bench = Bench()
+        let folder = CaptureFolder(captures: bench.directories.captures, id: CaptureSessionID(), files: .live)
+        try FileManager.default.createDirectory(at: folder.url, withIntermediateDirectories: true)
+        let url = folder.pieceURL(1)
+        try put(kind, at: url, bench)
+        // So that a reader would get something from the pipe and not wait for ever.
+        let pipe = kind == .pipe ? open(url.path, O_RDWR) : -1
+        defer { if pipe >= 0 { close(pipe) } }
+        if pipe >= 0 { #expect(Darwin.write(pipe, [1, 2, 3, 4], 4) == 4) }
+        let piece = CaptureManifest.Piece(index: 1, frames: 2, state: .closed)
+        var manifest = CaptureManifest(sessionID: folder.id, startedAt: ManualClock.start, audioOnly: false)
+        manifest.pieces = [piece]
+        #expect(!folder.canRead(.init(manifest: manifest)))
+        #expect(try folder.read(piece, format: .capture, skipping: [ENOENT, EIO]) { _ in Issue.record("read") } == 0)
+    }
+
+    /// A piece that is only locked now is not gone: the capture stays for later.
+    @Test func aPieceThatCannotBeOpenedNowIsNotAMissingOne() async throws {
+        let bench = Bench()
+        let recorder = bench.recorder(configure: { $0.pieceDuration = 1; $0.commitInterval = 0 })
+        let id = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 2.5)
+        #expect(chmod(bench.pieceURL(id, 2).path, 0) == 0)
+        let next = bench.recorder()
+        #expect(await failure { () async throws(RecorderError) in try await next.recover(id) } != nil)
+        #expect(bench.library.saved.isEmpty && bench.exists(id))
+        #expect(chmod(bench.pieceURL(id, 2).path, 0o644) == 0)
+        _ = try await next.recover(id)
+        #expect(isPattern(bench.library.saved.first?.samples, seconds: 2.5))
+    }
+
     /// A failed write skips no number, so that it does not look like lost audio.
     @Test func aFailedNewPieceLeavesNoHole() async throws {
         let bench = Bench()

@@ -100,11 +100,18 @@ extension CaptureFolder {
     func examine(trustsBareSavedMark: Bool = true) -> CaptureExamination {
         let names: [String]
         var framesOnDisk: [Int: Int64] = [:]
+        // Something else under the name of a piece, a link for example. It counts as a missing
+        // piece, but the folder is not empty.
+        var hasFalsePiece = false
         do {
             names = try FileManager.default.contentsOfDirectory(atPath: url.path)
             for name in names {
                 guard let index = CaptureManifest.Piece.index(ofFile: name) else { continue }
-                framesOnDisk[index] = try size(of: name) / Int64(PCMFormat.capture.bytesPerFrame)
+                guard let size = try size(ofPlainFile: name) else {
+                    hasFalsePiece = true
+                    continue
+                }
+                framesOnDisk[index] = size / Int64(PCMFormat.capture.bytesPerFrame)
             }
         } catch {
             return .init(finding: .damaged(.unreadable, mayBeSaved: true))
@@ -124,7 +131,7 @@ extension CaptureFolder {
         guard names.contains(Self.manifestName) else {
             // The app died before the first manifest was written, or it was lost.
             if hasAudio { return rebuilt(.init(), mayBeSaved: true) }
-            let known = names.allSatisfy {
+            let known = !hasFalsePiece && names.allSatisfy {
                 $0.hasPrefix(Self.temporaryManifestPrefix) || $0 == CaptureLocks.captureFileName || $0 == CommittedCount.fileName
                     || CaptureManifest.Piece.index(ofFile: $0) != nil
             }
@@ -160,7 +167,7 @@ extension CaptureFolder {
             } else if corrected.frames > 0 {
                 .recoverable(corrected, encodedFile: nil, mayBeSaved: mayBeSaved)
             } else {
-                manifest.frames == 0 ? .empty : .damaged(.noAudioFound, mayBeSaved: mayBeSaved)
+                manifest.frames == 0 && !hasFalsePiece ? .empty : .damaged(.noAudioFound, mayBeSaved: mayBeSaved)
             }
             let found = Dictionary(uniqueKeysWithValues: corrected.pieces.map { ($0.index, $0.frames) })
             return .init(
@@ -176,10 +183,30 @@ extension CaptureFolder {
     /// Whether a piece with audio can be opened now. Its bytes may still be unreadable.
     func canRead(_ raw: CaptureExamination.RawAudio) -> Bool {
         raw.manifest.pieces.contains { piece in
-            let fd = open(pieceURL(piece.index).path, O_RDONLY | O_CLOEXEC)
-            if fd >= 0 { close(fd) }
-            return fd >= 0 && piece.frames > 0
+            guard let fd = try? openPiece(piece.index) else { return false }
+            close(fd)
+            return piece.frames > 0
         }
+    }
+
+    /// `nil` for anything but a plain file: a link is not followed, and a pipe is not waited for.
+    private func openPiece(_ index: Int) throws -> Int32? {
+        let fd = open(pieceURL(index).path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+        guard fd >= 0 else {
+            if errno == ELOOP { return nil }
+            throw CaptureFileOperations.posixError()
+        }
+        var info = stat()
+        guard fstat(fd, &info) == 0 else {
+            let error = CaptureFileOperations.posixError()
+            close(fd)
+            throw error
+        }
+        guard info.st_mode & S_IFMT == S_IFREG else {
+            close(fd)
+            return nil
+        }
+        return fd
     }
 
     /// Everything in the folder, links not followed. `nil` when some of it cannot be measured.
@@ -203,11 +230,8 @@ extension CaptureFolder {
     /// is not followed.
     private func completeEncodedFile(of manifest: CaptureManifest) -> EncodedAudioFile? {
         guard manifest.state == .encoded, let encoded = manifest.encoded, encoded.bytes > 0,
-              !["", ".", ".."].contains(encoded.fileName), !encoded.fileName.contains("/")
-        else { return nil }
-        var info = stat()
-        guard lstat(url.appendingPathComponent(encoded.fileName).path, &info) == 0,
-              info.st_mode & S_IFMT == S_IFREG, info.st_size == encoded.bytes
+              !["", ".", ".."].contains(encoded.fileName), !encoded.fileName.contains("/"),
+              (try? size(ofPlainFile: encoded.fileName)) == encoded.bytes
         else { return nil }
         return EncodedAudioFile(
             url: url.appendingPathComponent(encoded.fileName),
@@ -299,10 +323,11 @@ extension CaptureFolder {
         return manifest
     }
 
-    private func size(of name: String) throws -> Int64 {
+    /// `nil` for anything but a plain file in the folder itself. Links are not followed.
+    private func size(ofPlainFile name: String) throws -> Int64? {
         var info = stat()
-        guard stat(url.appendingPathComponent(name).path, &info) == 0 else { throw CaptureFileOperations.posixError() }
-        return Int64(info.st_size)
+        guard lstat(url.appendingPathComponent(name).path, &info) == 0 else { throw CaptureFileOperations.posixError() }
+        return info.st_mode & S_IFMT == S_IFREG ? Int64(info.st_size) : nil
     }
 
     // MARK: Encoding from the raw pieces
@@ -371,11 +396,12 @@ extension CaptureFolder {
         _ piece: CaptureManifest.Piece, format: PCMFormat, skipping: Set<Int32>,
         to take: (UnsafeBufferPointer<Int16>) throws -> Void
     ) throws -> Int64 {
-        let fd = open(pieceURL(piece.index).path, O_RDONLY | O_CLOEXEC)
-        guard fd >= 0 else {
-            if skipping.contains(errno) { return 0 }
-            throw CaptureFileOperations.posixError()
+        let opened: Int32?
+        do { opened = try openPiece(piece.index) } catch {
+            if let code = underlyingErrno(error), skipping.contains(code) { return 0 }
+            throw error
         }
+        guard let fd = opened else { return 0 }
         defer { close(fd) }
         var block = [Int16](repeating: 0, count: format.sampleRate * format.channels)
         var done: Int64 = 0
