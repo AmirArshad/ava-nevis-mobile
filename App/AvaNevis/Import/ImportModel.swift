@@ -130,14 +130,23 @@ final class ImportModel {
         await refresh()
     }
 
-    /// Call when the tab appears and when the choice for the file changes: an engine may have
-    /// been set up, or room made.
+    /// Call when the tab appears and when the app becomes active: an engine may have been set
+    /// up, or room made.
     func refresh() async {
+        await replan()
+        await lookAgain()
+    }
+
+    /// Call when the choice for the file changes. The file is not looked at again.
+    func replan() async {
         let request = choice.request
         let found = await TranscriptionHandoff(library: services.library, transcription: services.transcription).plan(for: request)
         // The user may have changed the choice meanwhile.
         if choice.request == request { plan = found }
+    }
 
+    /// Only a file that did not fit, for which room may have been made.
+    private func lookAgain() async {
         guard state.stage == .confirming, let candidate = state.candidate, !candidate.fits,
               let again = try? await importer.inspect(candidate.file), state.candidate == candidate else { return }
         state.candidate = again
@@ -170,12 +179,18 @@ final class ImportModel {
         }
         guard currentSharedID == file.id else { return }
         straightThrough = file.id
-        if state.stage == .confirming { Task { await startStraight(file.id) } }
+        if state.stage == .confirming {
+            // It was looked at some time ago.
+            Task {
+                await lookAgain()
+                await startStraight(file.id)
+            }
+        }
     }
 
     /// Only when a transcript will come of it.
     private func startStraight(_ id: ImportID) async {
-        await refresh()
+        await replan()
         guard straightThrough == id, currentSharedID == id, state.stage == .confirming else { return }
         if case .transcribe = plan { start() }
         if state.stage == .confirming { straightThrough = nil }

@@ -16,6 +16,8 @@ struct ImportScreen: View {
                 .background(AvaTheme.background)
                 .brandedTitle("Import", inline: typeSize.isAccessibilitySize)
         }
+        // Outside the stack: when the tab appears, not on the way back from a choice for the file.
+        .task { await model.refresh() }
     }
 }
 
@@ -118,7 +120,7 @@ private struct ImportContent: View {
         }
         .onAppear { model.isOnScreen = true }
         .onDisappear { model.isOnScreen = false }
-        .task(id: model.choice.request) { await model.refresh() }
+        .task(id: model.choice.request) { await model.replan() }
         .task(id: model.hasSavedSharedFile) {
             canAskForNotifications = model.hasSavedSharedFile ? await RecordEnvironment.live.canAskForNotifications() : false
         }

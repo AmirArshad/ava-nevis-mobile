@@ -285,6 +285,33 @@ import Testing
         #expect(bench.model.display.spaceNote == nil)
     }
 
+    @Test func onlyAChangeOfTheChoiceLeavesTheFileAlone() async {
+        let bench = ImportBench(ScriptedImporter(.success(ScriptedImporter.sample(needed: 2_000, free: 1_000))))
+        defer { bench.removeDefaults() }
+        await bench.choose()
+        #expect(await bench.importer.inspected.count == 1)
+
+        bench.model.choice.transcriptionLanguage = "fr"
+        await bench.model.replan()
+        #expect(await bench.importer.inspected.count == 1)
+
+        // The tab appears.
+        await bench.model.refresh()
+        #expect(await bench.importer.inspected.count == 2)
+        await bench.model.appBecameActive()
+        #expect(await bench.importer.inspected.count == 3)
+
+        // A tap on the notification, for a file that was already being confirmed.
+        let shared = ScriptedShelf.sample()
+        bench.model.choose(shared)
+        #expect(await eventually { bench.model.state.stage == .confirming })
+        #expect(await bench.importer.inspected.count == 4)
+        bench.model.openStraight(shared)
+        #expect(await eventually { await bench.importer.inspected.count == 5 })
+        #expect(bench.model.state.stage == .confirming)
+        bench.model.cancel()
+    }
+
     // MARK: Recordings go first
 
     @Test func nothingIsChosenOrStartedDuringARecording() async throws {
