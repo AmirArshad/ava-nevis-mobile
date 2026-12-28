@@ -407,6 +407,23 @@ import Testing
     }
 }
 
+@Suite struct LibraryFolderTests {
+    @Test func theTextOfAFile() throws {
+        let files = try TestLibrary()
+        let folder = LibraryFolder(url: files.directories.recordings)
+        // Longer than one read, and with bytes that are no UTF-8.
+        let long = String(repeating: "Übergang ", count: 30_000)
+        try (Data(long.utf8) + Data([0xFF])).write(to: files["long.md"])
+        try Data().write(to: files["empty.md"])
+        try FileManager.default.createSymbolicLink(at: files["link.md"], withDestinationURL: files["long.md"])
+        try FileManager.default.createDirectory(at: files["folder.md"], withIntermediateDirectories: false)
+        #expect(mkfifo(files["pipe.md"].path, 0o600) == 0)
+        #expect(folder.text("long.md") == long + "\u{FFFD}")
+        #expect(folder.text("empty.md") == "")
+        for name in ["link.md", "folder.md", "pipe.md", "missing.md"] { #expect(folder.text(name) == nil, "\(name)") }
+    }
+}
+
 @Suite struct ExportTests {
     let id = RecordingID("20260302_101500")
 

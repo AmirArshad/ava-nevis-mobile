@@ -73,9 +73,9 @@ struct LibraryFolder: Sendable {
         try FileManager.default.contentsOfDirectory(atPath: url.path).sorted()
     }
 
+    /// The text of a regular file, `nil` when it cannot be read. Bytes that are no UTF-8 are replaced.
     func text(_ name: String) -> String? {
-        guard info(name) != nil, let data = try? Data(contentsOf: self[name]) else { return nil }
-        return String(decoding: data, as: UTF8.self)
+        (try? contents(name)).map { String(decoding: $0, as: UTF8.self) }
     }
 
     /// The bytes of a regular file. Links are not followed. The error says why it failed.
@@ -90,6 +90,8 @@ struct LibraryFolder: Sendable {
         guard value.st_mode & S_IFMT == S_IFREG else { throw POSIXError(.EFTYPE) }
         guard value.st_size <= limit else { throw POSIXError(.EFBIG) }
         var data = Data()
+        // Only a first guess, and bounded: a sparse file can claim any size.
+        data.reserveCapacity(Int(max(0, min(value.st_size, 16 << 20))))
         var buffer = [UInt8](repeating: 0, count: 65_536)
         while true {
             let count = read(descriptor, &buffer, buffer.count)
