@@ -1,5 +1,7 @@
 import AVCore
 import Foundation
+import Observation
+import Synchronization
 import Testing
 @testable import AvaNevis
 
@@ -162,6 +164,100 @@ import Testing
             #expect(model.phase == .ready)
             #expect(model.rows.count == 1)
         }
+    }
+
+    private func loaded(_ library: LibraryDouble, _ jobs: TranscriptionDouble = TranscriptionDouble()) async -> HistoryModel {
+        let model = HistoryModel(library: library, transcription: jobs)
+        await model.reload()
+        return model
+    }
+
+    /// The held read was asked before the delete, and it also brings a new recording.
+    @Test(.timeLimit(.minutes(1))) func aReloadOlderThanADeleteDoesNotBringTheRowBack() async throws {
+        let library = LibraryDouble([sample("a")])
+        let model = await loaded(library)
+        await library.set(items: [sample("b"), sample("a")])
+        var held = await library.holdNextList().makeAsyncIterator()
+        let older = Task { await model.reload() }
+        let answer = try #require(await held.next())
+        try await library.delete(RecordingID("a"))
+        await model.apply(.deleted(RecordingID("a")))
+        answer.resume()
+        await older.value
+        #expect(model.rows.map(\.id.rawValue) == ["b"])
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func anOlderReloadDoesNotUndoANewerOne(fails: Bool) async throws {
+        let library = LibraryDouble([sample("a", title: "Old")])
+        let model = await loaded(library)
+        if fails { await library.set(failure: .writeFailed("No")) }
+        var held = await library.holdNextList().makeAsyncIterator()
+        let older = Task { await model.reload() }
+        let answer = try #require(await held.next())
+        await library.set(failure: nil)
+        await library.set(items: [sample("a", title: "New")])
+        await model.reload()
+        answer.resume()
+        await older.value
+        #expect(model.phase == .ready)
+        #expect(model.rows.map(\.recording.title) == ["New"])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func anUpdateOlderThanADeleteDoesNotBringTheRowBack() async throws {
+        let library = LibraryDouble([sample("a")])
+        let model = await loaded(library)
+        var held = await library.holdNextRecording().makeAsyncIterator()
+        let older = Task { await model.apply(.updated(RecordingID("a"))) }
+        let answer = try #require(await held.next())
+        try await library.delete(RecordingID("a"))
+        await model.apply(.deleted(RecordingID("a")))
+        answer.resume()
+        await older.value
+        #expect(model.rows.isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func anUpdateOlderThanAReloadDoesNotUndoIt() async throws {
+        let library = LibraryDouble([sample("a", title: "Old")])
+        let model = await loaded(library)
+        var held = await library.holdNextRecording().makeAsyncIterator()
+        let older = Task { await model.apply(.updated(RecordingID("a"))) }
+        let answer = try #require(await held.next())
+        await library.set(items: [sample("a", title: "New")])
+        await model.reload()
+        answer.resume()
+        await older.value
+        #expect(model.rows.map(\.recording.title) == ["New"])
+    }
+
+    @Test func anUpdateThatComesWhileTheQueueIsAskedAgainIsKept() async {
+        let library = LibraryDouble([sample("a")])
+        let jobs = TranscriptionDouble()
+        let model = await loaded(library, jobs)
+        await jobs.set(.running(fraction: 0.1), for: RecordingID("a"))
+        await jobs.holdStates()
+        let reload = Task { await model.reload(askingAgain: true) }
+        #expect(await eventually { await jobs.isHolding })
+        model.apply(TranscriptionJobUpdate(recordingID: RecordingID("a"), engine: .parakeetV3, state: .running(fraction: 0.9)))
+        await jobs.releaseStates()
+        await reload.value
+        #expect(model.rows.map(\.job) == [.running(fraction: 0.9)])
+    }
+
+    @Test func progressChangesItsRowAndAnEqualStateNothing() async {
+        let model = await loaded(LibraryDouble([sample("a"), sample("b"), sample("c", status: .completed)]))
+        let before = model.rows
+        func writes(_ id: String, _ state: TranscriptionJobState) -> Bool {
+            let changed = Mutex(false)
+            withObservationTracking { _ = model.rows } onChange: { changed.withLock { $0 = true } }
+            model.apply(TranscriptionJobUpdate(recordingID: RecordingID(id), engine: .parakeetV3, state: state))
+            return changed.withLock { $0 }
+        }
+        #expect(writes("b", .running(fraction: 0.5)))
+        #expect(model.rows == [before[0], HistoryRow(recording: before[1].recording, job: .running(fraction: 0.5)), before[2]])
+        #expect(!writes("b", .running(fraction: 0.5)))
+        // A finished job adds nothing to a finished recording.
+        #expect(!writes("c", .completed))
+        #expect(!writes("not listed", .preparing))
     }
 
     @Test func hitsAreGroupedByRecording() async {

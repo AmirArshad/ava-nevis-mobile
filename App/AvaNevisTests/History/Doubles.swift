@@ -99,8 +99,38 @@ actor LibraryDouble: RecordingLibrary {
     }
     func recordingID(forCapture sessionID: CaptureSessionID) -> CaptureSaveState { saveStates[sessionID] ?? .notSaved }
     func forgetUnfinishedCommit(of sessionID: CaptureSessionID) {}
-    func recordings() throws -> [Recording] { listReads += 1; try check(); return items }
-    func recording(_ id: RecordingID) throws -> Recording? { try check(); return items.first { $0.id == id } }
+    private var listHold: AsyncStream<CheckedContinuation<Void, Never>>.Continuation?
+    private var recordingHold: AsyncStream<CheckedContinuation<Void, Never>>.Continuation?
+    /// Like `holdNextTranscript`, for the whole list; a failure is held back too.
+    func holdNextList() -> AsyncStream<CheckedContinuation<Void, Never>> {
+        let (stream, continuation) = AsyncStream.makeStream(of: CheckedContinuation<Void, Never>.self)
+        listHold = continuation
+        return stream
+    }
+    func holdNextRecording() -> AsyncStream<CheckedContinuation<Void, Never>> {
+        let (stream, continuation) = AsyncStream.makeStream(of: CheckedContinuation<Void, Never>.self)
+        recordingHold = continuation
+        return stream
+    }
+    func recordings() async throws -> [Recording] {
+        listReads += 1
+        let answer = Result { () throws -> [Recording] in try check(); return items }
+        if let hold = listHold {
+            listHold = nil
+            await withCheckedContinuation { _ = hold.yield($0) }
+        }
+        return try answer.get()
+    }
+    func recording(_ id: RecordingID) async throws -> Recording? {
+        try check()
+        let answer = items.first { $0.id == id }
+        if let hold = recordingHold {
+            recordingHold = nil
+            await withCheckedContinuation { _ = hold.yield($0) }
+        }
+        return answer
+    }
+    private(set) var transcriptReads = 0
     func set(savedFrom session: CaptureSessionID, _ id: RecordingID) { sessions[session] = id }
     func recording(savedFrom sessionID: CaptureSessionID) throws -> Recording? {
         try check()
@@ -201,6 +231,7 @@ actor LibraryDouble: RecordingLibrary {
         return stream
     }
     func transcript(for id: RecordingID) async -> Transcript? {
+        transcriptReads += 1
         let answer = transcripts[id]
         if let hold = transcriptHold {
             transcriptHold = nil

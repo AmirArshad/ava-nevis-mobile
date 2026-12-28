@@ -62,8 +62,21 @@ final class HistoryModel {
 
     private(set) var phase = Phase.loading
     private(set) var search = SearchState.idle
-    private var recordings: [Recording] = []
-    private var jobs: [RecordingID: TranscriptionJobState] = [:]
+    /// Newest first, as the library gives them.
+    private(set) var rows: [HistoryRow] = []
+    /// Also of recordings that are not listed yet.
+    @ObservationIgnored private var jobs: [RecordingID: TranscriptionJobState] = [:]
+    /// Reloads can overtake each other: only one asked for after the last that counted is used.
+    @ObservationIgnored private var asked = 0
+    @ObservationIgnored private var answered = 0
+    /// Counts changes to the list. A read that began before one is read again.
+    @ObservationIgnored private var changes = 0
+    /// Counts job updates, and says which was the last of each recording.
+    @ObservationIgnored private var updates = 0
+    @ObservationIgnored private var updated: [RecordingID: Int] = [:]
+    /// The last reload that was to ask about known jobs, and the last that did.
+    @ObservationIgnored private var askedAgain = 0
+    @ObservationIgnored private var answeredAgain = 0
     /// How many recordings are in Recently Deleted, also those that cannot be read right
     /// now. `nil` when that could not be
     /// read; the way there is then shown without a number.
@@ -79,10 +92,7 @@ final class HistoryModel {
         self.transcription = transcription
     }
 
-    /// Newest first, as the library gives them.
-    var rows: [HistoryRow] { recordings.map { HistoryRow(recording: $0, job: jobs[$0.id]) } }
-
-    func contains(_ id: RecordingID) -> Bool { recordings.contains { $0.id == id } }
+    func contains(_ id: RecordingID) -> Bool { rows.contains { $0.id == id } }
 
     /// Loads the list and follows both streams until the task is cancelled.
     func run() async {
@@ -103,27 +113,47 @@ final class HistoryModel {
     }
 
     /// - Parameter askingAgain: also asks the queue about recordings whose job is
-    ///   known. Only before updates are followed: they are newer than an answer.
+    ///   known. An update that arrives meanwhile is newer than the answer and stays.
     func reload(askingAgain: Bool = false) async {
-        do {
-            let loaded = try await library.recordings()
-            if loaded.contains(where: { askingAgain || jobs[$0.id] == nil }) {
-                let states = await transcription.jobStates()
-                var known = jobs
-                // An update that arrived while asking is newer than the answer.
-                for recording in loaded where askingAgain || jobs[recording.id] == nil {
-                    known[recording.id] = states[recording.id]
+        asked += 1
+        let turn = asked
+        // A later reload that overtakes this one asks in its place.
+        if askingAgain { askedAgain = turn }
+        while true {
+            let changesBefore = changes
+            let updatesBefore = updates
+            let again = askedAgain > answeredAgain
+            do {
+                let loaded = try await library.recordings()
+                var states: [RecordingID: TranscriptionJobState]?
+                if loaded.contains(where: { again || jobs[$0.id] == nil }) {
+                    states = await transcription.jobStates()
                 }
-                jobs = known
+                guard turn > answered else { return }
+                // Something was deleted or changed meanwhile. Not dropped: this may
+                // be the read that brings a new recording.
+                if changes != changesBefore { continue }
+                answered = turn
+                changes += 1
+                if again { answeredAgain = turn }
+                if let states {
+                    for recording in loaded where (again || jobs[recording.id] == nil) && updated[recording.id, default: 0] <= updatesBefore {
+                        jobs[recording.id] = states[recording.id]
+                    }
+                }
+                let listed = Set(loaded.map(\.id))
+                jobs = jobs.filter { listed.contains($0.key) || updated[$0.key, default: 0] > updatesBefore }
+                let next = loaded.map { HistoryRow(recording: $0, job: jobs[$0.id]) }
+                if rows != next { rows = next }
+                phase = .ready
+            } catch {
+                guard turn > answered else { return }
+                answered = turn
+                phase = .failed(HistoryText.message(for: error))
             }
-            recordings = loaded
-            let listed = Set(loaded.map(\.id))
-            jobs = jobs.filter { listed.contains($0.key) }
-            phase = .ready
-        } catch {
-            phase = .failed(HistoryText.message(for: error))
+            revision += 1
+            return
         }
-        revision += 1
     }
 
     func apply(_ change: LibraryChange) async {
@@ -134,22 +164,43 @@ final class HistoryModel {
         case .reloaded:
             await reload()
             await countDeleted()
-        case .updated(let id):
-            do {
-                guard let recording = try await library.recording(id) else { return remove(id) }
-                guard let index = recordings.firstIndex(where: { $0.id == id }) else { return await reload() }
-                recordings[index] = recording
-                revision += 1
-            } catch {
-                await reload()
-            }
+        case .updated(let id): await update(id)
         case .deleted(let id): remove(id)
         case .recentlyDeletedChanged: await countDeleted()
         }
     }
 
     func apply(_ update: TranscriptionJobUpdate) {
-        jobs[update.recordingID] = update.state
+        let id = update.recordingID
+        updates += 1
+        updated[id] = updates
+        jobs[id] = update.state
+        guard let index = rows.firstIndex(where: { $0.id == id }) else { return }
+        set(HistoryRow(recording: rows[index].recording, job: update.state), at: index)
+    }
+
+    private func update(_ id: RecordingID) async {
+        do {
+            var recording: Recording?
+            var changesBefore: Int
+            repeat {
+                changesBefore = changes
+                recording = try await library.recording(id)
+                // A newer read or a delete has been applied: this answer may be older.
+            } while changes != changesBefore
+            guard let recording else { return remove(id) }
+            guard let index = rows.firstIndex(where: { $0.id == id }) else { return await reload() }
+            changes += 1
+            set(HistoryRow(recording: recording, job: jobs[id]), at: index)
+            revision += 1
+        } catch {
+            await reload()
+        }
+    }
+
+    /// Every write to `rows` redraws the list, so an equal row is not written.
+    private func set(_ row: HistoryRow, at index: Int) {
+        if rows[index] != row { rows[index] = row }
     }
 
     private func countDeleted() async {
@@ -161,7 +212,8 @@ final class HistoryModel {
     }
 
     private func remove(_ id: RecordingID) {
-        recordings.removeAll { $0.id == id }
+        changes += 1
+        if contains(id) { rows.removeAll { $0.id == id } }
         jobs[id] = nil
         revision += 1
     }
