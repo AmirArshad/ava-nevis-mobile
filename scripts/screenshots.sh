@@ -11,6 +11,8 @@
 # AVANEVIS_APPEARANCES   default: "light dark"
 # AVANEVIS_TEXT_SIZES    default: "large", the standard size; for a big one add
 #                        "accessibility-extra-large"
+# AVANEVIS_SHOT_WAIT     seconds between the start and the picture (default: 3); the
+#                        saved states of Record need about 8
 # AVANEVIS_SHOTS         where the pictures go (default: build/screenshots/<preview>)
 # AVANEVIS_SIMULATOR, AVANEVIS_DERIVED_DATA  as in test.sh
 set -eu
@@ -70,7 +72,7 @@ for size in ${AVANEVIS_TEXT_SIZES:-large}; do
         for state in "$@"; do
             # The settings page asks for the bare argument, the others for its value.
             xcrun simctl launch --terminate-running-process "$device" "$bundle" "-${preview}Preview" "$state" >/dev/null
-            sleep 3
+            sleep "${AVANEVIS_SHOT_WAIT:-3}"
             name="$state-$look"
             [ "$size" = large ] || name="$name-$size"
             xcrun simctl io "$device" screenshot "$shots/$name.png" >/dev/null 2>&1
