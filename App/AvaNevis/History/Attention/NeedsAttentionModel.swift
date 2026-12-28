@@ -200,7 +200,7 @@ final class NeedsAttentionModel {
                 for await event in await recorder.eventStream() {
                     switch event {
                     case .endedEarly, .endedEarlyUnsaved: await self?.load()
-                    case .interrupted, .resumedAfterInterruption: break
+                    case .interrupted, .resumedAfterInterruption, .interruptionEndedByPause: break
                     }
                 }
             },

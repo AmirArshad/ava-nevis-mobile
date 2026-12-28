@@ -32,7 +32,8 @@ struct RecordingNotifier: Sendable {
     })
 
     /// Never names the recording: a notification is on the lock screen for everybody.
-    static func alert(for event: RecorderEvent, isRecoverable: Bool, device: String) -> Alert {
+    /// `nil` when there is nothing to say.
+    static func alert(for event: RecorderEvent, isRecoverable: Bool, device: String) -> Alert? {
         switch event {
         case .interrupted:
             Alert(
@@ -44,6 +45,8 @@ struct RecordingNotifier: Sendable {
                 title: String(localized: "Recording continues"),
                 body: String(localized: "A gap of \(RecordWording.length(gap)) is marked.")
             )
+        case .interruptionEndedByPause:
+            nil
         case .endedEarly(let recording):
             Alert(
                 title: String(localized: "Recording ended early and was saved"),
@@ -72,8 +75,8 @@ final class RecordingAlerts {
     private let notifier: RecordingNotifier
     private let isAppActive: @MainActor () -> Bool
     private var follower: Task<Void, Never>?
-    private var pauseFollower: Task<Void, Never>?
-    /// The last notification posted says that the recording is interrupted.
+    /// The last notification posted says that the recording is interrupted. The next event
+    /// makes that untrue, whether it has a notification of its own or not.
     private var saysInterrupted = false
 
     init(
@@ -86,10 +89,7 @@ final class RecordingAlerts {
         self.isAppActive = isAppActive
     }
 
-    isolated deinit {
-        follower?.cancel()
-        pauseFollower?.cancel()
-    }
+    isolated deinit { follower?.cancel() }
 
     func start() {
         guard follower == nil else { return }
@@ -102,16 +102,6 @@ final class RecordingAlerts {
                 time.end()
             }
         }
-        // A pause by the user ends an interruption without an event, and "it resumes when
-        // the microphone is free" is no longer true.
-        pauseFollower = Task { [weak self, recorder = services.recorder] in
-            for await status in await recorder.statusStream() where status.phase == .paused {
-                guard let self else { return }
-                guard self.saysInterrupted else { continue }
-                self.saysInterrupted = false
-                self.notifier.withdraw()
-            }
-        }
     }
 
     func handle(_ event: RecorderEvent) async {
@@ -120,11 +110,12 @@ final class RecordingAlerts {
         if case .endedEarlyUnsaved(let id, _, _) = event {
             isRecoverable = await services.recorder.recoverableCaptures().contains { $0.id == id }
         }
-        if mustNotify {
+        if mustNotify, let alert = RecordingNotifier.alert(for: event, isRecoverable: isRecoverable, device: RecordWording.device) {
             saysInterrupted = event == .interrupted
-            await notifier.post(RecordingNotifier.alert(for: event, isRecoverable: isRecoverable, device: RecordWording.device))
-            // The user may have paused before this was out.
-            if event == .interrupted, await services.recorder.status().phase == .paused { notifier.withdraw() }
+            await notifier.post(alert)
+        } else if saysInterrupted, event != .interrupted {
+            saysInterrupted = false
+            notifier.withdraw()
         }
         if case .endedEarly(let recording) = event {
             _ = await TranscriptionHandoff(library: services.library, transcription: services.transcription)

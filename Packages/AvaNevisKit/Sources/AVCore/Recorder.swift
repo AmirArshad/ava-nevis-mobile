@@ -232,6 +232,9 @@ public struct RecoverableCapture: Hashable, Identifiable, Sendable {
 public enum RecorderEvent: Hashable, Sendable {
     case interrupted
     case resumedAfterInterruption(gap: TimeInterval)
+    /// The user's pause ended an interruption that `interrupted` had told about. Nothing to
+    /// tell: what was said about the interruption is no longer true.
+    case interruptionEndedByPause
     /// The recording ended without the user pressing Stop and was saved.
     case endedEarly(StoppedRecording)
     /// The recording ended without the user and could not be saved; it is kept

@@ -282,6 +282,8 @@ final class RecordModel {
         case .resumedAfterInterruption(let gap):
             announce(String(localized: "Recording continues. A gap of \(RecordWording.length(gap)) is marked."))
             pulse(.start)
+        case .interruptionEndedByPause:
+            break
         case .endedEarly(let recording):
             // A Stop that is waiting gets the same answer itself.
             guard request != .stopping, !isShowing(recording.recordingID) else { return }

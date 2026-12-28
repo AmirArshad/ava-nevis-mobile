@@ -586,7 +586,7 @@ import Testing
         await bench.pass(recorder, seconds: 5)
         try await recorder.resume()
         await bench.record(recorder, seconds: 1)
-        #expect(await eventsToTheEnd(events, bench, recorder) == [.interrupted])
+        #expect(await eventsToTheEnd(events, bench, recorder) == [.interrupted, .interruptionEndedByPause])
     }
 
     /// The pause comes while the interrupted microphone still closes: nobody has been told

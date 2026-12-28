@@ -126,7 +126,7 @@ private let everyStatus: [RecorderStatus] = phases.flatMap { phase in
         let why = try #require(RecordWording.endedEarly(reason, device: "iPhone"))
         // The title says that it ended early, the text below it says why.
         let event = RecorderEvent.endedEarly(.init(recordingID: .init("1"), duration: 60, endReason: reason))
-        let alert = RecordingNotifier.alert(for: event, isRecoverable: false, device: "iPhone")
+        let alert = try #require(RecordingNotifier.alert(for: event, isRecoverable: false, device: "iPhone"))
         #expect(alert.title.contains("ended early"))
         #expect(alert.body.contains(why))
         #expect(!"\(alert.title) \(alert.body)".lowercased().contains("crash"))

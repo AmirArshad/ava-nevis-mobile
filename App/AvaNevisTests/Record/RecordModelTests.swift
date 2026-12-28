@@ -414,44 +414,56 @@ import os
         #expect(await sent.alerts.count == (isActive ? 0 : 2))
     }
 
+    @MainActor private final class AppOnScreen { var isActive = false }
+
+    /// What happens to the one notification, in order: a title when it is posted, "withdrawn"
+    /// when it is taken back.
+    private func followed(_ bench: RecordBench, isActive: @escaping @MainActor () -> Bool = { false }) -> (RecordingAlerts, OSAllocatedUnfairLock<[String]>) {
+        let log = OSAllocatedUnfairLock(initialState: [String]())
+        let notifier = RecordingNotifier(post: { alert in
+            // Slow, as the system can be: what comes next may not overtake it.
+            for _ in 0..<20 { await Task.yield() }
+            log.withLock { $0.append(alert.title) }
+        }, withdraw: { log.withLock { $0.append("withdrawn") } })
+        return (RecordingAlerts(services: bench.services, notifier: notifier, isAppActive: isActive), log)
+    }
+
     /// "It resumes when the microphone is free" is not true after the user's pause.
-    @Test func aPauseTakesBackTheInterruptionNotificationAndNothingElse() async {
-        let sent = Mailbox()
-        let withdrawn = OSAllocatedUnfairLock(initialState: 0)
-        let bench = await RecordBench.recording()
-        let alerts = RecordingAlerts(
-            services: bench.services,
-            notifier: RecordingNotifier(post: { await sent.add($0) }, withdraw: { withdrawn.withLock { $0 += 1 } }),
-            isAppActive: { false }
-        )
-        var count: Int { withdrawn.withLock { $0 } }
-        /// The follower has seen a status once the recorder has another listener for it.
-        let listeners = await bench.recorder.statusStreams
+    @Test func aPauseTakesBackTheNotificationOfItsOwnInterruptionOnly() async {
+        let bench = RecordBench()
+        let (alerts, log) = followed(bench)
         alerts.start()
-        #expect(await eventually { await bench.recorder.statusStreams > listeners })
-        var status = await bench.recorder.status()
-        func enter(_ phase: RecorderPhase) async {
-            status.phase = phase
-            await bench.recorder.set(status)
-        }
+        #expect(await eventually { await bench.recorder.eventStreams == 1 })
+        for event in [RecorderEvent.interrupted, .interruptionEndedByPause, .interrupted] { bench.recorder.events.send(event) }
+        let expected = ["Recording interrupted", "withdrawn", "Recording interrupted"]
+        #expect(await eventually { log.withLock { $0.count } == expected.count })
+        #expect(log.withLock { $0 } == expected)
+    }
 
-        await enter(.interrupted)
+    /// The app is on screen again, so nothing is posted, but what is there is no longer true.
+    @Test(arguments: [RecorderEvent.interruptionEndedByPause, .resumedAfterInterruption(gap: 3), .endedEarlyUnsaved(CaptureSessionID(), .inputLost)])
+    func whatEndsAnInterruptionInTheOpenAppTakesItsNotificationBack(_ event: RecorderEvent) async {
+        let app = AppOnScreen()
+        let (alerts, log) = followed(RecordBench(), isActive: { app.isActive })
         await alerts.handle(.interrupted)
-        #expect(count == 0)
-        await enter(.paused)
-        #expect(await eventually { count == 1 })
+        app.isActive = true
+        await alerts.handle(event)
+        #expect(log.withLock { $0 } == ["Recording interrupted", "withdrawn"])
+        await alerts.handle(event)
+        #expect(log.withLock { $0.count } == 2, "once")
+    }
 
-        // The pause came first: the notification goes as soon as it is out.
-        await alerts.handle(.interrupted)
-        #expect(count == 2)
-
-        await enter(.interrupted)
+    @Test func thatARecordingEndedEarlyIsNeverTakenBack() async {
+        let app = AppOnScreen()
+        let (alerts, log) = followed(RecordBench(), isActive: { app.isActive })
         await alerts.handle(.interrupted)
         await alerts.handle(.endedEarlyUnsaved(CaptureSessionID(), .storageFull))
-        await enter(.paused)
-        try? await Task.sleep(for: .milliseconds(200))
-        #expect(count == 2, "\"ended early\" stays")
-        #expect(await sent.alerts.count == 4)
+        // The next recording, with the app open: its interruption was not posted.
+        app.isActive = true
+        for event in [RecorderEvent.interrupted, .interruptionEndedByPause, .interrupted, .resumedAfterInterruption(gap: 3)] {
+            await alerts.handle(event)
+        }
+        #expect(log.withLock { $0 } == ["Recording interrupted", "Recording ended early and was not saved"])
     }
 
     @Test(arguments: [true, false])

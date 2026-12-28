@@ -312,6 +312,7 @@ public actor CaptureRecorder: Recorder {
         // The user's pause ends what an interruption had to say: that it began, when nobody
         // has heard that yet, and that the recording goes on by itself. Before `newPlan`,
         // which sends what is untold.
+        if s.interruptionAnnounced, !s.interruptionIsUntold { events.send(.interruptionEndedByPause) }
         s.interruptionIsUntold = false
         s.interruptionAnnounced = false
         newPlan(s)
