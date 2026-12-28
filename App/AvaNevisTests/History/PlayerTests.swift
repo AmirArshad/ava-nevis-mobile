@@ -230,6 +230,16 @@ import Testing
         #expect(!output.isRunning)
     }
 
+    @Test func nothingResumesAfterTheMediaServicesWereReset() async throws {
+        let engine = engine()
+        try await engine.load(file)
+        await engine.perform(.play)
+        await engine.handle(.interrupted)
+        await engine.handle(.servicesReset)
+        await engine.handle(.interruptionEnded(shouldResume: true))
+        #expect(!output.isRunning)
+    }
+
     @Test func aSessionThatWasRefusedIsNotGivenBack() async throws {
         let engine = engine()
         try await engine.load(file)

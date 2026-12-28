@@ -219,6 +219,7 @@ actor AudioPlayerEngine {
             resumesAfterInterruption = false
             await pause()
         case .servicesReset:
+            resumesAfterInterruption = false
             await pause()
             output = nil
         }
