@@ -185,8 +185,29 @@ actor LibraryDouble: RecordingLibrary {
         )
     }
     func setTag(_ tag: String?, for id: RecordingID) {}
-    func audioURL(for id: RecordingID) throws -> URL { throw LibraryError.audioMissing(id) }
-    func transcript(for id: RecordingID) -> Transcript? { transcripts[id] }
+    /// The file every recording plays from. None: the audio is missing.
+    var audio: URL?
+    func set(audio: URL) { self.audio = audio }
+    func audioURL(for id: RecordingID) throws -> URL {
+        guard let audio else { throw LibraryError.audioMissing(id) }
+        return audio
+    }
+    private var transcriptHold: AsyncStream<CheckedContinuation<Void, Never>>.Continuation?
+    /// The next question about a transcript says what is true when it is asked, and is
+    /// answered when the test resumes what arrives here.
+    func holdNextTranscript() -> AsyncStream<CheckedContinuation<Void, Never>> {
+        let (stream, continuation) = AsyncStream.makeStream(of: CheckedContinuation<Void, Never>.self)
+        transcriptHold = continuation
+        return stream
+    }
+    func transcript(for id: RecordingID) async -> Transcript? {
+        let answer = transcripts[id]
+        if let hold = transcriptHold {
+            transcriptHold = nil
+            await withCheckedContinuation { _ = hold.yield($0) }
+        }
+        return answer
+    }
     func saveTranscript(_ transcript: Transcript, for id: RecordingID) {}
     func markTranscriptionPending(_ id: RecordingID, request: TranscriptionRequest) throws { calls.append("pending \(id) \(request.engine)"); try check() }
     func markTranscriptionFailed(_ id: RecordingID, code: String, message: String?) { calls.append("failed \(id) \(code)") }

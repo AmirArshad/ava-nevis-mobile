@@ -42,6 +42,9 @@ final class RecordingDetailModel {
     private(set) var olderCount: Int? = 0
     private(set) var timeline = ReadingTimeline(segments: [], gaps: [], markers: [])
     private var job: TranscriptionJobState?
+    /// Loads can overtake each other: only one asked for after the last that counted is used.
+    @ObservationIgnored private var asked = 0
+    @ObservationIgnored private var answered = 0
 
     @ObservationIgnored private let library: any RecordingLibrary
     @ObservationIgnored private let transcription: any TranscriptionService
@@ -84,8 +87,12 @@ final class RecordingDetailModel {
     }
 
     func load() async {
+        asked += 1
+        let turn = asked
         do {
             guard let loaded = try await library.recording(id) else {
+                guard turn > answered else { return }
+                answered = turn
                 phase = .gone
                 return
             }
@@ -95,6 +102,8 @@ final class RecordingDetailModel {
             let found = text == nil ? nil : try? await speakerLibrary.speakers(for: id)
             let canFind = text?.segments.isEmpty == false ? (try? await speakerLibrary.speakerSource(for: id)) != nil : false
             let older = try? await library.transcriptVersionCount(for: id)
+            guard turn > answered else { return }
+            answered = turn
             recording = loaded
             if olderCount != older { olderCount = older }
             if transcript != text { transcript = text }
@@ -105,6 +114,8 @@ final class RecordingDetailModel {
             if timeline != next { timeline = next }
             phase = .ready
         } catch {
+            guard turn > answered else { return }
+            answered = turn
             phase = .failed(HistoryText.message(for: error))
         }
     }

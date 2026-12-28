@@ -36,7 +36,11 @@ final class ShareModel {
     @ObservationIgnored private let library: any RecordingLibrary
     @ObservationIgnored private let decoder: any AudioFileDecoding
     @ObservationIgnored private let temporaryRoot: URL
+    /// The folder of the copy that is being made or shared.
     @ObservationIgnored private var temporary: URL?
+    /// Only the newest run may change `temporary` and `phase`. An older one can still
+    /// be running, and removes only its own folder.
+    @ObservationIgnored private var turn = 0
     @ObservationIgnored private var work: Task<Void, Never>?
 
     init(library: any RecordingLibrary, decoder: any AudioFileDecoding, version: TranscriptVersionID? = nil,
@@ -55,14 +59,18 @@ final class ShareModel {
     }
 
     func make(_ recording: Recording, as format: ShareFormat) async {
-        discard()
+        let turn = endTurn()
         phase = .preparing(format, fraction: nil)
+        var folder: URL?
         do {
-            let url = try await file(recording, format)
+            let url = try await file(recording, format, turn: turn, folder: &folder)
             try Task.checkCancellation()
+            guard turn == self.turn else { return remove(folder) }
             phase = .ready(url)
         } catch {
-            discard()
+            remove(folder)
+            guard turn == self.turn else { return }
+            temporary = nil
             phase = error is CancellationError || Task.isCancelled ? .choosing : .failed(HistoryText.message(for: error))
         }
     }
@@ -70,24 +78,32 @@ final class ShareModel {
     /// Stops a conversion and removes what it made.
     func cancel() {
         work?.cancel()
-        discard()
+        _ = endTurn()
         phase = .choosing
     }
 
-    private func file(_ recording: Recording, _ format: ShareFormat) async throws -> URL {
+    /// Removes the copy of the run before, which from now on changes nothing here.
+    private func endTurn() -> Int {
+        remove(temporary)
+        temporary = nil
+        turn += 1
+        return turn
+    }
+
+    private func file(_ recording: Recording, _ format: ShareFormat, turn: Int, folder: inout URL?) async throws -> URL {
         switch format {
         case .transcript(let format):
             if let version { return try await library.exportTranscript(recording.id, version: version, as: format) }
             return try await library.exportTranscript(recording.id, as: format)
         case .originalAudio:
             let source = try await library.audioURL(for: recording.id)
-            let destination = try temporaryFile(recording, fileExtension: source.pathExtension)
+            let destination = try temporaryFile(recording, fileExtension: source.pathExtension, turn: turn, folder: &folder)
             // A copy, so that nothing outside can hold the library's own file.
             try await Task.detached { try FileManager.default.copyItem(at: source, to: destination) }.value
             return destination
         case .convertedAudio(let audio):
             let source = try await library.audioURL(for: recording.id)
-            let destination = try temporaryFile(recording, fileExtension: audio.fileExtension)
+            let destination = try temporaryFile(recording, fileExtension: audio.fileExtension, turn: turn, folder: &folder)
             phase = .preparing(format, fraction: 0)
             let (progress, continuation) = AsyncStream.makeStream(of: Double.self, bufferingPolicy: .bufferingNewest(1))
             let exporter = AudioExporter(decoder: decoder)
@@ -95,7 +111,7 @@ final class ShareModel {
                 defer { continuation.finish() }
                 try await Self.convert(exporter, source, destination, audio) { continuation.yield($0) }
             }()
-            for await fraction in progress where !Task.isCancelled { phase = .preparing(format, fraction: fraction) }
+            for await fraction in progress where !Task.isCancelled && turn == self.turn { phase = .preparing(format, fraction: fraction) }
             try await export
             return destination
         }
@@ -108,10 +124,14 @@ final class ShareModel {
         try await exporter.export(source, to: destination, as: format, progress: progress)
     }
 
-    private func temporaryFile(_ recording: Recording, fileExtension: String) throws -> URL {
-        let folder = try Self.newFolder(in: temporaryRoot)
-        temporary = folder
-        return folder.appending(path: Self.fileName(recording.title) + "." + fileExtension, directoryHint: .notDirectory)
+    /// A file in a new folder of this run. A run that is over makes none.
+    private func temporaryFile(_ recording: Recording, fileExtension: String, turn: Int, folder: inout URL?) throws -> URL {
+        try Task.checkCancellation()
+        guard turn == self.turn else { throw CancellationError() }
+        let made = try Self.newFolder(in: temporaryRoot)
+        folder = made
+        temporary = made
+        return made.appending(path: Self.fileName(recording.title) + "." + fileExtension, directoryHint: .notDirectory)
     }
 
     /// An empty folder for one shared copy. Whoever asks for it removes it.
@@ -122,9 +142,8 @@ final class ShareModel {
         return folder
     }
 
-    private func discard() {
-        if let temporary { try? FileManager.default.removeItem(at: temporary) }
-        temporary = nil
+    private func remove(_ folder: URL?) {
+        if let folder { try? FileManager.default.removeItem(at: folder) }
     }
 
     /// Copies of an app that was killed while sharing. Another window's copy is younger.

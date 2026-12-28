@@ -136,6 +136,37 @@ private func line(_ start: Double, _ end: Double, _ text: String = "x", speaker:
         await library.send(.deleted(id))
         #expect(await eventually { model.phase == .gone })
     }
+
+    @Test(.timeLimit(.minutes(1))) func aSlowOlderLoadDoesNotUndoARename() async throws {
+        let id = RecordingID("a")
+        let library = LibraryDouble([sample("a", title: "Old")])
+        let model = RecordingDetailModel(id: id, library: library, transcription: TranscriptionDouble())
+        var held = await library.holdNextTranscript().makeAsyncIterator()
+        let older = Task { await model.load() }
+        let answer = try #require(await held.next())
+
+        try await library.rename(id, to: "New")
+        await model.load()
+        answer.resume()
+        await older.value
+        #expect(model.recording?.title == "New")
+        #expect(model.phase == .ready)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aSlowOlderLoadDoesNotBringBackADeletedRecording() async throws {
+        let id = RecordingID("a")
+        let library = LibraryDouble([sample("a")])
+        let model = RecordingDetailModel(id: id, library: library, transcription: TranscriptionDouble())
+        var held = await library.holdNextTranscript().makeAsyncIterator()
+        let older = Task { await model.load() }
+        let answer = try #require(await held.next())
+
+        try await library.delete(id)
+        await model.load()
+        answer.resume()
+        await older.value
+        #expect(model.phase == .gone)
+    }
 }
 
 @MainActor @Suite struct ShareTests {
