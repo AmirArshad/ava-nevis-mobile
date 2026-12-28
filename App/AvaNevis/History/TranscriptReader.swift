@@ -62,9 +62,18 @@ struct TranscriptReader<Header: View>: View {
             .contentMargins(.top, typeSize.isAccessibilitySize ? AvaTheme.gap : 0, for: .scrollContent)
             .scrollDismissesKeyboard(.interactively)
             .onScrollPhaseChange { _, phase in
-                if phase == .tracking || phase == .interacting { isFollowing = false }
+                guard phase == .tracking || phase == .interacting else { return }
+                isFollowing = false
+                // The page is the person's now.
+                place.cancel()
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { place.height = $0 }
+            .onAppear { open(on: page) }
+            // A hit that was not reached yet is opened again on the return.
+            .onDisappear {
+                if place.isOpening { hasOpened = false }
+                place.cancel()
+            }
             .onChange(of: player.cursor?.index) { _, index in
                 // Only the numbers of the lines have changed, and not what is playing.
                 if isFollowing, player.isPlaying, !place.isKept { show(index, on: page) }
@@ -103,6 +112,7 @@ struct TranscriptReader<Header: View>: View {
 
     private func show(_ index: Int?, on page: ScrollViewProxy) {
         guard let index else { return }
+        place.cancel()
         withAnimation(reduceMotion ? nil : .smooth) {
             page.scrollTo(ReadingTimeline.Entry.lineID(index), anchor: lineAnchor)
         }
@@ -113,38 +123,75 @@ struct TranscriptReader<Header: View>: View {
         guard !hasOpened, let openAt, let index = timeline.lineIndex(startingNear: openAt) else { return }
         hasOpened = true
         if seeksOnOpening { player.seek(to: openAt) }
-        Task {
-            // The lazy column has to exist before it can be scrolled.
-            try? await Task.sleep(for: .milliseconds(50))
-            page.scrollTo(ReadingTimeline.Entry.lineID(index), anchor: lineAnchor)
-        }
+        scroll(toOpen: index, on: page)
+    }
+
+    private func scroll(toOpen index: Int, on page: ScrollViewProxy) {
+        place.open { page.scrollTo(ReadingTimeline.Entry.lineID(index), anchor: lineAnchor) }
     }
 
     /// Speakers are found while the person reads. The passage at the top of the page stays
     /// where it is, also when its line is now two and when the header has grown.
     private func keepPlace(from old: ReadingTimeline, to new: ReadingTimeline, on page: ScrollViewProxy) {
+        // A hit that is still being opened wins, at its place in the new lines.
+        if place.isOpening {
+            if let openAt, let index = new.lineIndex(startingNear: openAt) { scroll(toOpen: index, on: page) }
+            return
+        }
         guard !place.isKept, let (index, frame) = place.top, old.lines.indices.contains(index),
               let line = new.lineIndex(startingNear: old.lines[index].start) else { return }
-        place.isKept = true
         let room = place.height - frame.height
         let anchor = UnitPoint(x: 0.5, y: room == 0 ? 0 : frame.minY / room)
-        Task {
-            // Once the new lines are there, and again when they have their heights.
-            for wait in [0, 60, 120] {
-                try? await Task.sleep(for: .milliseconds(wait))
-                page.scrollTo(ReadingTimeline.Entry.lineID(line), anchor: anchor)
-            }
-            place.isKept = false
-        }
+        place.keep { page.scrollTo(ReadingTimeline.Entry.lineID(line), anchor: anchor) }
     }
 }
 
-/// Where the lines on screen are. Not observed: it changes with every step of a scroll.
+/// Where the lines on screen are, and the scroll that is on its way. Not observed: it
+/// changes with every step of a scroll.
 @MainActor
 final class ReadingPlace {
     var frames: [Int: CGRect] = [:]
     var height: CGFloat = 0
-    var isKept = false
+    private enum Move { case opening, keeping }
+    private var move: Move?
+    private var task: Task<Void, Never>?
+
+    /// A search hit is about to be scrolled to.
+    var isOpening: Bool { move == .opening }
+    /// The passage is being held where it is; playback does not move the page meanwhile.
+    var isKept: Bool { move == .keeping }
+
+    /// Takes the place of whatever scroll is on its way.
+    func open(_ scroll: @escaping @MainActor () -> Void) {
+        // The lazy column has to exist before it can be scrolled.
+        start(.opening, after: [50], scroll)
+    }
+
+    /// Nothing while another scroll is on its way.
+    func keep(_ scroll: @escaping @MainActor () -> Void) {
+        // Once the new lines are there, and again when they have their heights.
+        if move == nil { start(.keeping, after: [0, 60, 120], scroll) }
+    }
+
+    func cancel() {
+        task?.cancel()
+        task = nil
+        move = nil
+    }
+
+    private func start(_ move: Move, after waits: [Int], _ scroll: @escaping @MainActor () -> Void) {
+        cancel()
+        self.move = move
+        task = Task {
+            for wait in waits {
+                try? await Task.sleep(for: .milliseconds(wait))
+                // Cancelled: whoever did that says what goes on now.
+                guard !Task.isCancelled else { return }
+                scroll()
+            }
+            self.move = nil
+        }
+    }
 
     /// The line at the top edge. `nil` while the header is in view: there, what is new is
     /// meant to be seen.
