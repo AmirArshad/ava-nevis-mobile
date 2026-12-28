@@ -70,14 +70,64 @@ import Testing
             let library = LibraryDouble([sample("a", request: parakeet)])
             await library.set(Transcript(segments: segments, language: nil, duration: 1, engineRun: run), for: id)
             let shown = Shown()
+            await queue.set(.waiting(.queued))
             let watch = await TranscriptionHandoff(library: library, transcription: queue)
                 .follow(id, options: nil) { shown.outcomes.append($0) }
             #expect(shown.outcomes == [.queued(engine: "Parakeet v3", state: .waiting(.queued))])
             queue.updates.send(.init(recordingID: RecordingID("b"), engine: .parakeetV3, state: .completed))
+            await queue.set(.completed)
             queue.updates.send(.init(recordingID: id, engine: .parakeetV3, state: .completed))
             #expect(await eventually { shown.outcomes.last == expected })
             #expect(shown.outcomes.count == 2)
             watch?.cancel()
         }
+    }
+
+    /// Following ends with the transcript. A failure does not end it: the user can try again
+    /// from History while the notice is up.
+    @MainActor @Test func followingEndsWhenTheJobHasCompleted() async throws {
+        final class Shown { var outcomes: [TranscriptionOutcome] = [] }
+        let shown = Shown()
+        let watch = try #require(await TranscriptionHandoff(library: LibraryDouble([sample("a", request: parakeet)]), transcription: queue)
+            .follow(id, options: nil) { shown.outcomes.append($0) })
+        func send(_ state: TranscriptionJobState) async {
+            await queue.set(state)
+            queue.updates.send(.init(recordingID: id, engine: .parakeetV3, state: state))
+        }
+        let failed = TranscriptionJobState.failed(code: "X", message: "No.")
+        await send(failed)
+        #expect(await eventually { shown.outcomes.last == .queued(engine: "Parakeet v3", state: failed) })
+        await send(.waiting(.queued))
+        #expect(await eventually { shown.outcomes.count == 3 })
+        await send(.completed)
+        // It ends by itself: nothing cancels it.
+        await watch.value
+        #expect(shown.outcomes.last == .queued(engine: "Parakeet v3", state: .completed))
+    }
+
+    /// The end of an earlier job of the same recording can arrive after the new one is queued.
+    @MainActor @Test func theCompletionOfAnEarlierJobEndsNothing() async throws {
+        final class Shown { var outcomes: [TranscriptionOutcome] = [] }
+        let shown = Shown()
+        let watch = try #require(await TranscriptionHandoff(library: LibraryDouble([sample("a", request: parakeet)]), transcription: queue)
+            .follow(id, options: nil) { shown.outcomes.append($0) })
+        // The queue still says that the job waits.
+        queue.updates.send(.init(recordingID: id, engine: .parakeetV3, state: .completed))
+        let failed = TranscriptionJobState.failed(code: "X", message: "No.")
+        await queue.set(failed)
+        queue.updates.send(.init(recordingID: id, engine: .parakeetV3, state: failed))
+        #expect(await eventually { shown.outcomes.count == 2 })
+        #expect(shown.outcomes.last == .queued(engine: "Parakeet v3", state: failed))
+        watch.cancel()
+    }
+
+    @MainActor @Test func aJobThatHasCompletedAlreadyIsNotFollowed() async {
+        final class Shown { var outcomes: [TranscriptionOutcome] = [] }
+        let shown = Shown()
+        await queue.set(.completed)
+        let watch = await TranscriptionHandoff(library: LibraryDouble([sample("a", request: parakeet)]), transcription: queue)
+            .follow(id, options: nil) { shown.outcomes.append($0) }
+        #expect(watch == nil)
+        #expect(shown.outcomes == [.queued(engine: "Parakeet v3", state: .completed)])
     }
 }

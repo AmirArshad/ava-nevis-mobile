@@ -37,8 +37,9 @@ struct TranscriptionHandoff: Sendable {
     }
 
     /// Queues the recording and shows what becomes of it: first the answer of the queue, then
-    /// each new state of its job until the returned task is cancelled. `nil` when no job
-    /// was queued.
+    /// each new state of its job until it has completed or the returned task is cancelled.
+    /// A failed job is followed on: the user can try again in History. `nil` when there is
+    /// nothing to follow: no job was queued, or it has completed already.
     @MainActor func follow(
         _ id: RecordingID, options: RecordingOptions?, show: @escaping @MainActor (TranscriptionOutcome) -> Void
     ) async -> Task<Void, Never>? {
@@ -50,11 +51,15 @@ struct TranscriptionHandoff: Sendable {
             return nil
         }
         show(await outcome(engine: engine, state: state, of: id))
+        if state == .completed { return nil }
         return Task {
             for await update in updates where update.recordingID == id {
+                // The end of an earlier job of this recording can still be on its way.
+                if update.state == .completed, let now = await transcription.jobState(for: id), now != .completed { continue }
                 let outcome = await outcome(engine: engine, state: update.state, of: id)
                 guard !Task.isCancelled else { return }
                 show(outcome)
+                if update.state == .completed { return }
             }
         }
     }
