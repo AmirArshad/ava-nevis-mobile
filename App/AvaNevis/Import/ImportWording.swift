@@ -233,18 +233,6 @@ enum ImportWording {
         return date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: locale, calendar: cal, timeZone: cal.timeZone))
     }
 
-    static func waitingFacts(
-        byteCount: Int64,
-        receivedAt: Date,
-        now: Date = .now,
-        calendar: Calendar = .current,
-        locale: Locale = .current
-    ) -> String {
-        let sizeText = size(byteCount)
-        let dateText = receivedDate(receivedAt, now: now, calendar: calendar, locale: locale)
-        return String(localized: "\(sizeText) · \(dateText)")
-    }
-
     static func otherWaiting(count: Int) -> String? {
         guard count > 0 else { return nil }
         return count == 1

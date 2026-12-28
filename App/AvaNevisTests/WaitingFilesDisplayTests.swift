@@ -163,10 +163,8 @@ import Testing
         #expect(olderText.contains("2026"))
         #expect(olderText.contains("9:15"))
 
-        let facts = ImportWording.waitingFacts(byteCount: 41_200_000, receivedAt: earlierToday, now: now, calendar: calendar, locale: locale)
-        #expect(facts.contains(ImportWording.size(41_200_000)))
-        #expect(facts.contains(" · "))
-        #expect(facts.contains(todayText))
+        let size = ImportWording.size(41_200_000)
+        #expect(size.contains("41") && size.contains("MB"), "\(size)")
     }
 
     @Test func copyUsesPlainBritishWordingAndNeverNamesPlatform() {
