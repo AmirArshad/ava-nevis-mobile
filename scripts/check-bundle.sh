@@ -14,6 +14,12 @@
 # beside the app and, for an app inside an archive, in the archive's dSYMs
 # folder. Without a dSYM of the same build the check fails: it cannot tell.
 #
+# What a clean result proves: nothing in the app is named after either part, and no
+# symbol of them is left in its programs and libraries or their dSYMs. It cannot see
+# code whose local names were already removed before it was linked into the app:
+# neither the program nor its dSYM has them then. The first guard is the trait in
+# the package manifest; this check is the second.
+#
 # Exit 0: checked and clean. 2: no app at the path. 1: anything else.
 set -eu
 . "$(dirname "$0")/common.sh"
@@ -55,10 +61,17 @@ read_symbols() { # file to write, architecture, binary, further nm options
 }
 
 forbidden() { # symbol file, binary or dSYM it came from
-    symbols="$(grep -E ' _nemo_|18LuxTtsG2pResources|18NemoTextProcessing' "$1" || true)"
-    [ -n "$symbols" ] || return 0
-    fail "symbols of excluded FluidAudio parts in $2:"
-    echo "$symbols" | head -20 >&2
+    # grep gives 1 when there is none, and more than that when it could not look.
+    status=0
+    symbols="$(grep -E ' _nemo_|18LuxTtsG2pResources|18NemoTextProcessing' "$1")" || status=$?
+    case "$status" in
+        0)
+            fail "symbols of excluded FluidAudio parts in $2:"
+            echo "$symbols" | head -20 >&2
+            ;;
+        1) ;;
+        *) fail "could not search the symbols of $2, so it is not checked" ;;
+    esac
 }
 
 # Stripping removes the local symbols (`strip -S` keeps them, and they are what
@@ -71,25 +84,42 @@ has_local_symbols() {
 codeless_preview() { # binary, architecture
     [ "$(basename "$1")" = __preview.dylib ] || return 1
     sizes="$(xcrun size -m -arch "$2" "$1")" || return 1
-    echo "$sizes" | grep -qE 'Section __text: 0$' && ! echo "$sizes" | grep -qE 'Section __text: [1-9]'
+    [ "$(echo "$sizes" | sed -n 's/.*Section __text: //p')" = 0 ]
 }
 
-# One "UUID (architecture)" line for each architecture in a binary or dSYM.
-uuids() {
-    xcrun dwarfdump --uuid "$1" 2>/dev/null | sed -n 's/^UUID: \([^ ]* ([^)]*)\).*/\1/p'
+# Writes "UUID: <UUID> (<architecture>) <path>" lines for a binary or dSYM to a file.
+read_uuids() { # file to write, binary or dSYM
+    xcrun dwarfdump --uuid "$2" >"$1" 2>"$work/errors"
 }
 
-# Prints the dSYM file that has the UUID of every architecture of a binary. A
-# dSYM of another build proves nothing.
-matching_dsym() {
-    ours="$(uuids "$1")"
-    [ -n "$ours" ] || return 0
+uuid_of() { # file of read_uuids, architecture
+    awk -v arch="($2)" '$1 == "UUID:" && $3 == arch { print $2 }' "$1"
+}
+
+# Whether the two files of read_uuids agree on every architecture.
+same_build() { # of the binary, of the dSYM, architectures
+    for arch in $3; do
+        ours="$(uuid_of "$1" "$arch")"
+        [ -n "$ours" ] && [ "$ours" = "$(uuid_of "$2" "$arch")" ] || return 1
+    done
+}
+
+# Sets $dsym to the dSYM file that has the UUID of every architecture of a binary,
+# or to nothing. A dSYM of another build proves nothing, nor does one that cannot
+# be read.
+find_dsym() { # binary, architectures
+    dsym=""
+    if ! read_uuids "$work/uuids" "$1"; then
+        fail "could not read which build $1 is of, so it is not checked:"
+        head -5 "$work/errors" >&2
+        return 1
+    fi
     beside="$(dirname "$app")"
     for dwarf in "$beside"/*.dSYM/Contents/Resources/DWARF/* "$beside"/../../dSYMs/*.dSYM/Contents/Resources/DWARF/*; do
         [ -f "$dwarf" ] || continue
-        theirs="$(uuids "$dwarf")"
-        if [ -z "$(echo "$ours" | grep -vxF -e "$theirs")" ]; then
-            echo "$dwarf"
+        read_uuids "$work/dsym-uuids" "$dwarf" || continue
+        if same_build "$work/uuids" "$work/dsym-uuids" "$2"; then
+            dsym="$dwarf"
             return 0
         fi
     done
@@ -101,7 +131,11 @@ check_binary() {
         head -5 "$work/errors" >&2
         return 0
     fi
-    dsym="$(matching_dsym "$1")"
+    if [ -z "$archs" ]; then
+        fail "could not tell the architectures of $1, so it is not checked"
+        return 0
+    fi
+    find_dsym "$1" "$archs" || return 0
     for arch in $archs; do
         # Without --no-dyldinfo, nm makes up symbols for a stripped binary.
         read_symbols "$work/symbols" "$arch" "$1" --no-dyldinfo || continue
@@ -125,7 +159,8 @@ check_binary() {
     done
 }
 
-find "$app" -type f \( -perm -u+x -o -name '*.dylib' \) -print >"$work/binaries"
+# By content: a library without the right to run or an ending is loaded all the same.
+find "$app" -type f -print >"$work/files"
 checked=0
 while IFS= read -r binary <&3; do
     if [ ! -r "$binary" ]; then
@@ -133,10 +168,17 @@ while IFS= read -r binary <&3; do
         continue
     fi
     kind="$(file -b "$binary")"
-    case "$kind" in *Mach-O*) ;; *) continue ;; esac
+    case "$kind" in
+        *"current ar archive"*|*Mach-O*\ object*|*"LLVM bitcode"*)
+            fail "$binary is a static library or an object file, which has no place in an app"
+            continue
+            ;;
+        *Mach-O*) ;;
+        *) continue ;;
+    esac
     checked=$((checked + 1))
     check_binary "$binary"
-done 3<"$work/binaries"
+done 3<"$work/files"
 [ "$checked" -gt 0 ] || fail "no program or library found in $app, so there was nothing to check"
 
 [ "$failed" -eq 0 ] || exit 1

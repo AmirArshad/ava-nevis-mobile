@@ -1,6 +1,6 @@
 #!/bin/sh
-# Tests check-bundle.sh and build.sh, with small apps made in a temporary folder
-# and a stand-in for xcodebuild. It takes seconds and builds nothing of ours.
+# Tests check-bundle.sh and build.sh, with small apps made in a temporary
+# folder and stand-ins for the tools. It takes seconds and builds nothing of ours.
 #
 #   scripts/test-scripts.sh
 #
@@ -171,7 +171,65 @@ check "an app without a binary fails" 1 "nothing to check"
 
 new_app broken clean
 head -c 600 "$src/clean" >"$app/Broken.dylib"
-check "a binary that cannot be read fails" 1 "could not read the symbols"
+check "a binary that cannot be read fails" 1 "so it is not checked"
+
+# Whatever its rights and its name are.
+new_app framework clean
+mkdir -p "$app/Frameworks/Good Parts.framework"
+xcrun clang -dynamiclib -o "$app/Frameworks/Good Parts.framework/Good" "$src/hidden.c"
+chmod 644 "$app/Frameworks/Good Parts.framework/Good"
+check "a library without the right to run is looked at" 1 "$symbols"
+
+xcrun clang -c -o "$src/hidden.o" "$src/hidden.c"
+xcrun ar -rc "$src/hidden.a" "$src/hidden.o" 2>/dev/null
+xcrun clang -c -arch arm64 -arch x86_64 -o "$src/both.o" "$src/clean.c"
+xcrun libtool -static -o "$src/both.a" "$src/both.o"
+for name in hidden.o hidden.a both.o both.a; do
+    new_app "place-$name" clean
+    cp "$src/$name" "$app/part"
+    chmod 644 "$app/part"
+    check "$name has no place in an app" 1 "no place in an app"
+done
+
+# Tools that fail. The stand-ins come first in PATH and pass on all other calls.
+stand_in() { # case name, tool, lines of shell
+    mkdir -p "$tmp/$1/bin"
+    printf '#!/bin/sh\n%s\nexec /usr/bin/%s "$@"\n' "$3" "$2" >"$tmp/$1/bin/$2"
+    chmod +x "$tmp/$1/bin/$2"
+}
+
+check_with_tools() { # case name, exit code, text, folder of the stand-ins
+    expect "$1" "$2" "$3" env PATH="$tmp/$4/bin:$PATH" "$scripts/check-bundle.sh" "$app"
+}
+
+# The dSYM is of this build for one architecture and of another for the other.
+new_app part-uuid both
+xcrun lipo "$src/both" -thin arm64 -output "$tmp/ours"
+xcrun clang -arch x86_64 -o "$tmp/theirs" "$src/other.c"
+xcrun lipo -create "$tmp/ours" "$tmp/theirs" -output "$tmp/mixed"
+dsym_of "$tmp/mixed" "$app/.."
+strip_all "$app/AvaNevis"
+check "a dSYM of another build for one architecture proves nothing" 1 "no dSYM of this build"
+stand_in part-uuid xcrun '
+if [ "$1" = dwarfdump ]; then
+    case "$3" in *.app/*) /usr/bin/xcrun "$@" | grep arm64; exit "${UUID_STATUS:-1}" ;; esac
+fi'
+check_with_tools "a failing look at the build of a program fails" 1 "could not read which build" part-uuid
+export UUID_STATUS=0
+check_with_tools "every architecture needs its UUID" 1 "no dSYM of this build" part-uuid
+unset UUID_STATUS
+
+new_app no-archs clean
+stand_in no-archs xcrun '[ "$1" != lipo ] || exit 0'
+check_with_tools "a program without an architecture fails" 1 "could not tell the architectures" no-archs
+
+new_app no-symbols clean
+stand_in no-symbols xcrun '[ "$1" != nm ] || exit 1'
+check_with_tools "a failing look at the symbols fails" 1 "could not read the symbols" no-symbols
+
+new_app failing-search defined
+stand_in failing-search grep 'case "$*" in *_nemo_*) exit 2 ;; esac'
+check_with_tools "a search that fails is not a clean one" 1 "could not search the symbols" failing-search
 
 app="$tmp/missing/AvaNevis.app"
 check "a missing app gives 2" 2 "no app at"
