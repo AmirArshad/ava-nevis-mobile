@@ -312,6 +312,29 @@ import Testing
         #expect(await model.pieces.filter { $0.contains("number 0 of") }.count == 1)
     }
 
+    /// The first read is before the job begins, the second before the transcript is split.
+    @Test func aSpeakerIsNamedBeforeTheFirstPiece() async throws {
+        let library = StandInLibrary(speech(40, names: "sha256:a"))
+        await library.set(source: speech(40, names: "sha256:b"), afterReads: 2)
+        let service = service(library)
+        await service.start(id)
+        #expect(await finish(service) == nil)
+        #expect(await library.saved.map(\.source.speakerNamesHash) == ["sha256:b"])
+    }
+
+    @Test func aChangeBeforeTheFirstPieceDoesNotUseUpTheRestart() async {
+        let library = StandInLibrary(speech(200))
+        await library.set(source: speech(200, hash: "sha256:2"), afterReads: 2)
+        let service = service(library)
+        await model.hold(true)
+        await service.start(id)
+        await eventually("It does not run") { await model.pieces.count == 1 }
+        await library.set(source: speech(200, hash: "sha256:3"))
+        await model.hold(false)
+        #expect(await finish(service) == nil)
+        #expect(await library.saved.map(\.source.hash) == ["sha256:3"])
+    }
+
     @Test func savingFails() async {
         let library = StandInLibrary(speech(20))
         await library.refuse(LibraryError.writeFailed("There is not enough free storage."))

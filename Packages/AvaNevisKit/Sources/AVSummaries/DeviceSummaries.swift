@@ -212,7 +212,7 @@ public actor DeviceSummaries: SummaryService {
                 // Off screen the system can stop the model with any error. Such a step does not count.
                 if departures != departuresBefore, next.troubles > work.troubles { continue }
                 work = next
-                hasPieces = true
+                hasPieces = next.facts.pieces > 0
             case .failed(let failure):
                 if departures != departuresBefore { continue }
                 return failure

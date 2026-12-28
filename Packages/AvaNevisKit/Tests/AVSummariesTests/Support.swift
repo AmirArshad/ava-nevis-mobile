@@ -65,7 +65,16 @@ actor StandInLibrary: SummaryLibrary {
     func refuse(_ error: any Error) { refusal = error }
 
     func summaries(for id: RecordingID) -> [RecordingSummary] { [] }
-    func summarySource(for id: RecordingID) -> SummarySource? { source }
+    private var reads = 0
+    private var changes: [Int: SummarySource] = [:]
+    /// The source is another one after it was read that many times.
+    func set(source: SummarySource, afterReads count: Int) { changes[count] = source }
+    func summarySource(for id: RecordingID) -> SummarySource? {
+        let now = source
+        reads += 1
+        if let next = changes[reads] { source = next }
+        return now
+    }
     func saveSummary(_ summary: FinishedSummary, for id: RecordingID) throws {
         if let refusal { throw refusal }
         saved.append(summary)
