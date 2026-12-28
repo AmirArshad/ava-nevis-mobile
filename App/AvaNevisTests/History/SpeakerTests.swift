@@ -7,6 +7,8 @@ import Testing
 private actor SpeakersDouble: SpeakerLibrary, SpeakerService {
     var found: RecordingSpeakers?
     var isLabelable = true
+    /// Of the text as it is now.
+    var hash = "hash"
     var state = SpeakerAvailability.ready
     var job: SpeakerJobState?
     var failure: SpeakerSaveError?
@@ -15,6 +17,7 @@ private actor SpeakersDouble: SpeakerLibrary, SpeakerService {
     private var listeners: [AsyncStream<SpeakerJobUpdate>.Continuation] = []
 
     func set(found: RecordingSpeakers?) { self.found = found }
+    func set(hash: String) { self.hash = hash }
     func set(state: SpeakerAvailability) { self.state = state }
     func set(failure: SpeakerSaveError?) { self.failure = failure }
     func set(isLabelable: Bool) { self.isLabelable = isLabelable }
@@ -26,7 +29,7 @@ private actor SpeakersDouble: SpeakerLibrary, SpeakerService {
     func speakers(for id: RecordingID) -> RecordingSpeakers? { found }
     func speakerSource(for id: RecordingID) throws -> SpeakerSource? {
         guard isLabelable else { throw SpeakerSaveError.notLabelable }
-        return SpeakerSource(audio: URL(filePath: "/a.opus"), hash: "hash")
+        return SpeakerSource(audio: URL(filePath: "/a.opus"), hash: hash)
     }
     func saveSpeakers(_ found: FoundSpeakers, for id: RecordingID, replacing answer: ReplacementAnswer?) {}
     func nameSpeaker(_ label: String, _ name: String, transcriptHash hash: String, for id: RecordingID) throws {
@@ -205,6 +208,35 @@ private func speakers(_ names: [String?], lines: [String?], count: Int? = nil, m
         let desktop = SpeakerWording.source(.init(model: "speakrs-community1-vbx", speakerCount: 2, completedAt: nil))
         #expect(own.contains("FluidAudio") && !desktop.contains("FluidAudio"))
         #expect([own, desktop, SpeakerWording.source(nil)].allSatisfy { $0.contains("Speakers can be mixed up.") })
+    }
+}
+
+@MainActor @Suite struct SpeakersAndTextTests {
+    /// The text is replaced between the two questions, by one with as many lines.
+    @Test(.timeLimit(.minutes(1))) func newSpeakersAreNeverShownOnTheOldText() async throws {
+        let id = RecordingID("a")
+        func text(_ words: String) -> Transcript {
+            Transcript(segments: [TranscriptSegment(start: 0, end: 1, text: words)], language: nil, duration: 1, engineRun: HistoryFixture.run)
+        }
+        let library = LibraryDouble([sample("a", status: .completed)])
+        await library.set(text("old"), for: id)
+        let store = SpeakersDouble()
+        await store.set(found: speakers([nil], lines: ["Speaker 1"]))
+        let model = RecordingDetailModel(id: id, library: library, transcription: TranscriptionDouble(), speakers: store)
+        var held = await library.holdNextTranscript().makeAsyncIterator()
+        let load = Task { await model.load() }
+        let answer = try #require(await held.next())
+        await library.set(text("new"), for: id)
+        var found = speakers([nil, nil], lines: ["Speaker 2"])
+        found.hash = "other"
+        await store.set(found: found)
+        await store.set(hash: "other")
+        answer.resume()
+        await load.value
+        #expect(model.timeline.lines.map(\.text) == ["new"])
+        #expect(model.timeline.voices == ["Speaker 2"])
+        #expect(model.canFindSpeakers)
+        #expect(await library.transcriptReads == 2)
     }
 }
 

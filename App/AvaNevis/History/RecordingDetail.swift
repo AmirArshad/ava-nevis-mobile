@@ -112,9 +112,20 @@ final class RecordingDetailModel {
             }
             var text: Transcript?
             var problem: String?
-            do { text = try await library.transcript(for: id) } catch { problem = HistoryText.message(for: error) }
-            let found = text == nil ? nil : try? await speakerLibrary.speakers(for: id)
-            let canFind = text?.segments.isEmpty == false ? (try? await speakerLibrary.speakerSource(for: id)) != nil : false
+            var found: RecordingSpeakers?
+            var source: SpeakerSource?
+            // The text is read between the speakers and the source. When both are about the same
+            // text, it is that one. Otherwise it changed meanwhile: once more. A later change
+            // sends an update of its own.
+            for _ in 0..<2 {
+                (text, problem) = (nil, nil)
+                found = try? await speakerLibrary.speakers(for: id)
+                do { text = try await library.transcript(for: id) } catch { problem = HistoryText.message(for: error) }
+                source = text == nil ? nil : try? await speakerLibrary.speakerSource(for: id)
+                guard let found, let source, found.hash != source.hash else { break }
+            }
+            if text == nil { found = nil }
+            let canFind = source != nil && text?.segments.isEmpty == false
             let older = try? await library.transcriptVersionCount(for: id)
             let comparedWith = answered
             let page = await Self.page(text, found, loaded, shown: (transcript, timeline))
