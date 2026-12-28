@@ -1,5 +1,6 @@
 import AVCore
 import Foundation
+import os
 
 /// Takes the sound out of audio and video files: Ogg Opus with the app's own decoder,
 /// everything else with the system's reader. What a file is, its content decides.
@@ -7,6 +8,8 @@ import Foundation
 /// Make one per process, as for the recorder: `removeLeftovers` takes everything in the staging
 /// folder for the remains of an earlier run. It never touches the audio session.
 public actor FileImporter: MediaImporter {
+    private static let log = Logger(subsystem: "AvaNevis", category: "import")
+
     private let environment: ImportEnvironment
     private var leftovers: Task<[UnfinishedImport], Never>?
     private var areLeftoversReported = false
@@ -86,6 +89,10 @@ public actor FileImporter: MediaImporter {
                 freeBytes: environment.freeBytes.map { max(0, $0 - ImportEnvironment.reserve) }, identity: found
             )
         } catch {
+            // The sentence on the screen covers many reasons. Codes only, never a name.
+            if !(error is CancellationError) {
+                Self.log.error("Not readable when looked at: \(FailureCodes.text(error), privacy: .public)")
+            }
             throw ImportFailures.importError(error, file: file, identity: identity)
         }
     }

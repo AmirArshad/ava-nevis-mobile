@@ -191,6 +191,55 @@ import UniformTypeIdentifiers
         #expect(throws: ImportError.notReadable) { try HandedOverVideo.take(video, isOriginal: false, into: inbox) }
     }
 
+    /// The likely reason why videos from Photos failed on an iPhone but not in the simulator.
+    @Test func aHandedOverVideoNeedsOnlyItsContentToBeReadable() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "HandOver-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let content = Data((0 ..< 2_500_000).map { UInt8(truncatingIfNeeded: $0 &* 31) })
+        let video = root.appending(path: "Closed.MP4"), link = root.appending(path: "Link.MP4")
+        try content.write(to: video)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: video)
+        #expect(setxattr(video.path, "test", "1", 1, 0, 0) == 0)
+        let rules = try #require(acl_from_text("!#acl 1\ngroup:ABCDEFAB-CDEF-ABCD-EFAB-CDEF0000000C:everyone:12:deny:readextattr\n"))
+        defer { acl_free(UnsafeMutableRawPointer(rules)) }
+        #expect(acl_set_file(video.path, ACL_TYPE_EXTENDED, rules) == 0)
+        #expect(copyfile(video.path, root.appending(path: "Clone").path, nil, copyfile_flags_t(COPYFILE_CLONE)) != 0)
+
+        for file in [video, link] {
+            let copy = try HandedOverVideo.take(file, isOriginal: true, into: root)
+            #expect(try FileManager.default.attributesOfItem(atPath: copy.path)[.type] as? FileAttributeType == .typeRegular)
+            #expect(try Data(contentsOf: copy) == content)
+        }
+        #expect(FileManager.default.fileExists(atPath: video.path))
+
+        // Given up in the middle: nothing is left behind.
+        let inbox = root.appending(path: "Inbox", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: false)
+        var asked = 0
+        #expect(throws: ImportError.cancelled) {
+            try HandedOverVideo.take(video, isOriginal: true, into: inbox) { asked += 1; return asked < 3 }
+        }
+        #expect(try FileManager.default.subpathsOfDirectory(atPath: inbox.path).filter { $0.hasSuffix("MP4") }.isEmpty)
+    }
+
+    @Test func aLockedVideoCanBeRemovedFromTheInbox() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "HandOver-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let video = root.appending(path: "Locked.MP4")
+        try Data("video".utf8).write(to: video)
+        defer {
+            chflags(video.path, 0)
+            try? FileManager.default.removeItem(at: root)
+        }
+        #expect(chflags(video.path, UInt32(UF_IMMUTABLE)) == 0)
+        for isOriginal in [true, false] {
+            let copy = try HandedOverVideo.take(video, isOriginal: isOriginal, into: root)
+            #expect(try Data(contentsOf: copy) == Data("video".utf8))
+            try FileManager.default.removeItem(at: copy.deletingLastPathComponent())
+        }
+    }
+
     @Test func aCancelledQuestionIsAnsweredAtOnce() async {
         let stopped = ImportSystem.Value(false)
         let asked = ImportSystem.Value(false)

@@ -81,32 +81,100 @@ struct HandedOverVideo: Transferable, Sendable {
     static let inbox = Mutex<URL?>(nil)
 
     static var transferRepresentation: some TransferRepresentation {
-        // In place, where the system can: a long screen recording is not copied twice then.
-        FileRepresentation(importedContentType: .movie, shouldAttemptToOpenInPlace: true) { received in
+        // Not in place: every video failed on an iPhone that way, probably because the original
+        // may not be copied with all that belongs to it. The system's own copy is moved.
+        FileRepresentation(importedContentType: .movie) { received in
             guard let inbox = inbox.withLock({ $0 }) else { return HandedOverVideo(file: .failure(.cancelled)) }
             return HandedOverVideo(file: Result { () throws(ImportError) in
-                try take(received.file, isOriginal: received.isOriginalFile, into: inbox)
+                try take(received.file, isOriginal: received.isOriginalFile, into: inbox) {
+                    Self.inbox.withLock { $0 == inbox }
+                }
             })
         }
     }
 
     /// Keeps the file's name. A copy is moved. An original is never moved but cloned, which
-    /// takes no room on the same volume.
-    static func take(_ file: URL, isOriginal: Bool, into inbox: URL) throws(ImportError) -> URL {
+    /// takes no room on the same volume. Where the system allows neither, the content is read.
+    /// - Parameter isWanted: asked while the content is read, which can take long.
+    static func take(
+        _ file: URL, isOriginal: Bool, into inbox: URL, isWanted: () -> Bool = { true }
+    ) throws(ImportError) -> URL {
         // A folder of its own, because a transfer that was given up can still arrive.
         let folder = inbox.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         let copy = folder.appending(path: file.lastPathComponent, directoryHint: .notDirectory)
         let source = file.path(percentEncoded: false), target = copy.path(percentEncoded: false)
-        guard mkdir(folder.path(percentEncoded: false), 0o700) == 0 else { throw refusal(errno) }
-        if !isOriginal, rename(source, target) == 0 { return copy }
+        guard mkdir(folder.path(percentEncoded: false), 0o700) == 0 else { throw refusal("folder", errno) }
         let hasAccess = file.startAccessingSecurityScopedResource()
         defer { if hasAccess { file.stopAccessingSecurityScopedResource() } }
-        guard copyfile(source, target, nil, copyfile_flags_t(COPYFILE_CLONE)) == 0 else { throw refusal(errno) }
+        var facts = stat()
+        // A link would be taken instead of the video it leads to.
+        if lstat(source, &facts) == 0, facts.st_mode & S_IFMT == S_IFREG {
+            if !isOriginal {
+                if rename(source, target) == 0 { unlock(target); return copy }
+                let code = errno
+                VideoTransfer.log.notice("Video from Photos could not be moved: errno \(code)")
+            }
+            // It also copies what the system keeps about the file, and fails when it may not read that.
+            if copyfile(source, target, nil, copyfile_flags_t(COPYFILE_CLONE)) == 0 { unlock(target); return copy }
+            let code = errno
+            if code == ENOSPC || code == EDQUOT { throw refusal("clone", code) }
+            VideoTransfer.log.notice("Video from Photos could not be cloned: errno \(code)")
+            unlock(target)
+            unlink(target)
+        }
+        do { try copyContent(of: source, to: target, isWanted) } catch {
+            unlink(target)
+            throw error
+        }
         return copy
     }
 
-    private static func refusal(_ code: Int32) -> ImportError {
-        VideoTransfer.log.error("Video from Photos could not be taken over: errno \(code)")
+    /// A locked video would stay locked in the inbox, and could never be removed from there.
+    private static func unlock(_ path: String) {
+        var facts = stat()
+        if lstat(path, &facts) == 0, facts.st_flags & UInt32(UF_IMMUTABLE | UF_APPEND) != 0 {
+            chflags(path, facts.st_flags & ~UInt32(UF_IMMUTABLE | UF_APPEND))
+        }
+    }
+
+    /// Needs nothing but the right to read the file.
+    private static func copyContent(of source: String, to target: String, _ isWanted: () -> Bool) throws(ImportError) {
+        let input = open(source, O_RDONLY | O_CLOEXEC)
+        guard input >= 0 else { throw refusal("open", errno) }
+        defer { close(input) }
+        let output = open(target, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+        guard output >= 0 else { throw refusal("create", errno) }
+        defer { close(output) }
+        var facts = stat(), volume = statfs()
+        // As for shared files: 200 MB stay free. What cannot be told refuses nothing.
+        if fstat(input, &facts) == 0, fstatfs(output, &volume) == 0,
+           Int64(clamping: volume.f_bavail) * Int64(volume.f_bsize) < Int64(facts.st_size) + 200_000_000 {
+            throw refusal("space", ENOSPC)
+        }
+        let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: 1 << 20, alignment: 16)
+        defer { buffer.deallocate() }
+        while true {
+            guard isWanted() else { throw .cancelled }
+            let count = read(input, buffer.baseAddress, buffer.count)
+            if count == 0 { return }
+            if count < 0 {
+                if errno == EINTR { continue }
+                throw refusal("read", errno)
+            }
+            var written = 0
+            while written < count {
+                let part = write(output, buffer.baseAddress! + written, count - written)
+                if part < 0 {
+                    if errno == EINTR { continue }
+                    throw refusal("write", errno)
+                }
+                written += part
+            }
+        }
+    }
+
+    private static func refusal(_ step: StaticString, _ code: Int32) -> ImportError {
+        VideoTransfer.log.error("Video from Photos could not be taken over: \(String(describing: step), privacy: .public), errno \(code)")
         return code == ENOSPC || code == EDQUOT ? .notEnoughSpace(needed: nil) : .notReadable
     }
 }
