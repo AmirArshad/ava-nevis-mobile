@@ -15,8 +15,10 @@ enum LibraryStep: Hashable, Sendable {
     /// A new transcript, or the removal of an older one. `transcriptFilesNoted`: the files that
     /// may be left over are written down. `transcriptFilesDropped`: those left over are gone.
     case transcriptFilesNoted, transcriptWritten, transcriptFilesDropped
-    /// The files for a part of a new search index were read. Counted from 1.
+    /// The files for a part of a new search index, one recording, were read. Counted from 1.
     case indexPartRead(Int)
+    /// A search is about to bring the index in line.
+    case indexUpdating
 }
 
 struct LibraryHooks: Sendable {

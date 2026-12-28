@@ -112,7 +112,7 @@ import Testing
     /// Every hit and its place, by the rule and without the index: recordings newest first,
     /// in each the title and then the lines by time.
     private func expected(_ query: String, _ library: FileRecordingLibrary) async throws -> [SearchHit] {
-        let words = SearchText.words(query)
+        let words = SearchText.words(query).map { Array($0.utf8) }
         var hits: [SearchHit] = []
         for recording in try await library.recordings() {
             if SearchText.matches(recording.title, words: words) { hits.append(SearchHit(recordingID: recording.id, position: nil, snippet: recording.title)) }
@@ -231,7 +231,8 @@ import Testing
         }
         #expect(try await library.search("budget") == all)
         ended.add("search")
-        #expect(searches.items.count == 5)
+        // Each recording is read in a turn of its own, so that no more than one is in memory.
+        #expect(searches.items.count == ids.count)
         for search in searches.items { #expect(try await search.value == all) }
         #expect(ended.items.first == "call")
     }
@@ -265,7 +266,7 @@ import Testing
     }
 
     /// Whether the app ends there or the disk refuses, a part is never taken for the whole.
-    @Test(arguments: 1...5) func anIndexThatIsOnlyPartlyMade(_ part: Int) async throws {
+    @Test(arguments: [1, 2, 20, 39, 40]) func anIndexThatIsOnlyPartlyMade(_ part: Int) async throws {
         let (files, plain, _) = try many()
         let search = files.directories.search, atTheEnd = files.base.appendingPathComponent("at the end")
         let library = unindexed(files) { _, read in
@@ -320,6 +321,63 @@ import Testing
         try FileManager.default.removeItem(at: folder)
         try Data().write(to: folder)
         #expect(try await library.search("ubergang naive").map(\.position) == [0])
+        // The timing file, which has 2.5, is not read: the transcript has whole seconds.
+        #expect(try await library.search("کتاب").map(\.position) == [2])
+    }
+
+    /// In the corpus every line starts on a whole second.
+    @Test func withoutAnIndexTheHitsAreThoseOfTheIndex() async throws {
+        let (files, library, _) = try await corpus(12)
+        try FileManager.default.removeItem(at: files.directories.search)
+        try Data().write(to: files.directories.search)
+        try await expectAll(files, library, "no index")
+    }
+
+    /// The desktop cuts its lines into short pieces for subtitles. Without an index the lines
+    /// are those of the transcript, so words of two pieces are found together.
+    @Test func withoutAnIndexTheLinesOfTheTranscriptAreSearched() async throws {
+        let (files, library, id) = try await seeded()
+        try await library.saveTranscript(
+            transcript([(1, 20, "alpha one two three four five six seven eight nine ten eleven twelve thirteen fourteen omega")]), for: id
+        )
+        let name = try #require(try files.names { $0.hasPrefix("meeting_") && $0.contains("captions") }.first)
+        var sidecar = try #require(try JSONValue.parse(Data(contentsOf: files[name])).value.objectValue)
+        sidecar["mobileSegments"] = nil
+        sidecar["cues"] = .array([(1000, "alpha one two three four five six seven"), (8000, "eight nine ten eleven twelve thirteen fourteen omega")]
+            .map { .object(JSONObject([("startMs", .int($0.0)), ("endMs", .int($0.0 + 5000)), ("text", .string($0.1))])) })
+        try JSONValue.object(sidecar).serialized().write(to: files[name])
+        #expect(try await library.search("alpha omega").isEmpty)
+        #expect(try await library.search("omega").map(\.position) == [8])
+        try FileManager.default.removeItem(at: files.directories.search)
+        try Data().write(to: files.directories.search)
+        #expect(try await library.search("alpha omega").map(\.position) == [1])
+        #expect(try await library.search("omega").map(\.position) == [1])
+    }
+
+    /// A second try mends a damaged index. On a full disk it would only read every file again.
+    @Test(arguments: [true, false]) func anIndexOnAFullDiskIsNotTriedTwice(_ isFull: Bool) async throws {
+        let (files, _, _) = try await seeded()
+        let tries = Log<Int>()
+        let library = FileRecordingLibrary(
+            directories: files.directories,
+            hooks: LibraryHooks(cut: { step in
+                guard step == .indexUpdating else { return }
+                tries.add(1)
+                throw SearchIndex.Failure(message: "refused", isDiskFull: isFull)
+            }),
+            timeZone: { TestLibrary.zone }, now: { files.time.now }
+        )
+        #expect(try await library.search("naive").count == 1)
+        #expect(tries.items.count == (isFull ? 1 : 2))
+    }
+
+    @Test func aFullIndexSaysSo() throws {
+        let files = try TestLibrary()
+        let index = try SearchIndex(url: files.base.appendingPathComponent("index.sqlite"))
+        try index.execute("PRAGMA max_page_count=1")
+        let lines = (0..<2000).map { SearchableLine(position: Double($0), text: "a line with some words \($0)") }
+        let failure = #expect(throws: SearchIndex.Failure.self) { try index.update(signatures: ["a": "1"]) { _ in lines } }
+        #expect(failure?.isDiskFull == true)
     }
 }
 

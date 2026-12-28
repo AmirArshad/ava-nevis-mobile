@@ -48,9 +48,9 @@ enum SearchText {
     }
 
     /// The slow way, without an index.
-    static func matches(_ line: String, words: [String]) -> Bool {
+    static func matches(_ line: String, words: [[UInt8]]) -> Bool {
         let text = Array(folded(line).utf8)
-        return words.allSatisfy { text.contains(Array($0.utf8)) }
+        return words.allSatisfy { text.contains($0) }
     }
 }
 
@@ -61,7 +61,10 @@ enum SearchText {
 /// Used from inside the library actor only, except that a new one is filled outside of it,
 /// in a file of its own that nothing else has open.
 final class SearchIndex {
-    struct Failure: Error { var message: String }
+    struct Failure: Error {
+        var message: String
+        var isDiskFull = false
+    }
 
     /// Raise when the tables or what goes into them change.
     private static let version = 1
@@ -88,10 +91,13 @@ final class SearchIndex {
     deinit { sqlite3_close_v2(database) }
 
     private func error() -> Failure {
-        Failure(message: database.map { String(cString: sqlite3_errmsg($0)) } ?? "no database")
+        Failure(
+            message: database.map { String(cString: sqlite3_errmsg($0)) } ?? "no database",
+            isDiskFull: database.map { sqlite3_errcode($0) == SQLITE_FULL } ?? false
+        )
     }
 
-    private func execute(_ sql: String) throws {
+    func execute(_ sql: String) throws {
         guard sqlite3_exec(database, sql, nil, nil, nil) == SQLITE_OK else { throw error() }
     }
 
@@ -198,14 +204,12 @@ final class SearchIndex {
         return isEmpty
     }
 
-    /// For a new index that is filled in parts: `begin`, `add` for each part, `commit`. Without
-    /// the last nothing is in the file.
+    /// For a new index that is filled one recording after the other: `begin`, `add` for each,
+    /// `commit`. Without the last nothing is in the file.
     func begin() throws { try execute("BEGIN IMMEDIATE") }
 
-    func add(_ recordings: [(id: String, signature: String, lines: [SearchableLine])]) throws {
-        try withStatements { statements in
-            for recording in recordings { try replaceRows(recording.id, recording.signature, recording.lines, statements) }
-        }
+    func add(_ id: String, _ signature: String, _ lines: [SearchableLine]) throws {
+        try withStatements { try replaceRows(id, signature, lines, $0) }
     }
 
     func commit() throws { try execute("COMMIT") }

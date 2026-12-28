@@ -379,7 +379,7 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
     }
 
     private static func labelledSegments(_ markdown: String, captions object: JSONObject?) -> [TranscriptSegment] {
-        let segments = (try? CaptionSidecar(object, transcriptHash: TextRules.transcriptHash(markdown)))?.transcriptSegments ?? []
+        let segments = object.flatMap { try? CaptionSidecar($0, transcriptHash: TextRules.transcriptHash(markdown)) }?.transcriptSegments ?? []
         return segments.isEmpty ? TranscriptMarkdown.segments(markdown) : segments
     }
 
@@ -916,8 +916,9 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
         }
     }
 
-    private func searchSource(_ row: JSONObject) -> SearchSource {
-        SearchSource(title: RecordMapping.title(row), text: transcriptName(row).flatMap(folder.text), captions: captionsData(row))
+    /// - Parameter timed: also read the timing file, which has the finer times of the lines.
+    private func searchSource(_ row: JSONObject, timed: Bool = true) -> SearchSource {
+        SearchSource(title: RecordMapping.title(row), text: transcriptName(row).flatMap(folder.text), captions: timed ? captionsData(row) : nil)
     }
 
     private func searchableLines(_ row: JSONObject) -> [SearchableLine] { searchSource(row).lines }
@@ -955,14 +956,21 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
         for _ in 0..<2 where found == nil {
             do {
                 let index = try openIndex()
+                try folder.hooks.cut(.indexUpdating)
                 try index.update(signatures: signatures) { id in rows[id].map(searchableLines) ?? [] }
                 found = try index.search(words)
             } catch {
                 discardIndex()
+                // A second try mends a damaged index. On a full disk it would only read every file again.
+                if (error as? SearchIndex.Failure)?.isDiskFull == true { break }
             }
         }
-        // No usable index even after a rebuild (a full disk, for example): read the files.
-        let lines = found ?? rows.mapValues { searchableLines($0).filter { SearchText.matches($0.text, words: words) } }
+        // No usable index (a full disk, for example): read the transcripts, and not the timing
+        // files, which are many times as large. The positions are whole seconds then.
+        let wanted = words.map { Array($0.utf8) }
+        let lines = found ?? rows.mapValues { row in
+            autoreleasepool { searchSource(row, timed: false).lines.filter { SearchText.matches($0.text, words: wanted) } }
+        }
         // Only the rows with hits, and only their dates: a whole `Recording` reads files.
         return Self.newestFirst(list.filter { lines[RecordMapping.id($0)] != nil }, date: mapping.date).flatMap { row -> [SearchHit] in
             let id = RecordMapping.id(row)
@@ -996,20 +1004,20 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
     @concurrent nonisolated private func fillIndex(at url: URL, _ ids: [String]) async throws {
         let index = try SearchIndex(url: url)
         try index.begin()
-        // Few at a time: timing files are large.
-        let size = 8
-        for start in stride(from: 0, to: ids.count, by: size) {
-            let sources = try await searchSources(Set(ids[start..<min(start + size, ids.count)]), part: start / size + 1)
-            try index.add(sources.map { ($0.id, $0.signature, $0.source.lines) })
+        // One at a time: a timing file is large, and much larger once it is parsed.
+        for (offset, id) in ids.enumerated() {
+            guard let (signature, source) = try await searchSource(id, part: offset + 1) else { continue }
+            try autoreleasepool { try index.add(id, signature, source.lines) }
         }
         try index.commit()
     }
 
     /// The files and their signature belong together, so they are read in one turn.
-    private func searchSources(_ ids: Set<String>, part: Int) throws -> [(id: String, signature: String, source: SearchSource)] {
-        let sources = try load().filter { ids.contains(RecordMapping.id($0)) }.map { (RecordMapping.id($0), signature($0), searchSource($0)) }
+    /// `nil` when the recording is gone by now.
+    private func searchSource(_ id: String, part: Int) throws -> (signature: String, source: SearchSource)? {
+        let source = try load().first { RecordMapping.id($0) == id }.map { (signature($0), searchSource($0)) }
         try folder.hooks.cut(.indexPartRead(part))
-        return sources
+        return source
     }
 
     // MARK: - Exports
