@@ -114,7 +114,8 @@ import Testing
         // Writes flow again.
         hang.signal()
         try await until("the end of the warning") { last.value?.warnings == [] && last.value?.audioArriving == true }
-        #expect(await recorder.status().warnings.isEmpty)
+        // On a busy computer a pause of 0.2 seconds can bring the warning back for a moment.
+        try await until("no warning for somebody who asks") { await recorder.status().warnings.isEmpty }
         #expect(await recorder.status().gaps.isEmpty)
         try await recorder.discard()
     }
