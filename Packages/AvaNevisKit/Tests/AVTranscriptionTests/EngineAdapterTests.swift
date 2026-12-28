@@ -14,8 +14,9 @@ import Testing
         var folder: URL?
         var isDamaged = false
         private(set) var verifications = 0
-        /// The marks and the looks at the files, in order.
+        /// What was asked for the use of the files, in order.
         private(set) var calls: [String] = []
+        private(set) var held: Set<ModelReservation> = []
         private var isHeld = false
         let variant: String?
         let states = Broadcaster<ModelSetupState>()
@@ -23,10 +24,9 @@ import Testing
         init(variant: String? = "int8-v2") { self.variant = variant }
 
         func damage() { isDamaged = true }
-        /// `verifiedLocation` does not answer until released, also when cancelled.
+        /// `reserve` does not answer until let go, also when cancelled.
         func hold(_ held: Bool) { isHeld = held }
-        func markPreparing(_ model: ModelID) async { calls.append("preparing") }
-        func markReady(_ model: ModelID) async { calls.append("ready") }
+        func note(_ call: String) { calls.append(call) }
         func set(_ state: ModelSetupState) {
             current = state
             states.send(state)
@@ -56,12 +56,50 @@ import Testing
         func cancel(_ model: ModelID) {}
         func remove(_ model: ModelID) async throws(ModelSetupError) { Issue.record("The engine must never remove") }
         func installedLocation(of model: ModelID) -> URL? { folder }
-        func verifiedLocation(of model: ModelID) async -> URL? {
-            calls.append("verify")
+        func reserve(_ model: ModelID) async -> ModelReservation? {
+            calls.append("reserve")
             while isHeld { await Task.yield() }
             verifications += 1
-            return isDamaged ? nil : folder
+            guard !isDamaged, let folder else { return nil }
+            let reservation = ModelReservation(model: model, folder: folder)
+            held.insert(reservation)
+            return reservation
         }
+        func finishedLoading(_ reservation: ModelReservation) { calls.append("loaded") }
+        func release(_ reservation: ModelReservation) {
+            calls.append("release")
+            #expect(held.remove(reservation) != nil)
+        }
+    }
+
+    /// Hears nothing. A load and a window can hang, also when cancelled.
+    private actor FakeModel: LoadedParakeet {
+        enum Call { case load, window }
+        let setup: FakeSetup
+        private(set) var loads = 0
+        private(set) var windows = 0
+        private var hanging: Call?
+        private var hung: [UnsafeContinuation<Void, Never>] = []
+
+        init(_ setup: FakeSetup, hangs: Call? = nil) { (self.setup, hanging) = (setup, hangs) }
+
+        private func wait(_ call: Call) async { if hanging == call { await withUnsafeContinuation { hung.append($0) } } }
+        func endHang() {
+            hanging = nil
+            for call in hung { call.resume() }
+            hung = []
+        }
+        func load() async -> FakeModel {
+            loads += 1
+            await wait(.load)
+            return self
+        }
+        func transcribe(_ samples: [Float]) async throws -> [TimedToken] {
+            windows += 1
+            await wait(.window)
+            return []
+        }
+        func release() async { await setup.note("freed") }
     }
 
     /// A folder with empty model folders and a vocabulary that is not one.
@@ -257,38 +295,116 @@ import Testing
         }
     }
 
-    @Test func theFilesAreMarkedBeforeTheyAreLookedAtAndUnmarkedAfterAFailure() async throws {
+    @Test func aLoadThatFailsHoldsNothing() async throws {
         let folder = try modelFolder(encoderFile: "Encoder_v2.mlmodelc")
         defer { try? FileManager.default.removeItem(at: folder) }
         // Core ML refuses the empty model folders.
         let broken = FakeSetup()
         await broken.finish(folder)
-        await #expect(throws: EngineFailure.self) { _ = try await ParakeetEngine(setup: broken, encoder: .corrected).prepare(language: nil) }
-        #expect(await broken.calls == ["preparing", "verify", "ready"])
+        let engine = ParakeetEngine(setup: broken, encoder: .corrected)
+        await #expect(throws: EngineFailure.self) { _ = try await engine.prepare(language: nil) }
+        #expect(await broken.calls == ["reserve", "release"])
+        await engine.unload()
+        #expect(await broken.calls == ["reserve", "release"])
 
         let damaged = FakeSetup()
         await damaged.damage()
         await #expect(throws: EngineFailure.modelNotInstalled) { _ = try await ParakeetEngine(setup: damaged, encoder: .corrected).prepare(language: nil) }
-        #expect(await damaged.calls == ["preparing", "verify", "ready"])
+        #expect(await damaged.calls == ["reserve"])
+    }
 
-        let other = FakeSetup(variant: "int4")
-        await #expect(throws: EngineFailure.self) { _ = try await ParakeetEngine(setup: other, encoder: .corrected).prepare(language: nil) }
-        #expect(await other.calls == ["preparing", "ready"])
+    // MARK: How long the files are held
+
+    /// An installed set of empty files, a model that hears nothing, and the real engine.
+    private func loadable(hangs: FakeModel.Call? = nil) async throws -> (folder: URL, setup: FakeSetup, model: FakeModel, engine: ParakeetEngine) {
+        let folder = try modelFolder(encoderFile: "Encoder_v2.mlmodelc")
+        let setup = FakeSetup()
+        await setup.finish(folder)
+        let model = FakeModel(setup, hangs: hangs)
+        return (folder, setup, model, ParakeetEngine(setup: setup, encoder: .corrected) { _ in await model.load() })
+    }
+
+    @Test func theFilesAreHeldFromTheLoadUntilTheModelHasLeft() async throws {
+        let (folder, setup, _, engine) = try await loadable()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        _ = try await engine.prepare(language: nil)
+        #expect(await setup.held.count == 1)
+        // Again, as after a failed window: never two at once.
+        _ = try await engine.prepare(language: nil)
+        #expect(await setup.held.count == 1)
+        await engine.unload()
+        await engine.unload()
+        #expect(await setup.held.isEmpty)
+        #expect(await setup.calls == ["reserve", "loaded", "freed", "release", "reserve", "loaded", "freed", "release"])
     }
 
     /// The queue gives up on a load that takes too long. The call itself goes on.
-    @Test func theMarkStaysUntilAnAbandonedLoadHasEnded() async {
-        let setup = FakeSetup()
-        await setup.hold(true)
-        let engine = ParakeetEngine(setup: setup, encoder: .corrected)
+    @Test func anAbandonedLoadHoldsTheFilesUntilItsModelIsFreed() async throws {
+        let (folder, setup, model, engine) = try await loadable(hangs: .load)
+        defer { try? FileManager.default.removeItem(at: folder) }
         let load = Task { _ = try await engine.prepare(language: nil) }
-        while await setup.calls.count < 2 { await Task.yield() }
+        try await eventually("it loads") { await model.loads == 1 }
         load.cancel()
         for _ in 0..<100 { await Task.yield() }
-        #expect(await setup.calls == ["preparing", "verify"])
-        await setup.hold(false)
+        #expect(await setup.held.count == 1)
+        await model.endHang()
         _ = await load.result
-        #expect(await setup.calls == ["preparing", "verify", "ready"])
+        #expect(await setup.held.count == 1)
+        await engine.unload()
+        #expect(await setup.held.isEmpty)
+    }
+
+    /// Loading takes up to a minute and cannot be stopped.
+    @Test func aJobCancelledWhileTheFilesAreCheckedLoadsNothing() async throws {
+        let (folder, setup, model, engine) = try await loadable()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        await setup.hold(true)
+        let load = Task { _ = try await engine.prepare(language: nil) }
+        try await eventually("it waits") { await setup.calls == ["reserve"] }
+        load.cancel()
+        await setup.hold(false)
+        await #expect(throws: CancellationError.self) { try await load.value }
+        #expect(await model.loads == 0)
+        #expect(await setup.calls == ["reserve", "release"])
+    }
+
+    @Test func aCancelledJobHoldsTheFilesUntilItsHungWindowEnds() async throws {
+        let (folder, setup, model, engine) = try await loadable(hangs: .window)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let world = try World(seconds: 10)
+        try await world.add()
+        let queue = await world.launch(parakeet: engine, scriptsModel: false)
+        try await queue.enqueue(World.id, request: World.request)
+        try await eventually("a window runs") { await model.windows == 1 }
+        await queue.cancel(World.id)
+        // The queue waits a minute, and then gives the call up.
+        world.time.isRunning = true
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(await setup.held.count == 1)
+        await model.endHang()
+        try await eventually("the files are let go") { await setup.held.isEmpty }
+        #expect(await setup.calls == ["reserve", "loaded", "freed", "release"])
+    }
+
+    @Test func aQueueWithNothingToDoLetsGoAtOnceAndAPausedOneAfterItsDelay() async throws {
+        let (folder, setup, model, engine) = try await loadable(hangs: .window)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let world = try World()
+        try await world.add()
+        let queue = await world.launch(parakeet: engine, scriptsModel: false)
+        try await queue.enqueue(World.id, request: World.request)
+        try await eventually("a window runs") { await model.windows == 1 }
+        await queue.setAppActive(false)
+        await model.endHang()
+        try await queue.wait(for: .waiting(.appNotActive))
+        #expect(await setup.held.count == 1)
+        world.time.letsThrough = .seconds(30)
+        try await eventually("a paused queue lets go") { await setup.held.isEmpty }
+
+        await queue.setAppActive(true)
+        try await queue.wait(for: .completed)
+        try await eventually("an idle queue lets go") { await setup.held.isEmpty }
+        #expect(await model.loads == 2)
     }
 
     @Test func aModelThatFailsItsCheckIsNotLoaded() async {

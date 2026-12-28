@@ -115,27 +115,46 @@ public protocol ModelSetupService: Sendable {
     /// The folder of an installed model that may be used: always the pinned set,
     /// never an older one (see `updateRequired`). `nil` while it is being
     /// checked or removed, and after a check or removal that failed. Reads no
-    /// file contents: to load the model, ask `verifiedLocation`.
+    /// file contents: to load the model, call `reserve`.
     func installedLocation(of model: ModelID) async -> URL?
 
-    /// The folder to load the model from: `installedLocation`, once every file has
-    /// been hashed in this run of the app. The first call can take seconds.
-    /// `nil` if there is no such model or a file is not what was installed.
-    func verifiedLocation(of model: ModelID) async -> URL?
+    /// Takes the files of a model for use, once every file has been hashed in this
+    /// run of the app. The first call can take seconds. Until every holder has called
+    /// `release`, the files are not checked on request, moved or deleted: that is
+    /// refused as `busy`. The state is `preparing` until `finishedLoading`.
+    ///
+    /// `nil`, with nothing held, if there is no such model, a file is not what was
+    /// installed, or the task was cancelled meanwhile.
+    func reserve(_ model: ModelID) async -> ModelReservation?
 
-    /// Call before `verifiedLocation` when about to load a model, and `markReady`
-    /// once the load has ended, however it ended. In between the state is
-    /// `preparing` and the files are not checked on request, moved or deleted.
-    func markPreparing(_ model: ModelID) async
+    /// The model is in memory. Its files stay reserved: Core ML goes on reading them.
+    func finishedLoading(_ reservation: ModelReservation) async
 
-    func markReady(_ model: ModelID) async
+    /// Call when the model has really left memory, also after a load that failed, and
+    /// for a call that was given up only once it has ended. A second call does nothing.
+    func release(_ reservation: ModelReservation) async
+}
+
+/// The right to use a model's files. Each holder has its own.
+public struct ModelReservation: Hashable, Sendable {
+    public let model: ModelID
+    /// Where to load the model from.
+    public let folder: URL
+    private let id = UUID()
+
+    public init(model: ModelID, folder: URL) {
+        self.model = model
+        self.folder = folder
+    }
 }
 
 extension ModelSetupService {
     /// For services that hold no files of their own, such as test doubles.
-    public func verifiedLocation(of model: ModelID) async -> URL? { await installedLocation(of: model) }
-    public func markPreparing(_ model: ModelID) async {}
-    public func markReady(_ model: ModelID) async {}
+    public func reserve(_ model: ModelID) async -> ModelReservation? {
+        await installedLocation(of: model).map { ModelReservation(model: model, folder: $0) }
+    }
+    public func finishedLoading(_ reservation: ModelReservation) async {}
+    public func release(_ reservation: ModelReservation) async {}
 }
 
 extension ModelSetupState {

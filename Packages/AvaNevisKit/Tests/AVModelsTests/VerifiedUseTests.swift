@@ -17,36 +17,88 @@ import Testing
         try FileManager.default.setAttributes([.posixPermissions: readable ? 0o644 : 0], ofItemAtPath: url.path)
     }
 
-    // MARK: While a model is being loaded
+    // MARK: While a model is in use
 
-    @Test func aModelBeingLoadedIsCheckedForUseButNotOnRequestMovedOrDeleted() async throws {
+    private func expectBusy(_ store: PinnedModelStore, _ rig: Rig) async {
+        await #expect(throws: ModelSetupError.busy) { _ = try await store.verifyInstalled(Rig.id) }
+        await #expect(throws: ModelSetupError.busy) { try await store.remove(Rig.id) }
+        #expect(rig.exists(rig.installFolder()))
+    }
+
+    @Test func aModelInUseIsNotCheckedOnRequestMovedOrDeletedAlsoOnceItIsLoaded() async throws {
         let rig = try await Rig()
         let model = try rig.publish()
         try await rig.store(model).install(Rig.id)
 
         let store = try rig.store(model)
         let setup: any ModelSetupService = store
-        await setup.markPreparing(Rig.id)
-        #expect(await store.verifiedLocation(of: Rig.id) == rig.installFolder())
-        await #expect(throws: ModelSetupError.busy) { _ = try await store.verifyInstalled(Rig.id) }
-        await #expect(throws: ModelSetupError.busy) { try await store.remove(Rig.id) }
-        #expect(rig.exists(rig.installFolder()))
-        await setup.markReady(Rig.id)
+        let use = try #require(await setup.reserve(Rig.id))
+        #expect(use.folder == rig.installFolder())
+        #expect(await store.state(of: Rig.id) == .preparing)
+        await expectBusy(store, rig)
+
+        await setup.finishedLoading(use)
+        #expect(await store.state(of: Rig.id) == .ready)
+        await expectBusy(store, rig)
+        // Its files went missing all the same. Nothing is put in their place meanwhile.
+        let away = rig.installFolder().appendingPathExtension("away")
+        try FileManager.default.moveItem(at: rig.installFolder(), to: away)
+        await #expect(throws: ModelSetupError.busy) { try await store.install(Rig.id) }
+        try FileManager.default.moveItem(at: away, to: rig.installFolder())
+
+        await setup.release(use)
+        #expect(await store.state(of: Rig.id) == .ready)
+        try await store.remove(Rig.id)
+        #expect(await store.state(of: Rig.id) == .notInstalled)
+    }
+
+    @Test func everyHolderCounts() async throws {
+        let rig = try await Rig()
+        let store = try rig.store(try rig.publish())
+        try await store.install(Rig.id)
+        let first = try #require(await store.reserve(Rig.id))
+        let second = try #require(await store.reserve(Rig.id))
+        await store.finishedLoading(first)
+        #expect(await store.state(of: Rig.id) == .preparing)
+        // Twice is once.
+        await store.release(first)
+        await store.release(first)
+        await expectBusy(store, rig)
+        // A load that failed ends without `finishedLoading`.
+        await store.release(second)
+        #expect(await store.state(of: Rig.id) == .ready)
+        try await store.remove(Rig.id)
+        await store.release(second)
+        #expect(await store.state(of: Rig.id) == .notInstalled)
+    }
+
+    @Test func aTaskThatWasCancelledHoldsNothing() async throws {
+        let rig = try await Rig()
+        let model = try rig.publish()
+        try await rig.store(model).install(Rig.id)
+        let store = try rig.store(model)
+        var states = await store.stateStream(of: Rig.id).makeAsyncIterator()
+        #expect(await states.next() == .ready)
+        let check = Task { try await store.verifyInstalled(Rig.id) }
+        #expect(await states.next() == .verifying)
+        let waiting = Task { await store.reserve(Rig.id) }
+        waiting.cancel()
+        #expect(await waiting.value == nil)
+        #expect(try await check.value)
         #expect(await store.state(of: Rig.id) == .ready)
         try await store.remove(Rig.id)
     }
 
-    @Test func aFailedCheckDuringALoadStaysAfterIt() async throws {
+    @Test func aFailedCheckDuringALoadStaysAfterItAndHoldsNothing() async throws {
         let rig = try await Rig()
         let model = try rig.publish()
         try await rig.store(model).install(Rig.id)
         try damage(rig)
 
         let store = try rig.store(model)
-        await store.markPreparing(Rig.id)
-        #expect(await store.verifiedLocation(of: Rig.id) == nil)
-        await store.markReady(Rig.id)
+        #expect(await store.reserve(Rig.id) == nil)
         #expect(await store.state(of: Rig.id).failureCode == "MODEL_VERIFICATION_FAILED")
+        try await store.remove(Rig.id)
     }
 
     @Test func aLoadDoesNotHideAnEarlierFailedCheck() async throws {
@@ -58,8 +110,7 @@ import Testing
 
         let store = try rig.store(model)
         #expect(await store.verifiedLocation(of: Rig.id) == nil)
-        await store.markPreparing(Rig.id)
-        await store.markReady(Rig.id)
+        #expect(await store.reserve(Rig.id) == nil)
         #expect(await store.state(of: Rig.id).failureCode == "MODEL_FILE_ERROR")
     }
 
@@ -73,10 +124,9 @@ import Testing
         #expect(await states.next() == .ready)
         let check = Task { try await store.verifyInstalled(Rig.id) }
         #expect(await states.next() == .verifying)
-        await store.markPreparing(Rig.id)
+        #expect(await store.reserve(Rig.id) != nil)
         #expect(await store.state(of: Rig.id) == .preparing)
         #expect(try await check.value)
-        await store.markReady(Rig.id)
     }
 
     @Test func damageSinceTheLastRunIsFoundBeforeUse() async throws {

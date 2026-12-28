@@ -142,6 +142,21 @@ private struct FluidAudioRuntime: Sendable {
     }
 
     func release(_ manager: AsrManager) async { await manager.cleanup() }
+
+    struct Loaded: LoadedParakeet {
+        let runtime: FluidAudioRuntime
+        let manager: AsrManager
+
+        func transcribe(_ samples: [Float]) async throws -> [TimedToken] { try await runtime.transcribe(samples, with: manager) }
+        func release() async { await runtime.release(manager) }
+    }
+}
+
+/// A model in memory. Tests put their own in its place.
+protocol LoadedParakeet: Sendable {
+    func transcribe(_ samples: [Float]) async throws -> [TimedToken]
+    /// Returns when the model has left memory.
+    func release() async
 }
 
 actor ParakeetEngine: TranscriptionEngine {
@@ -159,12 +174,18 @@ actor ParakeetEngine: TranscriptionEngine {
 
     private let setup: any ModelSetupService
     private let encoder: ParakeetEncoder
-    private let runtime = FluidAudioRuntime()
-    private var manager: AsrManager?
+    private let open: @Sendable (URL) async throws -> any LoadedParakeet
+    /// The model and the hold on its files, which lasts as long.
+    private var loaded: (model: any LoadedParakeet, files: ModelReservation)?
 
-    init(setup: any ModelSetupService, encoder: ParakeetEncoder) {
+    init(
+        setup: any ModelSetupService, encoder: ParakeetEncoder, open: (@Sendable (URL) async throws -> any LoadedParakeet)? = nil
+    ) {
         self.setup = setup
         self.encoder = encoder
+        // Made here, because it turns FluidAudio's network off.
+        let runtime = FluidAudioRuntime()
+        self.open = open ?? { FluidAudioRuntime.Loaded(runtime: runtime, manager: try await runtime.load(from: $0, encoder: encoder)) }
     }
 
     /// For the test that the switch is on once an engine exists.
@@ -231,35 +252,41 @@ actor ParakeetEngine: TranscriptionEngine {
     /// another model.
     func loadKey(language: String?) -> String { encoder.fileName }
 
-    /// The files are marked as in use before they are looked at, and until the load
-    /// has really ended, also one the queue has given up on.
+    /// The files are reserved until `unload`, or until a load that fails has really
+    /// ended, also one the queue has given up on.
     func prepare(language: String?) async throws -> EngineCompute {
-        await setup.markPreparing(Self.model)
-        let result: Result<EngineCompute, any Error>
-        do { result = .success(try await load()) } catch { result = .failure(error) }
-        await setup.markReady(Self.model)
-        return try result.get()
-    }
-
-    private func load() async throws -> EngineCompute {
+        await unload()
         let variant = await pinned()?.variant
         guard variant == encoder.rawValue else {
             throw EngineFailure.loadFailed("The pinned model variant is \(variant ?? "unknown"), this engine needs \(encoder.rawValue)")
         }
-        guard let folder = await setup.verifiedLocation(of: Self.model) else { throw EngineFailure.modelNotInstalled }
+        guard let files = await setup.reserve(Self.model) else {
+            try Task.checkCancellation()
+            throw EngineFailure.modelNotInstalled
+        }
+        do { loaded = (try await load(from: files.folder), files) } catch {
+            await setup.release(files)
+            throw error
+        }
+        await setup.finishedLoading(files)
+        // Core ML does not report which units ran. `MLComputePlan` only gives the
+        // devices it expects to use, per operation, before the run. That is not what
+        // happened, so the actual units stay unknown.
+        return EngineCompute(requested: FluidAudioRuntime.computeUnitsName, actual: nil)
+    }
+
+    private func load(from folder: URL) async throws -> any LoadedParakeet {
         if let missing = Self.missingFile(in: folder, encoder: encoder) {
             throw EngineFailure.loadFailed("Missing model file: \(missing)")
         }
         if let unexpected = Self.unexpectedModel(in: folder, encoder: encoder) {
             throw EngineFailure.loadFailed("Unexpected model file: \(unexpected)")
         }
-        do { manager = try await runtime.load(from: folder, encoder: encoder) } catch {
+        // It takes up to a minute and cannot be stopped.
+        try Task.checkCancellation()
+        do { return try await open(folder) } catch {
             throw EngineFailure.loadFailed(String(describing: error))
         }
-        // Core ML does not report which units ran. `MLComputePlan` only gives the
-        // devices it expects to use, per operation, before the run. That is not what
-        // happened, so the actual units stay unknown.
-        return EngineCompute(requested: FluidAudioRuntime.computeUnitsName, actual: nil)
     }
 
     static func missingFile(in folder: URL, encoder: ParakeetEncoder) -> String? {
@@ -274,13 +301,14 @@ actor ParakeetEngine: TranscriptionEngine {
     }
 
     func transcribe(_ window: AudioWindow) async throws -> EngineOutput {
-        guard let manager else { throw EngineFailure.windowFailed("The model is not loaded.") }
-        return EngineOutput(pieces: PieceAssembly.words(from: try await runtime.transcribe(window.samples, with: manager)))
+        guard let model = loaded?.model else { throw EngineFailure.windowFailed("The model is not loaded.") }
+        return EngineOutput(pieces: PieceAssembly.words(from: try await model.transcribe(window.samples)))
     }
 
     func unload() async {
-        guard let manager else { return }
-        self.manager = nil
-        await runtime.release(manager)
+        guard let loaded else { return }
+        self.loaded = nil
+        await loaded.model.release()
+        await setup.release(loaded.files)
     }
 }

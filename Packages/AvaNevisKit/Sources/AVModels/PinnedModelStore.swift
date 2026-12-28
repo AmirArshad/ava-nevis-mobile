@@ -36,6 +36,8 @@ public actor PinnedModelStore: ModelSetupService {
     /// What was hashed in this run of the app, by the receipt it was hashed against.
     private var verified: [ModelID: InstallReceipt] = [:]
     private var useChecks: [ModelID: Task<UseCheck, Never>] = [:]
+    /// Who uses a model's files now, and whether they are still loading it.
+    private var reservations: [ModelID: [ModelReservation: Bool]] = [:]
     private var housekeeping: Task<Void, Never>?
 
     private struct Operation {
@@ -189,30 +191,46 @@ public actor PinnedModelStore: ModelSetupService {
         return files.olderSet(pinned) == nil ? .notInstalled : .updateRequired
     }
 
-    // MARK: First load
+    // MARK: Use
 
-    /// Shows `preparing` while an engine loads the model. The store does not load
-    /// models and cannot know when that starts or ends, so whoever loads tells it.
-    /// A check or a removal that is under way is waited for, so that none can end
-    /// between this call and the load. Then ignored unless the catalogue's set may
-    /// be used: an older set is never loaded, and a failed check stays in sight.
-    /// It is never stored: after a restart the state is `ready` again. Until
-    /// `markReady`, an update, a check and a removal of this model answer `busy`.
-    public func markPreparing(_ model: ModelID) async {
-        guard let pinned = catalogue[model] else { return }
+    /// Shows `preparing` while the model loads. The store does not load models and
+    /// cannot know when that ends, so whoever loads tells it. A check or a removal
+    /// that is under way is waited for; none can begin while a reservation is held.
+    /// An older set is never handed out, and a failed check stays in sight.
+    /// Nothing of this is stored: after a restart the state is `ready` again.
+    public func reserve(_ model: ModelID) async -> ModelReservation? {
+        guard let pinned = catalogue[model] else { return nil }
         await performHousekeeping()
         // Not an install beside an older set: that can take hours, and nothing is loaded meanwhile.
         while let operation = operations[model], operation.kind != .install || files.currentSet(pinned) != nil {
             _ = await operation.task.value
         }
-        guard operations[model] == nil, availableSet(pinned) != nil else { return }
+        guard operations[model] == nil, let installed = availableSet(pinned) else { return nil }
+        let reservation = ModelReservation(model: model, folder: installed.folder)
+        reservations[model, default: [:]][reservation] = true
         board.set(.preparing, for: model)
+        // Whoever stopped waiting needs neither the hashing nor the load.
+        guard !Task.isCancelled, await verifiedLocation(of: model) == installed.folder, !Task.isCancelled else {
+            await release(reservation)
+            return nil
+        }
+        return reservation
     }
 
-    /// Ends `preparing`, also after a load that failed: the files are still
-    /// installed. Call `verifyInstalled` if a failed load casts doubt on them.
-    public func markReady(_ model: ModelID) async {
-        guard operations[model] == nil, board.live(model) == .preparing else { return }
+    public func finishedLoading(_ reservation: ModelReservation) async {
+        guard reservations[reservation.model]?[reservation] != nil else { return }
+        reservations[reservation.model]?[reservation] = false
+        endPreparing(reservation.model)
+    }
+
+    public func release(_ reservation: ModelReservation) async {
+        guard reservations[reservation.model]?.removeValue(forKey: reservation) != nil else { return }
+        endPreparing(reservation.model)
+    }
+
+    /// When nobody is loading the model any more. A check that failed stays the state.
+    private func endPreparing(_ model: ModelID) {
+        guard board.live(model) == .preparing, reservations[model]?.values.contains(true) != true else { return }
         board.clear(model, onDisk: stateOnDisk(model))
     }
 
@@ -245,8 +263,8 @@ public actor PinnedModelStore: ModelSetupService {
         _ model: ModelID,
         _ body: @escaping @Sendable () async throws -> Void
     ) async throws(ModelSetupError) {
-        // An engine that is loading the files must not have them moved or deleted.
-        guard operations[model] == nil, useChecks[model] == nil, board.live(model) != .preparing else { throw .busy }
+        // An engine that uses the files must not have them moved or deleted.
+        guard operations[model] == nil, useChecks[model] == nil, reservations[model]?.isEmpty != false else { throw .busy }
         let task = Task { () -> Result<Void, ModelSetupError> in
             var failure: SetupFailure?
             do { try await body() } catch { failure = SetupFailure(error) }
@@ -600,8 +618,7 @@ public actor PinnedModelStore: ModelSetupService {
     }
 
     /// Deletes the installed model, older sets included, and anything staged for
-    /// it. Refused while the
-    /// model is `preparing`; the caller makes sure no transcription is using it.
+    /// it. Refused as `busy` while an engine uses the files.
     public func remove(_ model: ModelID) async throws(ModelSetupError) {
         guard catalogue[model] != nil else { throw .unknownModel(model) }
         await performHousekeeping()

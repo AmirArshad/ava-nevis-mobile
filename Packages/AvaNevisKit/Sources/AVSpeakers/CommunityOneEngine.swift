@@ -23,7 +23,7 @@ import Foundation
 /// another way, it fails instead of downloading.
 ///
 /// Never add a call to `load`, `prepareModels`, `downloadIfNeeded` or `process(_ url:)` here.
-struct SpeakerRuntime: Sendable {
+struct SpeakerRuntime: LoadedSpeakerModel {
     static let requestedCompute = "cpuAndNeuralEngine"
     static let parameters = "plda-parameters.json"
     static let segmentation = "Segmentation.mlmodelc", filterbank = "FBank.mlmodelc"
@@ -110,11 +110,19 @@ struct SpeakerRuntime: Sendable {
     }
 }
 
+/// The models in memory. Tests put their own in their place.
+protocol LoadedSpeakerModel: Sendable {
+    /// Nothing of it runs any more when it returns, also after a cancellation.
+    func turns(in audio: SpeechSamples, speakers: Int?, progress: @escaping @Sendable (Double) -> Void) async throws -> [SpeakerTurn]
+}
+
 struct CommunityOneEngine: SpeakerEngine {
     static let modelID = ModelID(rawValue: "speaker-diarization-coreml")
 
     let setup: any ModelSetupService
     let decoder: any AudioFileDecoding
+    /// Can block for long.
+    var open: @Sendable (URL) throws -> any LoadedSpeakerModel = { try SpeakerRuntime(folder: $0) }
 
     var model: String { SpeakerEngineName.model }
     var requestedCompute: String { SpeakerRuntime.requestedCompute }
@@ -126,12 +134,23 @@ struct CommunityOneEngine: SpeakerEngine {
         let samples = try SpeechSamples(decoder.openReader(for: audio))
         defer { samples.close() }
         guard samples.sampleCount > 0 else { return [] }
-        // The files are marked as in use before they are looked at, and until the load has ended.
-        await setup.markPreparing(Self.modelID)
-        let loaded: Result<SpeakerRuntime, any Error>
-        do { loaded = .success(try await load()) } catch { loaded = .failure(error) }
-        await setup.markReady(Self.modelID)
-        let runtime = try loaded.get()
+        guard let files = await setup.reserve(Self.modelID) else {
+            try Task.checkCancellation()
+            throw SpeakerEngineError.notInstalled
+        }
+        let result: Result<[SpeakerTurn], any Error>
+        do { result = .success(try await find(in: samples, with: files, speakers, progress)) } catch { result = .failure(error) }
+        // The models have left memory with `find`, however it ended.
+        await setup.release(files)
+        return try result.get()
+    }
+
+    private func find(
+        in samples: SpeechSamples, with files: ModelReservation, _ speakers: Int?, _ progress: @escaping @Sendable (Double) -> Void
+    ) async throws -> [SpeakerTurn] {
+        try Task.checkCancellation()
+        let runtime = try await load(from: files.folder)
+        await setup.finishedLoading(files)
         try Task.checkCancellation()
         do {
             return try await runtime.turns(in: samples, speakers: speakers, progress: progress)
@@ -142,11 +161,10 @@ struct CommunityOneEngine: SpeakerEngine {
         }
     }
 
-    private func load() async throws -> SpeakerRuntime {
-        guard let folder = await setup.verifiedLocation(of: Self.modelID) else { throw SpeakerEngineError.notInstalled }
-        return try await withCheckedThrowingContinuation { continuation in
-            // Can block for long, so not on a thread that Swift concurrency shares.
-            DispatchQueue.global(qos: .userInitiated).async { continuation.resume(with: Result { try SpeakerRuntime(folder: folder) }) }
+    private func load(from folder: URL) async throws -> any LoadedSpeakerModel {
+        try await withCheckedThrowingContinuation { continuation in
+            // Not on a thread that Swift concurrency shares.
+            DispatchQueue.global(qos: .userInitiated).async { continuation.resume(with: Result { try open(folder) }) }
         }
     }
 }

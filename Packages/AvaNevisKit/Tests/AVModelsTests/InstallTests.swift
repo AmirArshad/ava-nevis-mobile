@@ -22,7 +22,7 @@ import Testing
         #expect(await store.installedLocation(of: Rig.id) == nil)
         #expect(await store.consentFacts(for: Rig.id, deviceName: "iPhone") != nil)
         _ = await store.stateStream(of: Rig.id)
-        await store.markPreparing(Rig.id)
+        #expect(await store.reserve(Rig.id) == nil)
         #expect(try await store.verifyInstalled(Rig.id) == false)
         await store.cancel(Rig.id)
         #expect(await store.state(of: Rig.id) == .notInstalled)
@@ -290,14 +290,14 @@ import Testing
         let rig = try await Rig()
         let model = try rig.publish()
         let store = try rig.store(model)
-        await store.markPreparing(Rig.id)
+        #expect(await store.reserve(Rig.id) == nil)
         #expect(await store.state(of: Rig.id) == .notInstalled)
         try await store.install(Rig.id)
-        await store.markPreparing(Rig.id)
+        let use = try #require(await store.reserve(Rig.id))
         #expect(await store.state(of: Rig.id) == .preparing)
         #expect(await store.installedLocation(of: Rig.id) != nil)
         await #expect(throws: ModelSetupError.busy) { try await store.remove(Rig.id) }
-        await store.markReady(Rig.id)
+        await store.release(use)
         try await rig.expectInstalled(store, model)
     }
 }

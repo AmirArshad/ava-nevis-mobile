@@ -408,6 +408,7 @@ final class World: @unchecked Sendable {
         active: Bool = true,
         policy: TranscriptionActivityPolicy = .pauseWhenInactive,
         parakeet: ParakeetEngine? = nil,
+        scriptsModel: Bool = true,
         prepare: @Sendable (isolated ScriptedEngine) -> Void = { _ in }
     ) async -> TranscriptionQueue {
         gate = HeavyWorkGate()
@@ -416,10 +417,10 @@ final class World: @unchecked Sendable {
         self.engine = engine
         self.other = other
         await engine.configure(prepare)
-        let first: any TranscriptionEngine = if let parakeet {
+        let first: any TranscriptionEngine = if let parakeet, scriptsModel {
             ParakeetWithScriptedModel(adapter: parakeet, scripted: engine)
         } else {
-            engine
+            parakeet ?? engine
         }
         return TranscriptionQueue(
             library: library,

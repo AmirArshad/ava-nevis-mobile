@@ -9,8 +9,12 @@ import Testing
         var current = ModelSetupState.ready
         let folder: URL?
         private(set) var calls: [String] = []
+        private(set) var held: Set<ModelReservation> = []
+        private var isHeld = false
 
         init(folder: URL?) { self.folder = folder }
+        /// `reserve` does not answer until let go, also when cancelled.
+        func hold(_ held: Bool) { isHeld = held }
 
         func set(_ state: ModelSetupState) { current = state }
         func models() -> [ModelDescriptor] { [] }
@@ -20,12 +24,33 @@ import Testing
         func cancel(_ model: ModelID) {}
         func remove(_ model: ModelID) async throws(ModelSetupError) { Issue.record("The engine must never remove") }
         func installedLocation(of model: ModelID) -> URL? { folder }
-        func verifiedLocation(of model: ModelID) -> URL? {
-            calls.append("verify")
-            return folder
+        func reserve(_ model: ModelID) async -> ModelReservation? {
+            calls.append("reserve")
+            while isHeld { await Task.yield() }
+            guard let folder else { return nil }
+            let reservation = ModelReservation(model: model, folder: folder)
+            held.insert(reservation)
+            return reservation
         }
-        func markPreparing(_ model: ModelID) async { calls.append("preparing") }
-        func markReady(_ model: ModelID) async { calls.append("ready") }
+        func finishedLoading(_ reservation: ModelReservation) { calls.append("loaded") }
+        func release(_ reservation: ModelReservation) {
+            calls.append("release")
+            #expect(held.remove(reservation) != nil)
+        }
+    }
+
+    /// Finds nobody, and does not stop when it is told to.
+    private actor StubbornModel: LoadedSpeakerModel {
+        private(set) var hasBegun = false
+        private var hung: UnsafeContinuation<Void, Never>?
+        func turns(in audio: SpeechSamples, speakers: Int?, progress: @escaping @Sendable (Double) -> Void) async throws -> [SpeakerTurn] {
+            await withUnsafeContinuation {
+                hung = $0
+                hasBegun = true
+            }
+            return []
+        }
+        func end() { hung?.resume() }
     }
 
     private final class Silence: AudioFileReader {
@@ -55,13 +80,42 @@ import Testing
         }
     }
 
-    @Test func theFilesAreUnmarkedAfterALoadThatFails() async {
+    @Test func aLoadThatFailsHoldsNothing() async {
         let empty = FakeSetup(folder: URL(filePath: "/nowhere"))
         await #expect(throws: SpeakerEngineError.missingFile(SpeakerRuntime.segmentation)) { try await turns(empty) }
-        #expect(await empty.calls == ["preparing", "verify", "ready"])
+        #expect(await empty.calls == ["reserve", "release"])
 
         let gone = FakeSetup(folder: nil)
         await #expect(throws: SpeakerEngineError.notInstalled) { try await turns(gone) }
-        #expect(await gone.calls == ["preparing", "verify", "ready"])
+        #expect(await gone.calls == ["reserve"])
+    }
+
+    @Test(arguments: [false, true]) func theFilesAreHeldUntilTheSearchHasReallyEnded(isCancelled: Bool) async throws {
+        let setup = FakeSetup(folder: URL(filePath: "/nowhere")), model = StubbornModel()
+        let engine = CommunityOneEngine(setup: setup, decoder: Decoder()) { _ in model }
+        let search = Task { try await engine.turns(in: URL(filePath: "/nowhere"), speakers: nil) { _ in } }
+        while await !model.hasBegun { await Task.yield() }
+        if isCancelled { search.cancel() }
+        for _ in 0..<100 { await Task.yield() }
+        #expect(await setup.calls == ["reserve", "loaded"])
+        #expect(await setup.held.count == 1)
+        await model.end()
+        #expect(try await search.value.isEmpty)
+        #expect(await setup.held.isEmpty)
+    }
+
+    @Test func aSearchCancelledWhileTheFilesAreCheckedLoadsNothing() async {
+        let setup = FakeSetup(folder: URL(filePath: "/nowhere"))
+        await setup.hold(true)
+        let engine = CommunityOneEngine(setup: setup, decoder: Decoder()) { _ in
+            Issue.record("It was loaded")
+            return StubbornModel()
+        }
+        let search = Task { try await engine.turns(in: URL(filePath: "/nowhere"), speakers: nil) { _ in } }
+        while await setup.calls.isEmpty { await Task.yield() }
+        search.cancel()
+        await setup.hold(false)
+        await #expect(throws: CancellationError.self) { try await search.value }
+        #expect(await setup.calls == ["reserve", "release"])
     }
 }

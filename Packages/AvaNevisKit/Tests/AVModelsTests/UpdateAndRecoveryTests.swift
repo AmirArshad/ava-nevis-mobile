@@ -49,7 +49,7 @@ import Testing
         try await rig.expectUpdateRequired(store)
         // It cannot be loaded, so it is not checked and never shown as loading.
         #expect(try await store.verifyInstalled(Rig.id) == false)
-        await store.markPreparing(Rig.id)
+        #expect(await store.reserve(Rig.id) == nil)
         try await rig.expectUpdateRequired(store)
     }
 }

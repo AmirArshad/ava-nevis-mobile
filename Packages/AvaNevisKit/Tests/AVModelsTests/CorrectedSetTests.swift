@@ -290,7 +290,7 @@ import Testing
         await #expect(throws: ModelSetupError.busy) { try await store.install(Rig.id) }
         await #expect(throws: ModelSetupError.busy) { try await store.remove(Rig.id) }
         await #expect(throws: ModelSetupError.busy) { _ = try await store.verifyInstalled(Rig.id) }
-        await store.markPreparing(Rig.id)
+        #expect(await store.reserve(Rig.id) == nil)
         #expect(await store.state(of: Rig.id).received != nil)
         await store.cancel(Rig.id)
         await #expect(throws: ModelSetupError.cancelled) { try await first.value }
@@ -299,12 +299,11 @@ import Testing
         // one is hashed.
         let install = Task { try await store.install(Rig.id) }
         while !Task.isCancelled {
-            let location = await store.verifiedLocation(of: Rig.id)
-            await store.markPreparing(Rig.id)
-            await store.markReady(Rig.id)
-            guard let location else { continue }
+            guard let use = await store.reserve(Rig.id) else { continue }
+            let location = use.folder
             #expect(rig.exists(location.appendingPathComponent(Rig.correctedMil)))
             #expect(rig.exists(location.appendingPathComponent("installed.json")))
+            await store.release(use)
             break
         }
         try await install.value
