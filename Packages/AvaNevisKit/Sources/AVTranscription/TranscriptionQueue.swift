@@ -33,8 +33,8 @@ public enum TranscriptionActivityPolicy: Sendable {
 /// One job runs at a time, in windows of about 30 seconds, with a durable
 /// checkpoint after each. A job whose transcript is finished and only needs
 /// saving goes before all others. While someone else holds the gate, the queue
-/// waits for its turn on the side: the jobs that need a model show `deviceBusy`,
-/// and everything else goes on. The queue holds the
+/// waits for its turn on the side: its jobs show `deviceBusy`, and finished
+/// transcripts are still saved. The queue holds the
 /// `HeavyWorkGate` lease from before a model loads until it is unloaded. A job
 /// runs only with the engine it was asked for: when that engine cannot run, the
 /// job waits or fails, and never moves to another one.
@@ -113,6 +113,10 @@ public actor TranscriptionQueue: TranscriptionService {
     private var lease: HeavyWorkGate.Lease?
     /// The queue's place in line while someone else has the gate.
     private var gateWaiter: (id: UUID, task: Task<Void, Never>)?
+    /// The lease came from the line and no job has taken it up yet, so no model is loaded.
+    private var leaseIsUnused = false
+    /// The job whose engine is being asked whether it can run.
+    private var askedAbout: UUID?
     /// Calls that were given up and have not ended yet.
     private var hungCalls = 0
     private var unloadRequested = false
@@ -390,7 +394,7 @@ public actor TranscriptionQueue: TranscriptionService {
             parked.removeAll()
         } else {
             // Off screen nothing loads, so no place in line is needed.
-            stopWaitingForGate()
+            giveUpTurn()
         }
         publishWaiting()
         wake()
@@ -430,10 +434,6 @@ public actor TranscriptionQueue: TranscriptionService {
         // Only the save is left. That needs no model and no active app, so it waits
         // for no job that does.
         if let job = jobs.first(where: { store.result(for: $0.id) != nil }) { return job }
-        // Read once: a turn that comes during the round starts another one, so that
-        // no later job gets ahead of one that was passed over.
-        let inLine = gateWaiter != nil
-        var gateWanted = false
         for job in jobs {
             guard isLive(job), !parked.contains(job.id), !isPaused else { continue }
             guard let engine = engine(job.request.engine) else {
@@ -441,17 +441,18 @@ public actor TranscriptionQueue: TranscriptionService {
                 continue
             }
             let generation = setupGeneration
-            switch await engine.availability(language: job.request.language) {
+            askedAbout = job.id
+            let availability = await engine.availability(language: job.request.language)
+            askedAbout = nil
+            switch availability {
             case .ready:
                 // Every other answer above and below needs no model.
                 if hungCalls > 0 { continue }
                 if isLive(job), !isPaused {
-                    if inLine {
-                        gateWanted = true
-                        continue
-                    }
                     publishWaiting()
-                    return job
+                    // In line, the round ends here: a slow answer about a job behind this one
+                    // would hold up this one when its turn comes.
+                    return gateWaiter == nil ? job : nil
                 }
             case .needsSetup:
                 await park(job, engine: engine, seen: generation)
@@ -463,7 +464,7 @@ public actor TranscriptionQueue: TranscriptionService {
         }
         // After a change during this round, the next one decides: the place in line
         // is not given up too early.
-        if !gateWanted, !workChanged { stopWaitingForGate() }
+        if !workChanged { stopWaitingForGate() }
         publishWaiting()
         return nil
     }
@@ -731,6 +732,7 @@ public actor TranscriptionQueue: TranscriptionService {
     /// `false` when the gate was busy: the queue then has a place in line, and is
     /// woken when its turn comes.
     private func holdGate(for job: JobRecord) async -> Bool {
+        leaseIsUnused = false
         if lease != nil { return true }
         lease = await gate.tryAcquire(owner: "transcription")
         if lease != nil { return isLive(job) }
@@ -753,12 +755,25 @@ public actor TranscriptionQueue: TranscriptionService {
         guard gateWaiter?.id == id, lease == nil else { return await gate.release(granted) }
         gateWaiter = nil
         lease = granted
+        leaseIsUnused = true
         wake()
     }
+
+    var isInLine: Bool { gateWaiter != nil }
 
     private func stopWaitingForGate() {
         gateWaiter?.task.cancel()
         gateWaiter = nil
+    }
+
+    /// The place in line, or the turn that has come and that nobody has used yet. Not left
+    /// to the pump, which may be waiting for an engine's answer.
+    private func giveUpTurn() {
+        stopWaitingForGate()
+        guard leaseIsUnused, let unused = lease else { return }
+        leaseIsUnused = false
+        lease = nil
+        Task { [gate] in await gate.release(unused) }
     }
 
     private func releaseGate() async {
@@ -1045,6 +1060,8 @@ public actor TranscriptionQueue: TranscriptionService {
         parked.remove(job.id)
         secondsSpent[job.id] = nil
         startCounted.remove(job.id)
+        // The answer about it may take long. The next round asks for the gate again.
+        if askedAbout == job.id { giveUpTurn() }
         // It may have been the only job that the queue waits for the gate for.
         if gateWaiter != nil { wake() }
     }

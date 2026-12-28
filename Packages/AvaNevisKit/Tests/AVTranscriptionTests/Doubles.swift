@@ -207,6 +207,8 @@ actor ScriptedEngine: TranscriptionEngine {
     var compute = EngineCompute(requested: "cpuAndNeuralEngine", actual: nil)
     var prepareError: EngineFailure?
     var prepareHangs = false
+    var availabilityHangs = false
+    private(set) var timesAsked = 0
     var unloadHangs = false
     var beforeIdentity: (@Sendable () async -> Void)?
     var beforeLoadKey: (@Sendable () async -> Void)?
@@ -234,11 +236,14 @@ actor ScriptedEngine: TranscriptionEngine {
 
     func configure(_ change: @Sendable (isolated ScriptedEngine) -> Void) { change(self) }
 
+    var hangingCalls: Int { hung.count }
+
     private func hang() async { await withUnsafeContinuation { hung.append($0) } }
 
     /// The calls that hung come back after all, and no later one hangs.
     func endHangs() {
         prepareHangs = false
+        availabilityHangs = false
         unloadHangs = false
         behaviours = [:]
         for call in hung { call.resume() }
@@ -257,7 +262,11 @@ actor ScriptedEngine: TranscriptionEngine {
         EngineDescriptor(id: id, name: label, summary: "", languages: [], requiredModel: nil)
     }
 
-    func availability(language: String?) -> EngineAvailability { available }
+    func availability(language: String?) async -> EngineAvailability {
+        timesAsked += 1
+        if availabilityHangs { await hang() }
+        return available
+    }
     func readySignals(language: String?) -> AsyncStream<Void> { ready.stream(initial: available == .ready ? () : nil) }
     func identity(language: String?) async -> EngineModelIdentity {
         await beforeIdentity?()
