@@ -443,6 +443,8 @@ import Testing
         var hangs = false
         private(set) var installs = 0
         private(set) var releases = 0
+        /// The progress callbacks of every install, to report from a test.
+        private(set) var reports: [@Sendable (Double) -> Void] = []
 
         init(available: Bool = true) { isAvailable = available }
 
@@ -454,6 +456,7 @@ import Testing
         func status(of locale: Locale) -> SpeechAssetStatus { current }
         func install(_ locale: Locale, progress: @escaping @Sendable (Double) -> Void) async throws {
             installs += 1
+            reports.append(progress)
             progress(0.5)
             if hangs { try await Task.sleep(for: .seconds(3600)) }
             if fails { throw URLError(.notConnectedToInternet) }
@@ -518,6 +521,69 @@ import Testing
         await assets.cancel(language: "de")
         await #expect(throws: ModelSetupError.cancelled) { try await install.value }
         #expect(await assets.state(for: "de") == .notInstalled)
+    }
+
+    @Test func cancellingTheCallerCancelsTheInstall() async throws {
+        let system = FakeSystem()
+        let assets = AppleSpeechAssets(system: system)
+        await system.set(hangs: true)
+        let install = Task { try await assets.install(language: "de") }
+        try await eventually("the install runs") { await system.installs == 1 }
+        install.cancel()
+        try await eventually("the install ends") {
+            if case .downloading = await assets.state(for: "de") { false } else { true }
+        }
+        // Only now: without the cancellation this would never come back.
+        await #expect(throws: ModelSetupError.cancelled) { try await install.value }
+        #expect(await assets.state(for: "de") == .notInstalled)
+    }
+
+    @Test func aCallerThatHasGivenUpStartsNoDownload() async {
+        let system = FakeSystem()
+        let assets = AppleSpeechAssets(system: system)
+        let install = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            try await assets.install(language: "de")
+        }
+        await #expect(throws: ModelSetupError.cancelled) { try await install.value }
+        #expect(await system.installs == 0)
+        #expect(await assets.state(for: "de") == .notInstalled)
+    }
+
+    @Test func progressNeverGoesBackAndALateReportChangesNothing() async throws {
+        let system = FakeSystem()
+        let assets = AppleSpeechAssets(system: system)
+        await system.set(hangs: true)
+        func shown() async -> Double? {
+            if case .downloading(_, _, let fraction) = await assets.state(for: "de") { fraction } else { nil }
+        }
+        let first = Task { try await assets.install(language: "de") }
+        try await eventually("the first report") { await shown() == 0.5 }
+        let report = try #require(await system.reports.first)
+        report(0.75)
+        try await eventually("the next report") { await shown() == 0.75 }
+        for worse in [0.6, -1, .nan, .infinity, 0.751] { report(worse) }
+        report(1)
+        try await eventually("the end") { await shown() == 1 }
+        await assets.cancel(language: "de")
+        await #expect(throws: ModelSetupError.cancelled) { try await first.value }
+
+        report(0.9)
+        #expect(await shown() == nil)
+        let second = Task { try await assets.install(language: "de") }
+        try await eventually("the second install reports") { await shown() == 0.5 }
+        // From the first install: ignored by the newer one.
+        report(0.95)
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(await shown() == 0.5)
+        await assets.cancel(language: "de")
+        await #expect(throws: ModelSetupError.cancelled) { try await second.value }
+    }
+
+    @Test func onlyVisibleStepsArePassedOn() {
+        let steps = ProgressSteps()
+        #expect([0, 0.004, 0.02, 0.025, 0.01, .nan, -.infinity, 0.995, 1, 1, 2].map(steps.next)
+            == [nil, nil, 0.02, nil, nil, nil, nil, 0.995, 1, nil, nil])
     }
 
     @Test func aRefusedAssetNeedsSetupAgain() async throws {
@@ -629,6 +695,13 @@ import Testing
         let buffer = try AppleSpeechEngine.buffer([Float](repeating: 0.5, count: 16_000), format: format)
         #expect(buffer.frameLength == 16_000)
         #expect(abs(Int(try #require(buffer.int16ChannelData)[0][8_000]) - 16_384) <= 1)
+    }
+
+    @Test(arguments: [0, 1, 48_000]) func samplesAreCopiedAsTheyAre(count: Int) throws {
+        let format = try #require(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false))
+        let samples = (0..<count).map { Float(sin(Double($0) * 0.05)) }
+        let buffer = try AppleSpeechEngine.buffer(samples, format: format)
+        #expect(Array(UnsafeBufferPointer(start: try #require(buffer.floatChannelData)[0], count: Int(buffer.frameLength))) == samples)
     }
 
     /// Window after window gets exactly what a converter of its own would give it, also

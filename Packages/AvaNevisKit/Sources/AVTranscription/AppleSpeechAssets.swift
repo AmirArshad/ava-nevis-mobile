@@ -1,6 +1,7 @@
 import AVCore
 import Foundation
 import Speech
+import Synchronization
 
 /// What the system says about a speech language asset.
 enum SpeechAssetStatus: Sendable { case unsupported, notInstalled, downloading, installed }
@@ -25,7 +26,9 @@ protocol SpeechAssetSystem: Sendable {
 /// starts an install.
 public actor AppleSpeechAssets {
     private let system: any SpeechAssetSystem
-    private var installs: [String: Task<Void, any Error>] = [:]
+    /// The install running for each language. Its `id` tells its late progress
+    /// reports from those of a newer one.
+    private var installs: [String: (id: UUID, task: Task<Void, any Error>)] = [:]
     /// What this object knows beyond the system's status: progress and failures.
     private var overrides: [String: ModelSetupState] = [:]
     private var broadcasters: [String: Broadcaster<ModelSetupState>] = [:]
@@ -84,22 +87,28 @@ public actor AppleSpeechAssets {
     }
 
     /// Downloads and installs the language. Call only after the user agreed: this
-    /// is the consent point.
+    /// is the consent point. Cancelling the calling task cancels the install, so a
+    /// caller that only shows the progress must not be the one that waits here.
     public func install(language: String) async throws(ModelSetupError) {
         guard let locale = await locale(for: language) else {
             throw .unknownModel(ModelID(rawValue: "apple-speech-\(language)"))
         }
         let key = locale.identifier
         guard installs[key] == nil else { throw .busy }
+        // Nothing may start for a caller that has already given up.
+        guard !Task.isCancelled else { throw .cancelled }
         set(.downloading(receivedBytes: 0, totalBytes: nil, fraction: 0), for: locale)
+        let id = UUID()
+        let steps = ProgressSteps()
         let task = Task { [system] in
             try await system.install(locale) { fraction in
-                Task { await self.progressed(fraction, locale: locale) }
+                guard let fraction = steps.next(fraction) else { return }
+                Task { await self.progressed(fraction, locale: locale, install: id) }
             }
             try Task.checkCancellation()
         }
-        installs[key] = task
-        let result = await task.result
+        installs[key] = (id, task)
+        let result = await withTaskCancellationHandler { await task.result } onCancel: { task.cancel() }
         installs[key] = nil
         overrides[key] = nil
         do {
@@ -120,7 +129,7 @@ public actor AppleSpeechAssets {
     /// it shares with other apps.
     public func cancel(language: String) async {
         guard let locale = await locale(for: language) else { return }
-        installs[locale.identifier]?.cancel()
+        installs[locale.identifier]?.task.cancel()
     }
 
     /// Gives up this app's claim on the language. The system deletes the files
@@ -151,9 +160,11 @@ public actor AppleSpeechAssets {
     /// up again; nothing is installed behind their back.
     func assetWasRefused(_ locale: Locale) { set(.notInstalled, for: locale) }
 
-    private func progressed(_ fraction: Double, locale: Locale) {
-        guard installs[locale.identifier] != nil else { return }
-        set(.downloading(receivedBytes: 0, totalBytes: nil, fraction: min(max(fraction, 0), 1)), for: locale)
+    private func progressed(_ fraction: Double, locale: Locale, install id: UUID) {
+        guard installs[locale.identifier]?.id == id else { return }
+        // Reports can arrive out of order; the bar never goes back.
+        if case .downloading(_, _, let shown)? = overrides[locale.identifier], fraction <= shown { return }
+        set(.downloading(receivedBytes: 0, totalBytes: nil, fraction: fraction), for: locale)
     }
 
     private func set(_ state: ModelSetupState, for locale: Locale) {
@@ -177,6 +188,22 @@ public actor AppleSpeechAssets {
             return "The system allows only a few languages per app. Remove one and try again."
         }
         return "The language pack could not be installed. Check your connection and free storage, then try again."
+    }
+}
+
+/// Picks the progress reports of one install that are worth passing on: real
+/// numbers, a visible step further than the last one, and the end.
+final class ProgressSteps: Sendable {
+    private let last = Mutex(0.0)
+
+    func next(_ fraction: Double) -> Double? {
+        guard fraction.isFinite else { return nil }
+        let value = min(max(fraction, 0), 1)
+        return last.withLock { last in
+            guard value >= last + 0.01 || (value == 1 && last < 1) else { return nil }
+            last = value
+            return value
+        }
     }
 }
 

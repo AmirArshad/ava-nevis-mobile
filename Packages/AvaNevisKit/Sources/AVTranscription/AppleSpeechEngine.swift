@@ -174,7 +174,9 @@ actor AppleSpeechEngine: TranscriptionEngine {
               let input = AVAudioPCMBuffer(pcmFormat: source, frameCapacity: AVAudioFrameCount(max(1, samples.count))),
               let channel = input.floatChannelData?[0]
         else { throw failure }
-        for (index, sample) in samples.enumerated() { channel[index] = sample }
+        samples.withUnsafeBufferPointer {
+            if let base = $0.baseAddress { channel.update(from: base, count: $0.count) }
+        }
         input.frameLength = AVAudioFrameCount(samples.count)
         if format == source { return input }
 
