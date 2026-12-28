@@ -1,4 +1,7 @@
+import AVCapture
 import AVCore
+import AVEncoding
+import AVLibrary
 import Foundation
 import Testing
 import os
@@ -438,6 +441,32 @@ import os
         let expected = ["Recording interrupted", "withdrawn", "Recording interrupted"]
         #expect(await eventually { log.withLock { $0.count } == expected.count })
         #expect(log.withLock { $0 } == expected)
+    }
+
+    enum EndByUser: CaseIterable, Sendable { case stop, discard }
+
+    /// Stop from the Lock Screen or in the app: nothing is interrupted any more. With the real
+    /// recorder, which has to say so.
+    @Test(arguments: EndByUser.allCases)
+    func stopAndDiscardTakeTheNotificationOfAnInterruptionBack(_ end: EndByUser) async throws {
+        let directories = AppDirectories.temporary()
+        defer { directories.remove() }
+        let library = FileRecordingLibrary(directories: directories)
+        let source = SyntheticAudioSource()
+        let recorder = CaptureRecorder(
+            directories: directories, encoders: OpusFileEncoderFactory(), library: library, makeSource: { source }
+        )
+        let bench = RecordBench(recorder: recorder, directories: directories, library: library)
+        let (alerts, log) = followed(bench)
+        alerts.start()
+        _ = try await recorder.start(RecordingOptions())
+        source.deliver(seconds: 1)
+        // The follower may not listen yet, and an event sent then is lost.
+        #expect(await eventually { await recorder.status().capturedDuration >= 1 })
+        source.send(.interruptionBegan)
+        #expect(await eventually { log.withLock { $0 } == ["Recording interrupted"] })
+        if end == .stop { _ = try await recorder.stop() } else { try await recorder.discard() }
+        #expect(await eventually { log.withLock { $0 } == ["Recording interrupted", "withdrawn"] })
     }
 
     /// The app is on screen again, so nothing is posted, but what is there is no longer true.

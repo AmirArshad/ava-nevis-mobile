@@ -109,10 +109,5 @@ struct AppRecordingActions: AVIntents.RecordingActions {
     func pause() async throws(RecorderError) { try await recorder.pause() }
     func resume() async throws(RecorderError) { try await recorder.resume() }
 
-    func mark() async -> TimeInterval? {
-        let before = await recorder.status().markers.count
-        await recorder.addMarker()
-        let markers = await recorder.status().markers
-        return markers.count > before ? markers.last : nil
-    }
+    func mark() async -> MarkResult { await recorder.markIfRecording() }
 }

@@ -10,6 +10,8 @@ actor SystemRecorderDouble: Recorder {
     nonisolated let levels = LevelFeed()
     private var hangs = false
     private var hung: [CheckedContinuation<Void, Never>] = []
+    /// Questions about levels that have not been answered.
+    var unanswered: Int { hung.count }
     private var recoverable: [RecoverableCapture] = []
     private(set) var calls: [String] = []
     /// How often somebody asked what can be recovered.
@@ -66,6 +68,14 @@ actor SystemRecorderDouble: Recorder {
     func addMarker() {
         calls.append("mark")
         if current.phase == .recording { current.markers.append(current.capturedDuration) }
+    }
+    func markIfRecording() -> MarkResult {
+        guard current.phase == .recording else {
+            calls.append("mark")
+            return .notMarked(current.phase)
+        }
+        addMarker()
+        return .marked(current.capturedDuration)
     }
     func stop() throws(RecorderError) -> StoppedRecording {
         calls.append("stop")

@@ -79,5 +79,5 @@ private struct UnavailableRecordingActions: AVIntents.RecordingActions {
     func stop() async throws(RecorderError) -> StoppedRecording { throw .invalidState(.idle) }
     func pause() async throws(RecorderError) { throw .invalidState(.idle) }
     func resume() async throws(RecorderError) { throw .invalidState(.idle) }
-    func mark() async -> TimeInterval? { nil }
+    func mark() async -> MarkResult { .notMarked(.idle) }
 }

@@ -115,6 +115,12 @@ actor ScriptedRecorder: Recorder {
         set(current)
     }
 
+    func markIfRecording() -> MarkResult {
+        guard current.phase == .recording else { return .notMarked(current.phase) }
+        addMarker()
+        return current.markers.last.map { .marked($0) } ?? .notMarked(current.phase)
+    }
+
     func stop() async throws(RecorderError) -> StoppedRecording {
         calls.append("stop")
         if holdsStop { await withCheckedContinuation { held = $0 } }
@@ -176,7 +182,9 @@ actor RecordingQueue: TranscriptionService {
     private var error: TranscriptionError?
     private var available = EngineAvailability.ready
     nonisolated let updates = Broadcaster<TranscriptionJobUpdate>()
+    private var state = TranscriptionJobState.waiting(.queued)
 
+    func set(_ state: TranscriptionJobState) { self.state = state }
     func fail(_ error: TranscriptionError) { self.error = error }
     func set(_ availability: EngineAvailability) { available = availability }
 
@@ -193,7 +201,7 @@ actor RecordingQueue: TranscriptionService {
     func dropJobIfDeleted(_ id: RecordingID) {}
     func resumePending() {}
     func setAppActive(_ active: Bool) {}
-    func jobState(for id: RecordingID) -> TranscriptionJobState? { .waiting(.queued) }
+    func jobState(for id: RecordingID) -> TranscriptionJobState? { state }
     func jobStates() -> [RecordingID: TranscriptionJobState] { [:] }
     func jobUpdates() -> AsyncStream<TranscriptionJobUpdate> { updates.stream() }
 }

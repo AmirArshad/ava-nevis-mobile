@@ -631,6 +631,7 @@ actor PreviewRecorder: Recorder {
     func pause() async throws(RecorderError) {}
     func resume() async throws(RecorderError) {}
     func addMarker() async {}
+    func markIfRecording() async -> MarkResult { .notMarked(.idle) }
     func stop() async throws(RecorderError) -> StoppedRecording { throw .invalidState(.idle) }
     func discard() async throws(RecorderError) {}
     func recoverableCaptures() async -> [RecoverableCapture] { [] }

@@ -13,7 +13,8 @@ actor ActionsDouble: RecordingActions {
     var pauseError: RecorderError?
     /// One entry per `resume()`; empty means success.
     var resumeErrors: [RecorderError] = []
-    var markPosition: TimeInterval? = 12
+    /// What the one step inside the recorder answers; `nil` means by the phase.
+    var markResult: MarkResult?
 
     init(_ phase: RecorderPhase) { current = RecorderStatus(phase: phase) }
 
@@ -22,7 +23,7 @@ actor ActionsDouble: RecordingActions {
     func set(stop: Result<StoppedRecording, RecorderError>) { stopResult = stop }
     func set(pause: RecorderError?) { pauseError = pause }
     func set(resume: [RecorderError]) { resumeErrors = resume }
-    func set(mark: TimeInterval?) { markPosition = mark }
+    func set(mark: MarkResult) { markResult = mark }
     func note(_ call: String) { calls.append(call) }
 
     func status() -> RecorderStatus { current }
@@ -42,9 +43,9 @@ actor ActionsDouble: RecordingActions {
         calls.append("resume")
         if !resumeErrors.isEmpty { throw resumeErrors.removeFirst() }
     }
-    func mark() -> TimeInterval? {
+    func mark() -> MarkResult {
         calls.append("mark")
-        return markPosition
+        return markResult ?? (current.phase == .recording ? .marked(12) : .notMarked(current.phase))
     }
 }
 

@@ -244,6 +244,7 @@ struct ScriptedRecorder: Recorder {
     func pause() async throws(RecorderError) {}
     func resume() async throws(RecorderError) {}
     func addMarker() async {}
+    func markIfRecording() async -> MarkResult { .notMarked(current.phase) }
     func stop() async throws(RecorderError) -> StoppedRecording { throw .noAudio }
     func discard() async throws(RecorderError) {}
     func recoverableCaptures() async -> [RecoverableCapture] { [] }

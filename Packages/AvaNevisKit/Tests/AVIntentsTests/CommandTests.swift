@@ -150,24 +150,25 @@ private struct CannotOpen: Error {}
     }
 
     @Test(arguments: [
-        (RecorderPhase.idle, RecordingReply.nothingRecording, [String]()),
-        (.starting, .busy(.starting), []),
-        (.recording, .marked(12), ["mark"]),
-        (.paused, .notMarkedWhile(.paused), []),
-        (.interrupted, .notMarkedWhile(.interrupted), []),
-        (.stopping, .busy(.stopping), []),
-        (.cancelling, .busy(.cancelling), []),
+        (RecorderPhase.idle, RecordingReply.nothingRecording),
+        (.starting, .busy(.starting)),
+        (.recording, .marked(12)),
+        (.paused, .notMarkedWhile(.paused)),
+        (.interrupted, .notMarkedWhile(.interrupted)),
+        (.stopping, .busy(.stopping)),
+        (.cancelling, .busy(.cancelling)),
     ])
-    func mark(_ phase: RecorderPhase, _ reply: RecordingReply, _ calls: [String]) async {
+    func mark(_ phase: RecorderPhase, _ reply: RecordingReply) async {
         let app = ActionsDouble(phase)
         #expect(await RecordingCommands(app).mark() == reply)
-        #expect(await app.calls == calls)
+        #expect(await app.calls == ["mark"])
     }
 
-    @Test func aMarkTheRecorderDidNotKeepIsNotConfirmed() async {
+    /// The reply is what the recorder did, not what it was doing a moment before.
+    @Test func aPauseThatCameBeforeTheMarkIsSaid() async {
         let app = ActionsDouble(.recording)
-        await app.set(mark: nil)
-        #expect(await RecordingCommands(app).mark() == .nothingRecording)
+        await app.set(mark: .notMarked(.paused))
+        #expect(await RecordingCommands(app).mark() == .notMarkedWhile(.paused))
     }
 }
 

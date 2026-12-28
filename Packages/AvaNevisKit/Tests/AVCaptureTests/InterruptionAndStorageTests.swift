@@ -612,6 +612,89 @@ import Testing
         #expect(await eventsToTheEnd(events, bench, recorder) == [])
     }
 
+    enum EndByUser: CaseIterable, Sendable { case stop, discard }
+
+    private func end(_ recorder: CaptureRecorder, by end: EndByUser) async throws {
+        if end == .stop { _ = try await recorder.stop() } else { try await recorder.discard() }
+    }
+
+    /// What was told about the interruption stops being true, so that the notification goes.
+    @Test(arguments: EndByUser.allCases)
+    func stopAndDiscardEndAToldInterruption(_ how: EndByUser) async throws {
+        let bench = Bench()
+        let recorder = bench.recorder()
+        let events = await recorder.eventStream()
+        _ = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        bench.source.send(.interruptionBegan)
+        await recorder.settle()
+        try await end(recorder, by: how)
+        _ = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        #expect(await eventsToTheEnd(events, bench, recorder) == [.interrupted, .interruptionEndedByPause])
+    }
+
+    /// Nobody has heard of it yet, and after the user's Stop nobody must.
+    @Test(arguments: EndByUser.allCases)
+    func stopAndDiscardLeaveAnUntoldInterruptionUntold(_ how: EndByUser) async throws {
+        let bench = Bench()
+        let source = GatedSource(bench.source)
+        let recorder = bench.recorder(source: source)
+        let events = await recorder.eventStream()
+        _ = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        let closing = source.holdNextClose()
+        bench.source.send(.interruptionBegan)
+        try await until("the microphone closes") { closing.isReached }
+        let ending = Task { try await end(recorder, by: how) }
+        try await until("the end is taken") { [.stopping, .cancelling].contains(await recorder.status().phase) }
+        closing.open()
+        try await ending.value
+        _ = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        #expect(await eventsToTheEnd(events, bench, recorder) == [])
+    }
+
+    @Test func aMarkFromOutsideIsMadeOnlyWhileRecording() async throws {
+        let bench = Bench()
+        let recorder = bench.recorder()
+        #expect(await recorder.markIfRecording() == .notMarked(.idle))
+        let id = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        guard case .marked(let position) = await recorder.markIfRecording() else { Issue.record("not marked"); return }
+        #expect(near(position, 1))
+        try await recorder.pause()
+        #expect(await recorder.markIfRecording() == .notMarked(.paused))
+        try await recorder.resume()
+        await bench.record(recorder, seconds: 1)
+        // The call is in, but the recorder has not taken it from the queue yet.
+        bench.source.send(.interruptionBegan)
+        #expect(await recorder.markIfRecording() == .notMarked(.interrupted))
+        #expect(try bench.manifest(id).markers == [position])
+    }
+
+    /// Writing the marker finds the disk full. It is confirmed when what is saved has it.
+    @Test(arguments: [true, false]) func aMarkOnAFullDiskIsConfirmedOnlyWhenItIsSaved(hasAudio: Bool) async throws {
+        let bench = Bench()
+        let recorder = bench.recorder()
+        let events = await recorder.eventStream()
+        _ = try await recorder.start(RecordingOptions())
+        if hasAudio { await bench.record(recorder, seconds: 1) }
+        bench.disk.failManifests([ENOSPC])
+        let result = await recorder.markIfRecording()
+        for await event in events {
+            if case .endedEarly = event { break }
+            if case .endedEarlyUnsaved = event { break }
+        }
+        if hasAudio {
+            let saved = try #require(bench.library.saved.first)
+            #expect(result == .marked(try #require(saved.capture.markers.first)))
+        } else {
+            #expect(result == .notMarked(.stopping))
+            #expect(bench.library.saved.isEmpty)
+        }
+    }
+
     /// Audio is dropped only when the disk hangs for a minute, and then it shows.
     @Test func theQueueIsBoundedAndKeepsTheOrder() {
         let clock = ManualClock()

@@ -386,6 +386,7 @@ actor RecorderDouble: Recorder {
     func pause() throws(RecorderError) {}
     func resume() throws(RecorderError) {}
     func addMarker() {}
+    func markIfRecording() -> MarkResult { .notMarked(current.phase) }
     func stop() throws(RecorderError) -> StoppedRecording { throw .invalidState(.idle) }
     func discard() throws(RecorderError) {}
     func recoverableCaptures() -> [RecoverableCapture] { [] }

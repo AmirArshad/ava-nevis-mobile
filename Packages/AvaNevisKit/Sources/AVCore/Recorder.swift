@@ -227,13 +227,21 @@ public struct RecoverableCapture: Hashable, Identifiable, Sendable {
     }
 }
 
+/// The answer to `Recorder.markIfRecording()`.
+public enum MarkResult: Hashable, Sendable {
+    /// The marker is in the recording, at this position.
+    case marked(TimeInterval)
+    /// Nothing was marked: the recorder was in this phase, not recording.
+    case notMarked(RecorderPhase)
+}
+
 /// Something the recorder did by itself that the user must be told about, also
 /// by a notification when the app is not on screen.
 public enum RecorderEvent: Hashable, Sendable {
     case interrupted
     case resumedAfterInterruption(gap: TimeInterval)
-    /// The user's pause ended an interruption that `interrupted` had told about. Nothing to
-    /// tell: what was said about the interruption is no longer true.
+    /// The user's Pause, Stop or Discard ended an interruption that `interrupted` had told
+    /// about. Nothing to tell: what was said about the interruption is no longer true.
     case interruptionEndedByPause
     /// The recording ended without the user pressing Stop and was saved.
     case endedEarly(StoppedRecording)
@@ -299,8 +307,14 @@ public protocol Recorder: Sendable {
     func pause() async throws(RecorderError)
     func resume() async throws(RecorderError)
 
-    /// Marks the current position ("mark this moment").
+    /// Marks the current position ("mark this moment"), also while paused or
+    /// interrupted: for the screen, which shows which it is.
     func addMarker() async
+
+    /// Marks the current position only while audio is being recorded, and says what it
+    /// did. One step inside the recorder: a pause or a call cannot come between the
+    /// question and the mark. For whoever cannot see the screen.
+    func markIfRecording() async -> MarkResult
 
     /// Finishes the file, saves it to the library and only then removes the
     /// capture data. Stop and Discard are mutually exclusive: the first wins.

@@ -91,9 +91,9 @@ import Testing
     }
 
     @Test func aMarkIsConfirmedOnlyWhenTheRecorderKeptIt() async {
-        #expect(await actions.mark() == nil)
+        #expect(await actions.mark() == .notMarked(.idle))
         await recorder.send(recording(audio: true))
-        #expect(await actions.mark() == 3)
+        #expect(await actions.mark() == .marked(3))
     }
 
     @Test func theShortcutsFitTheSystemsLimit() {

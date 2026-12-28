@@ -114,17 +114,14 @@ public struct RecordingCommands: Sendable {
     }
 
     public func mark() async -> RecordingReply {
-        let phase = await actions.status().phase
         // The recorder would also mark a pause. Outside the app nobody sees that
         // nothing is being recorded, so it is said instead.
-        switch phase {
-        case .idle: return .nothingRecording
-        case .paused, .interrupted: return .notMarkedWhile(phase)
-        case let phase where phase.isBusy: return .busy(phase)
-        default: break
+        switch await actions.mark() {
+        case .marked(let position): .marked(position)
+        case .notMarked(.idle): .nothingRecording
+        case .notMarked(let phase) where phase == .paused || phase == .interrupted: .notMarkedWhile(phase)
+        case .notMarked(let phase): .busy(phase)
         }
-        guard let position = await actions.mark() else { return .nothingRecording }
-        return .marked(position)
     }
 
     /// Starts when idle, stops and saves when a recording is open. Between the two it

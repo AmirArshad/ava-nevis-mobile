@@ -23,6 +23,7 @@ actor TestRecorder: Recorder {
     func pause() {}
     func resume() {}
     func addMarker() {}
+    func markIfRecording() -> MarkResult { .notMarked(.idle) }
     func stop() throws(RecorderError) -> StoppedRecording { throw .noAudio }
     func discard() {}
     func recoverableCaptures() -> [RecoverableCapture] { [] }

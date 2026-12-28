@@ -309,12 +309,7 @@ public actor CaptureRecorder: Recorder {
         commitAndCount(s)
         // That write can have ended the recording.
         guard s.phase == .recording || s.phase == .interrupted else { throw .invalidState(s.phase) }
-        // The user's pause ends what an interruption had to say: that it began, when nobody
-        // has heard that yet, and that the recording goes on by itself. Before `newPlan`,
-        // which sends what is untold.
-        if s.interruptionAnnounced, !s.interruptionIsUntold { events.send(.interruptionEndedByPause) }
-        s.interruptionIsUntold = false
-        s.interruptionAnnounced = false
+        endInterruption(s)
         newPlan(s)
         enter(.paused, s)
         s.outage = nil
@@ -324,6 +319,15 @@ public actor CaptureRecorder: Recorder {
         enqueue(.close(s.source))
         await waitForMicrophone()
         commitRest(s)
+    }
+
+    /// The user's Pause, Stop or Discard ends what an interruption had to say: that it began,
+    /// when nobody has heard that yet, and that the recording goes on by itself. Call it
+    /// before `newPlan`, which sends what is untold.
+    private func endInterruption(_ s: Session) {
+        if s.interruptionAnnounced, !s.interruptionIsUntold { events.send(.interruptionEndedByPause) }
+        s.interruptionIsUntold = false
+        s.interruptionAnnounced = false
     }
 
     /// Pause and interruption: what was heard up to the closing belongs to the
@@ -395,6 +399,24 @@ public actor CaptureRecorder: Recorder {
     public func addMarker() {
         drain()
         guard let s = current, [.recording, .paused, .interrupted].contains(s.phase) else { return }
+        mark(s)
+    }
+
+    public func markIfRecording() -> MarkResult {
+        // Can change the phase, or end the recording.
+        drain()
+        guard let s = current else { return .notMarked(.idle) }
+        guard s.phase == .recording else { return .notMarked(s.phase) }
+        let position = s.position
+        mark(s)
+        // Writing can have ended the recording. The marker goes into what is saved then,
+        // unless no audio ever reached the disk: then nothing is saved.
+        guard s.storageRanOut else { return .marked(position) }
+        guard s.writer.manifest.frames > 0 else { return .notMarked(s.phase) }
+        return .marked(min(position, s.writer.manifest.duration))
+    }
+
+    private func mark(_ s: Session) {
         s.writer.manifest.markers.append(s.position)
         // The audio that waits goes first: when there is no room for the manifest,
         // nothing is written any more, and the open piece may still have taken it.
@@ -414,6 +436,7 @@ public actor CaptureRecorder: Recorder {
         case .cancelling:
             throw .superseded
         case .idle, .recording, .paused, .interrupted:
+            endInterruption(s)
             beginSaving(s, .stopped)
         case .stopping:
             // A recording that ends by itself is being saved: that is the answer.
@@ -434,6 +457,7 @@ public actor CaptureRecorder: Recorder {
         case .cancelling:
             break
         case .idle, .recording, .paused, .interrupted:
+            endInterruption(s)
             newPlan(s)
             s.phase = .cancelling
             audioStopped(s)

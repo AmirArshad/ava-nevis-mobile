@@ -25,8 +25,8 @@ public protocol RecordingActions: Sendable {
     func pause() async throws(RecorderError)
     func resume() async throws(RecorderError)
 
-    /// Marks the current position and returns it, or `nil` when nothing was marked.
-    func mark() async -> TimeInterval?
+    /// Marks the current position with `Recorder.markIfRecording()`.
+    func mark() async -> MarkResult
 }
 
 /// What became of a start that was handed to the Record screen.
