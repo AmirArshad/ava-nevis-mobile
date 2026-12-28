@@ -16,11 +16,20 @@ final class ReadyBannerTaps: NSObject, UNUserNotificationCenterDelegate {
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        if response.actionIdentifier == UNNotificationDefaultActionIdentifier,
-           let id = ReadyBanner.file(of: response.notification.request) {
-            let onTap = onTap
-            Task { @MainActor in onTap(id) }
+        answer(
+            action: response.actionIdentifier, file: ReadyBanner.file(of: response.notification.request),
+            completion: completionHandler
+        )
+    }
+
+    /// Calls `completion` once, on the main thread, and only after a tap on the banner has been
+    /// passed on: the system may put the app to sleep as soon as it is called.
+    func answer(action: String, file: ImportID?, completion: @escaping () -> Void) {
+        // The system hands the handler over to be called, from whichever thread.
+        nonisolated(unsafe) let completion = completion
+        Task { @MainActor [onTap] in
+            if action == UNNotificationDefaultActionIdentifier, let file { onTap(file) }
+            completion()
         }
-        completionHandler()
     }
 }
