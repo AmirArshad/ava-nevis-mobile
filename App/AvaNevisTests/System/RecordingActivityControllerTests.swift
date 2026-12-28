@@ -9,7 +9,15 @@ import Testing
 
 @MainActor
 @Suite struct RecordingActivityControllerTests {
-    private final class Clock { var now = Date(timeIntervalSince1970: 1_800_000_000) }
+    private final class Clock {
+        var now = Date(timeIntervalSince1970: 1_800_000_000)
+        /// How often the controller has asked.
+        private(set) var reads = 0
+        func read() -> Date {
+            reads += 1
+            return now
+        }
+    }
 
     private let recorder = SystemRecorderDouble()
     private let sink = SinkDouble()
@@ -23,7 +31,7 @@ import Testing
         var timing = RecordingActivityController.Timing()
         timing.eventWait = eventWait
         timing.keepaliveInterval = keepaliveInterval
-        let controller = RecordingActivityController(sink: sink, timing: timing) { [clock] in clock.now }
+        let controller = RecordingActivityController(sink: sink, timing: timing) { [clock] in clock.read() }
         controller.start(recorder: recorder) { _ in saved }
         #expect(await becomesTrue { await recorder.isWatched })
         return controller
@@ -83,7 +91,11 @@ import Testing
         #expect(await becomesTrue { sink.updates.count == 1 })
         for _ in 0..<5 {
             clock.now += 5
+            let reads = clock.reads
             await recorder.send(status(.recording, warnings: [.noAudioArriving]))
+            // Once for the state and once for its age. An update would follow without a pause.
+            #expect(await becomesTrue { clock.reads >= reads + 2 })
+            #expect(sink.updates.count == 1)
         }
         clock.now += 5
         await recorder.send(status(.recording, warnings: [.noAudioArriving]))
