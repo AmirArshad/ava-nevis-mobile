@@ -31,10 +31,13 @@ public enum TranscriptionActivityPolicy: Sendable {
 /// The resumable transcription queue.
 ///
 /// One job runs at a time, in windows of about 30 seconds, with a durable
-/// checkpoint after each. The queue holds the `HeavyWorkGate` lease from before a
-/// model loads until it is unloaded. A job runs only with the engine it was asked
-/// for: when that engine cannot run, the job waits or fails, and never moves to
-/// another one.
+/// checkpoint after each. A job whose transcript is finished and only needs
+/// saving goes before all others. While someone else holds the gate, the queue
+/// waits for its turn on the side: the jobs that need a model show `deviceBusy`,
+/// and everything else goes on. The queue holds the
+/// `HeavyWorkGate` lease from before a model loads until it is unloaded. A job
+/// runs only with the engine it was asked for: when that engine cannot run, the
+/// job waits or fails, and never moves to another one.
 ///
 /// A call into an engine that does not come back cannot be stopped, and its model
 /// may stay in memory with it. Its job fails, and until the call ends the queue
@@ -108,6 +111,8 @@ public actor TranscriptionQueue: TranscriptionService {
     private var currentCall: BoundedCall?
     private var loaded: LoadedEngine?
     private var lease: HeavyWorkGate.Lease?
+    /// The queue's place in line while someone else has the gate.
+    private var gateWaiter: (id: UUID, task: Task<Void, Never>)?
     /// Calls that were given up and have not ended yet.
     private var hungCalls = 0
     private var unloadRequested = false
@@ -181,6 +186,7 @@ public actor TranscriptionQueue: TranscriptionService {
     deinit {
         for observer in setupObservers.values { observer.cancel() }
         pausedUnload?.cancel()
+        gateWaiter?.task.cancel()
         updates.finish()
     }
 
@@ -382,6 +388,9 @@ public actor TranscriptionQueue: TranscriptionService {
             pausedUnload?.cancel()
             pausedUnload = nil
             parked.removeAll()
+        } else {
+            // Off screen nothing loads, so no place in line is needed.
+            stopWaitingForGate()
         }
         publishWaiting()
         wake()
@@ -418,11 +427,15 @@ public actor TranscriptionQueue: TranscriptionService {
     /// The first job that can run now. Jobs waiting for a model do not hold up
     /// the ones behind them.
     private func nextRunnable() async -> JobRecord? {
+        // Only the save is left. That needs no model and no active app, so it waits
+        // for no job that does.
+        if let job = jobs.first(where: { store.result(for: $0.id) != nil }) { return job }
+        // Read once: a turn that comes during the round starts another one, so that
+        // no later job gets ahead of one that was passed over.
+        let inLine = gateWaiter != nil
+        var gateWanted = false
         for job in jobs {
-            guard isLive(job), !parked.contains(job.id) else { continue }
-            // Only the save is left. That needs no model and no active app.
-            if store.result(for: job.id) != nil { return job }
-            if isPaused { continue }
+            guard isLive(job), !parked.contains(job.id), !isPaused else { continue }
             guard let engine = engine(job.request.engine) else {
                 await fail(job, TranscriptionFailureCode.engineMissing, "This version of AvaNevis does not have the engine chosen for this recording.")
                 continue
@@ -433,6 +446,10 @@ public actor TranscriptionQueue: TranscriptionService {
                 // Every other answer above and below needs no model.
                 if hungCalls > 0 { continue }
                 if isLive(job), !isPaused {
+                    if inLine {
+                        gateWanted = true
+                        continue
+                    }
                     publishWaiting()
                     return job
                 }
@@ -444,6 +461,9 @@ public actor TranscriptionQueue: TranscriptionService {
                 await fail(job, TranscriptionFailureCode.deviceUnsupported, reason)
             }
         }
+        // After a change during this round, the next one decides: the place in line
+        // is not given up too early.
+        if !gateWanted, !workChanged { stopWaitingForGate() }
         publishWaiting()
         return nil
     }
@@ -708,16 +728,37 @@ public actor TranscriptionQueue: TranscriptionService {
         return engine
     }
 
-    /// `false` when the gate was busy: the queue then waited for its turn, and what
-    /// to run must be decided again.
+    /// `false` when the gate was busy: the queue then has a place in line, and is
+    /// woken when its turn comes.
     private func holdGate(for job: JobRecord) async -> Bool {
         if lease != nil { return true }
         lease = await gate.tryAcquire(owner: "transcription")
         if lease != nil { return isLive(job) }
-        guard isLive(job) else { return false }
-        setState(.waiting(.deviceBusy), for: job)
-        lease = try? await gate.acquire(owner: "transcription")
+        if isLive(job) { waitForGate() }
         return false
+    }
+
+    private func waitForGate() {
+        guard gateWaiter == nil else { return }
+        let id = UUID()
+        gateWaiter = (id, Task(priority: .utility) { [weak self, gate] in
+            // Throws only when the place was given up.
+            guard let lease = try? await gate.acquire(owner: "transcription") else { return }
+            if let self { await self.gateGranted(lease, to: id) } else { await gate.release(lease) }
+        })
+    }
+
+    private func gateGranted(_ granted: HeavyWorkGate.Lease, to id: UUID) async {
+        // Given up in the same moment: back it goes.
+        guard gateWaiter?.id == id, lease == nil else { return await gate.release(granted) }
+        gateWaiter = nil
+        lease = granted
+        wake()
+    }
+
+    private func stopWaitingForGate() {
+        gateWaiter?.task.cancel()
+        gateWaiter = nil
     }
 
     private func releaseGate() async {
@@ -1004,6 +1045,8 @@ public actor TranscriptionQueue: TranscriptionService {
         parked.remove(job.id)
         secondsSpent[job.id] = nil
         startCounted.remove(job.id)
+        // It may have been the only job that the queue waits for the gate for.
+        if gateWaiter != nil { wake() }
     }
 
     // MARK: - Restore
@@ -1063,7 +1106,7 @@ public actor TranscriptionQueue: TranscriptionService {
             if job.id == runningJob { continue }
             let reason: TranscriptionWaitReason = if parked.contains(job.id) { .needsModelSetup }
                 else if isPaused { .appNotActive }
-                else if hungCalls > 0 { .deviceBusy }
+                else if hungCalls > 0 || gateWaiter != nil { .deviceBusy }
                 else { .queued }
             setState(.waiting(reason), for: job)
         }
