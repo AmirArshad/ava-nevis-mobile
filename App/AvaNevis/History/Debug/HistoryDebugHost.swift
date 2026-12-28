@@ -534,8 +534,9 @@ actor PreviewLibrary: RecordingLibrary {
     }
     func changes() async -> AsyncStream<LibraryChange> {
         let (stream, continuation) = AsyncStream.makeStream(of: LibraryChange.self)
+        let changes = await base.changes().dropFirst()
+        continuation.yield(.reloaded)
         listeners.append(continuation)
-        let changes = await base.changes()
         let forwarding = Task { for await change in changes { continuation.yield(change) } }
         continuation.onTermination = { _ in forwarding.cancel() }
         return stream

@@ -138,6 +138,7 @@ actor LibraryDouble: RecordingLibrary {
     }
     func changes() -> AsyncStream<LibraryChange> {
         let (stream, continuation) = AsyncStream.makeStream(of: LibraryChange.self)
+        continuation.yield(.reloaded)
         listeners.append(continuation)
         return stream
     }

@@ -69,8 +69,9 @@ final class RecordingSummaryModel {
 
     /// Loads and follows until the task is cancelled.
     func run() async {
-        // Subscribed before the first read, so that nothing falls in between.
-        let changes = await library.changes()
+        // Subscribed before the first read, so that nothing falls in between. The first
+        // value only says to read everything.
+        let changes = await library.changes().dropFirst()
         let updates = await service.jobUpdates()
         job = await service.jobState(for: id)
         await load()

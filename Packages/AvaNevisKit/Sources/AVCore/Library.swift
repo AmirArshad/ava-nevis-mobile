@@ -221,7 +221,9 @@ public protocol RecordingLibrary: FinishedCaptureSink {
     /// nothing, and it does not build the whole list to find one row.
     func recording(savedFrom sessionID: CaptureSessionID) async throws -> Recording?
 
-    /// A new stream for each caller.
+    /// A new stream for each caller. The first value is always `.reloaded`, and every change
+    /// after the call follows. Whoever reads everything once it has subscribed drops the first
+    /// value, which would only make it read all of it again.
     func changes() async -> AsyncStream<LibraryChange>
 
     /// Changes the title in metadata. Never renames files.

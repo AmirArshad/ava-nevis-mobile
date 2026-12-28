@@ -289,8 +289,9 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
         return mapping.recording(row, hasTranscript: hasTranscript, audioByteCount: size)
     }
 
-    /// Starts with `.reloaded`, so a list that subscribes first and then reads misses nothing.
-    public func changes() -> AsyncStream<LibraryChange> { broadcaster.stream(initial: .reloaded) }
+    /// Every change is kept until it is heard, however long a reader takes: a missed one would
+    /// leave old content on screen. There are never many, and each is only an ID.
+    public func changes() -> AsyncStream<LibraryChange> { broadcaster.stream(initial: .reloaded, bufferingNewest: .max) }
 
     public func audioURL(for id: RecordingID) throws -> URL {
         guard let name = RecordMapping.fileName(try row(id), "audioPath"), folder.info(name) != nil else {

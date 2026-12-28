@@ -62,7 +62,8 @@ final class RecordingDetailModel {
     var row: HistoryRow? { recording.map { HistoryRow(recording: $0, job: job) } }
 
     func run() async {
-        let changes = await library.changes()
+        // Subscribed before the first read. The first value only says to read everything.
+        let changes = await library.changes().dropFirst()
         let updates = await transcription.jobUpdates()
         await apply(await transcription.jobState(for: id))
         await load()

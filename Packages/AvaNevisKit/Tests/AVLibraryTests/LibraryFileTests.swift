@@ -157,6 +157,22 @@ import Testing
         }
         #expect(seen == [.reloaded, .added(id), .updated(id), .deleted(id)])
     }
+
+    /// A page that is busy reading hours of text hears of all of them afterwards.
+    @Test func noChangeIsLostWhileNobodyListens() async throws {
+        let files = try TestLibrary()
+        let library = files.open()
+        let stream = await library.changes()
+        let id = try await library.commit(files.capture())
+        for number in 0..<100 { try await library.rename(id, to: "Name \(number)") }
+        try await library.delete(id)
+        var seen: [LibraryChange] = []
+        for await change in stream {
+            seen.append(change)
+            if change == .deleted(id) { break }
+        }
+        #expect(seen == [.reloaded, .added(id)] + Array(repeating: .updated(id), count: 100) + [.deleted(id)])
+    }
 }
 
 @Suite struct DamagedLibraryTests {

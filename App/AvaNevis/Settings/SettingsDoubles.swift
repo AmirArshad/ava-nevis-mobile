@@ -260,7 +260,12 @@ struct EmptyLibrary: RecordingLibrary {
     func forgetUnfinishedCommit(of sessionID: CaptureSessionID) async throws {}
     func recordings() async throws -> [Recording] { [] }
     func recording(_ id: RecordingID) async throws -> Recording? { nil }
-    func changes() async -> AsyncStream<LibraryChange> { AsyncStream { $0.finish() } }
+    func changes() async -> AsyncStream<LibraryChange> {
+        AsyncStream {
+            $0.yield(.reloaded)
+            $0.finish()
+        }
+    }
     func rename(_ id: RecordingID, to title: String) async throws { throw LibraryError.notFound(id) }
     func delete(_ id: RecordingID) async throws { throw LibraryError.notFound(id) }
     func recentlyDeleted() async throws -> [DeletedRecording] { [] }

@@ -184,8 +184,9 @@ final class NeedsAttentionModel {
         let (recorder, library) = (services.recorder, services.library)
         subscriptions = [
             Task { [weak self] in
-                // Subscribed before the first read, so that nothing falls in between.
-                let changes = await library.changes()
+                // Subscribed before the first read, so that nothing falls in between. The first
+                // value only says to read everything.
+                let changes = await library.changes().dropFirst()
                 await self?.load()
                 for await _ in changes { await self?.load() }
             },

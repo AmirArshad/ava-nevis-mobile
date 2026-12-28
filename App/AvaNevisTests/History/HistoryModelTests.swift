@@ -147,9 +147,16 @@ import Testing
             #expect(await library.listReads == 1)
             #expect(await jobs.stateReads == 1)
             #expect(await library.deletedReads == 1)
-            await model.apply(.reloaded)
+            // By the time a change is heard, the first value of the stream has been too.
+            await library.set(items: [sample("new")])
+            await library.send(.added(RecordingID("new")))
+            #expect(await eventually { model.contains(RecordingID("new")) })
             #expect(await library.listReads == 2)
             #expect(await jobs.stateReads == 2)
+            #expect(await library.deletedReads == 1)
+            await model.apply(.reloaded)
+            #expect(await library.listReads == 3)
+            #expect(await jobs.stateReads == 3)
             #expect(await library.deletedReads == 2)
         }
     }

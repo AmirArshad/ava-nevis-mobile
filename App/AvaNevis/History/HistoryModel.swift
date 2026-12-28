@@ -96,8 +96,9 @@ final class HistoryModel {
 
     /// Loads the list and follows both streams until the task is cancelled.
     func run() async {
-        // Subscribed before the first read, so that nothing falls in between.
-        let changes = await library.changes()
+        // Subscribed before the first read, so that nothing falls in between. The first
+        // value only says to read everything.
+        let changes = await library.changes().dropFirst()
         let updates = await transcription.jobUpdates()
         // The list stops listening while another screen covers it. What it knew of
         // the queue may be long over, so it is asked again.
