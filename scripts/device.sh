@@ -84,10 +84,11 @@ run_on_device() {
     fi
     stop_if_open "$1"
     echo "device: building Release for the device"
-    xcodebuild build -quiet \
+    limited xcodebuild build -quiet \
         -project "$REPO_ROOT/AvaNevis.xcodeproj" -scheme AvaNevis -configuration Release \
         -destination "id=$1" -derivedDataPath "$DERIVED_DATA" \
-        -packageAuthorizationProvider netrc -skipPackageUpdates -allowProvisioningUpdates
+        -packageAuthorizationProvider netrc -skipPackageUpdates -allowProvisioningUpdates \
+        COMPILER_INDEX_STORE_ENABLE=NO
     app="$DERIVED_DATA/Build/Products/Release-iphoneos/AvaNevis.app"
     "$REPO_ROOT/scripts/check-bundle.sh" "$app"
     # Again: the app may have been opened while the build ran.

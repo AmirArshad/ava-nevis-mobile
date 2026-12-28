@@ -7,9 +7,13 @@
 #   scripts/test.sh host AVCaptureTests
 #                              one test target or suite (a `swift test --filter`)
 #   scripts/test.sh sim        simulator only
+#   scripts/test.sh sim -only-testing:AVCaptureTests/DiskTests
+#                              chosen tests: only the half they belong to runs
 #
 # AVANEVIS_SIMULATOR     simulator name (default: iPhone 18 Pro Max)
 # AVANEVIS_DERIVED_DATA  where build products go (default: build/DerivedData)
+# AVANEVIS_TIME_LIMIT    seconds before a build or test command that hangs is
+#                        stopped, exit code 124 (default: 1800)
 #
 # Neither run proves anything about real audio, models, memory or background
 # behaviour. Those need a device.
@@ -21,23 +25,71 @@ mode="${1:-all}"
 
 run_host() {
     if [ $# -gt 0 ]; then
-        swift test --package-path "$PACKAGE_DIR" --disable-keychain --filter "$1"
+        limited swift test --package-path "$PACKAGE_DIR" --disable-keychain --disable-index-store --filter "$1"
     else
-        swift test --package-path "$PACKAGE_DIR" --disable-keychain
+        limited swift test --package-path "$PACKAGE_DIR" --disable-keychain --disable-index-store
+    fi
+}
+
+# Prints which half of the simulator run a test filter belongs to: "package" or
+# "app". Prints nothing for any other argument.
+half_of() {
+    case "$1" in
+        -only-testing:*|-skip-testing:*) ;;
+        *) return 0 ;;
+    esac
+    target="${1#*:}"
+    target="${target%%/*}"
+    if [ -n "$target" ] && [ -d "$PACKAGE_DIR/Tests/$target" ]; then
+        echo package
+    elif [ "$target" = AvaNevisTests ]; then
+        echo app
+    else
+        echo "test.sh: no test target \"$target\" (in $1)" >&2
+        return 1
     fi
 }
 
 run_sim() {
-    # The app's own tests.
-    xcode test -destination "platform=iOS Simulator,name=$SIMULATOR" "$@"
-    # The package's tests, on iOS this time.
-    (cd "$PACKAGE_DIR" && xcodebuild test -quiet \
+    # A filter names tests of one half only; the other half would fail on it.
+    # With -only-testing, run just the halves that are named.
+    app=""
+    package=""
+    for argument in "$@"; do
+        half="$(half_of "$argument")" || exit 2
+        case "$argument" in
+            -only-testing:*) if [ "$half" = app ]; then app=1; else package=1; fi ;;
+        esac
+    done
+    if [ -z "$app$package" ]; then app=1; package=1; fi
+    if [ -n "$app" ]; then run_sim_half app "$@"; fi
+    if [ -n "$package" ]; then run_sim_half package "$@"; fi
+}
+
+run_sim_half() {
+    wanted="$1"
+    shift
+    # Leaves out the filters of the other half and keeps every other argument.
+    for argument in "$@"; do
+        shift
+        half="$(half_of "$argument")"
+        if [ -z "$half" ] || [ "$half" = "$wanted" ]; then set -- "$@" "$argument"; fi
+    done
+    if [ "$wanted" = app ]; then
+        # The app's own tests.
+        xcode test -destination "platform=iOS Simulator,name=$SIMULATOR" "$@"
+        return
+    fi
+    # The package's tests, on iOS this time. All of them: leaving out the targets
+    # without code for iOS only would save a few seconds of about four minutes.
+    (cd "$PACKAGE_DIR" && limited xcodebuild test -quiet \
         -scheme AvaNevisKit-Package \
         -destination "platform=iOS Simulator,name=$SIMULATOR" \
         -derivedDataPath "$DERIVED_DATA-package" \
         -packageAuthorizationProvider netrc \
         -skipPackageUpdates \
-        CODE_SIGNING_ALLOWED=NO "$@")
+        CODE_SIGNING_ALLOWED=NO \
+        COMPILER_INDEX_STORE_ENABLE=NO "$@")
 }
 
 case "$mode" in
