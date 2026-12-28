@@ -29,11 +29,8 @@ enum AvaTheme {
     static let timestampFill = accent.opacity(0.14)
     static let timestampEdge = accent.opacity(0.18)
     static let timestampInk = adaptive { $0.userInterfaceStyle == .dark && $0.accessibilityContrast != .high ? .accentStrong : .textPrimary }
-    /// Under the news of a saved recording. Flat, and only on the background. Its words are
-    /// ink, secondary or strong; a status colour is only for the symbols.
-    static let bannerFill = deep.opacity(0.42)
-    static let bannerEdge = accent.opacity(0.28)
-    /// The same for one that ended early.
+    /// Under a warning in the page. Flat, and only on the background. Its words are ink,
+    /// secondary or strong; the status colour is only for the symbol.
     static let warningBannerFill = warning.opacity(0.2)
     static let warningBannerEdge = warning.opacity(0.45)
 

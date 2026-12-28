@@ -43,8 +43,7 @@ What the desktop look uses beyond these pairs:
 | Time and symbol of the line that plays, on Accent | 8.48 / 5.61 / 12.45 / 10.20 | |
 | Line beside a selected row, Accent on Surface3 | 6.54 / 4.89 / 9.61 / 8.92 | The row is also raised. |
 | Timestamp fill, edge, against Background | 1.27 / 1.21 / 1.23 / 1.27, 1.38 / 1.28 / 1.35 / 1.36 | Decoration. |
-| Banner of a saved recording: title, words, link, on its fill over Background | 9.27 / 10.39 / 10.82 / 10.67, 6.05 / 5.22 / 8.25 / 7.44, see note | The fill is AccentDeep at 42%. The link is AccentStrong: 6.71 / 5.03 / 8.17 / 7.20. Success on it is for the symbol only: 4.26 / 3.79 / 5.63 / 4.80. |
-| The same banner for one that ended early | 10.70 / 12.14 / 14.87 / 15.11, 6.98 / 6.10 / 11.34 / 10.54, see note | The fill is Warning at 20%. The link: 7.75 / 5.88 / 11.23 / 10.20. Warning on it is for the symbol: 5.91 / 4.71 / 8.63 / 6.10. |
+| Warning in the page: title, words, on its fill over Background | 10.70 / 12.14 / 14.87 / 15.11, 6.98 / 6.10 / 11.34 / 10.54 | The fill is Warning at 20%. Warning on it is for the symbol: 5.91 / 4.71 / 8.63 / 6.10. |
 | Trace: middle line, frame, against Background | 1.32 / 1.24 / 6.74 / 7.08, 1.37 / 1.18 / 2.41 / 2.84 | Decoration. With increased contrast the line is AccentDeep. |
 | Trace: bars from old to new, against Background | 2.23 / 1.73, 4.70 / 3.02, 5.56 / 3.53, 7.05 / 4.52 | Dark / light. 12.45 / 10.20 with increased contrast, without opacity. The state is always said in words too. |
 | Trace: head; still level and its rail, against Background | 8.18 / 5.37 / 12.45 / 10.20; 6.40 / 4.07 / 12.45 / 10.20, 1.22 / 1.17 / 1.18 / 1.23 | |

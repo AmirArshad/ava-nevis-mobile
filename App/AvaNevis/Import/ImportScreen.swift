@@ -233,7 +233,10 @@ private struct ImportContent: View {
 
     private func noticeView(_ content: RecordNoticeContent) -> some View {
         let id: RecordingID? = if case .saved(let saved) = model.result { saved.recording.recordingID } else { nil }
-        return NoticeView(content: content, recordingID: id, dismiss: { model.dismissResult() })
+        // As wide as the two buttons below it, the row and the card alike.
+        return NoticeView(content: content, recordingID: id, width: Self.buttonWidth, dismiss: { model.dismissResult() })
+            .frame(maxWidth: content.place == .card && !isLarge ? Self.buttonWidth : nil)
+            .frame(maxWidth: .infinity)
             .accessibilityFocused($isResultFocused)
     }
 }

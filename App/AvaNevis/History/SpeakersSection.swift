@@ -59,7 +59,7 @@ struct SpeakersSection: View {
             }
         }
         .padding(AvaTheme.groupGap)
-        .background(AvaTheme.surface, in: .rect(cornerRadius: AvaTheme.contentRadius))
+        .noticeShell()
     }
 
     private func note(_ job: SpeakerJobState) -> String? {
@@ -106,8 +106,7 @@ struct SpeakersSection: View {
     }
 }
 
-/// Flat and low, like the note of a saved recording. All of it opens the setup; only the
-/// cross does not.
+/// On the surface of a notice. All of it opens the setup; only the cross does not.
 private struct SpeakerOffer: View {
     let open: () -> Void
     let dismiss: () -> Void
@@ -135,11 +134,8 @@ private struct SpeakerOffer: View {
             .fixedSize(horizontal: false, vertical: true)
             .padding(AvaTheme.groupGap)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(AvaTheme.bannerFill, in: .rect(cornerRadius: AvaTheme.contentRadius))
-            .overlay { RoundedRectangle(cornerRadius: AvaTheme.contentRadius).strokeBorder(AvaTheme.bannerEdge, lineWidth: 1) }
-            .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(NoticeButtonStyle())
         .overlay(alignment: .topTrailing) {
             Button("Dismiss speaker suggestion permanently", systemImage: "xmark", action: dismiss)
                 .labelStyle(.iconOnly)
@@ -152,7 +148,8 @@ private struct SpeakerOffer: View {
     private var detail: String {
         let purpose = String(localized: "See who spoke when. Runs on this \(HistoryText.device).")
         guard let bytes else { return purpose }
-        return purpose + " " + String(localized: "Download size: \(bytes, format: .byteCount(style: .file))") + "."
+        // The size on a line of its own, not broken off the sentence.
+        return purpose + "\n" + String(localized: "Download size: \(bytes, format: .byteCount(style: .file))") + "."
     }
 }
 

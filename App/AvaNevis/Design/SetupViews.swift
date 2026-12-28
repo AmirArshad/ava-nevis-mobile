@@ -38,7 +38,7 @@ struct InfoCard<Actions: View>: View {
         .padding(AvaTheme.inset)
         .frame(maxWidth: .infinity, alignment: .leading)
         .foregroundStyle(AvaTheme.ink)
-        .background(AvaTheme.surface, in: .rect(cornerRadius: AvaTheme.contentRadius))
+        .noticeShell()
         .accessibilityElement(children: .contain)
     }
 }
