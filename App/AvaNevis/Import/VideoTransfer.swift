@@ -48,13 +48,10 @@ extension VideoTransfer {
     init(_ item: PhotosPickerItem) {
         load = { inbox, progress in
             HandedOverVideo.inbox.withLock { $0 = inbox }
-            defer { HandedOverVideo.inbox.withLock { if $0 == inbox { $0 = nil } } }
+            defer { HandedOverVideo.stopTaking(into: inbox) }
             let video = try await CancellableAnswer<HandedOverVideo>.wait { answer in
                 let transfer = item.loadTransferable(type: HandedOverVideo.self) { result in
-                    answer.finish(result.flatMap { video in
-                        video.map { .success($0) }
-                            ?? .failure(ImportFailure.notFetched(.photos, reason: ImportWording.nothingHandedOver))
-                    })
+                    HandedOverVideo.hand(result, to: answer)
                 }
                 let watch = transfer.observe(\.fractionCompleted) { transfer, _ in
                     if !transfer.isIndeterminate, transfer.fractionCompleted > 0 { progress(transfer.fractionCompleted) }
@@ -65,7 +62,7 @@ extension VideoTransfer {
                     transfer.cancel()
                 }
             }
-            return try video.file.get()
+            return try video.claim(in: inbox)
         }
     }
 }
@@ -79,6 +76,38 @@ struct HandedOverVideo: Transferable, Sendable {
     /// The folder of the transfer that is running. The closure cannot be given anything, and
     /// there is one import at a time. `nil` when nobody waits for a video any more.
     static let inbox = Mutex<URL?>(nil)
+
+    static func stopTaking(into folder: URL) {
+        inbox.withLock { if $0 == folder { $0 = nil } }
+    }
+
+    /// Passes on what Photos answered. A video for a transfer that was given up can have gone
+    /// into the folder of the next one, and is removed at once.
+    static func hand(_ result: Result<HandedOverVideo?, any Error>, to answer: CancellableAnswer<HandedOverVideo>) {
+        let isTaken = answer.finish(result.flatMap { video in
+            video.map { .success($0) }
+                ?? .failure(ImportFailure.notFetched(.photos, reason: ImportWording.nothingHandedOver))
+        })
+        // The folder that `take` made for this video alone.
+        if !isTaken, case .success(let video?) = result, case .success(let file) = video.file {
+            try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+        }
+    }
+
+    /// The transfer that is awaited has its video: no further one is taken into the inbox, and
+    /// whatever else arrived there goes.
+    func claim(in inbox: URL) throws -> URL {
+        let file = try file.get()
+        Self.stopTaking(into: inbox)
+        let own = file.deletingLastPathComponent()
+        // Only when the video is where `take` puts one, so that it is never removed itself.
+        guard own.deletingLastPathComponent().lastPathComponent == inbox.lastPathComponent else { return file }
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: inbox.path(percentEncoded: false))) ?? []
+        for name in names where name != own.lastPathComponent {
+            try? FileManager.default.removeItem(at: inbox.appending(path: name))
+        }
+        return file
+    }
 
     static var transferRepresentation: some TransferRepresentation {
         // Not in place: every video failed on an iPhone that way, probably because the original
@@ -95,7 +124,8 @@ struct HandedOverVideo: Transferable, Sendable {
 
     /// Keeps the file's name. A copy is moved. An original is never moved but cloned, which
     /// takes no room on the same volume. Where the system allows neither, the content is read.
-    /// - Parameter isWanted: asked while the content is read, which can take long.
+    /// - Parameter isWanted: asked while the content is read, which can take long, and once
+    ///   the video is in place. A video that is not wanted does not stay.
     static func take(
         _ file: URL, isOriginal: Bool, into inbox: URL, isWanted: () -> Bool = { true }
     ) throws(ImportError) -> URL {
@@ -104,18 +134,29 @@ struct HandedOverVideo: Transferable, Sendable {
         let copy = folder.appending(path: file.lastPathComponent, directoryHint: .notDirectory)
         let source = file.path(percentEncoded: false), target = copy.path(percentEncoded: false)
         guard mkdir(folder.path(percentEncoded: false), 0o700) == 0 else { throw refusal("folder", errno) }
+        try bring(file, isOriginal: isOriginal, from: source, to: target, isWanted)
+        guard isWanted() else {
+            try? FileManager.default.removeItem(at: folder)
+            throw .cancelled
+        }
+        return copy
+    }
+
+    private static func bring(
+        _ file: URL, isOriginal: Bool, from source: String, to target: String, _ isWanted: () -> Bool
+    ) throws(ImportError) {
         let hasAccess = file.startAccessingSecurityScopedResource()
         defer { if hasAccess { file.stopAccessingSecurityScopedResource() } }
         var facts = stat()
         // A link would be taken instead of the video it leads to.
         if lstat(source, &facts) == 0, facts.st_mode & S_IFMT == S_IFREG {
             if !isOriginal {
-                if rename(source, target) == 0 { unlock(target); return copy }
+                if rename(source, target) == 0 { unlock(target); return }
                 let code = errno
                 VideoTransfer.log.notice("Video from Photos could not be moved: errno \(code)")
             }
             // It also copies what the system keeps about the file, and fails when it may not read that.
-            if copyfile(source, target, nil, copyfile_flags_t(COPYFILE_CLONE)) == 0 { unlock(target); return copy }
+            if copyfile(source, target, nil, copyfile_flags_t(COPYFILE_CLONE)) == 0 { unlock(target); return }
             let code = errno
             if code == ENOSPC || code == EDQUOT { throw refusal("clone", code) }
             VideoTransfer.log.notice("Video from Photos could not be cloned: errno \(code)")
@@ -126,7 +167,6 @@ struct HandedOverVideo: Transferable, Sendable {
             unlink(target)
             throw error
         }
-        return copy
     }
 
     /// A locked video would stay locked in the inbox, and could never be removed from there.

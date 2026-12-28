@@ -223,6 +223,75 @@ import UniformTypeIdentifiers
         #expect(try FileManager.default.subpathsOfDirectory(atPath: inbox.path).filter { $0.hasSuffix("MP4") }.isEmpty)
     }
 
+    private func handOverFolder() throws -> URL {
+        let root = FileManager.default.temporaryDirectory.appending(path: "HandOver-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root.appending(path: "Inbox"), withIntermediateDirectories: true)
+        return root
+    }
+
+    private func video(_ name: String, in root: URL) throws -> URL {
+        let video = root.appending(path: name)
+        try Data(name.utf8).write(to: video)
+        return video
+    }
+
+    @Test func aVideoForATransferThatWasGivenUpGoesAtOnce() async throws {
+        let root = try handOverFolder(), inbox = root.appending(path: "Inbox", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let copy = try HandedOverVideo.take(video("Late.MP4", in: root), isOriginal: true, into: inbox)
+
+        let asked = ImportSystem.Value<CancellableAnswer<HandedOverVideo>?>(nil)
+        let waiting = Task { try await CancellableAnswer<HandedOverVideo>.wait { asked.value = $0 } }
+        #expect(await eventually { asked.value != nil })
+        waiting.cancel()
+        _ = await waiting.result
+        HandedOverVideo.hand(.success(HandedOverVideo(file: .success(copy))), to: try #require(asked.value))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: inbox.path).isEmpty)
+    }
+
+    @Test func aVideoThatIsAwaitedStaysInTheInbox() async throws {
+        let root = try handOverFolder(), inbox = root.appending(path: "Inbox", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let copy = try HandedOverVideo.take(video("Film.MP4", in: root), isOriginal: true, into: inbox)
+        let answer = try await CancellableAnswer<HandedOverVideo>.wait {
+            HandedOverVideo.hand(.success(HandedOverVideo(file: .success(copy))), to: $0)
+        }
+        #expect(try answer.file.get() == copy)
+        #expect(FileManager.default.fileExists(atPath: copy.path))
+    }
+
+    @Test func theAwaitedVideoIsAloneInItsInbox() throws {
+        let root = try handOverFolder(), inbox = root.appending(path: "Inbox", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        // The same name twice, as two recordings of a screen can have it.
+        let earlier = try HandedOverVideo.take(video("Film.MP4", in: root), isOriginal: true, into: inbox)
+        let file = try HandedOverVideo.take(video("Film.MP4", in: root), isOriginal: true, into: inbox)
+        let outside = try video("Outside.MP4", in: root)
+
+        #expect(try HandedOverVideo(file: .success(file)).claim(in: inbox) == file)
+        #expect(try Data(contentsOf: file) == Data("Film.MP4".utf8))
+        #expect(!FileManager.default.fileExists(atPath: earlier.path))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: inbox.path).count == 1)
+        #expect(FileManager.default.fileExists(atPath: outside.path))
+
+        // A file that lies somewhere else removes nothing.
+        #expect(try HandedOverVideo(file: .success(outside)).claim(in: inbox) == outside)
+        #expect(FileManager.default.fileExists(atPath: file.path))
+        #expect(FileManager.default.fileExists(atPath: outside.path))
+    }
+
+    @Test func aVideoThatIsNotWantedOnceItIsInPlaceDoesNotStay() throws {
+        let root = try handOverFolder(), inbox = root.appending(path: "Inbox", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for isOriginal in [true, false] {
+            let file = try video("Film.MP4", in: root)
+            #expect(throws: ImportError.cancelled) {
+                try HandedOverVideo.take(file, isOriginal: isOriginal, into: inbox) { false }
+            }
+            #expect(try FileManager.default.contentsOfDirectory(atPath: inbox.path).isEmpty)
+        }
+    }
+
     @Test func aLockedVideoCanBeRemovedFromTheInbox() throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "HandOver-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

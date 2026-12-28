@@ -89,14 +89,16 @@ final class CancellableAnswer<Value: Sendable>: Sendable {
         if isCancelled { stop() }
     }
 
-    /// Only the first answer counts.
-    func finish(_ result: Result<Value, any Error>) {
+    /// Only the first answer counts. - Returns: whether somebody was still waiting for it.
+    @discardableResult
+    func finish(_ result: Result<Value, any Error>) -> Bool {
         let continuation = state.withLock { state in
             state.stop = nil
             defer { state.continuation = nil }
             return state.continuation
         }
         continuation?.resume(with: result)
+        return continuation != nil
     }
 
     private func cancel() {
