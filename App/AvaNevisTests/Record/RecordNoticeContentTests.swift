@@ -22,7 +22,8 @@ import Testing
     struct Saved: Sendable, CustomTestStringConvertible {
         var outcome: TranscriptionOutcome?
         var line: String?
-        var symbol: String
+        /// Only for what went wrong.
+        var symbol: String?
         var tone: StatusLine.Tone
         /// After the title.
         var spoken: String
@@ -30,26 +31,26 @@ import Testing
     }
 
     static let states: [Saved] = [
-        .init(outcome: nil, line: nil, symbol: "checkmark.circle", tone: .success, spoken: ""),
-        .init(outcome: job(.waiting(.queued)), line: "Waiting to transcribe", symbol: "clock", tone: .neutral,
+        .init(outcome: nil, line: nil, tone: .neutral, spoken: ""),
+        .init(outcome: job(.waiting(.queued)), line: "Waiting to transcribe", tone: .neutral,
               spoken: " Waiting to transcribe on this iPhone with Parakeet v3."),
-        .init(outcome: job(.waiting(.deviceBusy)), line: "Waiting to transcribe", symbol: "clock", tone: .neutral,
+        .init(outcome: job(.waiting(.deviceBusy)), line: "Waiting to transcribe", tone: .neutral,
               spoken: " Waiting to transcribe on this iPhone with Parakeet v3."),
-        .init(outcome: job(.waiting(.needsModelSetup)), line: "Set up Parakeet v3 to transcribe", symbol: "gearshape",
+        .init(outcome: job(.waiting(.needsModelSetup)), line: "Set up Parakeet v3 to transcribe",
               tone: .neutral, spoken: " Waiting to be transcribed. Set up Parakeet v3 in Settings first."),
-        .init(outcome: job(.waiting(.appNotActive)), line: "Transcription paused", symbol: "pause.circle", tone: .neutral,
+        .init(outcome: job(.waiting(.appNotActive)), line: "Transcription paused", tone: .neutral,
               spoken: " Transcription paused. Continues while AvaNevis is open."),
-        .init(outcome: job(.preparing), line: "Transcribing…", symbol: "hourglass", tone: .neutral,
+        .init(outcome: job(.preparing), line: "Transcribing…", tone: .neutral,
               spoken: " Transcribing on this iPhone with Parakeet v3."),
-        .init(outcome: job(.running(fraction: 0.4)), line: "Transcribing…", symbol: "hourglass", tone: .neutral,
+        .init(outcome: job(.running(fraction: 0.4)), line: "Transcribing…", tone: .neutral,
               spoken: " Transcribing on this iPhone with Parakeet v3."),
-        .init(outcome: job(.completed), line: "Transcript ready", symbol: "checkmark.circle", tone: .success,
+        .init(outcome: job(.completed), line: "Transcript ready", tone: .neutral,
               spoken: " Transcribed on this iPhone with Parakeet v3."),
-        .init(outcome: .noSpeech, line: "No speech transcribed", symbol: "text.bubble", tone: .neutral,
+        .init(outcome: .noSpeech, line: "No speech transcribed", tone: .neutral,
               spoken: " No speech transcribed."),
-        .init(outcome: .audioOnly, line: "Audio only", symbol: "waveform", tone: .neutral,
+        .init(outcome: .audioOnly, line: "Audio only", tone: .neutral,
               spoken: " Audio only, not transcribed."),
-        .init(outcome: .noEngine, line: "Choose an engine to transcribe", symbol: "gearshape", tone: .neutral,
+        .init(outcome: .noEngine, line: "Choose an engine to transcribe", tone: .neutral,
               spoken: " Not transcribed yet. Choose an engine in Settings."),
         .init(outcome: job(.failed(code: "E", message: "No room.")), line: "Transcription failed",
               symbol: "exclamationmark.triangle", tone: .warning, spoken: " Transcription failed. No room."),
@@ -61,7 +62,7 @@ import Testing
     ]
 
     @Test(arguments: states)
-    func aSavedRecordingIsOneRowWithOneSymbol(state: Saved) {
+    func aSavedRecordingIsOneRowAndOnlyAProblemHasASymbol(state: Saved) {
         let shown = content(.stopped, state.outcome)
         #expect(shown.place == .row)
         #expect(shown.title == "Recording saved")

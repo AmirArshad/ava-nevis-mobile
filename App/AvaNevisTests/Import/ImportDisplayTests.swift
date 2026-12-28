@@ -136,7 +136,7 @@ import UniformTypeIdentifiers
         let plain = content(.queued(engine: "P", state: .waiting(.queued)))
         #expect(plain.place == .row)
         #expect(plain.tone == .neutral)
-        #expect(plain.symbol == "clock")
+        #expect(plain.symbol == nil)
         #expect(plain.title == "Import saved")
         #expect(plain.line == "Waiting to transcribe")
         #expect(plain.spoken == "Import saved. Waiting to transcribe on this iPhone with P.")
@@ -145,7 +145,7 @@ import UniformTypeIdentifiers
 
         let unknown = content(nil, canOpenHistory: false)
         #expect(unknown.line == nil)
-        #expect(unknown.symbol == "checkmark.circle")
+        #expect(unknown.symbol == nil)
         #expect(unknown.spoken == "Import saved.")
         #expect(unknown.actions == [.dismiss])
 

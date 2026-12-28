@@ -15,8 +15,6 @@ struct RecordNoticeContent: Equatable {
 
     var place: Place
     var tone: StatusLine.Tone
-    /// One, for the most important thing.
-    var symbol: String
     var title: String
     /// The second line of a row, and what a card says below its title.
     var line: String?
@@ -28,6 +26,15 @@ struct RecordNoticeContent: Equatable {
     /// The error itself, behind a tap.
     var technical: String?
 
+    /// Only what went wrong has one. A good or ordinary result is said by its words, and needs
+    /// no tick beside the cross.
+    var symbol: String? {
+        switch tone {
+        case .neutral, .success: nil
+        case .warning, .error, .recording: tone.symbol
+        }
+    }
+
     /// Where a row leads.
     static var openHint: String { String(localized: "Open in History") }
 
@@ -35,7 +42,7 @@ struct RecordNoticeContent: Equatable {
         _ tone: StatusLine.Tone, title: String, detail: String, actions: [Action], technical: String? = nil
     ) -> RecordNoticeContent {
         RecordNoticeContent(
-            place: .card, tone: tone, symbol: tone.symbol, title: title, line: detail, detail: detail,
+            place: .card, tone: tone, title: title, line: detail, detail: detail,
             spoken: "\(title) \(detail)", actions: actions, technical: technical
         )
     }
@@ -52,8 +59,7 @@ struct RecordNoticeContent: Equatable {
         if let caution, case .notQueued = outcome, let row { line = "\(caution.line)\n\(row.line)" }
         return RecordNoticeContent(
             place: .row,
-            tone: caution != nil ? .warning : row?.tone ?? .success,
-            symbol: caution != nil ? StatusLine.Tone.warning.symbol : row?.symbol ?? StatusLine.Tone.success.symbol,
+            tone: caution != nil ? .warning : row?.tone ?? .neutral,
             title: title,
             line: line,
             detail: caution?.detail,
@@ -66,32 +72,21 @@ struct RecordNoticeContent: Equatable {
     private struct Row {
         var line: String
         var tone: StatusLine.Tone = .neutral
-        var symbol: String
 
         init(_ outcome: TranscriptionOutcome) {
             switch outcome {
-            case .audioOnly:
-                (line, symbol) = (String(localized: "Audio only"), "waveform")
-            case .noEngine:
-                (line, symbol) = (String(localized: "Choose an engine to transcribe"), "gearshape")
-            case .noSpeech:
-                (line, symbol) = (String(localized: "No speech transcribed"), "text.bubble")
-            case .notQueued(let reason):
-                (line, symbol, tone) = (String(localized: "Not transcribed. \(reason)"), StatusLine.Tone.warning.symbol, .warning)
+            case .audioOnly: line = String(localized: "Audio only")
+            case .noEngine: line = String(localized: "Choose an engine to transcribe")
+            case .noSpeech: line = String(localized: "No speech transcribed")
+            case .notQueued(let reason): (line, tone) = (String(localized: "Not transcribed. \(reason)"), .warning)
             case .queued(let engine, let state):
                 switch state {
-                case .waiting(.needsModelSetup):
-                    (line, symbol) = (String(localized: "Set up \(engine) to transcribe"), "gearshape")
-                case .waiting(.appNotActive):
-                    (line, symbol) = (String(localized: "Transcription paused"), "pause.circle")
-                case .waiting:
-                    (line, symbol) = (String(localized: "Waiting to transcribe"), "clock")
-                case .preparing, .running:
-                    (line, symbol) = (String(localized: "Transcribing…"), "hourglass")
-                case .completed:
-                    (line, symbol, tone) = (String(localized: "Transcript ready"), StatusLine.Tone.success.symbol, .success)
-                case .failed:
-                    (line, symbol, tone) = (String(localized: "Transcription failed"), StatusLine.Tone.warning.symbol, .warning)
+                case .waiting(.needsModelSetup): line = String(localized: "Set up \(engine) to transcribe")
+                case .waiting(.appNotActive): line = String(localized: "Transcription paused")
+                case .waiting: line = String(localized: "Waiting to transcribe")
+                case .preparing, .running: line = String(localized: "Transcribing…")
+                case .completed: line = String(localized: "Transcript ready")
+                case .failed: (line, tone) = (String(localized: "Transcription failed"), .warning)
                 }
             }
         }

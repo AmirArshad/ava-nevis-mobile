@@ -18,35 +18,58 @@ struct NoticeButtonStyle: ButtonStyle {
     }
 }
 
-/// What happened, and in a second line what became of it.
+/// What happened, and in a second line what became of it, centred between two columns of equal
+/// width: the cross goes into the first, and the chevron into the second.
 private struct NoticeRow: View {
     let content: RecordNoticeContent
     let opens: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack(spacing: AvaTheme.gap) {
-            HStack(alignment: .firstTextBaseline, spacing: AvaTheme.gap) {
-                RowSymbol(name: content.symbol).foregroundStyle(content.tone.color).font(.subheadline)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(content.title).font(.subheadline.weight(.semibold)).foregroundStyle(AvaTheme.ink)
-                    if let line = content.line {
-                        Text(line).font(.footnote).foregroundStyle(AvaTheme.secondary)
-                    }
+        Group {
+            // The largest text needs the whole width, below the cross and the chevron.
+            if typeSize.isAccessibilitySize {
+                VStack(spacing: 0) {
+                    chevron.frame(maxWidth: .infinity, alignment: .trailing)
+                    words.padding([.horizontal, .bottom], AvaTheme.groupGap)
+                }
+            } else {
+                HStack(spacing: 0) {
+                    Color.clear.frame(width: AvaTheme.target, height: 0)
+                    words.padding(.vertical, AvaTheme.gap)
+                    chevron
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if opens {
-                Image(systemName: "chevron.forward")
-                    .font(.footnote.weight(.semibold)).foregroundStyle(AvaTheme.strong)
-                    .accessibilityHidden(true)
-            }
         }
-        .multilineTextAlignment(.leading)
         .fixedSize(horizontal: false, vertical: true)
         .contentTransition(.opacity)
-        .padding(.horizontal, AvaTheme.groupGap)
-        .padding(.vertical, AvaTheme.gap)
         .frame(minHeight: NoticeView.rowHeight)
+    }
+
+    private var words: some View {
+        VStack(spacing: 2) {
+            HStack(alignment: .firstTextBaseline, spacing: AvaTheme.small) {
+                if let symbol = content.symbol {
+                    Image(systemName: symbol).foregroundStyle(content.tone.color)
+                }
+                Text(content.title).fontWeight(.semibold).foregroundStyle(AvaTheme.ink)
+            }
+            .font(.subheadline)
+            if let line = content.line {
+                Text(line).font(.footnote).foregroundStyle(AvaTheme.secondary)
+            }
+        }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+    }
+
+    /// Its column stays when there is nothing to open, so that the words keep the axis.
+    private var chevron: some View {
+        Image(systemName: "chevron.forward")
+            .font(.footnote.weight(.semibold)).foregroundStyle(AvaTheme.strong)
+            .frame(width: AvaTheme.target, height: AvaTheme.target)
+            .opacity(opens ? 1 : 0)
+            .accessibilityHidden(true)
     }
 }
 
@@ -56,8 +79,6 @@ struct NoticeView: View {
     let content: RecordNoticeContent
     /// What the row opens.
     let recordingID: RecordingID?
-    /// Of the row, with standard text.
-    var width = NoticeView.rowWidth
     let dismiss: () -> Void
     var showRecovery: () -> Void = {}
     @Environment(\.openRecording) private var openRecording
@@ -70,10 +91,9 @@ struct NoticeView: View {
     @State private var showsDetails = false
     #endif
 
-    static let rowWidth: CGFloat = 276
+    /// With standard text. The page may leave less.
+    static let rowWidth: CGFloat = 320
     static let rowHeight: CGFloat = 56
-    /// What the cross needs beside a row, less what the page leaves at its edge.
-    private static let crossRoom = AvaTheme.target + AvaTheme.small - AvaTheme.inset
 
     var body: some View {
         Group {
@@ -95,34 +115,18 @@ struct NoticeView: View {
 
     // MARK: Row
 
-    /// The row stands on the axis of the page, and the cross beside it. Where there is no room
-    /// beside it, and with the largest text, the cross stands above its end.
-    @ViewBuilder private var row: some View {
-        if typeSize.isAccessibilitySize {
-            stackedRow
-        } else {
-            ViewThatFits(in: .horizontal) {
-                opening
-                    .frame(width: width)
-                    .overlay(alignment: .trailing) {
-                        cross.alignmentGuide(.trailing) { $0[.leading] - AvaTheme.small }
-                    }
-                    .padding(.horizontal, Self.crossRoom)
-                stackedRow.frame(maxWidth: width)
+    /// The whole block stands on the axis of the page, with nothing beside it.
+    private var row: some View {
+        opening
+            .overlay(alignment: typeSize.isAccessibilitySize ? .topLeading : .leading) {
+                // Read after the row, though it stands before its words.
+                cross.accessibilitySortPriority(-1)
             }
-        }
+            .frame(maxWidth: typeSize.isAccessibilitySize ? .infinity : Self.rowWidth)
+            .accessibilityElement(children: .contain)
     }
 
-    private var stackedRow: some View {
-        VStack(alignment: .trailing, spacing: 0) {
-            // Read after the row, though it stands above.
-            cross.accessibilitySortPriority(-1)
-            opening
-        }
-        .accessibilityElement(children: .contain)
-    }
-
-    /// All of it opens the recording.
+    /// All of it but the cross opens the recording.
     @ViewBuilder private var opening: some View {
         if content.actions.contains(.openInHistory) {
             Button { if let recordingID { openRecording?(recordingID) } } label: {
@@ -145,7 +149,7 @@ struct NoticeView: View {
         VStack(alignment: .leading, spacing: AvaTheme.gap) {
             VStack(alignment: .leading, spacing: AvaTheme.small) {
                 HStack(alignment: .firstTextBaseline, spacing: AvaTheme.gap) {
-                    RowSymbol(name: content.symbol).foregroundStyle(content.tone.color)
+                    if let symbol = content.symbol { RowSymbol(name: symbol).foregroundStyle(content.tone.color) }
                     Text(content.title).accessibilityAddTraits(.isHeader)
                 }
                 .font(.headline)

@@ -200,7 +200,7 @@ private struct ImportContent: View {
         .frame(maxWidth: .infinity)
     }
 
-    static let buttonWidth: CGFloat = 320
+    static let buttonWidth = NoticeView.rowWidth
     /// Of the two buttons together.
     @ScaledMetric private var buttonsHeight: CGFloat = 140
     /// A card with one sentence. A phone on its side has no middle to speak of.
@@ -234,7 +234,7 @@ private struct ImportContent: View {
     private func noticeView(_ content: RecordNoticeContent) -> some View {
         let id: RecordingID? = if case .saved(let saved) = model.result { saved.recording.recordingID } else { nil }
         // As wide as the two buttons below it, the row and the card alike.
-        return NoticeView(content: content, recordingID: id, width: Self.buttonWidth, dismiss: { model.dismissResult() })
+        return NoticeView(content: content, recordingID: id, dismiss: { model.dismissResult() })
             .frame(maxWidth: content.place == .card && !isLarge ? Self.buttonWidth : nil)
             .frame(maxWidth: .infinity)
             .accessibilityFocused($isResultFocused)
