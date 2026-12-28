@@ -223,6 +223,34 @@ import UniformTypeIdentifiers
         #expect(try FileManager.default.subpathsOfDirectory(atPath: inbox.path).filter { $0.hasSuffix("MP4") }.isEmpty)
     }
 
+    /// Rename and clone are both refused, so the content of the copy that Photos made is read.
+    @Test func aCopyThatCanBeNeitherMovedNorClonedIsRead() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "HandOver-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let shut = root.appending(path: "Shut", directoryHint: .isDirectory), inbox = root.appending(path: "Inbox", directoryHint: .isDirectory)
+        let video = shut.appending(path: "Closed.MP4")
+        defer {
+            chmod(shut.path, 0o700)
+            acl_set_file(video.path, ACL_TYPE_EXTENDED, acl_init(0))
+            try? FileManager.default.removeItem(at: root)
+        }
+        for folder in [shut, inbox] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        let content = Data((0 ..< 2_500_000).map { UInt8(truncatingIfNeeded: $0 &* 31) })
+        try content.write(to: video)
+        #expect(setxattr(video.path, "test", "1", 1, 0, 0) == 0)
+        let rules = try #require(acl_from_text("!#acl 1\ngroup:ABCDEFAB-CDEF-ABCD-EFAB-CDEF0000000C:everyone:12:deny:readextattr\n"))
+        defer { acl_free(UnsafeMutableRawPointer(rules)) }
+        #expect(acl_set_file(video.path, ACL_TYPE_EXTENDED, rules) == 0)
+        // Nothing can be moved out of it.
+        #expect(chmod(shut.path, 0o500) == 0)
+        #expect(rename(video.path, inbox.appending(path: "Moved").path) != 0)
+        #expect(copyfile(video.path, inbox.appending(path: "Clone").path, nil, copyfile_flags_t(COPYFILE_CLONE)) != 0)
+        unlink(inbox.appending(path: "Clone").path)
+
+        let copy = try HandedOverVideo.take(video, isOriginal: false, into: inbox)
+        #expect(try Data(contentsOf: copy) == content)
+        #expect(try Data(contentsOf: video) == content, "the original is still there")
+    }
+
     private func handOverFolder() throws -> URL {
         let root = FileManager.default.temporaryDirectory.appending(path: "HandOver-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: root.appending(path: "Inbox"), withIntermediateDirectories: true)
