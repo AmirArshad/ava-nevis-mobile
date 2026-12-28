@@ -52,6 +52,7 @@ import Testing
         let run = EngineRun(engine: .parakeetV3, engineLabel: "Parakeet v3", model: "m", requestedCompute: "all",
                             deviceModel: "", osVersion: "", appVersion: "", completedAt: .now)
         await bench.library.set(Transcript(segments: [], language: nil, duration: 1, engineRun: run), for: id)
+        await bench.queue.set(.completed)
         bench.queue.updates.send(.init(recordingID: id, engine: .parakeetV3, state: .completed))
         #expect(await eventually { bench.saved?.transcription == .noSpeech })
 
