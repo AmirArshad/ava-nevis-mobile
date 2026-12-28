@@ -242,6 +242,16 @@ private let total: Int64 = 632_169_729
         #expect(await script.models.removeCalls == 1)
     }
 
+    @Test func theFilesOfAModelInUseAreNotChecked() async {
+        let script = SettingsScript(models: ScriptedModelStore(.ready))
+        let busy = makeModel(script, isInUse: true)
+        await busy.perform(.checkFiles)
+        #expect(await script.models.checkCalls == 0)
+        #expect(busy.notice == "Model is transcribing. Wait until it finishes to check it.")
+        await makeModel(script).perform(.checkFiles)
+        #expect(await script.models.checkCalls == 1)
+    }
+
     @Test func aBusyStoreIsSaidInWords() async {
         let script = SettingsScript(models: ScriptedModelStore(.ready))
         await script.models.setRemoveError(.busy)
@@ -280,6 +290,14 @@ private let total: Int64 = 632_169_729
         #expect(!script.preferences.findsSpeakersAutomatically, "nothing was removed")
         await model(script).perform(.remove)
         #expect(script.preferences.findsSpeakersAutomatically)
+    }
+
+    @Test func theFilesAreNotCheckedWhileSpeakersAreFound() async {
+        let script = SettingsScript(models: ScriptedModelStore(.ready))
+        let model = model(script, isInUse: true)
+        await model.perform(.checkFiles)
+        #expect(await script.models.checkCalls == 0)
+        #expect(model.notice == "Finding speakers now. Wait until it finishes to check the models.")
     }
 
     @Test func removingItIsNotAboutTranscribing() async {

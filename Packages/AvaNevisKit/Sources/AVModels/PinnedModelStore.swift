@@ -191,22 +191,27 @@ public actor PinnedModelStore: ModelSetupService {
 
     // MARK: First load
 
-    /// Shows `preparing` while the transcription engine loads the model for the
-    /// first time. The store does not load models and cannot know when that
-    /// starts or ends, so whoever loads tells it. Ignored unless the
-    /// catalogue's set is installed and nothing else is going on: an older set is
-    /// never loaded, so it is never prepared. It is never stored: after a
-    /// restart the state is `ready` again. Until `markReady`, an update, a check
-    /// and a removal of this model answer `busy`.
+    /// Shows `preparing` while an engine loads the model. The store does not load
+    /// models and cannot know when that starts or ends, so whoever loads tells it.
+    /// A check or a removal that is under way is waited for, so that none can end
+    /// between this call and the load. Then ignored unless the catalogue's set may
+    /// be used: an older set is never loaded, and a failed check stays in sight.
+    /// It is never stored: after a restart the state is `ready` again. Until
+    /// `markReady`, an update, a check and a removal of this model answer `busy`.
     public func markPreparing(_ model: ModelID) async {
+        guard let pinned = catalogue[model] else { return }
         await performHousekeeping()
-        guard operations[model] == nil, stateOnDisk(model) == .ready else { return }
+        // Not an install beside an older set: that can take hours, and nothing is loaded meanwhile.
+        while let operation = operations[model], operation.kind != .install || files.currentSet(pinned) != nil {
+            _ = await operation.task.value
+        }
+        guard operations[model] == nil, availableSet(pinned) != nil else { return }
         board.set(.preparing, for: model)
     }
 
     /// Ends `preparing`, also after a load that failed: the files are still
     /// installed. Call `verifyInstalled` if a failed load casts doubt on them.
-    public func markReady(_ model: ModelID) {
+    public func markReady(_ model: ModelID) async {
         guard operations[model] == nil, board.live(model) == .preparing else { return }
         board.clear(model, onDisk: stateOnDisk(model))
     }

@@ -124,7 +124,7 @@ struct ModelSetupPresentation: Hashable {
             notes = [String(localized: "Checking file sizes and fingerprints before use.")]
         case .preparing:
             row = state
-            notes = [String(localized: "Loading on this \(deviceName) for the first time. This may take over a minute.")]
+            notes = [String(localized: "Loading on this \(deviceName). The first time can take over a minute.")]
         case .ready:
             row = state
             notes = [String(localized: "Installed and verified. Works offline.")]
@@ -313,6 +313,12 @@ final class ModelSetupModel {
         case .cancel:
             await setup.cancel(model)
         case .checkFiles:
+            if await isInUse() {
+                notice = findsSpeakers
+                    ? String(localized: "Finding speakers now. Wait until it finishes to check the models.")
+                    : String(localized: "Model is transcribing. Wait until it finishes to check it.")
+                return
+            }
             do {
                 if try await detailsProvider.checkFiles(of: model) {
                     notice = String(localized: "All files verified.")

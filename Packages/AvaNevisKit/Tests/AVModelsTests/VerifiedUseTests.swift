@@ -17,6 +17,68 @@ import Testing
         try FileManager.default.setAttributes([.posixPermissions: readable ? 0o644 : 0], ofItemAtPath: url.path)
     }
 
+    // MARK: While a model is being loaded
+
+    @Test func aModelBeingLoadedIsCheckedForUseButNotOnRequestMovedOrDeleted() async throws {
+        let rig = try await Rig()
+        let model = try rig.publish()
+        try await rig.store(model).install(Rig.id)
+
+        let store = try rig.store(model)
+        let setup: any ModelSetupService = store
+        await setup.markPreparing(Rig.id)
+        #expect(await store.verifiedLocation(of: Rig.id) == rig.installFolder())
+        await #expect(throws: ModelSetupError.busy) { _ = try await store.verifyInstalled(Rig.id) }
+        await #expect(throws: ModelSetupError.busy) { try await store.remove(Rig.id) }
+        #expect(rig.exists(rig.installFolder()))
+        await setup.markReady(Rig.id)
+        #expect(await store.state(of: Rig.id) == .ready)
+        try await store.remove(Rig.id)
+    }
+
+    @Test func aFailedCheckDuringALoadStaysAfterIt() async throws {
+        let rig = try await Rig()
+        let model = try rig.publish()
+        try await rig.store(model).install(Rig.id)
+        try damage(rig)
+
+        let store = try rig.store(model)
+        await store.markPreparing(Rig.id)
+        #expect(await store.verifiedLocation(of: Rig.id) == nil)
+        await store.markReady(Rig.id)
+        #expect(await store.state(of: Rig.id).failureCode == "MODEL_VERIFICATION_FAILED")
+    }
+
+    @Test func aLoadDoesNotHideAnEarlierFailedCheck() async throws {
+        let rig = try await Rig()
+        let model = try rig.publish()
+        try await rig.store(model).install(Rig.id)
+        try setReadable(false, rig)
+        defer { try? setReadable(true, rig) }
+
+        let store = try rig.store(model)
+        #expect(await store.verifiedLocation(of: Rig.id) == nil)
+        await store.markPreparing(Rig.id)
+        await store.markReady(Rig.id)
+        #expect(await store.state(of: Rig.id).failureCode == "MODEL_FILE_ERROR")
+    }
+
+    @Test func aLoadWaitsForACheckThatIsUnderWay() async throws {
+        let rig = try await Rig()
+        let model = try rig.publish()
+        try await rig.store(model).install(Rig.id)
+
+        let store = try rig.store(model)
+        var states = await store.stateStream(of: Rig.id).makeAsyncIterator()
+        #expect(await states.next() == .ready)
+        let check = Task { try await store.verifyInstalled(Rig.id) }
+        #expect(await states.next() == .verifying)
+        await store.markPreparing(Rig.id)
+        #expect(await store.state(of: Rig.id) == .preparing)
+        #expect(try await check.value)
+        await store.markReady(Rig.id)
+    }
+
     @Test func damageSinceTheLastRunIsFoundBeforeUse() async throws {
         let rig = try await Rig()
         let model = try rig.publish()

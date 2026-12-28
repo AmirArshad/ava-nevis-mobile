@@ -14,12 +14,23 @@ import Testing
         var folder: URL?
         var isDamaged = false
         private(set) var verifications = 0
+        /// The marks and the looks at the files, in order.
+        private(set) var calls: [String] = []
+        private var isHeld = false
         let variant: String?
         let states = Broadcaster<ModelSetupState>()
 
         init(variant: String? = "int8-v2") { self.variant = variant }
 
         func damage() { isDamaged = true }
+        /// `verifiedLocation` does not answer until released, also when cancelled.
+        func hold(_ held: Bool) { isHeld = held }
+        func markPreparing(_ model: ModelID) async { calls.append("preparing") }
+        func markReady(_ model: ModelID) async { calls.append("ready") }
+        func set(_ state: ModelSetupState) {
+            current = state
+            states.send(state)
+        }
 
         /// An older set is on the device. Its folder is not offered.
         func requireUpdate() {
@@ -45,7 +56,9 @@ import Testing
         func cancel(_ model: ModelID) {}
         func remove(_ model: ModelID) async throws(ModelSetupError) { Issue.record("The engine must never remove") }
         func installedLocation(of model: ModelID) -> URL? { folder }
-        func verifiedLocation(of model: ModelID) -> URL? {
+        func verifiedLocation(of model: ModelID) async -> URL? {
+            calls.append("verify")
+            while isHeld { await Task.yield() }
             verifications += 1
             return isDamaged ? nil : folder
         }
@@ -229,6 +242,53 @@ import Testing
         await setup.finish(URL(fileURLWithPath: "/nowhere"))
         #expect(await signals.next() != nil)
         for language in [nil, "auto", "de", "de-CH"] { #expect(await engine.availability(language: language) == .ready) }
+    }
+
+    /// A model that is being loaded is installed. An older or missing set is not.
+    @Test func aModelBeingLoadedIsStillAvailable() async {
+        let setup = FakeSetup()
+        let engine = ParakeetEngine(setup: setup, encoder: .corrected)
+        await setup.finish(URL(fileURLWithPath: "/nowhere"))
+        await setup.set(.preparing)
+        #expect(await engine.availability(language: nil) == .ready)
+        for state in [ModelSetupState.updateRequired, .notInstalled, .verifying, .removing] {
+            await setup.set(state)
+            #expect(await engine.availability(language: nil) == .needsSetup)
+        }
+    }
+
+    @Test func theFilesAreMarkedBeforeTheyAreLookedAtAndUnmarkedAfterAFailure() async throws {
+        let folder = try modelFolder(encoderFile: "Encoder_v2.mlmodelc")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // Core ML refuses the empty model folders.
+        let broken = FakeSetup()
+        await broken.finish(folder)
+        await #expect(throws: EngineFailure.self) { _ = try await ParakeetEngine(setup: broken, encoder: .corrected).prepare(language: nil) }
+        #expect(await broken.calls == ["preparing", "verify", "ready"])
+
+        let damaged = FakeSetup()
+        await damaged.damage()
+        await #expect(throws: EngineFailure.modelNotInstalled) { _ = try await ParakeetEngine(setup: damaged, encoder: .corrected).prepare(language: nil) }
+        #expect(await damaged.calls == ["preparing", "verify", "ready"])
+
+        let other = FakeSetup(variant: "int4")
+        await #expect(throws: EngineFailure.self) { _ = try await ParakeetEngine(setup: other, encoder: .corrected).prepare(language: nil) }
+        #expect(await other.calls == ["preparing", "ready"])
+    }
+
+    /// The queue gives up on a load that takes too long. The call itself goes on.
+    @Test func theMarkStaysUntilAnAbandonedLoadHasEnded() async {
+        let setup = FakeSetup()
+        await setup.hold(true)
+        let engine = ParakeetEngine(setup: setup, encoder: .corrected)
+        let load = Task { _ = try await engine.prepare(language: nil) }
+        while await setup.calls.count < 2 { await Task.yield() }
+        load.cancel()
+        for _ in 0..<100 { await Task.yield() }
+        #expect(await setup.calls == ["preparing", "verify"])
+        await setup.hold(false)
+        _ = await load.result
+        #expect(await setup.calls == ["preparing", "verify", "ready"])
     }
 
     @Test func aModelThatFailsItsCheckIsNotLoaded() async {

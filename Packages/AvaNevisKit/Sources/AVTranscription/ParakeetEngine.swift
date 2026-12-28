@@ -191,7 +191,7 @@ actor ParakeetEngine: TranscriptionEngine {
     /// encoder both need setup: neither can be used by this engine.
     func availability(language: String?) async -> EngineAvailability {
         guard Self.supports(language) else { return .unsupportedLanguage }
-        guard await setup.state(of: Self.model) == .ready,
+        guard await setup.state(of: Self.model).isUsable,
               await pinned()?.variant == encoder.rawValue,
               await setup.installedLocation(of: Self.model) != nil
         else { return .needsSetup }
@@ -231,7 +231,17 @@ actor ParakeetEngine: TranscriptionEngine {
     /// another model.
     func loadKey(language: String?) -> String { encoder.fileName }
 
+    /// The files are marked as in use before they are looked at, and until the load
+    /// has really ended, also one the queue has given up on.
     func prepare(language: String?) async throws -> EngineCompute {
+        await setup.markPreparing(Self.model)
+        let result: Result<EngineCompute, any Error>
+        do { result = .success(try await load()) } catch { result = .failure(error) }
+        await setup.markReady(Self.model)
+        return try result.get()
+    }
+
+    private func load() async throws -> EngineCompute {
         let variant = await pinned()?.variant
         guard variant == encoder.rawValue else {
             throw EngineFailure.loadFailed("The pinned model variant is \(variant ?? "unknown"), this engine needs \(encoder.rawValue)")

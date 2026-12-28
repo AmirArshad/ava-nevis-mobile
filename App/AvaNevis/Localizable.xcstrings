@@ -1082,6 +1082,9 @@
     "Finding speakers cancelled" : {
 
     },
+    "Finding speakers now. Wait until it finishes to check the models." : {
+
+    },
     "Finding speakers now. Wait until it finishes to remove the models." : {
 
     },
@@ -1362,7 +1365,7 @@
     "Loading older transcripts" : {
 
     },
-    "Loading on this %@ for the first time. This may take over a minute." : {
+    "Loading on this %@. The first time can take over a minute." : {
 
     },
     "Loading recording" : {
@@ -1471,6 +1474,9 @@
 
     },
     "Model is busy. Try again shortly." : {
+
+    },
+    "Model is transcribing. Wait until it finishes to check it." : {
 
     },
     "Model is transcribing. Wait until it finishes to remove it." : {

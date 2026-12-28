@@ -70,7 +70,7 @@ struct SpeakerSetupScreen: View {
         .navigationTitle("Find speakers")
         .navigationBarTitleDisplayMode(.inline)
         .task {
-            for await state in await services.models.stateStream(of: ModelSetupModel.speakers) { isReady = state == .ready }
+            for await state in await services.models.stateStream(of: ModelSetupModel.speakers) { isReady = state.isUsable }
         }
     }
 }
@@ -97,9 +97,10 @@ struct DownloadSetup: View {
                 if let notice = model.notice { StatusLine(text: notice) }
                 if presentation.showsFacts { consentCard(presentation) }
                 let maintenance = presentation.actions.filter(\.isMaintenance)
-                if model.state == .ready || !maintenance.isEmpty {
+                let isUsable = model.state?.isUsable == true
+                if isUsable || !maintenance.isEmpty {
                     VStack(alignment: .leading, spacing: AvaTheme.groupGap) {
-                        if model.state == .ready { if model.findsSpeakers { speakerSwitch } else { EngineUse(engine: .parakeetV3) } }
+                        if isUsable { if model.findsSpeakers { speakerSwitch } else { EngineUse(engine: .parakeetV3) } }
                         buttons(maintenance)
                     }
                 }

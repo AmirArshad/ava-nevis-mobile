@@ -122,9 +122,24 @@ public protocol ModelSetupService: Sendable {
     /// been hashed in this run of the app. The first call can take seconds.
     /// `nil` if there is no such model or a file is not what was installed.
     func verifiedLocation(of model: ModelID) async -> URL?
+
+    /// Call before `verifiedLocation` when about to load a model, and `markReady`
+    /// once the load has ended, however it ended. In between the state is
+    /// `preparing` and the files are not checked on request, moved or deleted.
+    func markPreparing(_ model: ModelID) async
+
+    func markReady(_ model: ModelID) async
 }
 
 extension ModelSetupService {
     /// For services that hold no files of their own, such as test doubles.
     public func verifiedLocation(of model: ModelID) async -> URL? { await installedLocation(of: model) }
+    public func markPreparing(_ model: ModelID) async {}
+    public func markReady(_ model: ModelID) async {}
+}
+
+extension ModelSetupState {
+    /// The files to use are installed. A model that is being loaded is not one that
+    /// needs setting up.
+    public var isUsable: Bool { self == .ready || self == .preparing }
 }

@@ -120,17 +120,18 @@ struct CommunityOneEngine: SpeakerEngine {
     var requestedCompute: String { SpeakerRuntime.requestedCompute }
 
     func revision() async -> String { await setup.models().first { $0.id == Self.modelID }?.revision ?? "" }
-    func isReady() async -> Bool { await setup.state(of: Self.modelID) == .ready }
+    func isReady() async -> Bool { await setup.state(of: Self.modelID).isUsable }
 
     func turns(in audio: URL, speakers: Int?, progress: @escaping @Sendable (Double) -> Void) async throws -> [SpeakerTurn] {
-        guard let folder = await setup.verifiedLocation(of: Self.modelID) else { throw SpeakerEngineError.notInstalled }
         let samples = try SpeechSamples(decoder.openReader(for: audio))
         defer { samples.close() }
         guard samples.sampleCount > 0 else { return [] }
-        let runtime = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<SpeakerRuntime, any Error>) in
-            // Can block for long, so not on a thread that Swift concurrency shares.
-            DispatchQueue.global(qos: .userInitiated).async { continuation.resume(with: Result { try SpeakerRuntime(folder: folder) }) }
-        }
+        // The files are marked as in use before they are looked at, and until the load has ended.
+        await setup.markPreparing(Self.modelID)
+        let loaded: Result<SpeakerRuntime, any Error>
+        do { loaded = .success(try await load()) } catch { loaded = .failure(error) }
+        await setup.markReady(Self.modelID)
+        let runtime = try loaded.get()
         try Task.checkCancellation()
         do {
             return try await runtime.turns(in: samples, speakers: speakers, progress: progress)
@@ -138,6 +139,14 @@ struct CommunityOneEngine: SpeakerEngine {
             // Whatever it says once it was told to stop.
             try Task.checkCancellation()
             throw error
+        }
+    }
+
+    private func load() async throws -> SpeakerRuntime {
+        guard let folder = await setup.verifiedLocation(of: Self.modelID) else { throw SpeakerEngineError.notInstalled }
+        return try await withCheckedThrowingContinuation { continuation in
+            // Can block for long, so not on a thread that Swift concurrency shares.
+            DispatchQueue.global(qos: .userInitiated).async { continuation.resume(with: Result { try SpeakerRuntime(folder: folder) }) }
         }
     }
 }

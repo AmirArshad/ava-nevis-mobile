@@ -21,6 +21,7 @@ actor ScriptedModelStore: ModelSetupService, ModelSetupDetailsProviding {
     private(set) var installCalls = 0
     private(set) var cancelCalls = 0
     private(set) var removeCalls = 0
+    private(set) var checkCalls = 0
     private(set) var mobileDataAllowed: Bool?
     private let broadcaster = Broadcaster<ModelSetupState>()
 
@@ -84,6 +85,7 @@ actor ScriptedModelStore: ModelSetupService, ModelSetupDetailsProviding {
         return details
     }
     func checkFiles(of model: ModelID) async throws(ModelSetupError) -> Bool {
+        checkCalls += 1
         set(.verifying)
         set(filesAreGood ? .ready : .failed(code: "MODEL_VERIFICATION_FAILED", message: "A file is damaged."))
         if !filesAreGood { throw .verificationFailed(file: "file") }
