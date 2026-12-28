@@ -399,6 +399,14 @@ private func offTheTasks(_ work: @escaping @Sendable () -> Void) async {
         await #expect(throws: ImportError.damaged) { try await app.importer().inspect(file) }
     }
 
+    /// The same chunk in a file that does not need it: its header gives the size of the sound.
+    @Test func aChunkWithTheLongSizeThatIsNotNeeded() async throws {
+        let sound = Made.wav([Made.tone(seconds: 1)])
+        let start = Data("RIFF".utf8) + UInt32(sound.count).little + sound[8..<36]
+        let file = try app.pick(start + Data("ds64".utf8) + UInt32(0).little + sound[36...], as: "Short.wav")
+        #expect(abs(try await app.run(file).duration - 1) < 0.05)
+    }
+
     // MARK: Recordings go first
 
     @Test func aRecordingInTheMiddle() async throws {
