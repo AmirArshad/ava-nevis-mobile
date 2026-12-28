@@ -1,5 +1,5 @@
 #!/bin/sh
-# Tests check-bundle.sh and build.sh, with small apps made in a temporary
+# Tests check-bundle.sh, build.sh and test.sh, with small apps made in a temporary
 # folder and stand-ins for the tools. It takes seconds and builds nothing of ours.
 #
 #   scripts/test-scripts.sh
@@ -280,6 +280,15 @@ for argument in SYMROOT=/x BUILD_DIR=/x CONFIGURATION_BUILD_DIR=/x 'SYMROOT[sdk=
     build elsewhere 2 "does not look for it" "$argument" /x
 done
 build elsewhere 0 "$ok" OBJROOT=/x
+
+# test.sh, with tests of the scripts that hang.
+mkdir -p "$tmp/hanging/scripts" "$tmp/hanging/bin"
+cp "$scripts/test.sh" "$scripts/common.sh" "$scripts/with-limit.py" "$tmp/hanging/scripts"
+printf '#!/bin/sh\nsleep 20\n' >"$tmp/hanging/scripts/test-scripts.sh"
+printf '#!/bin/sh\nexit 0\n' >"$tmp/hanging/bin/swift"
+chmod +x "$tmp/hanging/scripts/test-scripts.sh" "$tmp/hanging/bin/swift"
+expect "test.sh stops tests of the scripts that hang" 124 "" env PATH="$tmp/hanging/bin:$PATH" \
+    AVANEVIS_TIME_LIMIT=1 "$tmp/hanging/scripts/test.sh" host
 
 echo "test-scripts: $((cases - failures)) of $cases cases passed"
 [ "$failures" -eq 0 ]

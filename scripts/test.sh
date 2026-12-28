@@ -96,8 +96,8 @@ run_sim_half() {
 }
 
 case "$mode" in
-    host) [ $# -gt 0 ] || "$REPO_ROOT/scripts/test-scripts.sh"; run_host "$@" ;;
+    host) [ $# -gt 0 ] || limited "$REPO_ROOT/scripts/test-scripts.sh"; run_host "$@" ;;
     sim) run_sim "$@" ;;
-    all) "$REPO_ROOT/scripts/test-scripts.sh"; run_host; run_sim ;;
+    all) limited "$REPO_ROOT/scripts/test-scripts.sh"; run_host; run_sim ;;
     *) echo "usage: scripts/test.sh [all|host|sim] [filter]" >&2; exit 2 ;;
 esac
