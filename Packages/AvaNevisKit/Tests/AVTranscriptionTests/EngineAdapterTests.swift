@@ -446,14 +446,33 @@ import Testing
         /// The progress callbacks of every install, to report from a test.
         private(set) var reports: [@Sendable (Double) -> Void] = []
 
+        enum Question { case status, locale }
+        private var holds: Question?
+        private var held: CheckedContinuation<Void, Never>?
+        var isHolding: Bool { held != nil }
+
         init(available: Bool = true) { isAvailable = available }
+
+        /// The next question of this kind gets the answer of its time, but only after `release()`.
+        func hold(_ question: Question) { holds = question }
+        func release() { held?.resume(); held = nil }
+        private func wait(_ question: Question) async {
+            guard holds == question else { return }
+            holds = nil
+            await withCheckedContinuation { held = $0 }
+        }
 
         func set(fails: Bool = false, hangs: Bool = false) { (self.fails, self.hangs) = (fails, hangs) }
         func supportedLocales() -> [Locale] { [Locale(identifier: "en_US"), Locale(identifier: "de_DE")] }
-        func supportedLocale(for language: String?) -> Locale? {
-            supportedLocales().first { $0.language.languageCode == Locale(identifier: language ?? "en").language.languageCode }
+        func supportedLocale(for language: String?) async -> Locale? {
+            await wait(.locale)
+            return supportedLocales().first { $0.language.languageCode == Locale(identifier: language ?? "en").language.languageCode }
         }
-        func status(of locale: Locale) -> SpeechAssetStatus { current }
+        func status(of locale: Locale) async -> SpeechAssetStatus {
+            let answer = current
+            await wait(.status)
+            return answer
+        }
         func install(_ locale: Locale, progress: @escaping @Sendable (Double) -> Void) async throws {
             installs += 1
             reports.append(progress)
@@ -548,6 +567,58 @@ import Testing
         await #expect(throws: ModelSetupError.cancelled) { try await install.value }
         #expect(await system.installs == 0)
         #expect(await assets.state(for: "de") == .notInstalled)
+    }
+
+    /// The next install cannot begin before the last word about the old one is out.
+    @Test func theLastStateOfAnInstallNeverComesAfterTheNextOne() async throws {
+        let system = FakeSystem()
+        let assets = AppleSpeechAssets(system: system)
+        await system.set(hangs: true)
+        let first = Task { try await assets.install(language: "de") }
+        try await eventually("the install runs") { await system.installs == 1 }
+        await system.hold(.status)
+        await assets.cancel(language: "de")
+        try await eventually("the system is asked") { await system.isHolding }
+        await system.set()
+        await #expect(throws: ModelSetupError.busy) { try await assets.install(language: "de") }
+        await system.release()
+        await #expect(throws: ModelSetupError.cancelled) { try await first.value }
+        #expect(await assets.state(for: "de") == .notInstalled)
+        try await assets.install(language: "de")
+        #expect(await assets.state(for: "de") == .ready)
+    }
+
+    @Test func anInstallThatBeginsWhileTheStateIsAskedForShows() async throws {
+        let system = FakeSystem()
+        let assets = AppleSpeechAssets(system: system)
+        await system.set(hangs: true)
+        await system.hold(.status)
+        let state = Task { await assets.state(for: "de") }
+        try await eventually("the system is asked") { await system.isHolding }
+        let install = Task { try await assets.install(language: "de") }
+        try await eventually("the install runs") { await system.installs == 1 }
+        await system.release()
+        guard case .downloading = await state.value else {
+            Issue.record("an old answer")
+            return
+        }
+        await assets.cancel(language: "de")
+        await #expect(throws: ModelSetupError.cancelled) { try await install.value }
+    }
+
+    @Test func aCancelBeforeTheInstallHasFoundItsLanguageCounts() async throws {
+        let system = FakeSystem()
+        let assets = AppleSpeechAssets(system: system)
+        await system.hold(.locale)
+        let install = Task { try await assets.install(language: "de") }
+        try await eventually("the language is looked up") { await system.isHolding }
+        await assets.cancel(language: "de")
+        await system.release()
+        await #expect(throws: ModelSetupError.cancelled) { try await install.value }
+        #expect(await system.installs == 0)
+        // Only that one.
+        try await assets.install(language: "de")
+        #expect(await assets.state(for: "de") == .ready)
     }
 
     @Test func progressNeverGoesBackAndALateReportChangesNothing() async throws {
