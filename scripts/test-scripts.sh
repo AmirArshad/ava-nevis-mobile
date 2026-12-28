@@ -274,5 +274,12 @@ build no-release 1 "no app at" -configuration Release
 
 build nothing-built 1 "no app at"
 
+# The app would be elsewhere, and this one is an old one.
+built elsewhere Debug clean
+for argument in SYMROOT=/x BUILD_DIR=/x CONFIGURATION_BUILD_DIR=/x 'SYMROOT[sdk=iphonesimulator*]=/x' -derivedDataPath; do
+    build elsewhere 2 "does not look for it" "$argument" /x
+done
+build elsewhere 0 "$ok" OBJROOT=/x
+
 echo "test-scripts: $((cases - failures)) of $cases cases passed"
 [ "$failures" -eq 0 ]
