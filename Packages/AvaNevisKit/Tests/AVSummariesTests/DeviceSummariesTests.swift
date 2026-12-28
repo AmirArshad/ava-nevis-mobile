@@ -529,6 +529,43 @@ import Testing
         #expect(await library.saved.map(\.source.hash) == ["sha256:3"])
     }
 
+    /// While the model is busy no piece is made, and each time somebody else gets a name. It
+    /// begins again once, and then goes on with the names it has.
+    @Test(arguments: [3, .max]) func speakersAreNamedWhileTheModelIsBusy(_ busyCalls: Int) async {
+        let library = StandInLibrary(speech(40, names: "sha256:0"))
+        let service = await busy(library, calls: busyCalls) { speech(40, names: "sha256:\($0)") }
+        await service.start(id)
+        let isAnswered = busyCalls == 3
+        #expect(await finish(service) == (isAnswered ? nil : .failed(.busy)))
+        // One with the first names, and then no more than for a system that stays busy.
+        #expect(await model.pieces.count == (isAnswered ? 4 : 5))
+        #expect(await library.saved.map(\.source.speakerNamesHash) == (isAnswered ? ["sha256:1"] : []))
+        await eventually("The gate is held") { await gate.holder == nil }
+    }
+
+    @Test func theTranscriptKeepsChangingWhileTheModelIsBusy() async {
+        let library = StandInLibrary(speech(40, hash: "sha256:0"))
+        let service = await busy(library, calls: .max) { speech(40, hash: "sha256:\($0)") }
+        await service.start(id)
+        #expect(await finish(service) == .failed(.transcriptChanged))
+        #expect(await model.pieces.count == 2)
+        #expect(await library.saved.isEmpty)
+        await eventually("The gate is held") { await gate.holder == nil }
+    }
+
+    /// The model is busy for that many calls, and during each pause the source becomes another
+    /// one. Thirty times and no more, so that work without an end of its own ends too.
+    private func busy(_ library: StandInLibrary, calls: Int, _ next: @escaping @Sendable (Int) -> SummarySource) async -> DeviceSummaries {
+        let model = model
+        await model.answer { _ throws(SummaryModelError) in throw .busy }
+        return DeviceSummaries(library: library, gate: gate, device: device, model: model, sleep: { _ in
+            try Task.checkCancellation()
+            let asked = await model.pieces.count
+            if asked <= 30 { await library.set(source: next(asked)) }
+            if asked >= calls { await model.answer { text throws(SummaryModelError) in StandInModel.honest(text) } }
+        })
+    }
+
     @Test func savingFails() async {
         let library = StandInLibrary(speech(20))
         await library.refuse(LibraryError.writeFailed("There is not enough free storage."))

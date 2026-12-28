@@ -160,7 +160,8 @@ public actor DeviceSummaries: SummaryService {
         case .failure(let reason): return reason
         }
         var work = SummaryWork(source: source, language: language, model: model, tuning: tuning, sleep: sleep)
-        var hasPieces = false, hasBegunAgain = false
+        // The model was asked for a piece of this work, and work of that kind was given up once.
+        var wasAsked = false, hasBegunAgain = false
 
         while work.result == nil {
             guard isCurrent(id, token) else { return nil }
@@ -185,14 +186,17 @@ public actor DeviceSummaries: SummaryService {
             do {
                 // No work for a text that is no longer there.
                 guard let current = try await library.summarySource(for: id) else { return .transcriptChanged }
+                // Until the model was asked, beginning again costs nothing. After that it happens once.
+                let mayBegin = !wasAsked || !hasBegunAgain
                 // New names alone do not end work that has begun: people are often named one after
                 // the other. The summary is then saved as made with the earlier names.
-                if current.hash != source.hash || !hasPieces && current.speakerNamesHash != source.speakerNamesHash {
+                if current.hash != source.hash
+                    || mayBegin && work.facts.pieces == 0 && current.speakerNamesHash != source.speakerNamesHash {
                     // Speakers can have been found while this waited, and their labels are part of
-                    // the text. It begins with the new one; what was made already is lost only once.
-                    guard !hasPieces || !hasBegunAgain else { return .transcriptChanged }
-                    if hasPieces { hasBegunAgain = true }
-                    hasPieces = false
+                    // the text. It begins with the new one.
+                    guard mayBegin else { return .transcriptChanged }
+                    if wasAsked { hasBegunAgain = true }
+                    wasAsked = false
                     source = current
                     switch await begun(source) {
                     case .success(let begun): language = begun
@@ -205,6 +209,8 @@ public actor DeviceSummaries: SummaryService {
             guard isCurrent(id, token), !isRecording, isActive else { continue }
             let progress = work.progress
             set(progress.map { .running(piece: $0.piece, of: $0.count) } ?? .preparing, id, token)
+            // The first step only splits the transcript.
+            if progress != nil { wasAsked = true }
             let departuresBefore = departures
             switch await step(work, id, token) {
             case .interrupted: continue
@@ -212,7 +218,6 @@ public actor DeviceSummaries: SummaryService {
                 // Off screen the system can stop the model with any error. Such a step does not count.
                 if departures != departuresBefore, next.troubles > work.troubles { continue }
                 work = next
-                hasPieces = next.facts.pieces > 0
             case .failed(let failure):
                 if departures != departuresBefore { continue }
                 return failure
