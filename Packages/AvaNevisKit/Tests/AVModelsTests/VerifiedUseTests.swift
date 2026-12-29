@@ -89,6 +89,51 @@ import Testing
         try await store.remove(Rig.id)
     }
 
+    /// The files of a summary model take long to hash, and a recording can start meanwhile.
+    @Test(.timeLimit(.minutes(1))) func whoeverIsCancelledDuringTheFirstCheckLeavesAtOnceAndItGoesOn() async throws {
+        let rig = try await Rig()
+        let model = try rig.publish()
+        try await rig.store(model).install(Rig.id)
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        let (began, begin) = AsyncStream<Void>.makeStream()
+        let store = try rig.store(model, beforeUseCheck: {
+            begin.yield()
+            for await _ in gate {}
+        })
+        let stopped = Task { await store.reserve(Rig.id) }, other = Task { await store.reserve(Rig.id) }
+        for await _ in began { break }
+        stopped.cancel()
+        // The check is still held here.
+        #expect(await stopped.value == nil)
+        await expectBusy(store, rig)
+        open.finish()
+        let use = try #require(await other.value)
+        await store.release(use)
+        #expect(await store.state(of: Rig.id) == .ready)
+        try await store.remove(Rig.id)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aCheckThatNobodyWaitsForStillKeepsTheFiles() async throws {
+        let rig = try await Rig()
+        let model = try rig.publish()
+        try await rig.store(model).install(Rig.id)
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        let (began, begin) = AsyncStream<Void>.makeStream()
+        let store = try rig.store(model, beforeUseCheck: {
+            begin.yield()
+            for await _ in gate {}
+        })
+        let stopped = Task { await store.reserve(Rig.id) }
+        for await _ in began { break }
+        stopped.cancel()
+        #expect(await stopped.value == nil)
+        #expect(await store.state(of: Rig.id) == .ready)
+        await expectBusy(store, rig)
+        open.finish()
+        #expect(await store.verifiedLocation(of: Rig.id) == rig.installFolder())
+        try await store.remove(Rig.id)
+    }
+
     @Test func aFailedCheckDuringALoadStaysAfterItAndHoldsNothing() async throws {
         let rig = try await Rig()
         let model = try rig.publish()

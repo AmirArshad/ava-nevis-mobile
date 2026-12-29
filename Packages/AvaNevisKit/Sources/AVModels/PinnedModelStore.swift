@@ -69,6 +69,8 @@ public actor PinnedModelStore: ModelSetupService {
         var now: @Sendable () -> Date = { Date() }
         /// Called between steps. Tests throw here to stop as a crash would.
         var checkpoint: @Sendable (Step) throws -> Void = { _ in }
+        /// Called before installed files are hashed for their first use. Tests make it take long.
+        var beforeUseCheck: @Sendable () async -> Void = {}
 
         static let live = Environment()
     }
@@ -155,6 +157,8 @@ public actor PinnedModelStore: ModelSetupService {
     /// be read are left alone and not used. Until the check ends, a removal and
     /// `verifyInstalled` answer `busy`.
     ///
+    /// A caller that is cancelled gets `nil` at once, and the check goes on.
+    ///
     /// A change made after the check, while the app runs, is not noticed.
     public func verifiedLocation(of model: ModelID) async -> URL? {
         guard let pinned = catalogue[model] else { return nil }
@@ -165,8 +169,19 @@ public actor PinnedModelStore: ModelSetupService {
             // a stopped transcription would only make the next one start again.
             let check = useChecks[model] ?? Task { await self.checkBeforeUse(installed, of: pinned) }
             useChecks[model] = check
-            if await check.value == .failed { return nil }
+            guard let result = await Self.result(of: check), result != .failed else { return nil }
         }
+        return nil
+    }
+
+    /// What the task ends with, or `nil` as soon as the caller is cancelled. The task itself goes on.
+    private static func result<Value: Sendable>(of task: Task<Value, Never>) async -> Value? {
+        let (results, continuation) = AsyncStream<Value>.makeStream()
+        Task {
+            continuation.yield(await task.value)
+            continuation.finish()
+        }
+        for await result in results { return result }
         return nil
     }
 
@@ -179,6 +194,7 @@ public actor PinnedModelStore: ModelSetupService {
     private func checkBeforeUse(_ installed: InstalledSet, of model: PinnedModel) async -> UseCheck {
         defer { useChecks[model.id] = nil }
         var failure: SetupFailure?
+        await environment.beforeUseCheck()
         do {
             try await hash(installed)
         } catch {
@@ -207,13 +223,13 @@ public actor PinnedModelStore: ModelSetupService {
     /// cannot know when that ends, so whoever loads tells it. A check or a removal
     /// that is under way is waited for; none can begin while a reservation is held.
     /// An older set is never handed out, and a failed check stays in sight.
+    /// Whoever is cancelled meanwhile waits no longer, for they may hold what a recording needs.
     /// Nothing of this is stored: after a restart the state is `ready` again.
     public func reserve(_ model: ModelID) async -> ModelReservation? {
-        guard let pinned = catalogue[model] else { return nil }
-        await performHousekeeping()
+        guard let pinned = catalogue[model], await Self.result(of: startHousekeeping()) != nil else { return nil }
         // Not an install beside an older set: that can take hours, and nothing is loaded meanwhile.
         while let operation = operations[model], operation.kind != .install || files.currentSet(pinned) != nil {
-            _ = await operation.task.value
+            guard await Self.result(of: operation.task) != nil else { return nil }
         }
         guard operations[model] == nil, let installed = availableSet(pinned) else { return nil }
         let reservation = ModelReservation(model: model, folder: installed.folder)
@@ -699,11 +715,13 @@ public actor PinnedModelStore: ModelSetupService {
     /// before the first answer about any model; call it at launch to have it out
     /// of the way. It never downloads: an unfinished download stays where it is
     /// until the user asks for it again.
-    public func performHousekeeping() async {
-        if housekeeping == nil {
-            housekeeping = Task { await self.tidyUp() }
-        }
-        await housekeeping?.value
+    public func performHousekeeping() async { await startHousekeeping().value }
+
+    private func startHousekeeping() -> Task<Void, Never> {
+        if let housekeeping { return housekeeping }
+        let task = Task { await self.tidyUp() }
+        housekeeping = task
+        return task
     }
 
     private func tidyUp() async {

@@ -122,7 +122,8 @@ final class Rig: Sendable {
         freeBytes: Int64? = nil,
         crashAt: PinnedModelStore.Step? = nil,
         onConnect: @escaping @Sendable (_ allowsCellular: Bool) -> Void = { _ in },
-        checkpoint: (@Sendable (PinnedModelStore.Step) throws -> Void)? = nil
+        checkpoint: (@Sendable (PinnedModelStore.Step) throws -> Void)? = nil,
+        beforeUseCheck: @escaping @Sendable () async -> Void = {}
     ) throws -> PinnedModelStore {
         var environment = PinnedModelStore.Environment.live
         let (origin, mirrorOrigin) = (server.origin, mirrorServer.origin)
@@ -131,6 +132,7 @@ final class Rig: Sendable {
         environment.retryDelays = Array(repeating: delay, count: retries)
         environment.waitLimit = .milliseconds(50)
         environment.freeBytes = { _ in freeBytes }
+        environment.beforeUseCheck = beforeUseCheck
         if let checkpoint { environment.checkpoint = checkpoint }
         if let crashAt {
             environment.checkpoint = { if $0 == crashAt { throw SimulatedCrash() } }
