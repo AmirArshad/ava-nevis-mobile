@@ -14,7 +14,7 @@ struct ImportDebugHost: View {
         case icloud, photos, photosbar, checking
         // The decision.
         case confirm, tracks, audiotracks, unknown, persian, longname, nospace, audioonly
-        case confirmsetup, confirmnoengine, confirmlanguage, confirmrecording
+        case confirmsetup, confirmnoengine, confirmlanguage, confirmrecording, confirmdownload, confirmweak
         // The import.
         case importing, unmeasured, waiting, saving
         // What it came to.
@@ -97,8 +97,11 @@ struct ImportDebugStage {
             models: ScriptedModelStore(isReady ? .ready : .notInstalled),
             recorder: [.recording, .confirmrecording, .waitingrecording].contains(state) ? RecorderStatus(phase: .recording, sessionID: CaptureSessionID()) : .idle
         ) {
-            $0.transcriptionEngine = [.noengine, .confirmnoengine].contains(state) ? nil : .parakeetV3
-            if state == .confirmlanguage { $0.transcriptionLanguage = "fa" }
+            $0.keep(engine: [.noengine, .confirmnoengine].contains(state) ? nil : .parakeetV3)
+            // A language nobody takes, one that needs a download and one with more mistakes.
+            if let language = [.confirmlanguage: "zu", .confirmdownload: "el", .confirmweak: "he"][state] {
+                $0.languages.add(language)
+            }
         }
         importer = ScriptedImporter(
             Self.candidate(state), steps: Self.steps(state), result: Self.result(state),

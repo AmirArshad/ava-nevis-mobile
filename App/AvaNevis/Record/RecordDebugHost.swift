@@ -24,6 +24,19 @@ struct RecordDebugHost: View {
         case tagidle, tagged
         /// The save fails, and the audio can be recovered.
         case notsaved
+        /// Before a recording: no language yet, one that needs a download, one that nobody
+        /// takes and one with more mistakes.
+        case nolanguage, persian, unsupported, weak
+
+        var languages: [String] {
+            switch self {
+            case .nolanguage: []
+            case .persian: ["fa", "en"]
+            case .unsupported: ["zu"]
+            case .weak: ["he"]
+            default: ["en"]
+            }
+        }
 
         var job: TranscriptionJobState? {
             switch self {
@@ -125,7 +138,8 @@ struct RecordDebugStage {
             transcription: NoTranscription(
                 job: state.job,
                 silentLibrary: state == .savednospeech ? library : nil,
-                refuses: state == .savednotqueued
+                refuses: state == .savednotqueued,
+                isReady: state.job == nil && state != .persian && state != .weak
             ),
             models: NoModels(),
             audioDecoder: AudioFileDecoder(), directories: directories
@@ -134,7 +148,7 @@ struct RecordDebugStage {
         UserDefaults.standard.removePersistentDomain(forName: suite)
         let preferences = AppPreferences(defaults: UserDefaults(suiteName: suite) ?? .standard)
         preferences.recordingReminderSeen = state != .reminder
-        if state.job != nil { preferences.transcriptionEngine = .parakeetV3 }
+        for language in state.languages { preferences.languages.add(language) }
         let model = RecordModel(services: services, preferences: preferences, system: system)
         let attention = NeedsAttentionModel(services: services)
         attention.follow()
@@ -144,7 +158,7 @@ struct RecordDebugStage {
     }
 
     func play(_ state: RecordDebugHost.State) async {
-        guard state != .idle, state != .recovery else { return }
+        guard ![.idle, .recovery, .nolanguage, .persian, .unsupported, .weak].contains(state) else { return }
         await model.activate()
         if state == .tagidle || state == .tagged { await model.chooseTag("meeting", for: nil) }
         guard state != .tagidle else { return }
@@ -201,10 +215,11 @@ private struct NoTranscription: TranscriptionService {
     /// Gets a transcript without a word for every recording it takes.
     var silentLibrary: (any RecordingLibrary)?
     var refuses = false
+    var isReady = false
     func engines() async -> [EngineDescriptor] {
         job == nil ? [] : [EngineDescriptor(id: .parakeetV3, name: "Parakeet v3", summary: "", languages: [], requiredModel: nil)]
     }
-    func availability(of engine: EngineID, language: String?) async -> EngineAvailability { .needsSetup }
+    func availability(of engine: EngineID, language: String?) async -> EngineAvailability { isReady ? .ready : .needsSetup }
     func enqueue(_ id: RecordingID, request: TranscriptionRequest) async throws(TranscriptionError) {
         if job == nil { throw .engineUnavailable(request.engine, .needsSetup) }
         if refuses { throw .engineFailed("The engine stopped before it could start.") }

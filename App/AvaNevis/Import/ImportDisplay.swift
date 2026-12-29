@@ -69,7 +69,6 @@ struct ImportDisplay: Equatable {
     /// The choices for the file.
     var showsChoices = false
     var spaceNote: Note?
-    var engineNote: Note?
     var languageNote: Note?
     /// Why the import cannot be started, when it is not the space.
     var startNote: Note?
@@ -78,8 +77,8 @@ struct ImportDisplay: Equatable {
     var status: Status?
     var cancel: Cancel?
 
-    /// - Parameter plan: what will happen to the recording with the chosen engine and
-    ///   language. `nil` until that was found out.
+    /// - Parameter plan: what will happen to the recording with the chosen language.
+    ///   `nil` until that was found out.
     init(_ state: ImportState, plan: AfterStopPlan?, audioOnly: Bool, device: String) {
         let recording = Note(text: ImportWording.recordingFirst, tone: .neutral, symbol: "mic")
         status = Self.status(of: state)
@@ -87,7 +86,7 @@ struct ImportDisplay: Equatable {
         case .idle:
             showsSources = true
             canChoose = !state.recorderIsBusy
-            idleNote = state.recorderIsBusy ? recording : plan.flatMap { ImportWording.setup($0) }
+            idleNote = state.recorderIsBusy ? recording : plan.flatMap { ImportWording.setup($0, device: device) }
         case .confirming:
             showsChoices = true
             cancel = .shown
@@ -96,7 +95,7 @@ struct ImportDisplay: Equatable {
                 spaceNote = Note(text: ImportWording.noRoom(candidate, device: device), tone: .warning)
             }
             if state.recorderIsBusy { startNote = recording }
-            if !audioOnly, let plan { (engineNote, languageNote) = ImportWording.choice(plan) }
+            if !audioOnly, let plan { languageNote = ImportWording.choice(plan, device: device) }
             start = Start(title: ImportWording.start(audioOnly: audioOnly, plan: plan), isEnabled: fits && !state.recorderIsBusy)
         case .fetching, .checking:
             cancel = .shown

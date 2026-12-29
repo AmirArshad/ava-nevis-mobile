@@ -202,11 +202,27 @@ actor ScriptedTranscription: TranscriptionService {
                 summary: "Runs on this device after a one-time download. Detects 25 European languages by itself.",
                 languages: [], requiredModel: ModelCatalogue.parakeetV3
             ),
+            EngineDescriptor(
+                id: .tinyASR, name: "TinyASR", summary: "Runs on this device after a download for the language.",
+                languages: TinyASRLanguage.offered.map(\.language), requiredModel: nil
+            ),
         ]
+    }
+
+    func requiredModel(of engine: EngineID, language: String?) -> ModelID? {
+        switch engine {
+        case .parakeetV3: ModelCatalogue.parakeetV3
+        case .tinyASR: TinyASRLanguage.entry(for: language)?.model
+        default: nil
+        }
     }
 
     func availability(of engine: EngineID, language: String?) async -> EngineAvailability {
         if let override = overrides[engine] { return override }
+        if engine == .tinyASR {
+            guard let entry = TinyASRLanguage.entry(for: language) else { return .unsupportedLanguage }
+            return await models.state(of: entry.model) == .ready ? .ready : .needsSetup
+        }
         if engine == .appleSpeech {
             guard speech.isDeviceSupported else {
                 return .unsupportedDevice(reason: "This device cannot run Apple's on-device speech model.")

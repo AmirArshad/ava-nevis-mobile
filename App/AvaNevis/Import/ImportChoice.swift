@@ -1,39 +1,26 @@
 import AVCore
 import Observation
 
-/// Engine and language for one file. They follow Settings until something is chosen for the
-/// file, and never change anything there.
+/// The language for one file. It follows Settings until one is chosen for the file, and
+/// never changes anything there.
 @MainActor
 @Observable
-final class ImportChoice: EngineChoices {
-    private struct Own {
-        var engine: EngineID?
-        var language: String?
-    }
-
+final class ImportChoice {
     private let settings: AppPreferences
-    private var own: Own?
+    private var own: LanguagePick?
     /// Always off to begin with: "Record audio only" in Settings is about recordings.
     var audioOnly = false
 
     init(settings: AppPreferences) { self.settings = settings }
 
-    var transcriptionEngine: EngineID? {
-        get { own.map(\.engine) ?? settings.transcriptionEngine }
-        set { own = Own(engine: newValue, language: transcriptionLanguage) }
-    }
+    /// `nil` while no language is chosen anywhere.
+    var pick: LanguagePick? { own ?? settings.startPick }
 
-    var transcriptionLanguage: String? {
-        get { own.map(\.language) ?? settings.transcriptionLanguage }
-        set { own = Own(engine: transcriptionEngine, language: newValue) }
-    }
+    func choose(_ pick: LanguagePick) { own = pick }
 
-    var recordAudioOnly: Bool { audioOnly }
+    /// What the language comes to, whether or not a transcript is wanted: audio only keeps it
+    /// for later.
+    var request: TranscriptionRequest? { settings.request(for: pick) }
 
-    /// What the engine and the language come to, whether or not a transcript is wanted.
-    var request: TranscriptionRequest? {
-        transcriptionEngine.map { TranscriptionRequest(engine: $0, language: transcriptionLanguage) }
-    }
-
-    var options: RecordingOptions { RecordingOptions(audioOnly: audioOnly, transcription: audioOnly ? nil : request) }
+    var options: RecordingOptions { RecordingOptions(audioOnly: audioOnly, transcription: request) }
 }

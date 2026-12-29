@@ -139,6 +139,7 @@ final class ImportModel {
 
     /// Call when the choice for the file changes. The file is not looked at again.
     func replan() async {
+        await preferences.readSystemLanguages(services.transcription)
         let request = choice.request
         let found = await TranscriptionHandoff(library: services.library, transcription: services.transcription).plan(for: request)
         // The user may have changed the choice meanwhile.

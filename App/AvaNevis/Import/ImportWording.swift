@@ -34,56 +34,41 @@ enum ImportWording {
     static var recordingIsOpen: String { String(localized: "A recording is in progress. Finish it, then choose the file again.") }
 
     /// What is missing for a transcript, before a file is chosen. `nil` when nothing is.
-    static func setup(_ plan: AfterStopPlan) -> ImportDisplay.Note? {
+    static func setup(_ plan: AfterStopPlan, device: String) -> ImportDisplay.Note? {
         switch plan {
         case .transcribe, .audioOnly:
             nil
-        case .noEngine:
-            .init(text: String(localized: "No engine chosen for transcription"), tone: .neutral, leadsToSettings: true)
-        case .needsSetup(let engine):
-            .init(text: String(localized: "\(engine) needs setup to transcribe"), tone: .neutral,
-                  symbol: "arrow.down.circle", leadsToSettings: true)
-        case .unsupportedLanguage(let engine):
-            .init(text: unsupportedLanguage(engine), tone: .warning, leadsToSettings: true)
-        case .unsupportedDevice(let engine, let reason):
-            .init(text: unsupportedDevice(engine, reason), tone: .warning, leadsToSettings: true)
+        case .noLanguage:
+            .init(text: String(localized: "Choose your language in Settings to transcribe."), tone: .neutral, leadsToSettings: true)
+        case .needsDownload:
+            .init(text: waitsForDownload, tone: .neutral, symbol: "arrow.down.circle", leadsToSettings: true)
+        case .unsupportedLanguage(let language):
+            .init(text: LanguageNames.waits(language, device: device), tone: .warning)
+        case .unsupportedDevice(let reason):
+            .init(text: reason, tone: .warning)
         }
     }
 
-    /// The same for the chosen file, below the choice it is about.
-    static func choice(_ plan: AfterStopPlan) -> (engine: ImportDisplay.Note?, language: ImportDisplay.Note?) {
+    /// The same for the chosen file, below its language.
+    static func choice(_ plan: AfterStopPlan, device: String) -> ImportDisplay.Note? {
         switch plan {
-        case .transcribe, .audioOnly:
-            (nil, nil)
-        case .noEngine:
-            (.init(text: String(localized: "The recording waits until you choose an engine."), tone: .neutral), nil)
-        case .needsSetup(let engine):
-            (.init(text: String(localized: "The recording waits until \(engine) is set up."), tone: .neutral,
-                   symbol: "arrow.down.circle", leadsToSettings: true), nil)
-        case .unsupportedLanguage(let engine):
-            (nil, .init(text: String(localized: "\(unsupportedLanguage(engine)). There will be no transcript."), tone: .warning))
-        case .unsupportedDevice(let engine, let reason):
-            (.init(text: String(localized: "\(unsupportedDevice(engine, reason)) There will be no transcript."), tone: .warning), nil)
+        case .noLanguage:
+            .init(text: String(localized: "The recording waits until you choose a language."), tone: .neutral)
+        case .unsupportedDevice(let reason):
+            .init(text: String(localized: "\(reason) There will be no transcript."), tone: .warning)
+        case .transcribe, .audioOnly, .needsDownload, .unsupportedLanguage:
+            setup(plan, device: device).map { ImportDisplay.Note(text: $0.text, tone: $0.tone, symbol: $0.symbol) }
         }
     }
 
-    private static func unsupportedLanguage(_ engine: String) -> String {
-        String(localized: "\(engine) doesn’t support the chosen language")
-    }
-
-    private static func unsupportedDevice(_ engine: String, _ reason: String) -> String {
-        String(localized: "\(engine) can’t be used. \(reason)")
-    }
+    private static var waitsForDownload: String { String(localized: "Transcription waits for a download.") }
 
     static var noTranscript: String { String(localized: "There will be no transcript.") }
 
-    /// Promises a transcript only where there can be one.
+    /// Promises a transcript only where one can be made now.
     static func start(audioOnly: Bool, plan: AfterStopPlan?) -> String {
         if audioOnly { return String(localized: "Import audio only") }
-        return switch plan {
-        case .transcribe, .needsSetup: String(localized: "Import and transcribe")
-        case nil, .noEngine, .audioOnly, .unsupportedLanguage, .unsupportedDevice: String(localized: "Import")
-        }
+        return plan == .transcribe ? String(localized: "Import and transcribe") : String(localized: "Import")
     }
 
     /// `nil` for a file with one track.

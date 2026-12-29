@@ -247,6 +247,7 @@ private struct ImportFilePage: View {
     let display: ImportDisplay
     var otherWaitingText: String? = nil
     let openSettings: () -> Void
+    @Environment(AppPreferences.self) private var preferences
     @Environment(\.dynamicTypeSize) private var typeSize
 
     /// The largest text has the reason why the import cannot start before everything else:
@@ -342,6 +343,14 @@ private struct ImportFilePage: View {
 
     // MARK: Choices
 
+    private func note(_ text: String) -> some View {
+        Text(verbatim: text)
+            .font(AvaTheme.metadata)
+            .foregroundStyle(AvaTheme.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, AvaTheme.groupGap)
+    }
+
     private var choices: some View {
         @Bindable var choice = model.choice
         return VStack(alignment: .leading, spacing: 0) {
@@ -357,78 +366,23 @@ private struct ImportFilePage: View {
                 .padding(.vertical, AvaTheme.gap)
                 .frame(minHeight: AvaTheme.target)
             Hairline()
+            // Audio only keeps the language for later.
+            LanguageRow(
+                selection: choice.pick,
+                label: String(localized: "Language for \(model.state.name ?? "")")
+            ) { choice.choose($0) }
+            Hairline()
             if choice.audioOnly {
-                Text(ImportWording.noTranscript)
-                    .font(AvaTheme.metadata)
-                    .foregroundStyle(AvaTheme.secondary)
-                    .padding(.vertical, AvaTheme.groupGap)
+                note(ImportWording.noTranscript)
             } else {
-                ImportEngineRows(model: model, display: display, openSettings: openSettings)
-            }
-        }
-    }
-}
-
-/// The engine and the language of this file, each with what is wrong about it below.
-private struct ImportEngineRows: View {
-    let model: ImportModel
-    let display: ImportDisplay
-    let openSettings: () -> Void
-    @Environment(AppServices.self) private var services
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var engines: [EngineDescriptor] = []
-
-    var body: some View {
-        let choice = model.choice
-        VStack(alignment: .leading, spacing: 0) {
-            row("Engine", value: engineName) { EngineChoiceScreen(file: choice) }
-            note(display.engineNote)
-            Hairline()
-            row("Language", value: languageName) { LanguageScreen(engine: choice.transcriptionEngine, file: choice) }
-            note(display.languageNote)
-            Hairline()
-        }
-        .task { engines = await services.transcription.engines() }
-    }
-
-    private var engineName: String {
-        guard let engine = model.choice.transcriptionEngine else { return String(localized: "Not chosen") }
-        return engines.first { $0.id == engine }?.name ?? engine.rawValue
-    }
-
-    private var languageName: String {
-        LanguageNames.value(of: model.choice)
-    }
-
-    @ViewBuilder private func note(_ note: ImportDisplay.Note?) -> some View {
-        if let note { ImportNoteView(note: note, openSettings: openSettings).padding(.bottom, AvaTheme.groupGap) }
-    }
-
-    private func row(_ name: LocalizedStringKey, value: String, @ViewBuilder destination: @escaping () -> some View) -> some View {
-        NavigationLink(destination: destination) {
-            HStack(spacing: AvaTheme.gap) {
-                let layout = typeSize.isAccessibilitySize
-                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: AvaTheme.small))
-                    : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: AvaTheme.gap))
-                layout {
-                    Text(name).foregroundStyle(AvaTheme.ink)
-                    if !typeSize.isAccessibilitySize { Spacer(minLength: AvaTheme.gap) }
-                    Text(verbatim: value).foregroundStyle(AvaTheme.secondary)
+                if let language = choice.pick?.language, preferences.table.isWeak(language) {
+                    note(LanguageNames.weak)
                 }
-                if typeSize.isAccessibilitySize { Spacer(minLength: AvaTheme.gap) }
-                Image(systemName: "chevron.forward")
-                    .font(typeSize.isAccessibilitySize ? .caption.weight(.semibold) : .footnote.bold())
-                    .foregroundStyle(AvaTheme.tertiary)
-                    .accessibilityHidden(true)
+                if let note = display.languageNote {
+                    ImportNoteView(note: note, openSettings: openSettings).padding(.top, AvaTheme.groupGap)
+                }
             }
-            .multilineTextAlignment(.leading)
-            .padding(.vertical, AvaTheme.gap)
-            .frame(minHeight: AvaTheme.target)
-            .contentShape(.rect)
         }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
     }
 }
 
