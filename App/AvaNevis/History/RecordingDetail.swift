@@ -548,8 +548,9 @@ private struct TranscriptStatus: View {
     @Environment(HistoryHost.self) private var host: HistoryHost?
     @Environment(AppPreferences.self) private var preferences
     @Environment(AppServices.self) private var services
+    @Environment(SettingsDependencies.self) private var dependencies: SettingsDependencies?
     /// What the waiting recording needs, as found out.
-    @State private var need = AssetNeed()
+    @State private var need = AssetStates()
 
     private var recording: Recording { row.recording }
     private var request: TranscriptionRequest? { recording.transcriptionRequest }
@@ -575,7 +576,9 @@ private struct TranscriptStatus: View {
             .padding(.horizontal, AvaTheme.gap)
             .task { await preferences.readSystemLanguages(services.transcription) }
             .task(id: state == .needsSetup ? request?.asset : nil) {
-                await need.follow(state == .needsSetup ? request?.asset : nil, services: services)
+                if state == .needsSetup, let asset = request?.asset {
+                    await need.follow([asset], services: services, speech: dependencies?.speech)
+                }
             }
         }
     }
@@ -595,7 +598,7 @@ private struct TranscriptStatus: View {
 
     @ViewBuilder private var setUp: some View {
         if let request, let asset = request.asset {
-            if let fraction = need.progress {
+            if let fraction = need.progress(of: asset) {
                 FractionProgress(title: String(localized: "Downloading"), fraction: fraction)
             }
             let name = LanguageNames.asset(asset, languages: request.language.map { [$0] } ?? [])
@@ -613,7 +616,7 @@ private struct TranscriptStatus: View {
         }
         guard state == .needsSetup, let request, let asset = request.asset else { return state.note(hasTranscript: transcript != nil) }
         let name = LanguageNames.asset(asset, languages: [])
-        let size = need.bytes.map { ImportWording.size($0) } ?? String(localized: "Size unavailable")
+        let size = need.bytes(of: asset).map { ImportWording.size($0) } ?? String(localized: "Size unavailable")
         guard let language = request.language else {
             return String(localized: "Recording saved. Transcription needs \(name) (\(size)).")
         }

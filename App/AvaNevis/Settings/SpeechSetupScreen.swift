@@ -1,18 +1,18 @@
 import AVCore
 import SwiftUI
 
+/// The language pack of one language.
 struct SpeechSetupScreen: View {
-    /// The user came here to choose the engine: agreeing to its download
-    /// chooses it.
-    var choosesEngine = false
+    let language: String
     @Environment(SettingsDependencies.self) private var dependencies
     @Environment(AppPreferences.self) private var preferences
 
     var body: some View {
         let device = SettingsDependencies.deviceName
         SetupPage {
-            SpeechSetup(model: SpeechLanguageModel(speech: dependencies.speech, deviceName: device)) {
-                if choosesEngine { preferences.transcriptionEngine = .appleSpeech }
+            SpeechSetup(language: language, model: SpeechLanguageModel(speech: dependencies.speech, deviceName: device)) {
+                // Remembered, so that the pack can be removed also after the language is.
+                if !preferences.speechPackLanguages.contains(language) { preferences.speechPackLanguages.append(language) }
             }
         }
         .navigationTitle("Apple Speech")
@@ -20,19 +20,18 @@ struct SpeechSetupScreen: View {
     }
 }
 
-/// The language and the cards for every state of its language pack.
+/// The cards for every state of a language pack.
 struct SpeechSetup: View {
+    private let language: String
     @State private var model: SpeechLanguageModel
     private let onAgree: () -> Void
-    @Environment(AppPreferences.self) private var preferences
     @State private var confirming = false
 
-    init(model: SpeechLanguageModel, onAgree: @escaping () -> Void = {}) {
+    init(language: String, model: SpeechLanguageModel, onAgree: @escaping () -> Void = {}) {
+        self.language = language
         _model = State(initialValue: model)
         self.onAgree = onAgree
     }
-
-    private var language: String? { preferences.transcriptionLanguage }
 
     var body: some View {
         Group {
@@ -42,7 +41,6 @@ struct SpeechSetup: View {
                     purpose: String(localized: "Recordings on this \(model.deviceName) are unaffected.")
                 ) { StatusLine(text: String(localized: "Not available on this \(model.deviceName)"), tone: .warning) }
             } else {
-                languageCard
                 if let presentation = model.presentation, let descriptor = model.descriptor {
                     let action = presentation.actions.first(where: \.startsDownload)
                     if action == nil, let row = presentation.row { stateCard(presentation, row: row, descriptor: descriptor) }
@@ -57,18 +55,14 @@ struct SpeechSetup: View {
                                 .font(.footnote).foregroundStyle(AvaTheme.secondary)
                         }
                     }
-                    let canRelease = presentation.actions.contains(.release)
-                    if model.state == .ready || canRelease {
-                        VStack(alignment: .leading, spacing: AvaTheme.groupGap) {
-                            if model.state == .ready { EngineUse(engine: .appleSpeech) }
-                            if canRelease {
-                                Button(SpeechLanguagePresentation.Action.release.title, role: .destructive) { confirming = true }
-                                    .contentButton(.destructive, maxWidth: .infinity)
-                            }
-                        }
+                    if presentation.actions.contains(.release) {
+                        Button(SpeechLanguagePresentation.Action.release.title, role: .destructive) { confirming = true }
+                            .contentButton(.destructive, maxWidth: .infinity)
                     }
                 } else {
-                    if !model.hasLoaded || model.descriptor != nil {
+                    if model.isUnsupported {
+                        StatusLine(text: LanguageNames.waits(language, device: model.deviceName), tone: .warning)
+                    } else {
                         ProgressView("Checking what is installed").frame(maxWidth: .infinity)
                     }
                     notice
@@ -85,25 +79,6 @@ struct SpeechSetup: View {
 
     @ViewBuilder private var notice: some View {
         if let notice = model.notice { StatusLine(text: notice) }
-    }
-
-    private var languageCard: some View {
-        InfoCard(
-            title: String(localized: "Language"),
-            purpose: String(localized: "Apple Speech needs a language and its language pack.")
-        ) {
-            NavigationLink { LanguageScreen(engine: .appleSpeech) } label: {
-                Label(language.map(LanguageNames.name) ?? String(localized: "Choose a language"), systemImage: "globe")
-                    .contentLinkLabel(maxWidth: .infinity)
-            }
-            .contentLink()
-            if model.isUnsupported, let language {
-                StatusLine(
-                    text: String(localized: "Apple Speech doesn’t support \(LanguageNames.name(language)). Recordings are kept. The AvaNevis desktop app transcribes more languages, but recordings can’t be moved between devices yet."),
-                    tone: .warning
-                )
-            }
-        }
     }
 
     private func stateCard(

@@ -11,11 +11,8 @@ struct SettingsScreen: View {
     @Environment(AppPreferences.self) private var preferences
 
     var body: some View {
-        let device = SettingsDependencies.deviceName
         NavigationStack {
             SettingsForm(
-                engines: EngineChoiceModel(transcription: services.transcription, preferences: preferences, deviceName: device),
-                parakeet: ModelSetupModel(services: services, dependencies: dependencies, preferences: preferences),
                 speakers: ModelSetupModel(
                     model: ModelSetupModel.speakers, services: services, dependencies: dependencies, preferences: preferences
                 ),
@@ -25,7 +22,6 @@ struct SettingsScreen: View {
                 summaries: ModelCatalogue.summaryModels.map {
                     ModelSetupModel(model: $0, services: services, dependencies: dependencies, preferences: preferences)
                 },
-                speech: SpeechLanguageModel(speech: dependencies.speech, deviceName: device),
                 backup: BackupChoiceModel(backup: dependencies.backup, preferences: preferences),
                 exports: ExportsModel(storage: dependencies.storage),
                 showsExports: startsUnfolded, showsPrivacy: startsUnfolded
@@ -82,14 +78,12 @@ final class StorageUsageModel {
 }
 
 private struct SettingsForm: View {
-    @State var engines: EngineChoiceModel
-    @State var parakeet: ModelSetupModel
     @State var speakers: ModelSetupModel
     @State var nemotron: ModelSetupModel
     @State var summaries: [ModelSetupModel]
-    @State var speech: SpeechLanguageModel
     @State var backup: BackupChoiceModel
     @State var exports: ExportsModel
+    @State private var assets = AssetStates()
     @State private var measured = StorageUsageModel()
     private var usage: StorageUsage? { measured.usage }
     @State private var exportsProblem = false
@@ -97,6 +91,7 @@ private struct SettingsForm: View {
     @State var showsPrivacy = false
     @Environment(SettingsDependencies.self) private var dependencies
     @Environment(AppPreferences.self) private var preferences
+    @Environment(AppServices.self) private var services
 
     private var device: String { SettingsDependencies.deviceName }
 
@@ -113,22 +108,17 @@ private struct SettingsForm: View {
             .listRowBackground(AvaTheme.surface)
         }
         .settingsForm()
-        .task(id: [preferences.transcriptionEngine?.rawValue, preferences.transcriptionLanguage]) { await engines.load() }
-        .task { await parakeet.observe() }
+        .task { await preferences.readSystemLanguages(services.transcription) }
+        .task(id: needed.map(\.asset)) { await assets.follow(needed.map(\.asset), services: services, speech: dependencies.speech) }
         .task { await speakers.observe() }
         .task { await nemotron.observe() }
         .task { await summaries[0].observe() }
         .task { await summaries[1].observe() }
-        .task(id: preferences.transcriptionLanguage) { await speech.observe(preferences.transcriptionLanguage) }
         .onChange(of: exportsProblem || exports.problem != nil) { _, failed in
             if failed { showsExports = true }
         }
-        .onChange(of: ModelNews(parakeet.state, engine: engines.availability[.parakeetV3])) { refresh(from: $0, to: $1) }
-        .onChange(of: ModelNews(speakers.state)) { refresh(from: $0, to: $1) }
-        .onChange(of: ModelNews(nemotron.state)) { refresh(from: $0, to: $1) }
-        .onChange(of: ModelNews(summaries[0].state)) { refresh(from: $0, to: $1) }
-        .onChange(of: ModelNews(summaries[1].state)) { refresh(from: $0, to: $1) }
-        .onChange(of: ModelNews(speech.state, engine: engines.availability[.appleSpeech])) { refresh(from: $0, to: $1) }
+        .onChange(of: assets.states.mapValues(\.isBusy)) { measure() }
+        .onChange(of: [speakers.state?.isBusy, nemotron.state?.isBusy, summaries[0].state?.isBusy, summaries[1].state?.isBusy]) { measure() }
         .task {
             do { try await dependencies.storage.prepareExports() } catch { exportsProblem = true }
             await exports.load()
@@ -136,32 +126,35 @@ private struct SettingsForm: View {
         }
     }
 
-    private func refresh(from old: ModelNews, to new: ModelNews) {
-        guard new.needsReading(after: old) else { return }
-        Task {
-            await engines.load()
-            await measured.refresh(dependencies.storage)
-        }
+    private func measure() {
+        Task { await measured.refresh(dependencies.storage) }
     }
 
     // MARK: Transcription
 
+    private var needed: [(asset: SpeechAsset, languages: [String])] {
+        LanguageDownloads.needed(preferences.languages, table: preferences.table)
+    }
+
     private var transcription: some View {
         @Bindable var preferences = preferences
+        let missing = needed.count { assets.states[$0.asset].map { !$0.isUsable } ?? false }
         return Section {
             Toggle("Record audio only", isOn: $preferences.recordAudioOnly).tint(AvaTheme.deep)
-            NavigationLink { EngineChoiceScreen() } label: {
-                LabeledContent("Engine") {
-                    Text(engines.chosen?.name ?? preferences.transcriptionEngine?.rawValue ?? String(localized: "Not chosen"))
+            NavigationLink { LanguagesScreen() } label: {
+                ModelRow(name: String(localized: "Languages"), detail: downloadsNeeded(missing)) {
+                    Text(verbatim: LanguageNames.summary(preferences.languages, table: preferences.table))
                         .foregroundStyle(AvaTheme.secondary)
                 }
             }
-            NavigationLink { LanguageScreen(engine: preferences.transcriptionEngine) } label: {
-                LabeledContent("Language") { Text(LanguageNames.value(of: preferences)).foregroundStyle(AvaTheme.secondary) }
-            }
-            if let message = engines.unsupportedLanguageMessage { StatusLine(text: message, tone: .warning) }
-        } header: { Text("Transcription").foregroundStyle(AvaTheme.secondary) } footer: {
-            Text(engines.summary).foregroundStyle(AvaTheme.secondary)
+        } header: { Text("Transcription").foregroundStyle(AvaTheme.secondary) }
+    }
+
+    private func downloadsNeeded(_ count: Int) -> String? {
+        switch count {
+        case 0: nil
+        case 1: String(localized: "1 download needed")
+        default: String(localized: "\(count) downloads needed")
         }
     }
 
@@ -169,8 +162,6 @@ private struct SettingsForm: View {
 
     private var models: some View {
         Section {
-            NavigationLink { ModelSetupScreen(engine: .appleSpeech) } label: { speechRow }
-            NavigationLink { ModelSetupScreen(engine: .parakeetV3) } label: { downloadRow(String(localized: "Parakeet v3"), parakeet) }
             NavigationLink { SpeakerSetupScreen() } label: {
                 chosenRow(
                     String(localized: "Find speakers"), preferences.speakerModel == ModelCatalogue.speakersNemotron ? nemotron : speakers,
@@ -212,22 +203,6 @@ private struct SettingsForm: View {
             ModelRow(name: name, state: state)
         } else {
             statusRow(name, String(localized: "Checking"), symbol: "hourglass")
-        }
-    }
-
-    @ViewBuilder private var speechRow: some View {
-        if !speech.isDeviceSupported {
-            statusRow(String(localized: "Apple Speech"), String(localized: "Not available on this \(device)"), symbol: "xmark.circle")
-        } else if let language = preferences.transcriptionLanguage {
-            if speech.isUnsupported {
-                statusRow(String(localized: "Apple Speech"), String(localized: "Doesn’t support \(LanguageNames.name(language))"), symbol: "xmark.circle")
-            } else if let state = speech.state {
-                ModelRow(name: speech.descriptor?.name ?? String(localized: "Apple Speech"), state: state)
-            } else {
-                statusRow(String(localized: "Apple Speech"), String(localized: "Checking"), symbol: "hourglass")
-            }
-        } else {
-            statusRow(String(localized: "Apple Speech"), String(localized: "Choose a language"), symbol: "globe")
         }
     }
 

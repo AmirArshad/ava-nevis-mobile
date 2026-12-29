@@ -7,7 +7,11 @@ import SwiftUI
 /// view must return this host when `SettingsDebugHost.isRequested`.
 struct SettingsDebugHost: View {
     enum Page: String, CaseIterable {
-        case settings, engines, languages, persian, licences
+        case settings, languages, persian, licences
+        /// The Languages page with several languages, and with a choice kept from before.
+        case languagesmany, languageskept
+        /// The consent for the download of one language.
+        case tinyasr
         /// Settings further down.
         case settingsmiddle, settingsend
         /// The end, with everything unfolded.
@@ -65,14 +69,17 @@ struct SettingsDebugHost: View {
                 if page == .settingsmiddle { await Self.scroll(to: 0.5) }
                 if page == .settingsend || page == .settingsopen { await Self.scroll(to: 1) }
             }
-        case .engines: NavigationStack { ModelSetupScreen() }
-        case .languages: NavigationStack { LanguageScreen(engine: nil) }
+        case .languages, .languagesmany, .languageskept: NavigationStack { LanguagesScreen() }
+        case .tinyasr:
+            NavigationStack {
+                SpeechAssetScreen(asset: .tinyASR(TinyASRLanguage.entry(for: "fa")?.model ?? ModelCatalogue.parakeetV3), languages: ["fa"])
+            }
         case .licences: NavigationStack { LicencesScreen() }
         case .speech, .speechlanguage, .speechprogress, .speechready:
-            NavigationStack { ModelSetupScreen(engine: .appleSpeech) }
+            NavigationStack { SpeechSetupScreen(language: "en-GB") }
         case .firstlaunch, .firstbackup, .firstchoice:
             if finished { SettingsScreen() } else {
-                FirstLaunchFlow(startingAt: page == .firstbackup ? [.backup] : page == .firstchoice ? [.transcription] : []) {
+                FirstLaunchFlow(startingAt: page == .firstbackup ? [.backup] : page == .firstchoice ? [.languages] : []) {
                     finished = true
                 }
             }
@@ -86,7 +93,7 @@ struct SettingsDebugHost: View {
             SettingsScreen()
                 .sheet(isPresented: .constant(true)) { Text("Private text in a sheet").font(.title) }
                 .appLock()
-        default: NavigationStack { ModelSetupScreen(engine: .parakeetV3) }
+        default: NavigationStack { SpeechAssetScreen(asset: .parakeet) }
         }
     }
 
@@ -107,15 +114,20 @@ struct SettingsDebugHost: View {
         let total: Int64 = 632_169_729
         let received: Int64 = 187_400_000
         switch page {
-        case .settings, .settingsmiddle, .settingsend, .settingsopen, .engines, .languages, .licences, .firstlaunch, .firstbackup:
+        case .settings, .settingsmiddle, .settingsend, .settingsopen, .languages, .licences, .firstlaunch, .firstbackup, .firstchoice,
+             .tinyasr:
             return SettingsScript()
-        case .firstchoice:
-            return SettingsScript { $0.transcriptionLanguage = "en-GB" }
         case .persian:
             return SettingsScript(models: ScriptedModelStore(.ready)) {
-                $0.transcriptionEngine = .parakeetV3
-                $0.transcriptionLanguage = "fa"
+                $0.languages.add("fa")
+                $0.languages.add("en")
             }
+        case .languagesmany:
+            return SettingsScript(models: ScriptedModelStore(.ready)) {
+                for language in ["fa", "en", "de", "ja", "he", "zu"] { $0.languages.add(language) }
+            }
+        case .languageskept:
+            return SettingsScript(models: ScriptedModelStore(.ready)) { $0.keep(engine: .parakeetV3, language: "fa") }
         case .consent, .speakers, .nemotron, .summarymodels, .summarymodelslow, .summaryconsent: return SettingsScript()
         case .nemotronmore: return SettingsScript(models: ScriptedModelStore(separate: [ModelCatalogue.speakers: .ready]))
         case .nemotronchosen:
@@ -148,14 +160,10 @@ struct SettingsDebugHost: View {
         case .ready, .speakersready: return SettingsScript(models: ScriptedModelStore(.ready))
         case .update: return SettingsScript(models: ScriptedModelStore(.updateRequired))
         case .updatepartial: return SettingsScript(models: ScriptedModelStore(.updateRequired, staged: received))
-        case .speech: return SettingsScript { $0.transcriptionLanguage = "en-GB" }
-        case .speechlanguage: return SettingsScript()
+        case .speech, .speechlanguage: return SettingsScript()
         case .speechprogress:
-            return SettingsScript(speech: ScriptedSpeech(.downloading(receivedBytes: 0, totalBytes: nil, fraction: 0.42))) {
-                $0.transcriptionLanguage = "en-GB"
-            }
-        case .speechready:
-            return SettingsScript(speech: ScriptedSpeech(.ready)) { $0.transcriptionLanguage = "en-GB" }
+            return SettingsScript(speech: ScriptedSpeech(.downloading(receivedBytes: 0, totalBytes: nil, fraction: 0.42)))
+        case .speechready: return SettingsScript(speech: ScriptedSpeech(.ready))
         case .lock:
             return SettingsScript { $0.appLockEnabled = true }
         case .lockreturn:

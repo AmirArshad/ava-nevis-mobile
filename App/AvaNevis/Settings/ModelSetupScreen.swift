@@ -1,22 +1,6 @@
 import AVCore
 import SwiftUI
 
-/// Sets up an engine: Parakeet's download, Apple's language pack, or without an
-/// engine the choice between them. Push it or put it in a sheet, inside a
-/// `NavigationStack`.
-struct ModelSetupScreen: View {
-    /// `nil` shows the choice of engines.
-    var engine: EngineID?
-
-    var body: some View {
-        switch engine {
-        case .parakeetV3?: ParakeetSetupScreen()
-        case .appleSpeech?: SpeechSetupScreen()
-        default: EngineChoiceScreen()
-        }
-    }
-}
-
 /// A scrolling column of cards with a readable width.
 struct SetupPage<Content: View>: View {
     @ViewBuilder let content: () -> Content
@@ -32,25 +16,14 @@ struct SetupPage<Content: View>: View {
     }
 }
 
-// MARK: - Parakeet
-
-struct ParakeetSetupScreen: View {
-    @Environment(AppServices.self) private var services
-    @Environment(SettingsDependencies.self) private var dependencies
-    @Environment(AppPreferences.self) private var preferences
-
-    var body: some View {
-        SetupPage {
-            DownloadSetup(model: ModelSetupModel(services: services, dependencies: dependencies, preferences: preferences))
-        }
-        .navigationTitle("Parakeet v3")
-        .navigationBarTitleDisplayMode(.inline)
-    }
-}
+// MARK: - Downloads
 
 /// The cards for every state of a downloadable model.
 struct DownloadSetup: View {
     @State private var model: ModelSetupModel
+    /// For a model whose own name and purpose list more languages than were chosen.
+    private let title: String?
+    private let summary: String?
     /// Called when a download the user agreed to starts. Not when there turns out to
     /// be no room for it.
     private let onAgree: () -> Void
@@ -58,8 +31,10 @@ struct DownloadSetup: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var confirming: ModelSetupPresentation.Action?
 
-    init(model: ModelSetupModel, onAgree: @escaping () -> Void = {}) {
+    init(model: ModelSetupModel, title: String? = nil, summary: String? = nil, onAgree: @escaping () -> Void = {}) {
         _model = State(initialValue: model)
+        self.title = title
+        self.summary = summary
         self.onAgree = onAgree
     }
 
@@ -74,7 +49,7 @@ struct DownloadSetup: View {
                 if isUsable || !maintenance.isEmpty {
                     VStack(alignment: .leading, spacing: AvaTheme.groupGap) {
                         if isUsable {
-                            if model.findsSpeakers || model.writesSummaries { ChoiceUse(model: model) } else { EngineUse(engine: .parakeetV3) }
+                            if model.findsSpeakers || model.writesSummaries { ChoiceUse(model: model) }
                         }
                         if let blocked = model.removal.blocked, maintenance.contains(where: { $0.isDestructive && $0 != .deletePartial }) {
                             Text(verbatim: blocked).font(.footnote).foregroundStyle(AvaTheme.secondary)
@@ -108,11 +83,11 @@ struct DownloadSetup: View {
     private var name: String {
         if model.findsSpeakers { return SpeakerModels.name(model.model) }
         if model.writesSummaries { return SummaryModels.name(.downloaded(model.model)) }
-        return model.facts?.name ?? "Parakeet v3"
+        return title ?? model.facts?.name ?? "Parakeet v3"
     }
 
     private var purpose: String? {
-        model.writesSummaries ? String(localized: "Makes summaries on this \(model.deviceName).") : model.facts?.purpose
+        model.writesSummaries ? String(localized: "Makes summaries on this \(model.deviceName).") : summary ?? model.facts?.purpose
     }
 
     private func stateCard(_ presentation: ModelSetupPresentation) -> some View {
@@ -187,7 +162,7 @@ struct DownloadSetup: View {
 
     private func descriptor(_ facts: ModelFacts) -> ModelDescriptor {
         ModelDescriptor(
-            id: model.model, name: name, purpose: model.writesSummaries ? purpose ?? facts.purpose : facts.purpose, kind: .pinnedDownload,
+            id: model.model, name: name, purpose: purpose ?? facts.purpose, kind: .pinnedDownload,
             downloadSize: facts.downloadBytes, source: facts.source,
             revision: facts.revision, license: facts.license, attribution: facts.attribution
         )
@@ -275,33 +250,3 @@ private struct ChoiceUse: View {
     }
 }
 
-/// For an installed engine: says whether new recordings use it, and offers it.
-struct EngineUse: View {
-    let engine: EngineID
-    @State private var problem: String?
-    @Environment(AppServices.self) private var services
-    @Environment(AppPreferences.self) private var preferences
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: AvaTheme.groupGap) {
-            if preferences.transcriptionEngine == engine {
-                StatusLine(text: String(localized: "Chosen for new recordings"), tone: .success)
-            } else {
-                Text("Installed, not chosen for new recordings.").foregroundStyle(AvaTheme.secondary)
-                Button("Use for new recordings") { Task { await choose() } }.contentButton(.secondary, maxWidth: .infinity)
-            }
-            if let problem { StatusLine(text: problem, tone: .warning) }
-        }
-        .onChange(of: preferences.transcriptionLanguage) { problem = nil }
-    }
-
-    private func choose() async {
-        let choice = EngineChoiceModel(
-            transcription: services.transcription, preferences: preferences, deviceName: SettingsDependencies.deviceName
-        )
-        problem = switch await choice.choose(engine) {
-        case .chosen, .needsSetup: nil
-        case .needsLanguage, .unavailable: choice.wording(for: engine).text
-        }
-    }
-}

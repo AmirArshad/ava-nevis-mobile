@@ -278,7 +278,8 @@ final class ModelSetupModel {
             isInUse: {
                 if SpeakerModels.all.contains(model) { return await Self.isFindingSpeakers(services: services) }
                 if ModelCatalogue.summaryModels.contains(model) { return await Self.isSummarising(services: services) }
-                return await Self.isTranscribing(.parakeetV3, services: services)
+                if model == ModelCatalogue.parakeetV3 { return await Self.isTranscribing(.parakeetV3, services: services) }
+                return await Self.isTranscribing(.tinyASR, model: model, services: services)
             }
         )
         isAppleAvailable = { await SummaryModels.isAppleAvailable(services.summaryService) }
@@ -688,7 +689,8 @@ final class ModelSetupModel {
     }
 
     /// Whether the queue is using `engine` right now.
-    static func isTranscribing(_ engine: EngineID, services: AppServices) async -> Bool {
+    /// - Parameter model: for an engine with a model for each language, this one only.
+    static func isTranscribing(_ engine: EngineID, model: ModelID? = nil, services: AppServices) async -> Bool {
         let working = await services.transcription.jobStates().filter {
             switch $0.value {
             case .preparing, .running: true
@@ -700,7 +702,9 @@ final class ModelSetupModel {
         // a model that is in use.
         guard let recordings = try? await services.library.recordings() else { return true }
         return recordings.contains {
-            working[$0.id] != nil && $0.transcription == .pending && $0.transcriptionRequest?.engine == engine
+            guard working[$0.id] != nil, $0.transcription == .pending, let request = $0.transcriptionRequest,
+                  request.engine == engine else { return false }
+            return model.map { request.asset == .tinyASR($0) } ?? true
         }
     }
 }

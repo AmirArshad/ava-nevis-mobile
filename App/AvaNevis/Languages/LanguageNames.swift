@@ -52,6 +52,27 @@ enum LanguageNames {
         }
     }
 
+    /// The phone's languages, in its order, as they can be chosen here.
+    static func ofPhone(_ preferred: [String], table: EngineTable) -> [String] {
+        let known = Set(all(table))
+        var found: [String] = []
+        for identifier in preferred {
+            let locale = Locale.Language(identifier: identifier)
+            guard let code = locale.languageCode?.identifier else { continue }
+            let written = [locale.script.map { "\(code)-\($0.identifier)" }, locale.region.map { "\(code)-\($0.identifier)" }]
+            let language = written.compactMap(\.self).first(where: known.contains) ?? code
+            if !found.contains(language) { found.append(language) }
+        }
+        return found
+    }
+
+    /// `Persian + 2` for the Settings row.
+    static func summary(_ settings: LanguageSettings, table: EngineTable) -> String {
+        guard let first = settings.usual else { return name(settings.start(table)) }
+        let others = settings.languages.count - 1
+        return others > 0 ? "\(name(first)) + \(others)" : name(first)
+    }
+
     static var weak: String { String(localized: "Expect more mistakes in this language.") }
 
     static func waits(_ language: String, device: String) -> String {
