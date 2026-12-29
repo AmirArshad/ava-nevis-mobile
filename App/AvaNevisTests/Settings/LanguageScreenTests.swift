@@ -12,6 +12,34 @@ import Testing
         #expect(LanguageNames.ofPhone(["de-CH", "de-DE"], table: EngineTable(apple: [])) == ["de"])
     }
 
+    @Test func theScriptOfThePhoneCounts() {
+        let chinese = EngineTable(apple: ["zh-Hans-CN", "zh-Hant-TW", "yue-HK"])
+        #expect(LanguageNames.ofPhone(["zh-Hant-TW", "zh-Hans-CN"], table: chinese) == ["zh-Hant-TW", "zh-Hans-CN"])
+        #expect(LanguageNames.ofPhone(["zh-Hant-HK"], table: chinese) == ["zh-Hant-TW"])
+        #expect(LanguageNames.ofPhone(["zh-Hant-TW"], table: EngineTable(apple: ["zh-CN", "zh-TW"])) == ["zh-TW"])
+        #expect(LanguageNames.ofPhone(["yue-Hant-HK"], table: chinese) == ["yue-HK"])
+        #expect(LanguageNames.ofPhone(["zh-Hant-TW"], table: EngineTable(apple: nil)) == ["zh"])
+    }
+
+    @Test func everyLanguageOfTheSystemCanBeAdded() {
+        let one = LanguageNames.all(EngineTable(apple: ["yue-HK", "de-DE"]))
+        #expect(one.contains("yue-HK"))
+        // One country of a language that is there anyway adds nothing.
+        #expect(one.contains("de") && !one.contains("de-DE"))
+        #expect(LanguageNames.all(EngineTable(apple: ["yue"])).contains("yue"))
+        let several = LanguageNames.all(table)
+        #expect(several.contains("en-GB") && several.contains("en-US") && !several.contains("en"))
+        #expect(!LanguageNames.all(EngineTable(apple: nil)).contains("yue-HK"))
+    }
+
+    /// Claimed by an earlier version, which kept no list of its packs.
+    @Test func aPackFromBeforeCanStillBeRemoved() async {
+        let speech = ScriptedSpeech()
+        await speech.set(reserved: ["de-DE", "ja-JP"])
+        #expect(await LanguageDownloads.claimed(besides: [], speech: speech) == ["de-DE", "ja-JP"])
+        #expect(await LanguageDownloads.claimed(besides: ["ja-JP"], speech: speech) == ["de-DE"])
+    }
+
     @Test func theSettingsRowSaysTheUsualLanguageAndHowManyMore() {
         var settings = LanguageSettings()
         #expect(LanguageNames.summary(settings, table: table) == "Choose language")

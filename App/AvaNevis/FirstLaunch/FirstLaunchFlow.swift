@@ -219,17 +219,15 @@ private struct LanguagesStep: View {
         let device = SettingsDependencies.deviceName
         Form {
             Group {
-                Section {
-                } footer: {
-                    Text("Which languages do you speak? Transcription runs on this \(device).")
-                        .font(.body).foregroundStyle(AvaTheme.secondary)
-                }
-                LanguageSections(settings: $model.draft, table: table)
+                LanguageSections(
+                    settings: $model.draft, table: table, title: String(localized: "Which languages do you speak?"),
+                    introduction: String(localized: "Transcription runs on this \(device).")
+                )
                 if !needed.isEmpty {
                     Section {
                         ForEach(needed, id: \.asset) { download in
                             Button {
-                                model.keepLanguages()
+                                // The languages are kept only once the download is agreed to.
                                 setUp = Download(asset: download.asset, languages: download.languages)
                             } label: {
                                 AssetRow(asset: download.asset, languages: download.languages, assets: assets)
@@ -254,7 +252,7 @@ private struct LanguagesStep: View {
         .task(id: needed.map(\.asset)) { await assets.follow(needed.map(\.asset), services: services, speech: dependencies.speech) }
         .sheet(item: $setUp) { download in
             NavigationStack {
-                SpeechAssetScreen(asset: download.asset, languages: download.languages)
+                SpeechAssetScreen(asset: download.asset, languages: download.languages, onAgree: { model.keepLanguages() })
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { setUp = nil } } }
             }
         }

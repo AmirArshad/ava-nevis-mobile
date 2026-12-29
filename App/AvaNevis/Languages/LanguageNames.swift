@@ -22,10 +22,12 @@ enum LanguageNames {
             .filter { $0.count == 2 && Locale.current.localizedString(forLanguageCode: $0) != nil })
         codes.formUnion(table.tiny.map(\.language))
         // "English (United Kingdom)" and "English (United States)" replace "English".
-        let regional = table.apple.filter { base($0) != $0 }
-        let replaced = Dictionary(grouping: regional, by: base).filter { $0.value.count > 1 }
+        let system = Dictionary(grouping: Set(table.apple ?? []), by: base)
+        let replaced = system.filter { $0.value.count { base($0) != $0 } > 1 }
         codes.subtract(replaced.keys)
         codes.formUnion(replaced.values.joined())
+        // Cantonese has no two-letter code, and the system can have it for one country only.
+        codes.formUnion(system.filter { !codes.contains($0.key) && replaced[$0.key] == nil }.values.joined())
         return codes.map { ($0, name($0)) }
             .sorted { $0.1.localizedStandardCompare($1.1) == .orderedAscending }
             .map(\.0)
@@ -52,15 +54,20 @@ enum LanguageNames {
         }
     }
 
-    /// The phone's languages, in its order, as they can be chosen here.
+    /// The phone's languages, in its order, as they can be chosen here: the same one, or one
+    /// written in the same script.
     static func ofPhone(_ preferred: [String], table: EngineTable) -> [String] {
-        let known = Set(all(table))
+        let known = Dictionary(grouping: all(table), by: base)
         var found: [String] = []
         for identifier in preferred {
-            let locale = Locale.Language(identifier: identifier)
-            guard let code = locale.languageCode?.identifier else { continue }
-            let written = [locale.script.map { "\(code)-\($0.identifier)" }, locale.region.map { "\(code)-\($0.identifier)" }]
-            let language = written.compactMap(\.self).first(where: known.contains) ?? code
+            let phone = Locale.Language(identifier: identifier)
+            guard let code = phone.languageCode?.identifier else { continue }
+            let choices = known[code] ?? []
+            func full(_ code: String) -> Locale.Language { Locale.Language(identifier: Locale.Language(identifier: code).maximalIdentifier) }
+            let language = choices.first { $0 == identifier }
+                ?? choices.first { full($0) == full(identifier) }
+                ?? choices.first { full($0).script == full(identifier).script }
+                ?? code
             if !found.contains(language) { found.append(language) }
         }
         return found

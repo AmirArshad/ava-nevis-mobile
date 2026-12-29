@@ -52,6 +52,19 @@ protocol SpeechLanguageSetup: Sendable {
     func install(language: String) async throws(ModelSetupError)
     func cancel(language: String) async
     func release(language: String) async
+    /// The languages whose pack this app has claimed.
+    func reservedLanguages() async -> [String]
+}
+
+extension SpeechLanguageSetup {
+    func reservedLanguages() async -> [String] { [] }
+
+    /// Two codes can mean the same pack, `de` and `de-DE`.
+    func isSamePack(_ one: String, _ other: String) async -> Bool {
+        if one == other { return true }
+        guard let pack = await descriptor(for: one)?.id else { return false }
+        return await descriptor(for: other)?.id == pack
+    }
 }
 
 protocol BackupSettingApplying: Sendable {

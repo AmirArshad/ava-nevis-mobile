@@ -20,7 +20,7 @@ struct LanguageChoices: View {
         .pickerStyle(.inline)
         // Parakeet is told no language.
         if selection?.language != nil, preferences.request(for: selection)?.engine == .parakeetV3 {
-            Text("Parakeet detects the language. Your choice labels the recording.")
+            Text("Parakeet v3 detects the language. Your choice only labels the recording.")
         }
         Button("Other language…", systemImage: "globe", action: other)
     }
@@ -30,8 +30,8 @@ struct LanguageChoices: View {
         var picks: [LanguagePick] = settings.offersAutomatic(preferences.table) ? [.automatic] : []
         let usual = settings.usual.map { [$0] } ?? []
         picks += (usual + settings.languages.filter { $0 != settings.usual }).map(LanguagePick.language)
-        // One chosen for this recording only.
-        if let selection, !picks.contains(selection) { picks.append(selection) }
+        // One chosen for this recording only. Automatic is not for languages it cannot tell apart.
+        if let selection, selection != .automatic, !picks.contains(selection) { picks.append(selection) }
         return picks
     }
 }
@@ -96,8 +96,8 @@ struct LanguageList: View {
         let codes = LanguageNames.all(table).filter { search.isEmpty || LanguageNames.name($0).localizedStandardContains(search) }
         List {
             Group {
-                section("Available on this \(device)", codes.filter { table.engine(for: $0) != nil })
-                section("Not available on this \(device) yet", codes.filter { table.engine(for: $0) == nil })
+                section("Available on this \(device)", codes.filter { !table.isUnsupported($0) })
+                section("Not available on this \(device)", codes.filter(table.isUnsupported))
             }
             .listRowBackground(AvaTheme.surface)
         }

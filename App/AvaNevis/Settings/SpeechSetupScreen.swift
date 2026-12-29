@@ -4,15 +4,18 @@ import SwiftUI
 /// The language pack of one language.
 struct SpeechSetupScreen: View {
     let language: String
+    var onAgree: () -> Void = {}
     @Environment(SettingsDependencies.self) private var dependencies
+    @Environment(AppServices.self) private var services
     @Environment(AppPreferences.self) private var preferences
 
     var body: some View {
         let device = SettingsDependencies.deviceName
         SetupPage {
-            SpeechSetup(language: language, model: SpeechLanguageModel(speech: dependencies.speech, deviceName: device)) {
+            SpeechSetup(language: language, model: SpeechLanguageModel(speech: dependencies.speech, deviceName: device, services: services)) {
                 // Remembered, so that the pack can be removed also after the language is.
                 if !preferences.speechPackLanguages.contains(language) { preferences.speechPackLanguages.append(language) }
+                onAgree()
             }
         }
         .navigationTitle("Apple Speech")
@@ -56,7 +59,12 @@ struct SpeechSetup: View {
                         }
                     }
                     if presentation.actions.contains(.release) {
-                        Button(SpeechLanguagePresentation.Action.release.title, role: .destructive) { confirming = true }
+                        Button(SpeechLanguagePresentation.Action.release.title, role: .destructive) {
+                            Task {
+                                await model.lookForWaiting()
+                                confirming = true
+                            }
+                        }
                             .contentButton(.destructive, maxWidth: .infinity)
                     }
                 } else {
@@ -73,7 +81,11 @@ struct SpeechSetup: View {
         .confirmationDialog("Remove this language pack?", isPresented: $confirming, titleVisibility: .visible) {
             Button("Remove language pack", role: .destructive) { run(.release) }
         } message: {
-            Text("Recordings and transcripts stay. The system removes the pack when unused.")
+            if model.isWaitedFor {
+                Text("Recordings waiting for this language will need the pack again. Recordings and transcripts stay. The system removes the pack when unused.")
+            } else {
+                Text("Recordings and transcripts stay. The system removes the pack when unused.")
+            }
         }
     }
 

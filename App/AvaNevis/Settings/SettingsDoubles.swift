@@ -149,6 +149,10 @@ actor ScriptedSpeech: SpeechLanguageSetup {
     private(set) var releaseCalls = 0
     private let broadcaster = Broadcaster<ModelSetupState>()
 
+    private var reserved: [String] = []
+    func set(reserved: [String]) { self.reserved = reserved }
+    func reservedLanguages() -> [String] { reserved }
+
     init(_ state: ModelSetupState = .notInstalled, install: [ModelSetupState] = [.ready], isDeviceSupported: Bool = true) {
         current = state
         installScript = install

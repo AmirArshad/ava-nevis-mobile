@@ -31,6 +31,35 @@ import Testing
         #expect(await transcription.stateReads == asked + 1, "one question for all recordings")
     }
 
+    @Test func aLanguagePackStaysWhileItTranscribes() async {
+        func apple(_ id: String, _ language: String) -> Recording {
+            sample(id, request: TranscriptionRequest(engine: .appleSpeech, language: language))
+        }
+        let library = LibraryDouble([apple("a", "en-GB"), apple("b", "ja-JP"), apple("c", "en-GB")])
+        let transcription = TranscriptionDouble()
+        let speech = ScriptedSpeech(.ready)
+        let model = SpeechLanguageModel(speech: speech, deviceName: "iPhone", services: services(library, transcription))
+        let watching = Task { await model.observe("en-GB") }
+        defer { watching.cancel() }
+        #expect(await eventually { model.state == .ready })
+
+        await transcription.set(.running(fraction: 0.5), for: RecordingID("a"))
+        await model.lookForWaiting()
+        #expect(model.isWaitedFor, "another one waits")
+        await model.perform(.release)
+        #expect(await speech.releaseCalls == 0)
+        #expect(model.notice == "Model is transcribing. Wait until it finishes to remove it.")
+
+        // Only another language is being transcribed now.
+        await library.set(items: [apple("b", "ja-JP")])
+        await transcription.set(.waiting(.queued), for: RecordingID("a"))
+        await transcription.set(.preparing, for: RecordingID("b"))
+        await model.lookForWaiting()
+        #expect(!model.isWaitedFor)
+        await model.perform(.release)
+        #expect(await speech.releaseCalls == 1)
+    }
+
     @Test func anUnreadableLibraryBlocksOnlyWhileAJobWorks() async {
         let library = LibraryDouble()
         await library.set(failure: .writeFailed("scripted"))

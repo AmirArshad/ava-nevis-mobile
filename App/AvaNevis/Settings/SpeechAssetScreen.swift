@@ -7,19 +7,21 @@ struct SpeechAssetScreen: View {
     let asset: SpeechAsset
     /// The chosen languages it is for.
     var languages: [String] = []
+    /// Called when a download the user agreed to starts.
+    var onAgree: () -> Void = {}
     @Environment(AppServices.self) private var services
     @Environment(SettingsDependencies.self) private var dependencies
     @Environment(AppPreferences.self) private var preferences
 
     var body: some View {
         if case .appleSpeech(let language) = asset {
-            SpeechSetupScreen(language: language)
+            SpeechSetupScreen(language: language, onAgree: onAgree)
         } else if let model = AssetStates.model(of: asset) {
             let name = LanguageNames.asset(asset, languages: languages)
             SetupPage {
                 DownloadSetup(
                     model: ModelSetupModel(model: model, services: services, dependencies: dependencies, preferences: preferences),
-                    title: asset == .parakeet ? nil : name, summary: summary
+                    title: asset == .parakeet ? nil : name, summary: summary, onAgree: onAgree
                 )
             }
             .navigationTitle(name)
@@ -31,6 +33,16 @@ struct SpeechAssetScreen: View {
         guard asset != .parakeet, !languages.isEmpty else { return nil }
         let names = languages.map(LanguageNames.name).formatted(.list(type: .and))
         return String(localized: "Transcribes \(names) on this \(SettingsDependencies.deviceName).")
+    }
+}
+
+/// The way to the set-up of what a recording waits for.
+struct SetUpButton: View {
+    let name: String
+    let action: () -> Void
+
+    var body: some View {
+        Button("Set up \(name)", systemImage: "arrow.down.circle", action: action).contentButton(.secondary, maxWidth: .infinity)
     }
 }
 
