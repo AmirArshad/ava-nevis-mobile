@@ -57,6 +57,7 @@ enum SummaryWording {
         case .busy: String(localized: "\(name) is busy. Try again later.")
         case .transcriptChanged: String(localized: "The transcript changed while the summary was being made.")
         case .unusable: String(localized: "\(name) didn’t return a usable summary.")
+        case .notLoaded: String(localized: "\(name) couldn’t be loaded. Close other apps and try again.")
         case .storage(let reason): reason
         }
     }

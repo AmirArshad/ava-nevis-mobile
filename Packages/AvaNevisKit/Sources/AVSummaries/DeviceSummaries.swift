@@ -263,7 +263,7 @@ public actor DeviceSummaries: SummaryService {
         do {
             try await library.saveSummary(FinishedSummary(
                 text: text, source: source, language: language, languageIsUnsure: SpokenLanguage.isUnsure(text, language: language),
-                model: model.name, device: device, madeAt: now(), missing: work.missing, facts: work.facts
+                model: model.name, modelID: model.id, device: device, madeAt: now(), missing: work.missing, facts: work.facts
             ), for: id)
             return nil
         } catch SummarySaveError.transcriptChanged {
@@ -334,7 +334,3 @@ public actor DeviceSummaries: SummaryService {
     }
 }
 
-extension SummaryFailure {
-    /// The files are right and the model did not come into memory.
-    static let notLoaded = SummaryFailure.storage("The summary model couldn’t be loaded. Close other apps and try again.")
-}

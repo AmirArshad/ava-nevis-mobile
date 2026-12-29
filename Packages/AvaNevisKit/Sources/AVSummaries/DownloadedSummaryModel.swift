@@ -55,6 +55,7 @@ struct DownloadedModelProfile: Hashable, Sendable {
 actor DownloadedSummaryModel: SummaryModel {
     nonisolated let profile: DownloadedModelProfile
     nonisolated var name: String { profile.name }
+    nonisolated var id: ModelID? { profile.id }
     /// iOS lets no app off screen use the graphics chip.
     nonisolated var stopsOffScreen: Bool { true }
     /// The models can hold more. More room takes more memory, and larger pieces gave no better summaries.

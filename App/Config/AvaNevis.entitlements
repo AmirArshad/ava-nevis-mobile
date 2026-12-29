@@ -6,5 +6,7 @@
 	<array>
 		<string>$(AVANEVIS_APP_GROUP)</string>
 	</array>
+	<key>com.apple.developer.kernel.increased-memory-limit</key>
+	<true/>
 </dict>
 </plist>

@@ -176,13 +176,15 @@ public struct FinishedSummary: Hashable, Sendable {
     public var language: String
     public var languageIsUnsure: Bool
     public var model: String
+    /// The downloaded model that wrote it. `nil`: the system's own.
+    public var modelID: ModelID?
     public var device: SummaryDevice
     public var madeAt: Date
     public var missing: [SummaryRange]
     public var facts: SummaryRunFacts
 
     public init(
-        text: SummaryText, source: SummarySource, language: String, languageIsUnsure: Bool, model: String, device: SummaryDevice,
+        text: SummaryText, source: SummarySource, language: String, languageIsUnsure: Bool, model: String, modelID: ModelID? = nil, device: SummaryDevice,
         madeAt: Date, missing: [SummaryRange], facts: SummaryRunFacts
     ) {
         self.text = text
@@ -190,6 +192,7 @@ public struct FinishedSummary: Hashable, Sendable {
         self.language = language
         self.languageIsUnsure = languageIsUnsure
         self.model = model
+        self.modelID = modelID
         self.device = device
         self.madeAt = madeAt
         self.missing = missing
@@ -309,6 +312,8 @@ public enum SummaryFailure: Error, Hashable, Sendable {
     case transcriptChanged
     /// The answer of the model could not be used.
     case unusable
+    /// The files of the model are right, and it did not come into memory.
+    case notLoaded
     /// Reading or saving failed. A sentence for people.
     case storage(String)
 }

@@ -106,7 +106,7 @@ final class LiveServices {
         let device = SummaryDevice(
             model: environment.deviceModel, name: environment.deviceName, osVersion: environment.osVersion, appVersion: environment.appVersion
         )
-        summaryService = DeviceSummaries(library: library, gate: gate, device: device)
+        summaryService = DeviceSummaries(library: library, gate: gate, models: models, device: device)
         speakerService = DeviceSpeakers(library: library, gate: gate, models: models, decoder: decoder, device: device)
         screenState = AppActivity { [transcription, summaryService, speakerService] isActive in
             await transcription.setAppActive(isActive)

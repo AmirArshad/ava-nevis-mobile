@@ -105,6 +105,20 @@ import Testing
         #expect(try summaryFiles(files).count == 2 && Set(summaryFiles(files)).isDisjoint(with: first))
     }
 
+    @Test func oneOfADownloadedModelNamesItAndIsReplacedTooButNotTheDesktops() async throws {
+        let files = try desktop()
+        let library = files.open()
+        var summary = try await finished(library, Self.desktopID)
+        (summary.model, summary.modelID) = ("Gemma 4 E4B", ModelID(rawValue: "gemma-4-e4b-it-gguf"))
+        try await library.saveSummary(summary, for: Self.desktopID)
+        let stored = try files.rows()[0]["ai"]?.objectValue?["summary"]?.objectValue
+        #expect(stored?["modelId"] == .string("mobile-gemma-4-e4b-it-gguf") && stored?["model"] == .string("Gemma 4 E4B"))
+        try await library.saveSummary(finished(library, Self.desktopID, overview: "Second."), for: Self.desktopID)
+        #expect(try await library.summaries(for: Self.desktopID).map(\.isFromDesktop) == [false, true])
+        #expect(try await library.summaries(for: Self.desktopID).first?.text?.overview == "Second.")
+        #expect(try summaryFiles(files).count == 4)
+    }
+
     @Test func outdatedAfterTheTranscriptChanges() async throws {
         let (files, library) = try await made()
         let early = try await finished(library)

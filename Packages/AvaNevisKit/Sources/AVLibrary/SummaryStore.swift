@@ -49,7 +49,7 @@ extension FileRecordingLibrary: SummaryLibrary {
 
     private static func summaryID(_ stored: JSONObject) -> SummaryID { SummaryID(files(stored).first ?? "") }
 
-    private static func isMadeHere(_ stored: JSONObject) -> Bool { stored["modelId"]?.stringValue == SummaryFile.modelID }
+    private static func isMadeHere(_ stored: JSONObject) -> Bool { SummaryFile.isMadeHere(modelID: stored["modelId"]?.stringValue) }
 
     private func contents(_ stored: JSONObject) -> SummaryFile.Contents? {
         Self.files(stored).first { $0.lowercased().hasSuffix(".json") }
@@ -102,7 +102,7 @@ extension FileRecordingLibrary: SummaryLibrary {
             ("languageSource", .string("recording")),
             ("transcriptLanguage", .string(TranscriptMarkdown.primaryLanguage(summary.language) ?? summary.language)),
             ("languageCheck", .string(summary.languageIsUnsure ? "unsure" : "passed")),
-            ("modelId", .string(SummaryFile.modelID)),
+            ("modelId", .string(SummaryFile.modelID(summary.modelID))),
             ("model", .string(summary.model)),
             ("tag", .optional(before["tag"]?.stringValue.flatMap(RecordingTag.normalized))),
             ("template", .string(SummaryFile.template)),

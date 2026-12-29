@@ -25,6 +25,7 @@ The same as the desktop app's.
 | `App/Config/` | Build settings, the Info.plist and entitlements |
 | `Packages/AvaNevisKit/` | Everything that is not a screen, as a Swift package |
 | `Packages/OpusKit/` | The Opus and Ogg libraries, with their licence notices |
+| `Packages/LlamaKit/` | Runs the summary models you can download, with llama.cpp |
 | `scripts/` | The build and test commands |
 | `docs/ios-ipados-research.md` | The research note: what carries over from desktop and what Apple's rules change |
 
@@ -40,7 +41,7 @@ The package is split into modules:
 | `AVImport` | Reading a chosen audio or video file and converting its sound for the library |
 | `AVTranscription` | Engines and the resumable transcription queue |
 | `AVSpeakers` | Finding who speaks when in a recording, on the device |
-| `AVSummaries` | Summaries of transcripts with the system's on-device model |
+| `AVSummaries` | Summaries of transcripts with the system's on-device model or a downloaded one |
 | `AVSharedFiles` | The folder for files shared from other apps, used by the app and the share extension |
 | `AVIntents` | Shortcuts actions, shared with the Control Center extension |
 
@@ -67,7 +68,7 @@ Set up once:
 2. Connect the device by cable, unlock it and tap Trust.
 3. Turn on Developer Mode in Settings > Privacy & Security, and restart the device when asked.
 
-Then open `AvaNevis.xcodeproj` in Xcode, choose the AvaNevis scheme and the device, and press Run. If the first build says a `.mobileprovision` file cannot be found, press Run again: Xcode may have replaced the file during the build.
+Run `scripts/llama.sh` once: it fetches llama.cpp (80 MB) and checks it. Then open `AvaNevis.xcodeproj` in Xcode, choose the AvaNevis scheme and the device, and press Run. If the first build says a `.mobileprovision` file cannot be found, press Run again: Xcode may have replaced the file during the build.
 
 For speed, heat and battery, use the optimised build:
 

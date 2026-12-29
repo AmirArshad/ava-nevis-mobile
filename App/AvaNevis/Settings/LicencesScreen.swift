@@ -1,5 +1,6 @@
 import AVCore
 import AVEncoding
+import AVSummaries
 import SwiftUI
 
 struct LicenceEntry: Hashable, Identifiable {
@@ -34,6 +35,9 @@ struct LicenceEntry: Hashable, Identifiable {
         }
         entries += try VendoredLibraryNotice.all().map {
             LicenceEntry(name: "\($0.name) \($0.version)", license: "BSD", credit: $0.sourceURL, text: $0.text)
+        }
+        entries += try SummaryLibraryNotice.all().map {
+            LicenceEntry(name: $0.name, license: $0.license, credit: $0.sourceURL, text: $0.text)
         }
         entries.append(LicenceEntry(
             name: "Cascadia Mono", license: "SIL Open Font License 1.1",

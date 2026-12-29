@@ -275,7 +275,7 @@ private actor StandInEngine: LanguageEngine {
         await model.failToOpen(.notLoaded)
         let library = StandInLibrary(speech(40)), service = await service(library)
         await service.start(id)
-        #expect(await finish(service) == .failed(.storage("The summary model couldn’t be loaded. Close other apps and try again.")))
+        #expect(await finish(service) == .failed(.notLoaded))
         await isFree()
         await model.failToOpen(.unavailable(.needsSetup))
         await service.start(id)

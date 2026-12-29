@@ -45,6 +45,8 @@ enum SummaryModelError: Error, Hashable, Sendable {
 protocol SummaryModel: Sendable {
     /// For the user.
     var name: String { get }
+    /// `nil`: the system's own model.
+    var id: ModelID? { get }
     /// `ready`, or why the model cannot be used on this device at all.
     func availability() async -> SummaryAvailability
     func supports(language: String) async -> Bool
@@ -68,6 +70,7 @@ protocol SummaryModel: Sendable {
 
 /// The system keeps its own model and takes care of its memory.
 extension SummaryModel {
+    var id: ModelID? { nil }
     var stopsOffScreen: Bool { false }
     var isOpen: Bool { get async { true } }
     func open() async throws(SummaryModelError) {}

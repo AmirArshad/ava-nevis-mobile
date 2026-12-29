@@ -6,6 +6,7 @@ public struct SummaryLibraryNotice: Hashable, Identifiable, Sendable {
     public var name: String
     public var version: String
     public var sourceURL: String
+    public var license: String
     /// The full licence text.
     public var text: String
 
@@ -16,7 +17,7 @@ public struct SummaryLibraryNotice: Hashable, Identifiable, Sendable {
         try LlamaKitNotices.libraries.map { library in
             SummaryLibraryNotice(
                 name: library == "llama.cpp" ? library : "\(library) (in llama.cpp)", version: "b13368",
-                sourceURL: "https://github.com/ggml-org/llama.cpp", text: try LlamaKitNotices.text(for: library)
+                sourceURL: "https://github.com/ggml-org/llama.cpp", license: LlamaKitNotices.license(of: library), text: try LlamaKitNotices.text(for: library)
             )
         }
     }

@@ -10,8 +10,14 @@ import Foundation
 enum SummaryFile {
     /// Many times what a summary takes. A larger file is not read.
     static let largest: Int64 = 2_000_000
-    /// What `metadata.modelId` says for every summary this app makes.
-    static let modelID = "apple-system-language-model"
+    private static let appleModelID = "apple-system-language-model"
+    /// Before the name of a downloaded model. The desktop has the same models under their own
+    /// names, and its summaries must not be taken for ones of this app.
+    private static let ownPrefix = "mobile-"
+
+    /// What `modelId` says for a summary this app makes.
+    static func modelID(_ downloaded: ModelID?) -> String { downloaded.map { ownPrefix + $0.rawValue } ?? appleModelID }
+    static func isMadeHere(modelID: String?) -> Bool { modelID == appleModelID || modelID?.hasPrefix(ownPrefix) == true }
     static let template = "other"
     static let templateVersion = "tag-templates-v1"
     static let profile = "balanced"
