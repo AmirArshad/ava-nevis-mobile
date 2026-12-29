@@ -39,6 +39,17 @@ struct HistoryDebugHost: View {
         case tagged, taggeddetail
         case attention, attentionend, attentionlast, attentionsingle, attentiondelete, attentionexport, attentionexported, attentionnotices
         case attentionreal, attentionshare, attentionfailed, attentionsheet, attentionentry, attentionremove, deletedentry, deletedremove
+        /// The sheet with the language, a recording that waits for a download and one whose
+        /// language nobody takes.
+        case transcribeagain, needsdownload, unsupported
+
+        var waiting: TranscriptionRequest? {
+            switch self {
+            case .needsdownload: TranscriptionRequest(engine: .tinyASR, language: "fa")
+            case .unsupported: TranscriptionRequest(engine: .unassigned, language: "zu")
+            default: nil
+            }
+        }
 
         var isHandmade: Bool { [.replace, .replacemany, .needsanswer, .older, .oldertext, .olderdelete].contains(self) }
 
@@ -93,8 +104,8 @@ struct HistoryDebugHost: View {
                 .environment(fixture.services)
                 .environment(fixture.attention)
                 .environment(host)
-                .environment(speakers == nil && summary == nil ? nil : script.dependencies)
-                .environment(speakers == nil && summary == nil ? nil : script.preferences)
+                .environment(script.dependencies)
+                .environment(script.preferences)
             } else if let problem {
                 Text(verbatim: problem)
             } else {
@@ -111,7 +122,7 @@ struct HistoryDebugHost: View {
                     kept: page.kept, listFails: page == .attentionfailed, exportHangs: page == .attentionexport,
                     handmade: page.isHandmade,
                     tags: page == .tagged || page == .taggeddetail,
-                    summary: summary, speakers: speakers, models: speakers == nil && summary == nil ? nil : script.models
+                    summary: summary, speakers: speakers, models: script.models, waiting: page.waiting
                 )
             } catch { problem = "\(error)" }
             await Self.scroll(by: UserDefaults.standard.double(forKey: "HistoryScroll"))
@@ -166,6 +177,12 @@ struct HistoryDebugHost: View {
                 }
             }
         case .needsanswer: HistoryScreen(selection: fixture.garden.map { HistorySelection($0) })
+        case .needsdownload, .unsupported: HistoryScreen(selection: fixture.waiting.map { HistorySelection($0) })
+        case .transcribeagain:
+            let asking = fixture.actions
+            HistoryScreen(selection: fixture.garden.map { HistorySelection($0) }).recordingActions(asking).task {
+                if let recording = fixture.gardenRecording { await asking.startTranscription(recording) }
+            }
         case .replace, .replacemany:
             let asking = fixture.actions
             HistoryScreen(selection: fixture.garden.map { HistorySelection($0) }).recordingActions(asking).task {
@@ -226,11 +243,12 @@ struct HistoryFixture {
     var persian: RecordingID?
     var failed: RecordingID?
     var audioOnly: RecordingID?
+    var waiting: RecordingID?
 
     static func make(empty: Bool, short: Bool = false, deleted: [DeletedRecording] = [], unreadable: Int = 0,
                      kept: AttentionFixture.Kept = .nothing, listFails: Bool = false, exportHangs: Bool = false,
                      handmade: Bool = false, tags: Bool = false, summary: SummaryFixture.State? = nil, speakers: SpeakerFixture.State? = nil,
-                     models: (any ModelSetupService)? = nil) async throws -> HistoryFixture {
+                     models: (any ModelSetupService)? = nil, waiting: TranscriptionRequest? = nil) async throws -> HistoryFixture {
         let root = FileManager.default.temporaryDirectory.appending(path: "HistoryPreview", directoryHint: .isDirectory)
         // Written by an earlier run of this preview only.
         try? FileManager.default.removeItem(at: root)
@@ -322,6 +340,12 @@ struct HistoryFixture {
             try await AttentionFixture(recorder: previewRecorder, library: preview, model: fixture.attention, saved: garden).show(kept)
             await preview.set(listFails: listFails)
             fixture.attention.follow()
+        }
+        if let waiting {
+            let id = try await add("Morning call", hoursAgo: 0.5)
+            try await library.markTranscriptionPending(id, request: waiting)
+            if waiting.engine != .unassigned { await jobs.set(.waiting(.needsModelSetup), for: id) }
+            fixture.waiting = id
         }
         guard !short else { return fixture }
 

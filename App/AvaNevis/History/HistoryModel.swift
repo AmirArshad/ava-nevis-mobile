@@ -17,6 +17,8 @@ struct HistoryRow: Hashable, Identifiable, Sendable {
         case .failed: self.job = recording.transcription == .pending ? job : nil
         case .waiting, .preparing, .running, nil: self.job = job
         }
+        // The language was changed to one that nobody takes, and the job went with it.
+        if recording.transcriptionRequest?.engine == .unassigned { self.job = nil }
     }
 
     enum TranscriptionAction: Hashable, Sendable {

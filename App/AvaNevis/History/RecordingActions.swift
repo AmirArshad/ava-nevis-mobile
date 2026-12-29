@@ -7,17 +7,9 @@ import SwiftUI
 @MainActor
 @Observable
 final class RecordingActions {
-    struct EngineChoice: Hashable, Identifiable {
-        var name: String
-        var request: TranscriptionRequest
-        var needsSetup: Bool
-        var id: EngineID { request.engine }
-    }
-
     enum Question: Hashable {
         case rename(Recording)
         case delete(Recording)
-        case transcribe(Recording, [EngineChoice])
         /// The transcript there has hand-made things that a new one will not have.
         case replace(Recording, TranscriptionRequest, TranscriptHandwork)
         case problem(title: String, message: String)
@@ -25,13 +17,19 @@ final class RecordingActions {
 
     enum Sheet: Hashable, Identifiable {
         case share(Recording, audioOnly: Bool)
-        case engine(EngineRun, RecordingSpeakers.Result? = nil)
+        case engine(EngineRun, RecordingSpeakers.Result? = nil, language: LanguagePick? = nil)
+        /// The language can be another one this time.
+        case transcribeAgain(Recording)
+        /// The setup of what a waiting recording needs.
+        case setUp(SpeechAsset, language: String?)
         case olderTranscripts(Recording)
         var id: Self { self }
     }
 
     var question: Question?
     var sheet: Sheet?
+    /// Chosen in the sheet and carried out once it is gone, so that a question can follow.
+    @ObservationIgnored private var chosen: (Recording, TranscriptionRequest)?
     /// The text in the rename alert.
     var newTitle = ""
     /// Goes up with every copied transcript.
@@ -126,41 +124,38 @@ final class RecordingActions {
 
     // MARK: - Transcribing
 
-    /// Retries with the engine the recording asked for. Without one, or for an
-    /// audio-only recording, the user chooses: no engine is picked silently.
-    func startTranscription(_ recording: Recording, preferred: TranscriptionRequest? = nil) async {
-        if !recording.audioOnly, let request = recording.transcriptionRequest {
+    /// Goes on with what the recording asked for. Where nothing is left to go on with, the
+    /// language is asked for again.
+    func startTranscription(_ recording: Recording) async {
+        if !recording.audioOnly, recording.transcription != .completed,
+           let request = recording.transcriptionRequest, request.engine != .unassigned {
             await transcribe(recording, request)
-            return
+        } else {
+            sheet = .transcribeAgain(recording)
         }
-        var choices: [EngineChoice] = []
-        var reasons: [String] = []
-        for engine in await transcription.engines() {
-            let request = preferred?.engine == engine.id
-                ? preferred ?? TranscriptionRequest(engine: engine.id)
-                : TranscriptionRequest(engine: engine.id, language: Self.language(for: engine))
-            let availability = await transcription.availability(of: engine.id, language: request.language)
-            switch availability {
-            case .ready, .needsSetup:
-                choices.append(EngineChoice(name: engine.name, request: request, needsSetup: availability == .needsSetup))
-            case .unsupportedLanguage, .unsupportedDevice:
-                reasons.append("\(engine.name): \(HistoryText.unavailable(availability))")
-            }
-        }
-        if let first = choices.firstIndex(where: { $0.id == preferred?.engine }) { choices.insert(choices.remove(at: first), at: 0) }
-        question = choices.isEmpty
-            ? .problem(title: String(localized: "This recording cannot be transcribed here"), message: reasons.joined(separator: "\n"))
-            : .transcribe(recording, choices)
     }
 
-    /// The user's language, for engines that must be told one.
-    static func language(for engine: EngineDescriptor, preferred: [String] = Locale.preferredLanguages) -> String? {
-        for language in preferred {
-            if engine.languages.contains(language) { return language }
-            let code = Locale(identifier: language).language.languageCode?.identifier
-            if let match = engine.languages.first(where: { Locale(identifier: $0).language.languageCode?.identifier == code }) { return match }
+    /// Another language for a recording whose transcription has not started.
+    func changeLanguage(of recording: Recording, to request: TranscriptionRequest) async {
+        do {
+            guard try await transcription.change(recording.id, to: request) else {
+                question = .problem(title: String(localized: "The language was not changed"), message: HistoryText.languageTooLate)
+                return
+            }
+        } catch {
+            report(String(localized: "The language was not changed"), error)
         }
-        return nil
+    }
+
+    func choose(_ request: TranscriptionRequest, for recording: Recording) {
+        chosen = (recording, request)
+        sheet = nil
+    }
+
+    func sheetClosed() async {
+        guard let (recording, request) = chosen else { return }
+        chosen = nil
+        await transcribe(recording, request)
     }
 
     /// Asks first when the transcript there has hand-made things that a new one
@@ -230,10 +225,12 @@ private struct RecordingActionsPresenter: ViewModifier {
             } message: { question in
                 message(question)
             }
-            .sheet(item: $actions.sheet) { sheet in
+            .sheet(item: $actions.sheet, onDismiss: { Task { await actions.sheetClosed() } }) { sheet in
                 switch sheet {
                 case .share(let recording, let audioOnly): ShareRecordingSheet(recording: recording, audioOnly: audioOnly)
-                case .engine(let run, let speakers): EngineInfoSheet(run: run, speakers: speakers)
+                case .engine(let run, let speakers, let language): EngineInfoSheet(run: run, speakers: speakers, language: language)
+                case .transcribeAgain(let recording): TranscribeAgainSheet(recording: recording, actions: actions)
+                case .setUp(let asset, let language): SpeechAssetSetupSheet(asset: asset, language: language)
                 case .olderTranscripts(let recording): OlderTranscriptsSheet(recording: recording)
                 }
             }
@@ -249,7 +246,6 @@ private struct RecordingActionsPresenter: ViewModifier {
         switch actions.question {
         case .rename: Text("Rename recording")
         case .delete(let recording): Text("Delete “\(recording.title)”?")
-        case .transcribe(let recording, _): Text("Transcribe “\(recording.title)”?")
         case .replace(let recording, _, _): Text("Transcribe “\(recording.title)” again?")
         case .problem(let title, _): Text(verbatim: title)
         case nil: Text(verbatim: "")
@@ -271,15 +267,6 @@ private struct RecordingActionsPresenter: ViewModifier {
                 Task { await actions.delete(recording) }
             }
             Button("Cancel", role: .cancel) {}
-        case .transcribe(let recording, let choices):
-            ForEach(choices) { choice in
-                Button {
-                    Task { await actions.transcribe(recording, choice.request) }
-                } label: {
-                    choice.needsSetup ? Text("Use \(choice.name) after setup") : Text("Use \(choice.name)")
-                }
-            }
-            Button("Cancel", role: .cancel) {}
         case .replace(let recording, let request, let handwork):
             Button("Transcribe and keep old") {
                 Task { await actions.transcribe(recording, request, replacing: handwork, .keepAlongside) }
@@ -298,15 +285,6 @@ private struct RecordingActionsPresenter: ViewModifier {
         switch question {
         case .rename: EmptyView()
         case .delete: Text(HistoryText.deleteMessage)
-        case .transcribe(let recording, _):
-            if recording.engineRun != nil {
-                // True with and without hand-made changes: with them, the next question offers to keep the old one.
-                Text("Replaces the current transcript once saved. Audio is transcribed on this \(HistoryText.device) and stays here.")
-            } else if recording.audioOnly {
-                Text("Saved as audio only. Audio is transcribed on this \(HistoryText.device) and stays here.")
-            } else {
-                Text("Audio is transcribed on this \(HistoryText.device) and stays here.")
-            }
         case .replace(_, _, let handwork): Text(verbatim: HistoryText.replacementMessage(handwork))
         case .problem(_, let message): Text(verbatim: message)
         }

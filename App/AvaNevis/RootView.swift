@@ -122,8 +122,7 @@ struct RootView: View {
     private func makeHistoryHost() -> HistoryHost {
         let preferences = preferences
         return HistoryHost(
-            openModelSetup: { tab = .settings },
-            preferredRequest: { await MainActor.run { preferences.transcriptionRequest } }
+            openModelSetup: { tab = .settings }
         )
     }
 }

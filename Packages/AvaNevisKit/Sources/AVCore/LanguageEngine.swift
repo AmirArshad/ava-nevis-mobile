@@ -21,6 +21,16 @@ public extension TranscriptionRequest {
     var pick: LanguagePick? {
         language.map(LanguagePick.language) ?? (engine == .parakeetV3 ? .automatic : nil)
     }
+
+    /// What this request needs on the device. `nil` when no engine takes it.
+    var asset: SpeechAsset? {
+        switch engine {
+        case .parakeetV3: .parakeet
+        case .tinyASR: TinyASRLanguage.entry(for: language).map { .tinyASR($0.model) }
+        case .appleSpeech: language.map(SpeechAsset.appleSpeech)
+        default: nil
+        }
+    }
 }
 
 /// What has to be on the device before a language can be transcribed.

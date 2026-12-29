@@ -358,7 +358,6 @@ private struct DetailMenu: View {
     let actions: RecordingActions
     let speakers: RecordingSpeakersModel
     let editing: FocusState<Bool>.Binding
-    @Environment(HistoryHost.self) private var host: HistoryHost?
 
     var body: some View {
         Button("Rename", systemImage: "pencil") { editing.wrappedValue = true }
@@ -372,7 +371,7 @@ private struct DetailMenu: View {
         if speakers.page.transcript?.segments.isEmpty == false {
             Button("Copy transcript", systemImage: "doc.on.doc") { Task { await actions.copyTranscript(row.recording) } }
         }
-        TranscriptionButton(row: row, actions: actions, host: host)
+        TranscriptionButton(row: row, actions: actions)
         // With speakers in the text, their own menu has it.
         if speakers.page.canFindSpeakers, !speakers.isWorking, speakers.found?.speakers.isEmpty == true {
             if speakers.isNew {
@@ -382,7 +381,9 @@ private struct DetailMenu: View {
             }
         }
         if let run = row.recording.engineRun {
-            Button("Transcript details", systemImage: "info.circle") { actions.sheet = .engine(run, speakers.found?.result) }
+            Button("Transcript details", systemImage: "info.circle") {
+                actions.sheet = .engine(run, speakers.found?.result, language: row.recording.transcriptLanguage)
+            }
         }
         Divider()
         Button("Delete", systemImage: "trash", role: .destructive) { actions.question = .delete(row.recording) }
@@ -415,7 +416,7 @@ private struct RecordingHeader: View {
                 name
                     .frame(minHeight: AvaTheme.target)
                 if let run = recording.engineRun {
-                    Button { actions.sheet = .engine(run, speakers) } label: {
+                    Button { actions.sheet = .engine(run, speakers, language: recording.transcriptLanguage) } label: {
                         Image(systemName: "info.circle")
                             .frame(minWidth: AvaTheme.target, minHeight: AvaTheme.target)
                             .contentShape(.rect)
@@ -481,6 +482,7 @@ private struct RecordingHeader: View {
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: AvaTheme.inset, verticalSpacing: AvaTheme.small) {
                 GridRow { date; length }
                 GridRow { origin; engine }
+                GridRow { language }
             }
             VStack(alignment: .leading, spacing: AvaTheme.small) {
                 ViewThatFits(in: .horizontal) {
@@ -489,6 +491,7 @@ private struct RecordingHeader: View {
                 }
                 origin
                 engine
+                language
             }
         }
         .font(AvaTheme.metadata)
@@ -515,6 +518,13 @@ private struct RecordingHeader: View {
         }
     }
 
+    @ViewBuilder private var language: some View {
+        if let pick = recording.transcriptLanguage {
+            Label { Text(verbatim: LanguageNames.name(pick)) } icon: { Image(systemName: "globe") }
+                .accessibilityLabel("Recording language, \(LanguageNames.name(pick))")
+        }
+    }
+
     @ViewBuilder private var engine: some View {
         if let run = recording.engineRun { EngineBadge(name: run.engineLabel) }
     }
@@ -527,7 +537,8 @@ private struct RecordingHeader: View {
     }
 }
 
-/// What the queue is doing and what is missing, above the text or in its place.
+/// The language while it can still be changed, what the queue is doing and what is missing,
+/// above the text or in its place.
 private struct TranscriptStatus: View {
     let row: HistoryRow
     let transcript: Transcript?
@@ -535,30 +546,78 @@ private struct TranscriptStatus: View {
     let failureDetail: String?
     let actions: RecordingActions
     @Environment(HistoryHost.self) private var host: HistoryHost?
+    @Environment(AppPreferences.self) private var preferences
+    @Environment(AppServices.self) private var services
+    /// What the waiting recording needs, as found out.
+    @State private var need = AssetNeed()
+
+    private var recording: Recording { row.recording }
+    private var request: TranscriptionRequest? { recording.transcriptionRequest }
 
     var body: some View {
-        let state = TranscriptState(row: row, transcript: transcript, problem: problem)
+        let state = TranscriptState(row: row, transcript: transcript, problem: problem, table: preferences.table)
         if state != .complete {
             VStack(alignment: .leading, spacing: AvaTheme.inset) {
                 line(state)
-                if let note = state.note(hasTranscript: transcript != nil) {
+                if let note = note(state) {
                     Text(verbatim: note).foregroundStyle(AvaTheme.secondary).fixedSize(horizontal: false, vertical: true)
                 }
-                if state == .needsSetup {
-                    if let host {
-                        Button("Set up model", systemImage: "arrow.down.circle") { host.openModelSetup() }.contentButton(.secondary, maxWidth: .infinity)
-                    } else {
-                        Text("Set up the model in Settings.").foregroundStyle(AvaTheme.secondary)
-                    }
+                if state.canChangeLanguage(recording) { language }
+                if state == .needsSetup { setUp }
+                if case .unsupported = state {} else {
+                    TranscriptionButton(row: row, actions: actions).contentButton(.secondary, maxWidth: .infinity)
                 }
-                TranscriptionButton(row: row, actions: actions, host: host).contentButton(.secondary, maxWidth: .infinity)
                 if let technical = state.technical(failureDetail) { TechnicalDetails(text: technical) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(AvaTheme.inset)
             .background(AvaTheme.surface, in: .rect(cornerRadius: AvaTheme.contentRadius))
             .padding(.horizontal, AvaTheme.gap)
+            .task { await preferences.readSystemLanguages(services.transcription) }
+            .task(id: state == .needsSetup ? request?.asset : nil) {
+                await need.follow(state == .needsSetup ? request?.asset : nil, services: services)
+            }
         }
+    }
+
+    @ViewBuilder private var language: some View {
+        LanguageRow(
+            selection: request?.pick,
+            label: String(localized: "Recording language")
+        ) { pick in
+            guard let request = preferences.request(for: pick) else { return }
+            Task { await actions.changeLanguage(of: recording, to: request) }
+        }
+        if let language = request?.language, preferences.table.isWeak(language) {
+            Text(verbatim: LanguageNames.weak).foregroundStyle(AvaTheme.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder private var setUp: some View {
+        if let request, let asset = request.asset {
+            if let fraction = need.progress {
+                FractionProgress(title: String(localized: "Downloading"), fraction: fraction)
+            }
+            let name = LanguageNames.asset(asset, languages: request.language.map { [$0] } ?? [])
+            Button("Set up \(name)", systemImage: "arrow.down.circle") {
+                actions.sheet = .setUp(asset, language: request.language)
+            }
+            .contentButton(.secondary, maxWidth: .infinity)
+        }
+    }
+
+    private func note(_ state: TranscriptState) -> String? {
+        let device = HistoryText.device
+        if case .unsupported(let language) = state {
+            return String(localized: "Recording saved. \(LanguageNames.waits(language, device: device))")
+        }
+        guard state == .needsSetup, let request, let asset = request.asset else { return state.note(hasTranscript: transcript != nil) }
+        let name = LanguageNames.asset(asset, languages: [])
+        let size = need.bytes.map { ImportWording.size($0) } ?? String(localized: "Size unavailable")
+        guard let language = request.language else {
+            return String(localized: "Recording saved. Transcription needs \(name) (\(size)).")
+        }
+        return String(localized: "Recording saved. \(LanguageNames.name(language)) needs \(name) (\(size)).")
     }
 
     @ViewBuilder private func line(_ state: TranscriptState) -> some View {
@@ -569,7 +628,8 @@ private struct TranscriptStatus: View {
         case .audioOnly: StatusLine(text: String(localized: "Audio only"), symbol: "waveform")
         case .queued: StatusLine(text: String(localized: "Waiting to transcribe"), symbol: "clock")
         case .paused: StatusLine(text: String(localized: "Transcription paused"), symbol: "pause.circle")
-        case .needsSetup: StatusLine(text: String(localized: "Waiting for model setup"), symbol: "arrow.down.circle")
+        case .needsSetup: StatusLine(text: String(localized: "Waiting for a download"), symbol: "arrow.down.circle")
+        case .unsupported: StatusLine(text: String(localized: "Waiting for language support"), symbol: "clock")
         case .deviceBusy: StatusLine(text: String(localized: "Waiting for device"), symbol: "clock")
         case .preparing: StatusLine(text: String(localized: "Preparing to transcribe"), symbol: "hourglass")
         case .running(let fraction): FractionProgress(title: String(localized: "Transcribing"), fraction: fraction)
@@ -592,8 +652,15 @@ enum TranscriptState: Hashable {
     /// The transcript has hand-made changes, and the queue had no answer about them.
     case needsAnswer
     case unreadable(String)
+    /// Saved, and nobody here takes its language.
+    case unsupported(String)
 
-    init(row: HistoryRow, transcript: Transcript?, problem: String?) {
+    init(row: HistoryRow, transcript: Transcript?, problem: String?, table: EngineTable = EngineTable(apple: [])) {
+        if !row.recording.audioOnly, row.recording.transcription == .pending, let request = row.recording.transcriptionRequest,
+           request.engine == .unassigned, let language = request.language, table.engine(for: language) == nil {
+            self = .unsupported(language)
+            return
+        }
         switch row.job {
         case .waiting(.queued): self = .queued
         case .waiting(.appNotActive): self = .paused
@@ -624,6 +691,15 @@ enum TranscriptState: Hashable {
         code == HistoryText.replacementNotConfirmedCode ? .needsAnswer : .failed(message, code: code)
     }
 
+    /// Until the transcription starts.
+    func canChangeLanguage(_ recording: Recording) -> Bool {
+        switch self {
+        case .notStarted, .queued, .paused, .needsSetup, .deviceBusy, .unsupported: recording.audioOnly || recording.transcription == .pending
+        case .audioOnly: true
+        default: false
+        }
+    }
+
     /// For whoever asks: the code, which the library keeps, and the error while it is known.
     /// Not where nothing broke and the sentence says all there is.
     func technical(_ error: String?) -> String? {
@@ -643,13 +719,20 @@ enum TranscriptState: Hashable {
         case .audioOnly: String(localized: "You can transcribe it now on this \(HistoryText.device).")
         case .queued: earlier ?? String(localized: "Queued behind another recording, or starting shortly.")
         case .paused: String(localized: "Continues when AvaNevis is open.")
-        case .needsSetup: String(localized: "Download or update the chosen engine’s model to start.")
+        case .needsSetup, .unsupported: nil
         case .preparing: String(localized: "Loading model. First time can take over a minute.")
         case .running: earlier ?? String(localized: "Runs on this \(HistoryText.device). Keep AvaNevis on screen.")
         case .failed(let message, _): [message, earlier].compactMap(\.self).joined(separator: "\n").nilIfEmpty
         case .needsAnswer: String(localized: "Your edits were kept and no new transcript was saved. Retry to keep or replace the old one.")
         case .unreadable(let message): message
         }
+    }
+}
+
+extension Recording {
+    /// The language of the transcript that is there.
+    var transcriptLanguage: LanguagePick? {
+        !audioOnly && transcription == .completed ? transcriptionRequest?.pick : nil
     }
 }
 
@@ -662,6 +745,7 @@ struct EngineInfoSheet: View {
     let run: EngineRun
     /// When somebody looked for speakers.
     var speakers: RecordingSpeakers.Result?
+    var language: LanguagePick?
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.dismiss) private var dismiss
 
@@ -671,6 +755,11 @@ struct EngineInfoSheet: View {
                 // Nothing in the transcript says so, and this is the place that does.
                 if let speakers, speakers.speakerCount < 2 { speakerSection }
                 Section {
+                    if let language {
+                        LabeledContent {
+                            Text(verbatim: LanguageNames.name(language)).foregroundStyle(AvaTheme.secondary)
+                        } label: { Text("Language").foregroundStyle(AvaTheme.ink) }
+                    }
                     ForEach(EngineFact.all(for: run)) { fact in
                         LabeledContent {
                             Text(verbatim: fact.value)

@@ -80,7 +80,6 @@ private struct HistoryListContent: View {
     private let attention: NeedsAttentionModel
     private let isColumn: Bool
     @State private var query = ""
-    @Environment(HistoryHost.self) private var host: HistoryHost?
 
     init(services: AppServices, attention: NeedsAttentionModel, page: Binding<HistoryPage?>, isColumn: Bool) {
         _page = page
@@ -276,7 +275,7 @@ private struct HistoryListContent: View {
 
     @ViewBuilder private func menu(_ row: HistoryRow) -> some View {
         Button("Rename", systemImage: "pencil") { actions.askRename(row.recording) }
-        TranscriptionButton(row: row, actions: actions, host: host)
+        TranscriptionButton(row: row, actions: actions)
         Button("Share audio", systemImage: "square.and.arrow.up") {
             actions.sheet = .share(row.recording, audioOnly: true)
         }
@@ -327,7 +326,6 @@ private struct HistoryRowBackground: View {
 struct TranscriptionButton: View {
     let row: HistoryRow
     let actions: RecordingActions
-    let host: HistoryHost?
 
     var body: some View {
         switch row.transcriptionAction {
@@ -339,7 +337,7 @@ struct TranscriptionButton: View {
     }
 
     private func start() {
-        Task { await actions.startTranscription(row.recording, preferred: host?.preferredRequest()) }
+        Task { await actions.startTranscription(row.recording) }
     }
 }
 
