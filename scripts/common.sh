@@ -5,8 +5,12 @@
 # - Builds no editor index: only Xcode uses it, and Xcode makes its own.
 # - Never asks the keychain for credentials while resolving packages: a keychain
 #   prompt blocks an unattended build forever. Every dependency is public.
+# - Drops what a git hook sets (GIT_DIR, GIT_INDEX_FILE and so on): git, also the
+#   one that Xcode and SwiftPM start, must look at the folder it is called for.
 
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+
+unset $(git rev-parse --local-env-vars)
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DERIVED_DATA="${AVANEVIS_DERIVED_DATA:-$REPO_ROOT/build/DerivedData}"

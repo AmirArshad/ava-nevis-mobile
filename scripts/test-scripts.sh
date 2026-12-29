@@ -11,6 +11,13 @@ scripts="$(cd "$(dirname "$0")" && pwd)"
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
+
+# A git hook sets GIT_DIR, GIT_INDEX_FILE and more, and the git calls below would
+# write into the caller's repository. One is set to a file of ours first, so that a
+# case at the end can tell whether they were really dropped.
+export GIT_INDEX_FILE="$tmp/index of the caller"
+unset $(git rev-parse --local-env-vars)
+
 src="$tmp/src"
 mkdir "$src"
 
@@ -342,6 +349,15 @@ chmod +x "$tmp/hanging/scripts/test-scripts.sh" "$tmp/hanging/bin/swift"
 expect "test.sh stops tests of the scripts that hang" 124 "" env PATH="$tmp/hanging/bin:$PATH" \
     AVANEVIS_TIME_LIMIT=1 "$tmp/hanging/scripts/test.sh" host
 
+# macOS can fail to start a program at all.
+printf '#!/bin/sh\necho "posix_spawn: Undefined error: 0" >&2\nexit 1\n' >"$tmp/hanging/bin/python3"
+chmod +x "$tmp/hanging/bin/python3"
+for mode in all host "host AVCoreTests" sim changed; do
+    # Unquoted: a mode can have a filter.
+    expect "test.sh $mode fails when python3 does not start" 1 "posix_spawn" \
+        env PATH="$tmp/hanging/bin:$PATH" "$tmp/hanging/scripts/test.sh" $mode
+done
+
 # with-test-disk.py, with stand-ins for the disk tools: no disk is made. They write
 # down every call. newfs_apfs notes which device has the volume, for `diskutil info`.
 # Files in $DISK_INFO change what they do: no-disk and no-volume (making it fails),
@@ -507,7 +523,10 @@ mkdir -p "$small/scripts" "$small/App" "$small/docs" "$small/.agents" "$small/ot
     "$small/Packages/AvaNevisKit/Sources" "$small/Packages/AvaNevisKit/Tests/AVCoreTests" "$tmp/changed/bin"
 cp "$scripts/test.sh" "$scripts/common.sh" "$scripts/with-limit.py" "$scripts/with-test-disk.py" "$small/scripts"
 printf '#!/bin/sh\necho scripts >>"$RAN"\n' >"$small/scripts/test-scripts.sh"
-printf '#!/bin/sh\necho host >>"$RAN"\n' >"$tmp/changed/bin/swift"
+cat >"$tmp/changed/bin/swift" <<'EOF'
+#!/bin/sh
+case "$*" in *"--filter theOnlyModelIsTheOneOnTheDevice") echo rule >>"$RAN" ;; *) echo host >>"$RAN" ;; esac
+EOF
 cat >"$tmp/changed/bin/xcodebuild" <<'EOF'
 #!/bin/sh
 case "$*" in *AvaNevisKit-Package*) echo package >>"$RAN" ;; *) echo app >>"$RAN" ;; esac
@@ -517,6 +536,7 @@ for file in App/View.swift App/Other.swift docs/note.md .agents/skill README.md 
     Packages/AvaNevisKit/Sources/Code.swift Packages/AvaNevisKit/Tests/AVCoreTests/CodeTests.swift scripts/device.sh; do
     echo "$file" >"$small/$file"
 done
+echo 'func theOnlyModelIsTheOneOnTheDevice() {}' >"$small/Packages/AvaNevisKit/Tests/AVCoreTests/RuleTests.swift"
 
 # A git that reads no settings of this user or Mac.
 quiet_git() {
@@ -541,11 +561,11 @@ changed() { # case name, parts that run, change (shell, in the repository), base
 }
 
 everything="scripts host app package"
-changed "the app" "app" 'echo x >>App/View.swift'
-changed "a name with spaces" "app" 'echo x >"App/A new view.swift"'
-changed "a committed change" "app" 'echo x >>App/View.swift && quiet_git commit -q -a -m x'
-changed "a staged change that was taken back" "app" 'echo x >>App/View.swift && quiet_git add -A && echo App/View.swift >App/View.swift'
-changed "a deletion" "app" 'rm App/Other.swift'
+changed "the app" "rule app" 'echo x >>App/View.swift'
+changed "a name with spaces" "rule app" 'echo x >"App/A new view.swift"'
+changed "a committed change" "rule app" 'echo x >>App/View.swift && quiet_git commit -q -a -m x'
+changed "a staged change that was taken back" "rule app" 'echo x >>App/View.swift && quiet_git add -A && echo App/View.swift >App/View.swift'
+changed "a deletion" "rule app" 'rm App/Other.swift'
 changed "package tests" "host package" 'echo x >>Packages/AvaNevisKit/Tests/AVCoreTests/CodeTests.swift'
 changed "package code" "host app package" 'echo x >>Packages/AvaNevisKit/Sources/Code.swift'
 changed "a rename out of the package" "host app package" 'quiet_git mv Packages/AvaNevisKit/Sources/Code.swift docs/Code.swift'
@@ -555,13 +575,33 @@ for name in test.sh common.sh with-limit.py with-test-disk.py; do
 done
 changed "documentation" "" 'echo x >>docs/note.md && echo x >>README.md && echo x >>.agents/skill && echo x >NEW.md'
 changed "nothing" "" true
-changed "two kinds together" "scripts app" 'echo x >>App/View.swift && echo "#" >>scripts/device.sh'
+expect "test.sh changed: nothing, as after a push, names the way out" 0 "test.sh changed <commit>" \
+    env PATH="$tmp/changed/bin:$PATH" "$tmp/changed/repo/scripts/test.sh" changed base
+changed "two kinds together" "scripts rule app" 'echo x >>App/View.swift && echo "#" >>scripts/device.sh'
 changed "a path not known" "$everything" 'echo x >>other/file'
 changed "a file at the root" "$everything" 'echo x >Package.swift'
 changed "a name that git quotes" "$everything" 'echo x >"App/a\"b"'
 changed "no upstream" "$everything" true ""
 changed "a base git does not know" "$everything" true nowhere
-changed "the upstream by default" "app" 'quiet_git branch -q --set-upstream-to=base && echo x >>App/View.swift' ""
+changed "the upstream by default" "rule app" 'quiet_git branch -q --set-upstream-to=base && echo x >>App/View.swift' ""
+
+# As from a hook of another repository, where nothing has changed.
+export GIT_DIR="$small/.git" GIT_WORK_TREE="$small" GIT_INDEX_FILE="$small/.git/index"
+changed "called from a git hook" "rule app" 'unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE && echo x >>App/View.swift'
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+
+# The test that reads the app's sources: a filter that matches nothing would pass.
+rm "$tmp/changed/repo/Packages/AvaNevisKit/Tests/AVCoreTests/RuleTests.swift"
+quiet_git -C "$tmp/changed/repo" commit -q -a -m x
+echo x >>"$tmp/changed/repo/App/Other.swift"
+expect "test.sh changed: the test of the app's sources is missing" 1 "no package test is called" \
+    env PATH="$tmp/changed/bin:$PATH" RAN="$tmp/changed/ran" AVANEVIS_TEST_DISK=0 "$tmp/changed/repo/scripts/test.sh" changed HEAD
+rule="$(sed -n 's/^APP_SOURCES_TEST=//p' "$scripts/test.sh")"
+expect "test.sh: the package has the test of the app's sources" 0 "func ${rule:-missing}()" \
+    grep -rhF --include='*.swift' "func ${rule:-missing}()" "$scripts/../Packages/AvaNevisKit/Tests"
+
+expect "test-scripts.sh: the caller's git index was not touched" 0 untouched \
+    sh -c '[ ! -e "$1" ] && echo untouched' sh "$tmp/index of the caller"
 
 echo "test-scripts: $((cases - failures)) of $cases cases passed"
 [ "$failures" -eq 0 ]

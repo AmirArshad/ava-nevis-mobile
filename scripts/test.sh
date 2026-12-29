@@ -12,6 +12,8 @@
 #                              (default: the upstream branch), with what is
 #                              staged, changed or new here. It does not replace
 #                              the full run before a phase or release ends.
+#                              After a push nothing differs from upstream: name
+#                              the commit from before your work.
 #   scripts/test.sh host AVCaptureTests
 #                              one test target or suite (a `swift test --filter`)
 #   scripts/test.sh sim        simulator only
@@ -23,12 +25,16 @@
 # AVANEVIS_TIME_LIMIT    seconds before a build or test command that hangs is
 #                        stopped, exit code 124 (default: 1800)
 # AVANEVIS_TEST_DISK     0: the package tests use the normal disk, not a RAM disk
-#                        (scripts/with-test-disk.py)
+#                        (scripts/with-test-disk.py); AVANEVIS_PERF does the same
 #
 # Neither run proves anything about real audio, models, memory or background
 # behaviour. Those need a device.
 set -eu
 . "$(dirname "$0")/common.sh"
+
+# The one package test that reads the sources in App/: they must not name Apple's
+# model that runs on a server.
+APP_SOURCES_TEST=theOnlyModelIsTheOneOnTheDevice
 
 mode="${1:-all}"
 [ $# -gt 0 ] && shift
@@ -45,6 +51,15 @@ run_host() {
     else
         package_tests swift test --package-path "$PACKAGE_DIR" --disable-keychain --disable-index-store
     fi
+}
+
+# A filter that matches nothing passes, so the test has to be there.
+run_app_sources_test() {
+    if ! grep -rqF --include='*.swift' "func $APP_SOURCES_TEST()" "$PACKAGE_DIR/Tests"; then
+        echo "test.sh: no package test is called $APP_SOURCES_TEST any more. It checks the sources in App/: put its new name into scripts/test.sh" >&2
+        exit 1
+    fi
+    run_host "$APP_SOURCES_TEST"
 }
 
 # Prints which half of the simulator run a test filter belongs to: "package" or
@@ -166,16 +181,20 @@ EOF
     fi
 
     if [ -z "$why_scripts$why_host$why_app$why_package" ]; then
-        echo "test.sh: nothing to run: no change since $base, or only documentation"
+        if [ -n "$files" ]; then
+            echo "test.sh: nothing to run: only documentation changed since $base"
+        else
+            echo "test.sh: nothing to run: nothing differs from $base. For work that is already pushed, name the commit before it: scripts/test.sh changed <commit>"
+        fi
         return
     fi
     [ -z "$why_scripts" ] || echo "test.sh: script tests, for $why_scripts"
     [ -z "$why_host" ] || echo "test.sh: package tests on this Mac, for $why_host"
-    [ -z "$why_app" ] || echo "test.sh: app tests in the simulator, for $why_app"
+    [ -z "$why_app" ] || echo "test.sh: app tests in the simulator and the package test that reads the app's sources, for $why_app"
     [ -z "$why_package" ] || echo "test.sh: package tests in the simulator, for $why_package"
     echo "test.sh: this does not replace the full run (scripts/test.sh) before a phase or release ends"
     [ -z "$why_scripts" ] || limited "$REPO_ROOT/scripts/test-scripts.sh"
-    [ -z "$why_host" ] || run_host
+    if [ -n "$why_host" ]; then run_host; elif [ -n "$why_app" ]; then run_app_sources_test; fi
     [ -z "$why_app" ] || run_sim_half app
     [ -z "$why_package" ] || run_sim_half package
 }

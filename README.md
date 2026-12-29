@@ -55,7 +55,7 @@ scripts/test.sh host    # package tests on the Mac only (fast)
 scripts/test.sh changed # only what your changes since the upstream branch can affect
 ```
 
-`changed` does not replace the full run before a phase or release ends. The package tests keep their files on a RAM disk, which is removed afterwards (`AVANEVIS_TEST_DISK=0` switches it off). `build.sh` builds for the processor of this Mac only; a simulator build is never shipped.
+`changed` does not replace the full run before a phase or release ends. The package tests keep their files on a RAM disk, which is removed afterwards (`AVANEVIS_TEST_DISK=0` switches it off, and so does `AVANEVIS_PERF`). After a push nothing differs from the upstream branch: use `scripts/test.sh changed <commit>` with the commit from before your work. `build.sh` removes the app of the last build first, and builds for the processor of this Mac only; a simulator build is never shipped.
 
 The scripts use the full Xcode even when `xcode-select` points elsewhere, and they never ask the keychain for credentials, so they can run unattended.
 
