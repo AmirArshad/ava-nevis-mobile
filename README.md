@@ -26,6 +26,7 @@ The same as the desktop app's.
 | `Packages/AvaNevisKit/` | Everything that is not a screen, as a Swift package |
 | `Packages/OpusKit/` | The Opus and Ogg libraries, with their licence notices |
 | `Packages/LlamaKit/` | Runs the summary models you can download, with llama.cpp |
+| `Packages/TinyASRKit/` | Speech recognition for about 50 languages, with TinyASR |
 | `scripts/` | The build and test commands |
 | `docs/ios-ipados-research.md` | The research note: what carries over from desktop and what Apple's rules change |
 
@@ -47,7 +48,11 @@ The package is split into modules:
 
 ## Build and test
 
-You need a Mac with Xcode 27 or later and an iOS simulator.
+You need a Mac with an Apple processor, Xcode 27 or later, an iOS simulator, and Rust ([rustup.rs](https://rustup.rs)), because one speech library is built from its source:
+
+```sh
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin
+```
 
 ```sh
 scripts/build.sh        # build the app for the simulator
@@ -68,7 +73,7 @@ Set up once:
 2. Connect the device by cable, unlock it and tap Trust.
 3. Turn on Developer Mode in Settings > Privacy & Security, and restart the device when asked.
 
-Run `scripts/llama.sh` once: it fetches llama.cpp (80 MB) and checks it. Then open `AvaNevis.xcodeproj` in Xcode, choose the AvaNevis scheme and the device, and press Run. If the first build says a `.mobileprovision` file cannot be found, press Run again: Xcode may have replaced the file during the build.
+Run `scripts/llama.sh` and `scripts/tinyasr.sh` once: the first fetches llama.cpp (80 MB) and checks it, the second fetches the source of TinyASR (1 MB), checks it and builds it. Then open `AvaNevis.xcodeproj` in Xcode, choose the AvaNevis scheme and the device, and press Run. If the first build says a `.mobileprovision` file cannot be found, press Run again: Xcode may have replaced the file during the build.
 
 For speed, heat and battery, use the optimised build:
 
@@ -100,6 +105,7 @@ Before the first public release, which goes out together with private sync on th
 - Better speaker detection: a second engine can be chosen on trial beside today's. Built; still to be tested on a real iPhone.
 - Downloadable summary models beside Apple's, chosen by the user and run on the device. Built, for iPhones with enough memory; still to be tested on a real iPhone.
 - Recording tags. Built.
+- Persian and about 40 more languages, and the language picks the engine: you choose the languages you speak, not a model. Built; still to be tested on a real iPhone.
 - A summary format for each kind of recording, as on the desktop.
 - Private sync, off until it is turned on.
 
