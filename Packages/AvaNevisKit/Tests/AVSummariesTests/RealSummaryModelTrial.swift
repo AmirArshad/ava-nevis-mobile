@@ -1,0 +1,144 @@
+import AVCore
+@testable import AVSummaries
+import Darwin
+import Foundation
+import LlamaKit
+import Testing
+
+/// The downloaded models with their real files, only on request:
+///
+///     AVANEVIS_SUMMARY_MODEL=<file.gguf> AVANEVIS_SUMMARY_TEXTS=<folder> scripts/test.sh host RealSummaryModelTrial
+///
+/// The texts are as in `RealModelTrial`: made-up ones only. Beside each go the summary and what the model
+/// wrote before anything was checked (`.raw`). With AVANEVIS_SUMMARY_STOPS=1 the first text is also used to
+/// stop the model in several ways, with times and memory in `stops.txt`.
+@Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["AVANEVIS_SUMMARY_MODEL"] != nil && !RealModelTrial.files.isEmpty))
+struct RealSummaryModelTrial {
+    private struct Files: ModelSetupService {
+        let folder: URL
+        func models() -> [ModelDescriptor] { [] }
+        func state(of model: ModelID) -> ModelSetupState { .ready }
+        func stateStream(of model: ModelID) -> AsyncStream<ModelSetupState> { AsyncStream { $0.finish() } }
+        func install(_ model: ModelID) throws(ModelSetupError) {}
+        func cancel(_ model: ModelID) {}
+        func remove(_ model: ModelID) throws(ModelSetupError) {}
+        func installedLocation(of model: ModelID) -> URL? { folder }
+    }
+
+    /// The real one, with notes on what it was asked for.
+    private actor Noting: LanguageEngine {
+        let engine = Llama()
+        private(set) var notes: [String] = []
+        private(set) var isAnswering = false
+
+        var isLoaded: Bool { get async { await engine.isLoaded } }
+        func load(_ file: URL, contextTokens: Int) async throws {
+            let began = ContinuousClock.now
+            do { try await engine.load(file, contextTokens: contextTokens) } catch {
+                notes.append("[load \(error) after \(ContinuousClock.now - began)]")
+                throw error
+            }
+            notes.append("[loaded in \(ContinuousClock.now - began)]")
+        }
+        func unload() async { await engine.unload() }
+        func tokens(in text: String) async throws -> Int { try await engine.tokens(in: text) }
+        func answer(to parts: [LlamaPart], grammar: String, sampling: LlamaSampling, limit: Int) async throws -> LlamaAnswer {
+            isAnswering = true
+            defer { isAnswering = false }
+            let began = ContinuousClock.now
+            do {
+                let answer = try await engine.answer(to: parts, grammar: grammar, sampling: sampling, limit: limit)
+                notes.append("[\(answer.isWhole ? "end" : "cut off"), \(ContinuousClock.now - began)]\n\(answer.text)")
+                return answer
+            } catch {
+                notes.append("[\(error) after \(ContinuousClock.now - began)]")
+                throw error
+            }
+        }
+    }
+
+    private static func source(_ file: URL) throws -> SummarySource {
+        let segments = try String(contentsOf: file, encoding: .utf8).split(separator: "\n").map { line in
+            let parts = line.split(separator: "\t", maxSplits: 1)
+            let start = parts[0].split(separator: ":").reduce(0.0) { $0 * 60 + (Double($1) ?? 0) }
+            let words = parts[1].split(separator: ": ", maxSplits: 1)
+            return TranscriptSegment(start: start, end: start + 3, text: String(words.last!), speaker: words.count > 1 ? String(words[0]) : nil)
+        }
+        return SummarySource(segments: segments, language: nil, hash: "trial", speakerNamesHash: "")
+    }
+
+    /// What iOS counts, and with the pages of files that are in memory.
+    private static func memory() -> String {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) { pointer in
+            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
+        }
+        guard result == KERN_SUCCESS else { return "unknown" }
+        return "footprint \(info.phys_footprint / 1_000_000) MB, resident \(info.resident_size / 1_000_000) MB"
+    }
+
+    @Test(arguments: RealModelTrial.files) func summarize(_ file: URL) async throws {
+        let environment = ProcessInfo.processInfo.environment
+        let modelFile = URL(filePath: try #require(environment["AVANEVIS_SUMMARY_MODEL"]))
+        let profile = try #require(DownloadedModelProfile.all.first { $0.file == modelFile.lastPathComponent })
+        let engine = Noting(), gate = HeavyWorkGate(), id = RecordingID("trial")
+        let library = StandInLibrary(try Self.source(file))
+        let service = DeviceSummaries(library: library, gate: gate, device: SummaryDevice(model: "", name: "", osVersion: "", appVersion: "")) { _ in
+            (DownloadedSummaryModel(profile, files: Files(folder: modelFile.deletingLastPathComponent()), fit: .fits, engine: engine), .downloaded)
+        }
+
+        if environment["AVANEVIS_SUMMARY_STOPS"] == "1", file == RealModelTrial.files.first {
+            var lines = ["before: \(Self.memory())"]
+            func stop(_ name: String, after delay: Duration, whileLoading: Bool = false, _ stop: () async -> Void) async throws {
+                await service.start(id)
+                await eventually("It does not begin") {
+                    if whileLoading { await service.jobState(for: id) == .preparing } else { await engine.isAnswering }
+                }
+                try await Task.sleep(for: delay)
+                lines.append("\(name), during: \(Self.memory())")
+                let began = ContinuousClock.now
+                await stop()
+                await eventually("The gate is held") { await gate.holder == nil }
+                lines.append("\(name): gate free after \(ContinuousClock.now - began), \(Self.memory())")
+                #expect(await !engine.isLoaded)
+            }
+            try await stop("cancelled while it loads", after: .milliseconds(150), whileLoading: true) { await service.cancel(id) }
+            try await stop("cancelled while it reads", after: .milliseconds(200)) { await service.cancel(id) }
+            try await stop("cancelled while it writes", after: .seconds(4)) { await service.cancel(id) }
+            try await stop("a recording starts", after: .seconds(4)) { await service.setRecording(true) }
+            await service.cancel(id)
+            await service.setRecording(false)
+            try await stop("the app leaves the screen", after: .seconds(4)) { await service.setAppActive(false) }
+            // It goes on below.
+            await service.setAppActive(true)
+            lines += await engine.notes.map { $0.components(separatedBy: "\n")[0] }
+            try lines.joined(separator: "\n").write(to: file.deletingLastPathComponent().appending(path: "stops.txt"), atomically: true, encoding: .utf8)
+        }
+
+        let began = ContinuousClock.now
+        await service.start(id)
+        var state: SummaryJobState?
+        while true {
+            state = await service.jobState(for: id)
+            if state == nil { break }
+            if case .failed = state { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        await eventually("The gate is held") { await gate.holder == nil }
+        #expect(await !engine.isLoaded)
+        var lines = ["\(ContinuousClock.now - began), \(state.map { "\($0)" } ?? "saved"), \(Self.memory())"]
+        if let saved = await library.saved.first {
+            #expect(saved.model == profile.name)
+            lines += ["\(saved.language), unsure \(saved.languageIsUnsure), missing \(saved.missing), \(saved.facts)", "S: \(saved.text.overview)"]
+            for section in saved.text.sections {
+                lines += section.items.map {
+                    "\(section.key): \($0.title.map { "\($0) | " } ?? "")\($0.text) [\($0.owner ?? "-"), \($0.due ?? "-")] @\(formatTranscriptTimestamp($0.times.first ?? 0))"
+                }
+            }
+        }
+        let place = file.deletingPathExtension()
+        try lines.joined(separator: "\n").write(to: place.appendingPathExtension("summary"), atomically: true, encoding: .utf8)
+        try await engine.notes.joined(separator: "\n").write(to: place.appendingPathExtension("raw"), atomically: true, encoding: .utf8)
+    }
+}

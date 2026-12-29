@@ -67,7 +67,12 @@ public actor Llama {
     }
 
     /// The memory is free again when this returns.
-    public func unload() { loaded = nil }
+    public func unload() {
+        guard loaded != nil else { return }
+        loaded = nil
+        // Freed pages are otherwise kept for the next time, some hundred megabytes of them.
+        malloc_zone_pressure_relief(nil, 0)
+    }
 
     public func tokens(in text: String) throws -> Int {
         guard let loaded else { throw LlamaError.notLoaded }

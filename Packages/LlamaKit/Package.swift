@@ -19,7 +19,10 @@ let package = Package(
     targets: [
         .binaryTarget(name: "llama", path: "Frameworks/llama.xcframework"),
         // The only target that calls C.
-        .target(name: "LlamaKit", dependencies: ["llama"]),
+        // Optimised in debug builds too: for each word it looks at every word of the model, and without
+        // this that took as long as the model itself. SwiftPM accepts such a flag only in a package used
+        // by path, as this one is.
+        .target(name: "LlamaKit", dependencies: ["llama"], swiftSettings: [.unsafeFlags(["-O"])]),
         // The licence texts the app must show.
         .target(name: "LlamaKitNotices", resources: [.process("Resources")]),
     ],
