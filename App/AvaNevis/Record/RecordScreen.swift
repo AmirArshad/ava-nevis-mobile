@@ -105,7 +105,7 @@ private struct RecordContent: View {
             .padding(.horizontal, AvaTheme.inset)
             // A tall card grows into the room above before it moves the timer.
             .padding(.top, isLarge ? topSpace : max(AvaTheme.gap, topSpace - max(0, usedHeadHeight - headHeight)))
-            .padding(.bottom, AvaTheme.inset)
+            .padding(.bottom, AvaTheme.gap)
             .frame(maxWidth: .infinity)
         }
         .scrollPosition($scroll)
@@ -178,7 +178,7 @@ private struct RecordContent: View {
     /// however many lines it has.
     @ScaledMetric private var noticeRoom: CGFloat = 112
     /// What the page and its controls take on a phone without the trace.
-    @ScaledMetric private var heightWithoutTrace: CGFloat = 472
+    @ScaledMetric private var heightWithoutTrace: CGFloat = 488
 
     private static let tallestTrace: CGFloat = 168
 
@@ -193,10 +193,10 @@ private struct RecordContent: View {
     }
 
     /// In a tall wide window the controls stay near what they control. On a phone they are
-    /// at the edge, near the thumb.
+    /// near the thumb, clearly above the tab bar.
     private var bottomSpace: CGFloat {
         if isLarge { return AvaTheme.gap }
-        return AvaTheme.inset + (width == .regular ? freeHeight * 0.4 : 0)
+        return AvaTheme.inset * 2 + (width == .regular ? freeHeight * 0.4 : 0)
     }
 
     /// The status, close to the timer, and above it what the last recording came to.
@@ -319,7 +319,8 @@ private struct RecordContent: View {
             Button("Recordings to recover: \(attention.unsaved.count)", systemImage: "arrow.counterclockwise") {
                 isShowingRecovery = true
             }
-            .contentButton(.secondary)
+            .contentButton(.quiet)
+            .font(.footnote)
         }
         // Below everything, where it moves nothing. Only a tap on it asks for the permission.
         if case .saved = model.notice, model.canAskForNotifications {
@@ -358,7 +359,8 @@ private struct RecordContent: View {
                     .accessibilityLabel(display.line.text)
             }
         }
-        .padding([.top, .horizontal], AvaTheme.inset)
+        .padding(.horizontal, AvaTheme.inset)
+        .padding(.top, AvaTheme.gap)
         .padding(.bottom, bottomSpace)
         .frame(maxWidth: .infinity)
         .background(AvaTheme.background)
