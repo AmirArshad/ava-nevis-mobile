@@ -459,5 +459,68 @@ logged "the disk of a run that is gone is removed" 1 "hdiutil detach /dev/disk20
 logged "and no other but this run's own" 2 "hdiutil detach"
 unset DISK_LOG DISK_INFO
 
+# test.sh changed, in a small repository with a copy of the scripts and stand-ins
+# that only write down what was run.
+small="$tmp/changed/template"
+mkdir -p "$small/scripts" "$small/App" "$small/docs" "$small/.agents" "$small/other" \
+    "$small/Packages/AvaNevisKit/Sources" "$small/Packages/AvaNevisKit/Tests/AVCoreTests" "$tmp/changed/bin"
+cp "$scripts/test.sh" "$scripts/common.sh" "$scripts/with-limit.py" "$scripts/with-test-disk.py" "$small/scripts"
+printf '#!/bin/sh\necho scripts >>"$RAN"\n' >"$small/scripts/test-scripts.sh"
+printf '#!/bin/sh\necho host >>"$RAN"\n' >"$tmp/changed/bin/swift"
+cat >"$tmp/changed/bin/xcodebuild" <<'EOF'
+#!/bin/sh
+case "$*" in *AvaNevisKit-Package*) echo package >>"$RAN" ;; *) echo app >>"$RAN" ;; esac
+EOF
+chmod +x "$small/scripts/test-scripts.sh" "$tmp/changed/bin/swift" "$tmp/changed/bin/xcodebuild"
+for file in App/View.swift App/Other.swift docs/note.md .agents/skill README.md other/file \
+    Packages/AvaNevisKit/Sources/Code.swift Packages/AvaNevisKit/Tests/AVCoreTests/CodeTests.swift scripts/device.sh; do
+    echo "$file" >"$small/$file"
+done
+
+# A git that reads no settings of this user or Mac.
+quiet_git() {
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@invalid \
+        GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@invalid git "$@"
+}
+quiet_git -C "$small" init -q -b main
+quiet_git -C "$small" add -A
+quiet_git -C "$small" commit -q -m start
+quiet_git -C "$small" branch base
+
+# Makes a change in a new copy, runs `test.sh changed` and compares what ran.
+changed() { # case name, parts that run, change (shell, in the repository), base
+    rm -rf "$tmp/changed/repo"
+    cp -R "$small" "$tmp/changed/repo"
+    : >"$tmp/changed/ran"
+    (cd "$tmp/changed/repo" && eval "$3")
+    expect "test.sh changed: $1" 0 "ran: $2." env PATH="$tmp/changed/bin:$PATH" RAN="$tmp/changed/ran" \
+        AVANEVIS_TEST_DISK=0 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+        sh -c '"$1/scripts/test.sh" changed $2 && echo "ran: $(tr "\n" " " <"$RAN" | sed "s/ $//")."' \
+        sh "$tmp/changed/repo" "${4-base}"
+}
+
+everything="scripts host app package"
+changed "the app" "app" 'echo x >>App/View.swift'
+changed "a name with spaces" "app" 'echo x >"App/A new view.swift"'
+changed "a committed change" "app" 'echo x >>App/View.swift && quiet_git commit -q -a -m x'
+changed "a staged change that was taken back" "app" 'echo x >>App/View.swift && quiet_git add -A && echo App/View.swift >App/View.swift'
+changed "a deletion" "app" 'rm App/Other.swift'
+changed "package tests" "host package" 'echo x >>Packages/AvaNevisKit/Tests/AVCoreTests/CodeTests.swift'
+changed "package code" "host app package" 'echo x >>Packages/AvaNevisKit/Sources/Code.swift'
+changed "a rename out of the package" "host app package" 'quiet_git mv Packages/AvaNevisKit/Sources/Code.swift docs/Code.swift'
+changed "another script" "scripts" 'echo "#" >>scripts/device.sh'
+for name in test.sh common.sh with-limit.py with-test-disk.py; do
+    changed "$name" "$everything" "echo '#' >>scripts/$name"
+done
+changed "documentation" "" 'echo x >>docs/note.md && echo x >>README.md && echo x >>.agents/skill && echo x >NEW.md'
+changed "nothing" "" true
+changed "two kinds together" "scripts app" 'echo x >>App/View.swift && echo "#" >>scripts/device.sh'
+changed "a path not known" "$everything" 'echo x >>other/file'
+changed "a file at the root" "$everything" 'echo x >Package.swift'
+changed "a name that git quotes" "$everything" 'echo x >"App/a\"b"'
+changed "no upstream" "$everything" true ""
+changed "a base git does not know" "$everything" true nowhere
+changed "the upstream by default" "app" 'quiet_git branch -q --set-upstream-to=base && echo x >>App/View.swift' ""
+
 echo "test-scripts: $((cases - failures)) of $cases cases passed"
 [ "$failures" -eq 0 ]

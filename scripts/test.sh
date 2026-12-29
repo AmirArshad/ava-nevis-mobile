@@ -6,6 +6,12 @@
 #   scripts/test.sh host       package tests on this Mac only (fast, no simulator)
 #
 # Both of these run scripts/test-scripts.sh, the tests of these scripts, first.
+#
+#   scripts/test.sh changed [base]
+#                              only what the changes since `base` can affect
+#                              (default: the upstream branch), with what is
+#                              staged, changed or new here. It does not replace
+#                              the full run before a phase or release ends.
 #   scripts/test.sh host AVCaptureTests
 #                              one test target or suite (a `swift test --filter`)
 #   scripts/test.sh sim        simulator only
@@ -103,9 +109,81 @@ run_sim_half() {
         COMPILER_INDEX_STORE_ENABLE=NO "$@"
 }
 
+# Every file that differs from where this branch left `base`, committed or not,
+# one to a line. A rename gives the old name and the new one.
+changed_files() { # base
+    start="$(git -C "$REPO_ROOT" merge-base "$1" HEAD)" &&
+        git -C "$REPO_ROOT" -c core.quotePath=false diff --name-only --no-renames "$start" -- &&
+        git -C "$REPO_ROOT" -c core.quotePath=false diff --name-only --no-renames --cached "$start" -- &&
+        git -C "$REPO_ROOT" -c core.quotePath=false ls-files --others --exclude-standard
+}
+
+# Notes that a part has to run, and the first reason for it.
+need() { # part (scripts, host, app or package), reason
+    eval "[ -n \"\$why_$1\" ] || why_$1=\$2"
+}
+
+need_tests() { # reason
+    need host "$1"
+    need app "$1"
+    need package "$1"
+}
+
+need_everything() { # reason
+    need scripts "$1"
+    need_tests "$1"
+}
+
+what_runs_for() { # file
+    case "$1" in
+        App/*) need app "$1" ;;
+        Packages/AvaNevisKit/Tests/*) need host "$1"; need package "$1" ;;
+        Packages/*) need_tests "$1" ;;
+        scripts/test.sh|scripts/common.sh|scripts/with-limit.py|scripts/with-test-disk.py) need_everything "$1" ;;
+        scripts/*) need scripts "$1" ;;
+        docs/*|.agents/*) ;;
+        */*) need_everything "$1, a path this script does not know" ;;
+        *.md) ;;
+        # Also a name that git puts in quotes.
+        *) need_everything "$1, a path this script does not know" ;;
+    esac
+}
+
+run_changed() {
+    why_scripts="" why_host="" why_app="" why_package=""
+    base="${1:-}"
+    [ -n "$base" ] || base="$(git -C "$REPO_ROOT" rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' 2>/dev/null)" || base=""
+    if [ -z "$base" ]; then
+        need_everything "this branch has no upstream to compare with"
+    elif files="$(changed_files "$base")"; then
+        while IFS= read -r file; do
+            [ -z "$file" ] || what_runs_for "$file"
+        done <<EOF
+$files
+EOF
+    else
+        need_everything "git could not say what changed since $base"
+    fi
+
+    if [ -z "$why_scripts$why_host$why_app$why_package" ]; then
+        echo "test.sh: nothing to run: no change since $base, or only documentation"
+        return
+    fi
+    [ -z "$why_scripts" ] || echo "test.sh: script tests, for $why_scripts"
+    [ -z "$why_host" ] || echo "test.sh: package tests on this Mac, for $why_host"
+    [ -z "$why_app" ] || echo "test.sh: app tests in the simulator, for $why_app"
+    [ -z "$why_package" ] || echo "test.sh: package tests in the simulator, for $why_package"
+    echo "test.sh: this does not replace the full run (scripts/test.sh) before a phase or release ends"
+    [ -z "$why_scripts" ] || limited "$REPO_ROOT/scripts/test-scripts.sh"
+    [ -z "$why_host" ] || run_host
+    [ -z "$why_app" ] || run_sim_half app
+    [ -z "$why_package" ] || run_sim_half package
+}
+
 case "$mode" in
+    changed) run_changed "$@" ;;
     host) [ $# -gt 0 ] || limited "$REPO_ROOT/scripts/test-scripts.sh"; run_host "$@" ;;
     sim) run_sim "$@" ;;
     all) limited "$REPO_ROOT/scripts/test-scripts.sh"; run_host; run_sim ;;
-    *) echo "usage: scripts/test.sh [all|host|sim] [filter]" >&2; exit 2 ;;
+    *) echo "usage: scripts/test.sh [all|host|sim] [filter], or scripts/test.sh changed [base]" >&2; exit 2 ;;
 esac

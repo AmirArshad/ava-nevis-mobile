@@ -52,9 +52,10 @@ You need a Mac with Xcode 27 or later and an iOS simulator.
 scripts/build.sh        # build the app for the simulator
 scripts/test.sh         # all tests: on the Mac, then in the simulator
 scripts/test.sh host    # package tests on the Mac only (fast)
+scripts/test.sh changed # only what your changes since the upstream branch can affect
 ```
 
-The package tests keep their files on a RAM disk, which is removed afterwards (`AVANEVIS_TEST_DISK=0` switches it off). `build.sh` builds for the processor of this Mac only; a simulator build is never shipped.
+`changed` does not replace the full run before a phase or release ends. The package tests keep their files on a RAM disk, which is removed afterwards (`AVANEVIS_TEST_DISK=0` switches it off). `build.sh` builds for the processor of this Mac only; a simulator build is never shipped.
 
 The scripts use the full Xcode even when `xcode-select` points elsewhere, and they never ask the keychain for credentials, so they can run unattended.
 
