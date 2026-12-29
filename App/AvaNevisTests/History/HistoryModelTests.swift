@@ -347,12 +347,21 @@ import Testing
         guard case .problem(_, "Full") = actions.question else { Issue.record("no message"); return }
     }
 
-    @Test func retryUsesTheEngineAskedFor() async {
+    @Test func aRecordingThatNeverStartedGoesOnWithItsEngine() async {
         let actions = actions()
-        await actions.startTranscription(sample("a", status: .failed(code: "X", message: nil), request: TranscriptionRequest(engine: .appleSpeech)))
+        await actions.startTranscription(sample("a", request: TranscriptionRequest(engine: .appleSpeech, language: "ja")))
         #expect(await jobs.calls == ["enqueue a apple-speech"])
         #expect(await library.calls.isEmpty)
-        #expect(actions.question == nil)
+        #expect(actions.question == nil && actions.sheet == nil)
+    }
+
+    /// The language may be why it failed.
+    @Test func aRetryOffersAnotherLanguage() async {
+        let actions = actions()
+        let recording = sample("a", status: .failed(code: "X", message: nil), request: TranscriptionRequest(engine: .appleSpeech, language: "ja"))
+        await actions.startTranscription(recording)
+        #expect(actions.sheet == .transcribeAgain(recording))
+        #expect(await jobs.calls.isEmpty)
     }
 
     @Test func audioOnlyAsksForTheLanguageFirst() async {

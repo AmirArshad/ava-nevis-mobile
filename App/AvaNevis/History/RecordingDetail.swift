@@ -270,7 +270,7 @@ private struct RecordingDetailContent: View {
             guard !Task.isCancelled, model.phase == .ready, let debugSpeakers else { return }
             await debugSpeakers.show(on: speakers)
             if debugSpeakers.state == .speakersdetails, let run = model.recording?.engineRun {
-                actions.sheet = .engine(run, model.speakers?.result)
+                actions.sheet = .engine(run, model.speakers?.result, language: model.transcript?.pick)
             }
         }
         #endif
@@ -309,7 +309,8 @@ private struct RecordingDetailContent: View {
 
     private func header(_ row: HistoryRow) -> some View {
         RecordingHeader(row: row, timeline: model.timeline, actions: actions, player: player, editing: $editingTitle,
-                        speakers: model.speakers?.result, makesRoom: page == .summary)
+                        speakers: model.speakers?.result, transcriptLanguage: model.transcript?.pick,
+                        makesRoom: page == .summary || row.recording.transcription == .pending)
             .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).minY < -40 } action: { titleHidden = $0 }
     }
 
@@ -382,7 +383,7 @@ private struct DetailMenu: View {
         }
         if let run = row.recording.engineRun {
             Button("Transcript details", systemImage: "info.circle") {
-                actions.sheet = .engine(run, speakers.found?.result, language: row.recording.transcriptLanguage)
+                actions.sheet = .engine(run, speakers.found?.result, language: speakers.page.transcript?.pick)
             }
         }
         Divider()
@@ -398,7 +399,9 @@ private struct RecordingHeader: View {
     let player: PlayerModel
     let editing: FocusState<Bool>.Binding
     let speakers: RecordingSpeakers.Result?
-    /// At the largest text the facts fill a screen, and the summary would start below it.
+    let transcriptLanguage: LanguagePick?
+    /// At the largest text the facts fill a screen, and the summary, or the language and the
+    /// set-up of a recording that waits, would start below it.
     var makesRoom = false
     @State private var title = ""
     /// What the person chose.
@@ -416,7 +419,7 @@ private struct RecordingHeader: View {
                 name
                     .frame(minHeight: AvaTheme.target)
                 if let run = recording.engineRun {
-                    Button { actions.sheet = .engine(run, speakers, language: recording.transcriptLanguage) } label: {
+                    Button { actions.sheet = .engine(run, speakers, language: transcriptLanguage) } label: {
                         Image(systemName: "info.circle")
                             .frame(minWidth: AvaTheme.target, minHeight: AvaTheme.target)
                             .contentShape(.rect)
@@ -519,7 +522,7 @@ private struct RecordingHeader: View {
     }
 
     @ViewBuilder private var language: some View {
-        if let pick = recording.transcriptLanguage {
+        if let pick = transcriptLanguage {
             Label { Text(verbatim: LanguageNames.name(pick)) } icon: { Image(systemName: "globe") }
                 .accessibilityLabel("Recording language, \(LanguageNames.name(pick))")
         }
@@ -602,10 +605,7 @@ private struct TranscriptStatus: View {
                 FractionProgress(title: String(localized: "Downloading"), fraction: fraction)
             }
             let name = LanguageNames.asset(asset, languages: request.language.map { [$0] } ?? [])
-            Button("Set up \(name)", systemImage: "arrow.down.circle") {
-                actions.sheet = .setUp(asset, language: request.language)
-            }
-            .contentButton(.secondary, maxWidth: .infinity)
+            SetUpButton(name: name) { actions.sheet = .setUp(asset, language: request.language) }
         }
     }
 
@@ -632,7 +632,7 @@ private struct TranscriptStatus: View {
         case .queued: StatusLine(text: String(localized: "Waiting to transcribe"), symbol: "clock")
         case .paused: StatusLine(text: String(localized: "Transcription paused"), symbol: "pause.circle")
         case .needsSetup: StatusLine(text: String(localized: "Waiting for a download"), symbol: "arrow.down.circle")
-        case .unsupported: StatusLine(text: String(localized: "Waiting for language support"), symbol: "clock")
+        case .unsupported: StatusLine(text: String(localized: "Language not supported"), symbol: "globe")
         case .deviceBusy: StatusLine(text: String(localized: "Waiting for device"), symbol: "clock")
         case .preparing: StatusLine(text: String(localized: "Preparing to transcribe"), symbol: "hourglass")
         case .running(let fraction): FractionProgress(title: String(localized: "Transcribing"), fraction: fraction)
@@ -660,7 +660,7 @@ enum TranscriptState: Hashable {
 
     init(row: HistoryRow, transcript: Transcript?, problem: String?, table: EngineTable = EngineTable(apple: [])) {
         if !row.recording.audioOnly, row.recording.transcription == .pending, let request = row.recording.transcriptionRequest,
-           request.engine == .unassigned, let language = request.language, table.engine(for: language) == nil {
+           request.engine == .unassigned, let language = request.language, table.isUnsupported(language) {
             self = .unsupported(language)
             return
         }
@@ -732,10 +732,11 @@ enum TranscriptState: Hashable {
     }
 }
 
-extension Recording {
-    /// The language of the transcript that is there.
-    var transcriptLanguage: LanguagePick? {
-        !audioOnly && transcription == .completed ? transcriptionRequest?.pick : nil
+extension Transcript {
+    /// The language it was made in, as it is shown and chosen. A recording keeps its request
+    /// only until the transcript is there.
+    var pick: LanguagePick? {
+        language.map(LanguagePick.language) ?? (engineRun.engine == .parakeetV3 ? .automatic : nil)
     }
 }
 

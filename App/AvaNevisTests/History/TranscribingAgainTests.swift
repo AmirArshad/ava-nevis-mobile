@@ -28,11 +28,14 @@ private let audioOnly = sample("a", status: .failed(code: TranscriptionStatus.au
     private let jobs = TranscriptionDouble()
     private func actions() -> RecordingActions { RecordingActions(library: library, transcription: jobs) }
 
-    /// "Retry transcription" in the list and in the detail: the engine is known.
+    /// "Retry transcription" in the list and in the detail, in the language it had.
     @Test func aRetryAsksBeforeAnythingIsQueued() async {
         await library.set(named, for: failed.id)
         let actions = actions()
         await actions.startTranscription(failed)
+        #expect(actions.sheet == .transcribeAgain(failed))
+        actions.choose(request, for: failed)
+        await actions.sheetClosed()
         #expect(actions.question == .replace(failed, request, named))
         #expect(await jobs.calls.isEmpty)
         #expect(await library.calls.isEmpty)
@@ -63,7 +66,7 @@ private let audioOnly = sample("a", status: .failed(code: TranscriptionStatus.au
     func nothingIsAskedWithoutHandmadeThings(handwork: TranscriptHandwork?) async {
         await library.set(handwork, for: failed.id)
         let actions = actions()
-        await actions.startTranscription(failed)
+        await actions.transcribe(failed, request)
         #expect(actions.question == nil)
         #expect(await jobs.requests == [request])
     }
@@ -95,7 +98,7 @@ private let audioOnly = sample("a", status: .failed(code: TranscriptionStatus.au
     @Test func aLibraryThatCannotBeAskedStopsIt() async {
         await library.set(handworkFailure: .writeFailed("Unreadable"))
         let actions = actions()
-        await actions.startTranscription(failed)
+        await actions.transcribe(failed, request)
         guard case .problem(_, "Unreadable") = actions.question else { Issue.record("no message"); return }
         #expect(await jobs.calls.isEmpty)
     }
@@ -133,6 +136,85 @@ private let audioOnly = sample("a", status: .failed(code: TranscriptionStatus.au
         let actions = actions()
         await actions.startTranscription(row.recording)
         #expect(actions.question == .replace(row.recording, request, named))
+    }
+}
+
+@MainActor @Suite struct TranscribeAgainModelTests {
+    private let library = LibraryDouble()
+    private let jobs = TranscriptionDouble()
+    private let script = SettingsScript {
+        $0.systemLanguages = []
+        $0.languages.add("de")
+    }
+
+    private func model(_ recording: Recording) -> TranscribeAgainModel {
+        let base = script.services
+        return TranscribeAgainModel(recording: recording, services: AppServices(
+            recorder: base.recorder, library: library, transcription: jobs, models: base.models,
+            audioDecoder: base.audioDecoder, directories: base.directories
+        ), preferences: script.preferences)
+    }
+
+    @Test func itStartsOnTheLanguageThatFailed() async {
+        let model = model(sample("a", status: .failed(code: "X", message: nil), request: TranscriptionRequest(engine: .parakeetV3, language: "fr")))
+        await model.load()
+        #expect(model.pick == .language("fr"))
+        #expect(model.request == TranscriptionRequest(engine: .parakeetV3, language: "fr"))
+    }
+
+    @Test func aChoiceMadeWhileItLoadsStays() async {
+        await library.set(transcript("old"), for: RecordingID("a"))
+        await jobs.hold(nil)
+        let model = model(sample("a", status: .completed))
+        let loading = Task { await model.load() }
+        #expect(await eventually { await jobs.isAsked(nil) })
+        model.choose(.language("fa"))
+        await jobs.answer(nil)
+        await loading.value
+        #expect(model.pick == .language("fa"))
+    }
+
+    @Test func anAnswerAboutAnotherLanguageSaysNothing() async {
+        await jobs.set(.unsupportedDevice(reason: "Too old."), of: .parakeetV3)
+        let model = model(sample("a"))
+        model.choose(.language("fr"))
+        await jobs.hold(.parakeetV3)
+        let first = Task { await model.check() }
+        #expect(await eventually { await jobs.isAsked(.parakeetV3) })
+        model.choose(.language("fa"))
+        await jobs.set(.needsSetup, of: .tinyASR)
+        await model.check()
+        #expect(model.canStart)
+        #expect(model.missing == model.request?.asset && model.missing != nil)
+        await jobs.answer(.parakeetV3)
+        await first.value
+        #expect(model.availability == .needsSetup)
+        model.choose(.language("fr"))
+        #expect(model.availability == nil && !model.canStart, "not asked again yet")
+    }
+
+    /// Persian was added since: Parakeet cannot find that out.
+    @Test func automaticGivesWayToTheUsualLanguage() async {
+        await library.set(transcript("old"), for: RecordingID("a"))
+        let before = model(sample("a", status: .completed))
+        await before.load()
+        #expect(before.pick == .automatic)
+        script.preferences.languages.add("fa")
+        let after = model(sample("a", status: .completed))
+        await after.load()
+        #expect(after.pick == .language("de"))
+        after.choose(.automatic)
+        #expect(after.request == TranscriptionRequest(engine: .parakeetV3, language: "de"))
+    }
+
+    @Test func aTranscriptSaysItsLanguage() {
+        var made = transcript("old")
+        #expect(made.pick == .automatic)
+        made.language = "fa"
+        #expect(made.pick == .language("fa"))
+        made.language = nil
+        made.engineRun.engine = .appleSpeech
+        #expect(made.pick == nil)
     }
 }
 
@@ -317,7 +399,7 @@ private let audioOnly = sample("a", status: .failed(code: TranscriptionStatus.au
         await library.set(named, for: failed.id)
         let actions = RecordingActions(library: library, transcription: jobs)
         let hosted = try show(actions)
-        await actions.startTranscription(failed)
+        await actions.transcribe(failed, request)
         #expect(await eventually { hosted.alert != nil })
         try tap(button, in: #require(hosted.alert))
         #expect(await eventually { actions.question == nil && hosted.alert == nil })
@@ -348,7 +430,7 @@ private let audioOnly = sample("a", status: .failed(code: TranscriptionStatus.au
                 .environment(bench.services).environment(bench.preferences).environment(script.dependencies)
         )
         #expect(await eventually { hosted.cover != nil })
-        await actions.startTranscription(failed)
+        await actions.transcribe(failed, request)
         #expect(await eventually { hosted.alert?.title == "Transcribe “Title” again?" })
         expectCovered(hosted)
     }

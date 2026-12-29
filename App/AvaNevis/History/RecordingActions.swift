@@ -124,11 +124,16 @@ final class RecordingActions {
 
     // MARK: - Transcribing
 
-    /// Goes on with what the recording asked for. Where nothing is left to go on with, the
-    /// language is asked for again.
+    /// Goes on with what the recording asked for while nothing has gone wrong with it. Where
+    /// it failed, or nothing is left to go on with, the language can be another one.
     func startTranscription(_ recording: Recording) async {
-        if !recording.audioOnly, recording.transcription != .completed,
-           let request = recording.transcriptionRequest, request.engine != .unassigned {
+        let goesOn = switch recording.transcription {
+        case .pending: true
+        // Only the answer about the old transcript was missing.
+        case .failed(HistoryText.replacementNotConfirmedCode, _): true
+        case .failed, .completed: false
+        }
+        if goesOn, !recording.audioOnly, let request = recording.transcriptionRequest, request.engine != .unassigned {
             await transcribe(recording, request)
         } else {
             sheet = .transcribeAgain(recording)
