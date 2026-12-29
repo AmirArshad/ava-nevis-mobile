@@ -41,6 +41,9 @@ let package = Package(
         ),
         // Vendored libopus, libogg, libopusenc and opusfile, BSD. See its README.
         .package(path: "../OpusKit"),
+        // Runs language models from GGUF files with the official build of llama.cpp, MIT.
+        // scripts/llama.sh puts the library there. See its README.
+        .package(path: "../LlamaKit"),
     ],
     targets: [
         // Shared types and the interfaces between modules. Depends on nothing.
@@ -69,9 +72,12 @@ let package = Package(
         .target(name: "AVSharedFiles", dependencies: ["AVCore"]),
         .testTarget(name: "AVSharedFilesTests", dependencies: ["AVSharedFiles", "AVCore"]),
 
-        // Summaries of transcripts with the system's on-device model.
-        .target(name: "AVSummaries", dependencies: ["AVCore"]),
-        .testTarget(name: "AVSummariesTests", dependencies: ["AVSummaries", "AVLibrary", "AVCore"]),
+        // Summaries of transcripts with the system's on-device model or a downloaded one.
+        .target(name: "AVSummaries", dependencies: ["AVCore", .product(name: "LlamaKit", package: "LlamaKit")]),
+        .testTarget(name: "AVSummariesTests", dependencies: [
+            "AVSummaries", "AVLibrary", "AVModels", "AVCore",
+            .product(name: "LlamaKit", package: "LlamaKit"), .product(name: "LlamaKitNotices", package: "LlamaKit"),
+        ]),
 
         // Who speaks when, found on the device.
         .target(name: "AVSpeakers", dependencies: ["AVCore", "AVEncoding", .product(name: "FluidAudio", package: "FluidAudio")]),
