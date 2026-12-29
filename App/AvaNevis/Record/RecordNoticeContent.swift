@@ -76,7 +76,7 @@ struct RecordNoticeContent: Equatable {
         init(_ outcome: TranscriptionOutcome) {
             switch outcome {
             case .audioOnly: line = String(localized: "Audio only")
-            case .noEngine: line = String(localized: "Choose an engine to transcribe")
+            case .noEngine: line = String(localized: "Not transcribed yet")
             case .noSpeech: line = String(localized: "No speech transcribed")
             case .notQueued(let reason): (line, tone) = (String(localized: "Not transcribed. \(reason)"), .warning)
             case .queued(let engine, let state):

@@ -113,7 +113,7 @@ final class RecordModel {
         self.device = device ?? RecordWording.device
         self.markDuration = markDuration
         self.announce = announce
-        plan = preferences.recordAudioOnly ? .audioOnly : .noEngine
+        plan = preferences.recordAudioOnly ? .audioOnly : .noLanguage
     }
 
     isolated deinit {
