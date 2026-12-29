@@ -195,7 +195,8 @@ public actor CaptureRecorder: Recorder {
             gaps: s.writer.manifest.gaps,
             markers: s.writer.manifest.markers,
             audioOnly: s.writer.manifest.audioOnly,
-            tag: s.writer.manifest.tag
+            tag: s.writer.manifest.tag,
+            transcription: s.writer.manifest.transcription
         )
     }
 
@@ -419,17 +420,27 @@ public actor CaptureRecorder: Recorder {
 
     // `async` although it does not wait: see `levelStream`.
     public func setTag(_ tag: String?, for session: CaptureSessionID) async -> TagChange {
+        change(\.tag, to: tag, for: session, named: "Tag")
+    }
+
+    public func setTranscription(_ request: TranscriptionRequest?, for session: CaptureSessionID) async -> TagChange {
+        change(\.transcription, to: request, for: session, named: "Language")
+    }
+
+    private func change<Value: Equatable>(
+        _ part: WritableKeyPath<CaptureManifest, Value>, to value: Value, for session: CaptureSessionID, named name: String
+    ) -> TagChange {
         drain()
         guard let s = current, s.id == session, [.starting, .recording, .paused, .interrupted].contains(s.phase) else { return .notOpen }
-        guard s.writer.manifest.tag != tag else { return .changed }
+        guard s.writer.manifest[keyPath: part] != value else { return .changed }
         // Optional, so a disk that refuses it says nothing about the audio: no warning, and
         // the recording does not end. The audio that waits in memory stays there.
         var failure: (any Error)?
         watchingTheDisk {
-            do { try s.writer.changeTag(to: tag) } catch { failure = error }
+            do { try s.writer.change(part, to: value) } catch { failure = error }
         }
         if let failure {
-            log.error("Tag not written: \(failure)")
+            log.error("\(name, privacy: .public) not written: \(failure)")
             return .notWritten(Self.failure(failure))
         }
         publish()

@@ -191,7 +191,7 @@ private final class Snapshots: @unchecked Sendable {
         let recording = try #require(await library.recording(id))
         #expect(recording.audioOnly)
         #expect(recording.transcription == .failed(code: TranscriptionStatus.audioOnlyCode, message: nil))
-        #expect(recording.transcriptionRequest == nil)
+        #expect(recording.transcriptionRequest == TranscriptionRequest(engine: .appleSpeech))
         try await expectAudio(library, id, seconds: 1.5)
     }
 

@@ -120,6 +120,8 @@ public struct RecorderStatus: Hashable, Sendable {
     public var audioOnly: Bool
     /// The slug of the recording's tag. See `Recorder.setTag`.
     public var tag: String?
+    /// What the recording will be asked for. See `Recorder.setTranscription`.
+    public var transcription: TranscriptionRequest?
 
     public init(
         phase: RecorderPhase = .idle,
@@ -133,7 +135,8 @@ public struct RecorderStatus: Hashable, Sendable {
         gaps: [CaptureGap] = [],
         markers: [TimeInterval] = [],
         audioOnly: Bool = false,
-        tag: String? = nil
+        tag: String? = nil,
+        transcription: TranscriptionRequest? = nil
     ) {
         self.phase = phase
         self.sessionID = sessionID
@@ -147,6 +150,7 @@ public struct RecorderStatus: Hashable, Sendable {
         self.markers = markers
         self.audioOnly = audioOnly
         self.tag = tag
+        self.transcription = transcription
     }
 
     public static let idle = RecorderStatus()
@@ -300,6 +304,7 @@ public extension Recorder {
 
     /// For doubles without tags. It says so: the tag is not in the recording.
     func setTag(_ tag: String?, for session: CaptureSessionID) async -> TagChange { .notOpen }
+    func setTranscription(_ request: TranscriptionRequest?, for session: CaptureSessionID) async -> TagChange { .notOpen }
 }
 
 /// The app builds exactly one recorder per process and keeps it: a capture
@@ -345,6 +350,9 @@ public protocol Recorder: Sendable {
     /// slug, or takes it away. A tag that cannot be written changes nothing else: the
     /// recording goes on as it was.
     func setTag(_ tag: String?, for session: CaptureSessionID) async -> TagChange
+
+    /// The same for what the recording will be asked for: its engine and language.
+    func setTranscription(_ request: TranscriptionRequest?, for session: CaptureSessionID) async -> TagChange
 
     /// Finishes the file, saves it to the library and only then removes the
     /// capture data. Stop and Discard are mutually exclusive: the first wins.

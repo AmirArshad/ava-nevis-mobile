@@ -250,19 +250,20 @@ final class CaptureWriter {
 
     /// Writes a changed tag and nothing else that is new. When it throws, everything is as
     /// it was: the next commit does not have to write the manifest because of it.
-    func changeTag(to tag: String?) throws {
-        let (known, before) = (written, manifest.tag)
-        manifest.tag = tag
+    /// For what the person can still change while it records: the tag and the language.
+    func change<Value>(_ part: WritableKeyPath<CaptureManifest, Value>, to value: Value) throws {
+        let (known, before) = (written, manifest[keyPath: part])
+        manifest[keyPath: part] = value
         do { try writeManifest() } catch {
             let onDisk = try? Data(contentsOf: folder.manifestURL)
             if let onDisk, onDisk == (try? manifest.data()) {
-                // In place, and only its flush failed. A power cut can take back the tag alone.
+                // In place, and only its flush failed. A power cut can take back this change alone.
                 CaptureFolder.allowWritingWhileLocked(folder.manifestURL)
                 if known != nil { written = manifest }
                 return
             }
-            manifest.tag = before
-            // Also when the file cannot be read now: at worst it has the tag that was wanted.
+            manifest[keyPath: part] = before
+            // Also when the file cannot be read now: at worst it has what was wanted.
             written = known
             throw error
         }

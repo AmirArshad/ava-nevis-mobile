@@ -57,6 +57,24 @@ import Testing
         #expect(bench.library.saved.first?.capture.tag == (isChanged ? later : "lecture"))
     }
 
+    /// The language is kept the same way as the tag.
+    @Test(arguments: [true, false]) func aLanguageChangedWhileRecordingSurvivesACrash(isPaused: Bool) async throws {
+        let bench = Bench()
+        let persian = TranscriptionRequest(engine: .tinyASR, language: "fa")
+        var id: CaptureSessionID!
+        do {
+            let recorder = bench.recorder()
+            id = try await recorder.start(RecordingOptions(transcription: TranscriptionRequest(engine: .parakeetV3)))
+            await bench.record(recorder, seconds: 2)
+            if isPaused { try await recorder.pause() }
+            #expect(await recorder.setTranscription(persian, for: CaptureSessionID()) == .notOpen)
+            #expect(await recorder.setTranscription(persian, for: id) == .changed)
+            #expect(await recorder.status().transcription == persian)
+        }
+        _ = try await bench.recorder().recover(id)
+        #expect(bench.library.saved.first?.capture.transcription == persian)
+    }
+
     /// The text of the manifest is damaged, the tag in it can still be read.
     @Test func aTagIsReadFromADamagedManifest() async throws {
         let bench = Bench()
