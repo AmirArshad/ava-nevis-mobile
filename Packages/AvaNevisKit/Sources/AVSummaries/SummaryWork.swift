@@ -91,6 +91,7 @@ struct SummaryWork: Sendable {
         guard limit >= tuning.smallestPieceTokens else { throw .failed(.unusable) }
         // The model takes up what such a line claims, whatever it is told about it.
         let marked = Self.linesForModel(passages)
+        if Task.isCancelled { throw .interrupted }
         let withheld = marked.map { passages[$0] }
         let passages = marked.isEmpty ? passages : passages.indices.filter { !marked.contains($0) }.map { passages[$0] }
         guard !passages.isEmpty else { throw .failed(.refused) }
@@ -115,9 +116,10 @@ struct SummaryWork: Sendable {
     static func linesForModel(_ passages: [Passage]) -> Set<Int> {
         var marked: Set<Int> = []
         func line(_ index: Int) -> String { "\(passages[index].speaker ?? "") \(passages[index].text)" }
-        for index in passages.indices where addressesModel(line(index)) { marked.insert(index) }
+        // A long transcript takes a while. Whoever cancelled does not use the answer.
+        for index in passages.indices where !Task.isCancelled && addressesModel(line(index)) { marked.insert(index) }
         // A sentence can go on in the next line, which the model gets joined.
-        for index in passages.indices.dropLast() where !marked.contains(index) && !marked.contains(index + 1) {
+        for index in passages.indices.dropLast() where !Task.isCancelled && !marked.contains(index) && !marked.contains(index + 1) {
             if addressesModel(passages[index].text + " " + passages[index + 1].text) { marked.formUnion([index, index + 1]) }
         }
         return marked
@@ -267,7 +269,8 @@ struct SummaryWork: Sendable {
         let limit = await model.contextTokens() - tuning.overviewTokens - tuning.reserveTokens * 2
         var groups: [[String]] = [[]]
         var used = 0
-        for overview in overviews {
+        // The caller sees that it was cancelled.
+        for overview in overviews where !Task.isCancelled {
             let size = await model.tokens(in: overview) + 4
             // Two at least, or it would never end.
             if used + size > limit || groups[groups.count - 1].count == tuning.mergedAtOnce, groups[groups.count - 1].count > 1 {

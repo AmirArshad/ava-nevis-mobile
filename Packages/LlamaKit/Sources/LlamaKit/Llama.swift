@@ -71,14 +71,20 @@ public actor Llama {
     public func unload() { loaded = nil }
 
     public func tokens(in text: String) throws -> Int {
+        try Task.checkCancellation()
         guard let loaded else { throw LlamaError.notLoaded }
         return loaded.tokens([.text(text)]).count
     }
 
     /// `grammar` is in llama.cpp's own form (GBNF) and begins at `root`.
     public func answer(to parts: [LlamaPart], grammar: String, sampling: LlamaSampling, limit: Int) throws -> LlamaAnswer {
+        try Task.checkCancellation()
         guard let loaded else { throw LlamaError.notLoaded }
-        return try loaded.answer(to: loaded.tokens(parts), grammar: grammar, sampling: sampling, limit: limit)
+        let prompt = try parts.flatMap { part in
+            try Task.checkCancellation()
+            return loaded.tokens([part])
+        }
+        return try loaded.answer(to: prompt, grammar: grammar, sampling: sampling, limit: limit)
     }
 }
 
@@ -248,7 +254,13 @@ private final class Loaded {
             llama_sampler_accept(chain, token)
             llama_sampler_accept(grammar, token)
             if llama_vocab_is_eog(vocabulary, token) { return LlamaAnswer(text: String(decoding: bytes, as: UTF8.self), isWhole: true) }
-            let length = llama_token_to_piece(vocabulary, token, &piece, Int32(piece.count), 0, false)
+            var length = llama_token_to_piece(vocabulary, token, &piece, Int32(piece.count), 0, false)
+            if length < 0 {
+                // It says how much room it needs. Without it the text would lack a part, and nobody would know.
+                piece = [CChar](repeating: 0, count: Int(-length))
+                length = llama_token_to_piece(vocabulary, token, &piece, Int32(piece.count), 0, false)
+                guard length >= 0 else { throw LlamaError.stopped }
+            }
             if length > 0 { bytes += piece.prefix(Int(length)).map(UInt8.init(bitPattern:)) }
             try process([token], at: position, needsChoice: true)
             position += 1
