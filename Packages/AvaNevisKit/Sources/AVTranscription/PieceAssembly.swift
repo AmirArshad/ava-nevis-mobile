@@ -125,7 +125,8 @@ enum PieceAssembly {
 
     /// The desktop's rules: a segment ends after `.`, `!` or `?` (and their
     /// Chinese and Japanese forms), before a pause of a second, and before it
-    /// would last longer than 20 seconds.
+    /// would last longer than 20 seconds. The desktop does not know the question mark
+    /// of Persian and Arabic (`؟`) and the full stop of Urdu (`۔`).
     static func segments(from pieces: [TimedPiece], withWords: Bool) -> [TranscriptSegment] {
         var result: [TranscriptSegment] = []
         var current: TranscriptSegment?
@@ -143,7 +144,7 @@ enum PieceAssembly {
             } else {
                 current = TranscriptSegment(start: piece.start, end: piece.end, text: piece.text, words: withWords ? [word] : nil)
             }
-            if let last = piece.text.last, ".!?。！？".contains(last), let open = current {
+            if let last = piece.text.last, ".!?。！？؟۔".contains(last), let open = current {
                 result.append(open)
                 current = nil
             }

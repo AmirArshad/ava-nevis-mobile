@@ -127,7 +127,7 @@ public actor TranscriptionQueue: TranscriptionService {
     private var ledgerBusy = false
     private var ledgerWaiters: [CheckedContinuation<Void, Never>] = []
 
-    /// The queue with both engines of the app.
+    /// The queue with the engines of the app.
     ///
     /// - Parameters:
     ///   - parakeetEncoder: The encoder of the variant that `modelSetup` pins. With
@@ -155,6 +155,7 @@ public actor TranscriptionQueue: TranscriptionService {
             registrations: [
                 Registration(id: .appleSpeech) { AppleSpeechEngine(assets: speechAssets, environment: environment) },
                 Registration(id: .parakeetV3) { ParakeetEngine(setup: modelSetup, encoder: parakeetEncoder) },
+                Registration(id: .tinyASR) { TinyASREngine(setup: modelSetup) },
             ],
             activityPolicy: activityPolicy,
             initiallyActive: initiallyActive
@@ -209,6 +210,10 @@ public actor TranscriptionQueue: TranscriptionService {
             return .unsupportedDevice(reason: "This version of AvaNevis does not have this engine.")
         }
         return await engine.availability(language: language)
+    }
+
+    public func requiredModel(of engine: EngineID, language: String?) async -> ModelID? {
+        await self.engine(engine)?.requiredModel(language: language)
     }
 
     /// Asking again for what is already queued changes nothing. Asking with

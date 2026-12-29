@@ -175,8 +175,8 @@ enum CaptionCueBuilder {
         var joinsPrevious: Bool
     }
 
-    private static let sentenceEnd = Set<Unicode.Scalar>(".!?。！？".unicodeScalars)
-    private static let attached = Set<Unicode.Scalar>(",.;:!?%)]}…，。！？、；：".unicodeScalars)
+    private static let sentenceEnd = Set<Unicode.Scalar>(".!?。！？؟۔".unicodeScalars)
+    private static let attached = Set<Unicode.Scalar>(",.;:!?%)]}…，。！？、；：،؛؟۔".unicodeScalars)
 
     static func cues(from segments: [TranscriptSegment], duration: TimeInterval) -> ([CaptionCue], String) {
         let limit = duration.isFinite && duration > 0 ? CaptionSidecar.milliseconds(duration) : nil

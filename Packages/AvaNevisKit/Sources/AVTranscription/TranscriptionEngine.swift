@@ -75,6 +75,9 @@ protocol TranscriptionEngine: Sendable {
     /// Must be free of side effects: it never starts a download.
     func availability(language: String?) async -> EngineAvailability
 
+    /// The catalogue model for `language`, installed or not.
+    func requiredModel(language: String?) async -> ModelID?
+
     /// Yields each time the model for `language` becomes ready to use, and at once
     /// when it already is: the caller asked before it could listen.
     func readySignals(language: String?) async -> AsyncStream<Void>
@@ -92,4 +95,8 @@ protocol TranscriptionEngine: Sendable {
 
     /// Frees the model. Safe to call at any time, also when nothing is loaded.
     func unload() async
+}
+
+extension TranscriptionEngine {
+    func requiredModel(language: String?) async -> ModelID? { await descriptor().requiredModel }
 }

@@ -22,7 +22,8 @@ public struct EngineDescriptor: Hashable, Identifiable, Sendable {
     public var summary: String
     /// BCP 47 codes the engine can transcribe. Empty means "detects by itself".
     public var languages: [String]
-    /// The catalogue model the engine needs. `nil` for system models.
+    /// The catalogue model the engine needs. `nil` for system models, and when it depends on
+    /// the language: see `TranscriptionService.requiredModel(of:language:)`.
     public var requiredModel: ModelID?
 
     public init(id: EngineID, name: String, summary: String, languages: [String], requiredModel: ModelID?) {
@@ -87,6 +88,10 @@ public protocol TranscriptionService: Sendable {
     func engines() async -> [EngineDescriptor]
     func availability(of engine: EngineID, language: String?) async -> EngineAvailability
 
+    /// The catalogue model that `engine` needs for `language`. `nil` for a system model, and
+    /// for a language the engine does not have.
+    func requiredModel(of engine: EngineID, language: String?) async -> ModelID?
+
     /// Queues a recording. The job is saved to disk at once, runs in short
     /// windows with a checkpoint after each, and survives a relaunch. It never
     /// runs with another engine than the one asked for.
@@ -126,6 +131,10 @@ public protocol TranscriptionService: Sendable {
 
 public extension TranscriptionService {
     func failureDetail(for id: RecordingID) async -> String? { nil }
+
+    func requiredModel(of engine: EngineID, language: String?) async -> ModelID? {
+        await engines().first { $0.id == engine }?.requiredModel
+    }
 }
 
 // MARK: - One heavy model at a time

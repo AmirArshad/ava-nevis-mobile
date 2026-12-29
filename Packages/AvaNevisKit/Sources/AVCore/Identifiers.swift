@@ -49,6 +49,8 @@ public struct EngineID: RawRepresentable, Hashable, Codable, Sendable, CustomStr
     public static let appleSpeech = EngineID(rawValue: "apple-speech")
     /// Parakeet v3 through FluidAudio and Core ML.
     public static let parakeetV3 = EngineID(rawValue: "parakeet-v3")
+    /// TinyASR on the processor, with one small model for each language or a few.
+    public static let tinyASR = EngineID(rawValue: "tinyasr")
 
     public init(from decoder: Decoder) throws {
         rawValue = try decoder.singleValueContainer().decode(String.self)
