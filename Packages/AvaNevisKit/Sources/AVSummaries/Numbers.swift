@@ -10,12 +10,16 @@ struct Numbers {
     struct Entry: Hashable {
         /// "2.400" is 2400 to a German and 2.4 to others. One of them is meant.
         var readings: Set<Decimal>
-        /// Said one after the other, and one number only perhaps: "twenty twenty-seven", "8:40".
+        /// Said one after the other, and one number only perhaps: "twenty twenty-seven", "1.50". Hour
+        /// and minutes of a time, and only the hour of "9:00".
         var parts: [Decimal] = []
-        /// The runs of digits, "2" and "400" of "2,400".
-        var runs: [String] = []
-        /// The "thousand" of "two thousand".
+        /// What a single number can come from, besides the readings: the day of "15.05.", the 3 of "3.5".
+        var pieces: Set<Decimal> = []
+        /// The "thousand" of "two thousand". Then the readings have it in them.
         var scales: Set<Decimal> = []
+        /// The 62 of "62" in digits, and that of "62,000".
+        var plain: Decimal?
+        var thousands: Decimal?
         /// Has to be in the transcript.
         var isClaim: Bool
     }
@@ -26,33 +30,41 @@ struct Numbers {
     let entries: [Entry]
     private let language: String
     private let values: Set<Decimal>
-    private let runs: Set<String>
+    private let pieces: Set<Decimal>
+    private let parts: Set<[Decimal]>
     /// The "thousand" and "million" that were said.
     private let scales: Set<Decimal>
+    /// The single numbers in digits, when there is one such as "68,000" as well.
+    private let plain: Set<Decimal>
 
     /// Without words for a language only digits count.
     init(in text: String, language: String) {
         self.language = language
         entries = NumberReader(words: NumberWords.of(language)).entries(NumberToken.all(in: text))
-        runs = Set(entries.flatMap(\.runs))
-        scales = Set(entries.flatMap(\.scales))
-        values = Set(entries.flatMap { $0.readings.union($0.parts) } + runs.compactMap { Decimal(string: $0) })
+        values = entries.reduce(into: []) { $0.formUnion($1.readings) }
+        pieces = entries.reduce(into: []) { $0.formUnion($1.pieces); $0.formUnion($1.parts) }
+        parts = Set(entries.map(\.parts))
+        scales = entries.reduce(into: []) { $0.formUnion($1.scales) }
+        plain = entries.contains { $0.thousands != nil } ? Set(entries.compactMap(\.plain)) : []
     }
 
     /// Whether every number that `line` claims is among these.
     func cover(_ line: String) -> Bool {
         Numbers(in: line, language: language).entries.allSatisfy { claim in
-            guard claim.isClaim else { return true }
-            return !claim.runs.isEmpty && runs.isSuperset(of: claim.runs) || !values.isDisjoint(with: claim.readings)
-                || !claim.parts.isEmpty && values.isSuperset(of: claim.parts) || isShortened(claim)
+            guard claim.isClaim, values.isDisjoint(with: claim.readings) else { return true }
+            if !claim.scales.isEmpty { return isShortened(claim) }
+            // "Neuf heures quinze" is 9:15, but "9:45" is not 9:00.
+            if !claim.parts.isEmpty { return parts.contains(claim.parts) || values.isSuperset(of: claim.parts) }
+            // "68,000. We planned 62."
+            if let thousands = claim.thousands, plain.contains(thousands) { return true }
+            return claim.pieces.isEmpty && !pieces.isDisjoint(with: claim.readings)
         }
     }
 
-    /// People say "nineteen thousand four hundred, and the limit was seventeen". Only for a number
-    /// in words: with digits this let a wrong one through that was found before.
+    /// People say "nineteen thousand four hundred, and the limit was seventeen". Only when the line
+    /// has the word "thousand": with "17,000" this let a wrong one through that was found before.
     private func isShortened(_ claim: Entry) -> Bool {
-        claim.runs.isEmpty && claim.scales.count == 1 && claim.scales.isSubset(of: scales)
-            && claim.readings.contains { values.contains($0 / claim.scales.first!) }
+        claim.scales.count == 1 && claim.scales.isSubset(of: scales) && claim.readings.contains { values.contains($0 / claim.scales.first!) }
     }
 }
 
@@ -160,15 +172,16 @@ struct NumberReader {
             if case .digits(let groups, let separator, let minutes) = tokens[index] {
                 index += 1
                 var scale: Decimal?
-                if index < tokens.count {
-                    if case .scale(let found) = tokens[index] { scale = found }
-                    if case .scale(let found)? = meaning(tokens, index) { scale = found }
+                // It belongs to this number and is none of its own. "5 mil millones" has two.
+                while index < tokens.count, let found = self.scale(tokens, index), found > scale ?? 0 {
+                    scale = (scale ?? 1) * found
+                    index += 1
                 }
                 entries.append(Self.entry(groups, separator, minutes, scale))
                 continue
             }
             if let (minute, hour, end) = clock(tokens, index) {
-                entries.append(Numbers.Entry(readings: [], parts: [minute] + hour, isClaim: false))
+                entries.append(hour.isEmpty ? Numbers.Entry(readings: [minute], isClaim: false) : Numbers.Entry(readings: [], parts: hour + [minute], isClaim: false))
                 index = end
                 continue
             }
@@ -194,22 +207,32 @@ struct NumberReader {
 
     // MARK: Digits
 
+    private func scale(_ tokens: [NumberToken], _ index: Int) -> Decimal? {
+        if case .scale(let scale) = tokens[index] { return scale }
+        if case .scale(let scale)? = meaning(tokens, index) { return scale }
+        return nil
+    }
+
     private static func entry(_ groups: [String], _ separator: Character?, _ minutes: String?, _ scale: Decimal?) -> Numbers.Entry {
-        func plain(_ run: String) -> String { run.count <= 2 ? String(Int(run) ?? 0) : run }
         func value(_ text: String) -> Decimal? { Decimal(string: text, locale: Locale(identifier: "en_US_POSIX")) }
-        if let minutes {
-            // "10:00" says no more than "ten o'clock".
-            let runs = [plain(groups[0])] + (minutes == "00" ? [] : [plain(minutes)])
-            return Numbers.Entry(readings: [], parts: runs.compactMap(value), runs: runs, isClaim: true)
-        }
+        /// "10:00" says no more than "ten o'clock".
+        func parts(_ groups: [String]) -> [Decimal] { (groups.last == "00" ? groups.dropLast() : groups).compactMap(value) }
+        if let minutes { return Numbers.Entry(readings: [], parts: parts([groups[0], minutes]), isClaim: true) }
         var readings: Set<Decimal> = []
         if groups.count == 1 || groups.dropFirst().allSatisfy({ $0.count == 3 }), let whole = value(groups.joined()) { readings.insert(whole) }
+        let isDate = groups.count > 2 && readings.isEmpty
         // Nobody writes 340 as "340.000".
-        if groups.count > 1, separator?.isWhitespace == false, groups.last != "000", let broken = value(groups.dropLast().joined() + "." + groups.last!) { readings.insert(broken) }
-        if let scale { readings.formUnion(readings.map { $0 * scale }) }
-        // "1.50" is also "one euro fifty".
-        let parts = groups.count == 2 && groups[1].count == 2 ? groups.compactMap(value) : []
-        return Numbers.Entry(readings: readings, parts: parts, runs: groups.map(plain), scales: scale.map { [$0] } ?? [], isClaim: true)
+        if groups.count > 1, !isDate || groups.last!.count != 4, separator?.isWhitespace == false, groups.last != "000",
+           let broken = value(groups.dropLast().joined() + "." + groups.last!) { readings.insert(broken) }
+        if let scale { return Numbers.Entry(readings: Set(readings.map { $0 * scale }), scales: [scale], isClaim: true) }
+        // "1.50" is also "one euro fifty", and "8.40" a time.
+        if isDate || groups.count == 2 && groups[1].count == 2 { return Numbers.Entry(readings: readings, parts: parts(groups), isClaim: true) }
+        // "3.5" can be "three and a half".
+        let isBroken = groups.count == 2 && groups[1].count == 1
+        return Numbers.Entry(
+            readings: readings, pieces: isBroken ? Set(groups.prefix(1).compactMap(value)) : [],
+            plain: groups.count == 1 ? value(groups[0]) : nil, thousands: groups.count == 2 && groups[1] == "000" ? value(groups[0]) : nil, isClaim: true
+        )
     }
 
     // MARK: Words
@@ -268,13 +291,16 @@ struct NumberReader {
         /// Where the number would end if what came after `lastScale` belongs to another one.
         var endBeforeCurrent = start
         var isAfterAnd = false
+        /// The number word before this one.
+        var previous: Decimal?
 
         scan: while index < tokens.count, let meaning = meaning(tokens, index) {
             switch meaning {
             case .number(let value):
                 if let before = current {
-                    if words.isFourTwenties, before == 4, value == 20, !isAfterAnd {
-                        current = 80
+                    if words.isFourTwenties, previous == 4, value == 20, !isAfterAnd {
+                        // Also behind a hundred.
+                        current = before - 4 + 80
                         room = 20
                     } else if words.saysUnitsFirst, isAfterAnd, before >= 1, before < 10, value >= 20, value < 100 {
                         current = value + before
@@ -290,6 +316,7 @@ struct NumberReader {
                     room = words.room(after: value)
                 }
                 isBare = false
+                previous = value
             case .hundred:
                 if let before = current {
                     guard before >= 1, before < 100, room != 100 else { break scan }
@@ -327,6 +354,7 @@ struct NumberReader {
                 continue scan
             case .point, .half: break scan
             }
+            if case .number = meaning {} else { previous = nil }
             isAfterAnd = false
             index += 1
         }
