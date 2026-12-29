@@ -6,11 +6,11 @@ import Testing
 
 @Suite(.timeLimit(.minutes(1))) struct DeviceSpeakersTests {
     private let id = RecordingID("one"), other = RecordingID("two")
-    private let engine = StandInEngine(), library = StandInLibrary(), gate = HeavyWorkGate()
+    private let engine = StandInEngine(), second = StandInEngine(model: "second"), library = StandInLibrary(), gate = HeavyWorkGate()
     private let service: DeviceSpeakers
 
     init() {
-        service = DeviceSpeakers(library: library, gate: gate, engine: engine, device: SummaryDevice(model: "m", name: "iPhone", osVersion: "", appVersion: ""))
+        service = DeviceSpeakers(library: library, gate: gate, engines: [DownloadedEngine.communityOne: engine, DownloadedEngine.nemotron: second], device: SummaryDevice(model: "m", name: "iPhone", osVersion: "", appVersion: ""))
     }
 
     private func reaches(_ state: SpeakerJobState?) async {
@@ -105,6 +105,47 @@ import Testing
         #expect(await service.jobState(for: id) == nil)
         await eventually("The gate stays taken") { await gate.holder == nil }
         #expect(await engine.asked.isEmpty)
+    }
+
+    // MARK: The chosen model
+
+    @Test func theChosenModelFindsTheSpeakersAndIsNamed() async throws {
+        await service.setModel(DownloadedEngine.nemotron)
+        await service.start(id, SpeakerRequest())
+        await reaches(nil)
+        #expect(await engine.asked.isEmpty)
+        #expect(await library.saved.map(\.facts.model) == ["second"])
+        await service.setModel(DownloadedEngine.communityOne)
+        await service.start(id, SpeakerRequest())
+        await eventually("The first is not used again") { await library.saved.map(\.facts.model) == ["second", SpeakerEngineName.model] }
+    }
+
+    /// Also when it had to stop and begin again meanwhile.
+    @Test func whatHasBegunEndsWithItsOwnModel() async {
+        await engine.hold(true)
+        await service.start(id, SpeakerRequest())
+        await reaches(.running(fraction: 0.42))
+        await service.setModel(DownloadedEngine.nemotron)
+        await service.setRecording(true)
+        await reaches(.waiting(.recording))
+        await engine.hold(false)
+        await service.setRecording(false)
+        await reaches(nil)
+        #expect(await library.saved.map(\.facts.model) == [SpeakerEngineName.model])
+        #expect(await second.asked.isEmpty)
+    }
+
+    @Test(arguments: [DownloadedEngine.nemotron, ModelID(rawValue: "unknown")]) func aModelThatIsNotThereIsNeverReplacedByTheOther(_ model: ModelID) async {
+        await second.set(ready: false)
+        #expect(await service.availability() == .ready)
+        await service.setModel(model)
+        #expect(await service.availability() == .needsSetup)
+        await service.transcriptWasSaved(for: id)
+        #expect(await service.jobState(for: id) == nil)
+        await service.start(id, SpeakerRequest())
+        await reaches(.failed(.needsSetup))
+        #expect(await engine.asked.isEmpty)
+        #expect(await gate.holder == nil)
     }
 
     // MARK: By itself
@@ -257,6 +298,29 @@ import Testing
         for name in SpeakerRuntime.requiredFiles { try Data("broken".utf8).write(to: folder.appending(path: name)) }
         #expect(throws: (any Error).self) { try SpeakerRuntime(folder: folder) }
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted() == SpeakerRuntime.requiredFiles.sorted())
+    }
+
+    /// The same for the other engine, in both of its folders.
+    @Test func brokenNemotronFoldersStayAsTheyAre() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "speakers-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let own = root.appending(path: "own"), shared = root.appending(path: "shared")
+        for folder in [own.appending(path: "split"), shared] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        #expect(throws: SpeakerEngineError.missingFile(NemotronRuntime.requiredFiles[0])) { try NemotronRuntime(folder: own, voices: shared) }
+        for name in NemotronRuntime.requiredFiles { try Data("broken".utf8).write(to: own.appending(path: name)) }
+        #expect(throws: SpeakerEngineError.missingFile(SpeakerRuntime.filterbank)) { try NemotronRuntime(folder: own, voices: shared) }
+        for name in SpeakerRuntime.requiredFiles { try Data("broken".utf8).write(to: shared.appending(path: name)) }
+        #expect(throws: SpeakerEngineError.damagedParameters) { try NemotronRuntime(folder: own, voices: shared) }
+        #expect(SpeakerRuntime.isOffline)
+        #expect(try FileManager.default.subpathsOfDirectory(atPath: own.path).sorted() == (NemotronRuntime.requiredFiles + ["split"]).sorted())
+        #expect(try FileManager.default.contentsOfDirectory(atPath: shared.path).sorted() == SpeakerRuntime.requiredFiles.sorted())
+    }
+
+    @Test func anAskedForNumberKeepsThoseWhoSpeakMost() {
+        let turns = [(0.0, 9.0, 4), (9, 10, 1), (10, 14, 2), (14, 15, 1), (15, 15.5, 7)].map { SpeakerTurn(start: $0.0, end: $0.1, voice: $0.2) }
+        #expect(NemotronRuntime.most(2, of: turns).map(\.voice) == [4, 2])
+        #expect(NemotronRuntime.most(9, of: turns) == turns)
+        #expect(NemotronRuntime.most(nil, of: turns) == turns)
     }
 
     @Test func damagedParametersAreRefused() {

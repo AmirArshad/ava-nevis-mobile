@@ -4,10 +4,10 @@ import AVEncoding
 import FluidAudio
 import Foundation
 
-// pyannote's community-1 through FluidAudio. This is the only file of this module that may
-// import FluidAudio, and `SpeakerRuntime` the only type that may call it.
+// pyannote's community-1 through FluidAudio. Only this file and NemotronEngine.swift may import
+// FluidAudio in this module, and only `SpeakerRuntime` and `NemotronRuntime` may call it.
 
-/// The only door to FluidAudio in this module.
+/// One of the two doors to FluidAudio in this module.
 ///
 /// FluidAudio can download models, and its normal way to load these deletes a folder that does
 /// not load and downloads it again. Read in 0.18.8 (Diarizer/Offline/Core):
@@ -37,21 +37,26 @@ struct SpeakerRuntime: LoadedSpeakerModel {
     /// Blocks while Core ML prepares the models, which takes longer the first time.
     init(folder: URL) throws {
         if !ModelHub.offlineMode { ModelHub.offlineMode = true }
-        if let missing = Self.requiredFiles.first(where: { !FileManager.default.fileExists(atPath: folder.appending(path: $0).path) }) {
-            throw SpeakerEngineError.missingFile(missing)
-        }
-        // Neural engine and processor, never the graphics chip, as for transcription. The first
-        // step is made for the processor.
-        func model(_ name: String, _ units: MLComputeUnits = .cpuAndNeuralEngine) throws -> MLModel {
-            let configuration = MLModelConfiguration()
-            configuration.computeUnits = units
-            return try MLModel(contentsOf: folder.appending(path: name), configuration: configuration)
-        }
+        try Self.check(Self.requiredFiles, in: folder)
+        // The first step is made for the processor.
         models = OfflineDiarizerModels(
-            segmentationModel: try model(Self.segmentation), fbankModel: try model(Self.filterbank, .cpuOnly),
-            embeddingModel: try model(Self.embedding), pldaRhoModel: try model(Self.projection),
+            segmentationModel: try Self.open(Self.segmentation, in: folder), fbankModel: try Self.open(Self.filterbank, in: folder, .cpuOnly),
+            embeddingModel: try Self.open(Self.embedding, in: folder), pldaRhoModel: try Self.open(Self.projection, in: folder),
             pldaPsi: try Self.variances(Data(contentsOf: folder.appending(path: Self.parameters))), compilationDuration: 0
         )
+    }
+
+    static func check(_ files: [String], in folder: URL) throws {
+        if let missing = files.first(where: { !FileManager.default.fileExists(atPath: folder.appending(path: $0).path) }) {
+            throw SpeakerEngineError.missingFile(missing)
+        }
+    }
+
+    /// Neural engine and processor, never the graphics chip, as for transcription.
+    static func open(_ name: String, in folder: URL, _ units: MLComputeUnits = .cpuAndNeuralEngine) throws -> MLModel {
+        let configuration = MLModelConfiguration()
+        configuration.computeUnits = units
+        return try MLModel(contentsOf: folder.appending(path: name), configuration: configuration)
     }
 
     /// 128 numbers the clustering weighs a voice with, as the pinned file has them.
@@ -70,7 +75,7 @@ struct SpeakerRuntime: LoadedSpeakerModel {
         return values
     }
 
-    private static func configuration(speakers: Int?) -> OfflineDiarizerConfig {
+    static func configuration(speakers: Int?) -> OfflineDiarizerConfig {
         var configuration = OfflineDiarizerConfig.default
         // Smaller batches need less memory at once.
         configuration.segmentation.batchSize = 8
@@ -118,67 +123,17 @@ struct SpeakerRuntime: LoadedSpeakerModel {
     }
 }
 
-/// The models in memory. Tests put their own in their place.
-protocol LoadedSpeakerModel: Sendable {
-    /// Nothing of it runs any more when it returns, also after a cancellation.
-    func turns(
-        in audio: SpeechSamples, speakers: Int?, phrases: [Range<TimeInterval>], progress: @escaping @Sendable (Double) -> Void
-    ) async throws -> [SpeakerTurn]
-}
+extension DownloadedEngine {
+    static let communityOne = ModelID(rawValue: "speaker-diarization-coreml")
 
-struct CommunityOneEngine: SpeakerEngine {
-    static let modelID = ModelID(rawValue: "speaker-diarization-coreml")
-
-    let setup: any ModelSetupService
-    let decoder: any AudioFileDecoding
-    /// Can block for long.
-    var open: @Sendable (URL) throws -> any LoadedSpeakerModel = { try SpeakerRuntime(folder: $0) }
-
-    var model: String { SpeakerEngineName.model }
-    var requestedCompute: String { SpeakerRuntime.requestedCompute }
-
-    func revision() async -> String { await setup.models().first { $0.id == Self.modelID }?.revision ?? "" }
-    func isReady() async -> Bool { await setup.state(of: Self.modelID).isUsable }
-
-    func turns(
-        in audio: URL, speakers: Int?, phrases: [Range<TimeInterval>], progress: @escaping @Sendable (Double) -> Void
-    ) async throws -> [SpeakerTurn] {
-        let samples = try SpeechSamples(decoder.openReader(for: audio))
-        defer { samples.close() }
-        guard samples.sampleCount > 0 else { return [] }
-        guard let files = await setup.reserve(Self.modelID) else {
-            try Task.checkCancellation()
-            throw SpeakerEngineError.notInstalled
-        }
-        let result: Result<[SpeakerTurn], any Error>
-        do { result = .success(try await find(in: samples, with: files, speakers, phrases, progress)) } catch { result = .failure(error) }
-        // The models have left memory with `find`, however it ended.
-        await setup.release(files)
-        return try result.get()
-    }
-
-    private func find(
-        in samples: SpeechSamples, with files: ModelReservation, _ speakers: Int?, _ phrases: [Range<TimeInterval>],
-        _ progress: @escaping @Sendable (Double) -> Void
-    ) async throws -> [SpeakerTurn] {
-        try Task.checkCancellation()
-        let runtime = try await load(from: files.folder)
-        await setup.finishedLoading(files)
-        try Task.checkCancellation()
-        do {
-            return try await runtime.turns(in: samples, speakers: speakers, phrases: phrases, progress: progress)
-        } catch {
-            // Whatever it says once it was told to stop.
-            try Task.checkCancellation()
-            throw error
-        }
-    }
-
-    private func load(from folder: URL) async throws -> any LoadedSpeakerModel {
-        try await withCheckedThrowingContinuation { continuation in
-            // Not on a thread that Swift concurrency shares.
-            DispatchQueue.global(qos: .userInitiated).async { continuation.resume(with: Result { try open(folder) }) }
-        }
+    static func communityOne(
+        setup: any ModelSetupService, decoder: any AudioFileDecoding,
+        open: @escaping @Sendable ([URL]) throws -> any LoadedSpeakerModel = { try SpeakerRuntime(folder: $0[0]) }
+    ) -> DownloadedEngine {
+        DownloadedEngine(
+            model: SpeakerEngineName.model, requestedCompute: SpeakerRuntime.requestedCompute, downloads: [communityOne],
+            setup: setup, decoder: decoder, open: open
+        )
     }
 }
 

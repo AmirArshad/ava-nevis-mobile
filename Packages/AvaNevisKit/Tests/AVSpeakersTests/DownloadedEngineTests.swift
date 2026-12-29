@@ -1,12 +1,16 @@
 import AVCore
+import AVModels
 @testable import AVSpeakers
 import Foundation
 import Testing
 
 /// Only what needs no real model: how the engine treats the files it loads.
-@Suite struct CommunityOneEngineTests {
+@Suite struct DownloadedEngineTests {
     private actor FakeSetup: ModelSetupService {
         var current = ModelSetupState.ready
+        /// Where something else is the case than for the rest.
+        private var states: [ModelID: ModelSetupState] = [:]
+        private var gone: Set<ModelID> = []
         let folder: URL?
         private(set) var calls: [String] = []
         private(set) var held: Set<ModelReservation> = []
@@ -17,8 +21,11 @@ import Testing
         func hold(_ held: Bool) { isHeld = held }
 
         func set(_ state: ModelSetupState) { current = state }
+        func set(_ state: ModelSetupState, for model: ModelID) { states[model] = state }
+        /// Its files are not handed out any more.
+        func lose(_ model: ModelID) { gone.insert(model) }
         func models() -> [ModelDescriptor] { [] }
-        func state(of model: ModelID) -> ModelSetupState { current }
+        func state(of model: ModelID) -> ModelSetupState { states[model] ?? current }
         func stateStream(of model: ModelID) -> AsyncStream<ModelSetupState> { AsyncStream { $0.finish() } }
         func install(_ model: ModelID) async throws(ModelSetupError) { Issue.record("The engine must never install") }
         func cancel(_ model: ModelID) {}
@@ -27,7 +34,7 @@ import Testing
         func reserve(_ model: ModelID) async -> ModelReservation? {
             calls.append("reserve")
             while isHeld { await Task.yield() }
-            guard let folder else { return nil }
+            guard let folder, !gone.contains(model) else { return nil }
             let reservation = ModelReservation(model: model, folder: folder)
             held.insert(reservation)
             return reservation
@@ -68,12 +75,12 @@ import Testing
     }
 
     private func turns(_ setup: FakeSetup) async throws {
-        _ = try await CommunityOneEngine(setup: setup, decoder: Decoder()).turns(in: URL(filePath: "/nowhere"), speakers: nil, phrases: []) { _ in }
+        _ = try await DownloadedEngine.communityOne(setup: setup, decoder: Decoder()).turns(in: URL(filePath: "/nowhere"), speakers: nil, phrases: []) { _ in }
     }
 
     @Test func modelsBeingLoadedAreStillReady() async {
         let setup = FakeSetup(folder: nil)
-        let engine = CommunityOneEngine(setup: setup, decoder: Decoder())
+        let engine = DownloadedEngine.communityOne(setup: setup, decoder: Decoder())
         await setup.set(.preparing)
         #expect(await engine.isReady())
         for state in [ModelSetupState.updateRequired, .notInstalled, .verifying] {
@@ -94,7 +101,7 @@ import Testing
 
     @Test(arguments: [false, true]) func theFilesAreHeldUntilTheSearchHasReallyEnded(isCancelled: Bool) async throws {
         let setup = FakeSetup(folder: URL(filePath: "/nowhere")), model = StubbornModel()
-        let engine = CommunityOneEngine(setup: setup, decoder: Decoder()) { _ in model }
+        let engine = DownloadedEngine.communityOne(setup: setup, decoder: Decoder()) { _ in model }
         let search = Task { try await engine.turns(in: URL(filePath: "/nowhere"), speakers: nil, phrases: []) { _ in } }
         while await !model.hasBegun { await Task.yield() }
         if isCancelled { search.cancel() }
@@ -109,7 +116,7 @@ import Testing
     @Test func aSearchCancelledWhileTheFilesAreCheckedLoadsNothing() async {
         let setup = FakeSetup(folder: URL(filePath: "/nowhere"))
         await setup.hold(true)
-        let engine = CommunityOneEngine(setup: setup, decoder: Decoder()) { _ in
+        let engine = DownloadedEngine.communityOne(setup: setup, decoder: Decoder()) { _ in
             Issue.record("It was loaded")
             return StubbornModel()
         }
@@ -119,5 +126,67 @@ import Testing
         await setup.hold(false)
         await #expect(throws: CancellationError.self) { try await search.value }
         #expect(await setup.calls == ["reserve", "release"])
+    }
+
+    // MARK: Nemotron 3, which also reads files of the other download
+
+    private static let both = [ModelCatalogue.speakersNemotron, ModelCatalogue.speakers]
+
+    @Test func theEnginesReadThePinnedDownloadsAndAreToldApart() async throws {
+        let setup = FakeSetup(folder: nil), pinned = try ModelCatalogue.bundled()
+        let old = DownloadedEngine.communityOne(setup: setup, decoder: Decoder()), new = DownloadedEngine.nemotron(setup: setup, decoder: Decoder())
+        #expect(old.downloads == [ModelCatalogue.speakers] && new.downloads == Self.both)
+        #expect(old.model != new.model && [old.model, new.model].allSatisfy(SpeakerEngineName.isOwn))
+        #expect(SpeakerEngineName.label(old.model) != SpeakerEngineName.label(new.model))
+        #expect([old.model, new.model, "speakrs-community1-vbx"].map(SpeakerEngineName.mostSpeakers) == [nil, 8, nil])
+        for (model, files) in [(ModelCatalogue.speakersNemotron, NemotronRuntime.requiredFiles), (ModelCatalogue.speakers, SpeakerRuntime.requiredFiles)] {
+            let paths = try #require(pinned[model]).files.map(\.path)
+            for file in files { #expect(paths.contains { $0 == file || $0.hasPrefix(file + "/") }, "\(file)") }
+        }
+    }
+
+    @Test(arguments: both) func nemotronIsReadyOnlyWithBothDownloads(_ missing: ModelID) async {
+        let setup = FakeSetup(folder: nil), engine = DownloadedEngine.nemotron(setup: setup, decoder: Decoder())
+        #expect(await engine.isReady())
+        await setup.set(.notInstalled, for: missing)
+        #expect(await engine.isReady() == false)
+    }
+
+    private func nemotronTurns(_ setup: FakeSetup, _ open: @escaping @Sendable ([URL]) throws -> any LoadedSpeakerModel) async throws -> [SpeakerTurn] {
+        try await DownloadedEngine.nemotron(setup: setup, decoder: Decoder(), open: open)
+            .turns(in: URL(filePath: "/nowhere"), speakers: nil, phrases: []) { _ in }
+    }
+
+    @Test func bothDownloadsAreHeldForTheRunAndGivenBack() async throws {
+        let setup = FakeSetup(folder: URL(filePath: "/nowhere")), model = StubbornModel()
+        let search = Task { try await nemotronTurns(setup) { _ in model } }
+        while await !model.hasBegun { await Task.yield() }
+        #expect(await Set(setup.held.map(\.model)) == Set(Self.both))
+        #expect(await setup.calls == ["reserve", "reserve", "loaded", "loaded"])
+        search.cancel()
+        for _ in 0..<100 { await Task.yield() }
+        #expect(await setup.held.count == 2)
+        await model.end()
+        #expect(try await search.value.isEmpty)
+        #expect(await setup.held.isEmpty)
+    }
+
+    @Test func aLoadThatFailsGivesBothBack() async {
+        let setup = FakeSetup(folder: URL(filePath: "/nowhere"))
+        await #expect(throws: SpeakerEngineError.damagedParameters) { try await nemotronTurns(setup) { _ in throw SpeakerEngineError.damagedParameters } }
+        #expect(await setup.calls == ["reserve", "reserve", "release", "release"])
+        #expect(await setup.held.isEmpty)
+    }
+
+    @Test(arguments: both) func withoutOneOfTheTwoNothingIsLoadedOrHeld(_ missing: ModelID) async {
+        let setup = FakeSetup(folder: URL(filePath: "/nowhere"))
+        await setup.lose(missing)
+        await #expect(throws: SpeakerEngineError.notInstalled) {
+            try await nemotronTurns(setup) { _ in
+                Issue.record("It was loaded")
+                return StubbornModel()
+            }
+        }
+        #expect(await setup.held.isEmpty)
     }
 }

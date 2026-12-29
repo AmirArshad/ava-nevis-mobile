@@ -10,6 +10,8 @@ public actor DeviceSpeakers: SpeakerService {
     private struct Job {
         var token: UUID
         var request: SpeakerRequest
+        /// The one that was chosen when it began. `nil`: this version has no such model.
+        var engine: (any SpeakerEngine)?
         /// Nobody asked for it.
         var isAutomatic: Bool
         var task: Task<Void, Never>?
@@ -20,7 +22,8 @@ public actor DeviceSpeakers: SpeakerService {
 
     private let library: any SpeakerLibrary
     private let gate: HeavyWorkGate
-    private let engine: any SpeakerEngine
+    private let engines: [ModelID: any SpeakerEngine]
+    private var chosen = DownloadedEngine.communityOne
     private let device: SummaryDevice
     private let now: @Sendable () -> Date
     private let updates = Broadcaster<SpeakerJobUpdate>()
@@ -36,34 +39,37 @@ public actor DeviceSpeakers: SpeakerService {
     public init(
         library: any SpeakerLibrary, gate: HeavyWorkGate, models: any ModelSetupService, decoder: any AudioFileDecoding, device: SummaryDevice
     ) {
-        self.init(library: library, gate: gate, engine: CommunityOneEngine(setup: models, decoder: decoder), device: device)
+        self.init(library: library, gate: gate, engines: [
+            DownloadedEngine.communityOne: DownloadedEngine.communityOne(setup: models, decoder: decoder),
+            DownloadedEngine.nemotron: DownloadedEngine.nemotron(setup: models, decoder: decoder),
+        ], device: device)
     }
 
     init(
-        library: any SpeakerLibrary, gate: HeavyWorkGate, engine: any SpeakerEngine, device: SummaryDevice,
+        library: any SpeakerLibrary, gate: HeavyWorkGate, engines: [ModelID: any SpeakerEngine], device: SummaryDevice,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.library = library
         self.gate = gate
-        self.engine = engine
+        self.engines = engines
         self.device = device
         self.now = now
     }
 
     // MARK: - SpeakerService
 
-    public func availability() async -> SpeakerAvailability { await engine.isReady() ? .ready : .needsSetup }
+    public func availability() async -> SpeakerAvailability { await engines[chosen]?.isReady() == true ? .ready : .needsSetup }
 
-    public func start(_ id: RecordingID, _ request: SpeakerRequest) { start(id, request, isAutomatic: false) }
+    public func start(_ id: RecordingID, _ request: SpeakerRequest) { start(id, request, with: engines[chosen], isAutomatic: false) }
 
     public func transcriptWasSaved(for id: RecordingID) async {
         // A failure of an earlier transcript says nothing about this one.
         if jobs[id] == nil, states[id] != nil { clear(id) }
-        guard jobs[id] == nil, await engine.isReady(),
+        guard let engine = engines[chosen], jobs[id] == nil, await engine.isReady(),
               let speakers = try? await library.speakers(for: id), speakers.speakers.isEmpty, speakers.result == nil, !speakers.lines.isEmpty,
               startsByItself
         else { return }
-        start(id, SpeakerRequest(), isAutomatic: true)
+        start(id, SpeakerRequest(), with: engine, isAutomatic: true)
     }
 
     public func setAutomatic(_ isOn: Bool) {
@@ -72,13 +78,12 @@ public actor DeviceSpeakers: SpeakerService {
         for (id, job) in jobs where job.isAutomatic { if case .waiting? = states[id] { cancel(id) } }
     }
 
-    /// There is one engine so far.
-    public func setModel(_ model: ModelID) {}
+    public func setModel(_ model: ModelID) { chosen = model }
 
-    private func start(_ id: RecordingID, _ request: SpeakerRequest, isAutomatic: Bool) {
+    private func start(_ id: RecordingID, _ request: SpeakerRequest, with engine: (any SpeakerEngine)?, isAutomatic: Bool) {
         guard jobs[id] == nil else { return }
         let token = UUID()
-        jobs[id] = Job(token: token, request: request, isAutomatic: isAutomatic)
+        jobs[id] = Job(token: token, request: request, engine: engine, isAutomatic: isAutomatic)
         jobs[id]?.task = Task { await self.run(id, token) }
         set(isRecording ? .waiting(.recording) : .preparing, id, token)
     }
@@ -162,6 +167,7 @@ public actor DeviceSpeakers: SpeakerService {
     /// Returns why no speakers were saved. After a cancel the answer is not used.
     private func find(_ id: RecordingID, _ token: UUID, _ lease: inout HeavyWorkGate.Lease?) async -> SpeakerFailure? {
         var hasBegunAgain = false
+        let engine = jobs[id]?.engine
         while let request = jobs[id]?.request, isCurrent(id, token) {
             if isRecording || !isActive {
                 set(.waiting(isRecording ? .recording : .appNotActive), id, token)
@@ -187,13 +193,13 @@ public actor DeviceSpeakers: SpeakerService {
                 guard let found = try await library.speakerSource(for: id) else { return .transcriptChanged }
                 source = found
             } catch { return Self.failure(error) }
-            guard await engine.isReady() else { return .needsSetup }
+            guard let engine, await engine.isReady() else { return .needsSetup }
             guard isCurrent(id, token), !isRecording, isActive else { continue }
             set(.preparing, id, token)
 
             let began = ContinuousClock.now
             let turns: [SpeakerTurn]
-            do { turns = try await step(source, request.speakers, id, token) } catch {
+            do { turns = try await step(engine, source, request.speakers, id, token) } catch {
                 if error is CancellationError { continue }
                 if error as? SpeakerEngineError == .notInstalled { return .needsSetup }
                 return .engine(ErrorReason.text(error))
@@ -225,8 +231,7 @@ public actor DeviceSpeakers: SpeakerService {
         return nil
     }
 
-    private func step(_ source: SpeakerSource, _ speakers: Int?, _ id: RecordingID, _ token: UUID) async throws -> [SpeakerTurn] {
-        let engine = engine
+    private func step(_ engine: any SpeakerEngine, _ source: SpeakerSource, _ speakers: Int?, _ id: RecordingID, _ token: UUID) async throws -> [SpeakerTurn] {
         let (fractions, sender) = AsyncStream.makeStream(of: Double.self, bufferingPolicy: .bufferingNewest(1))
         let task = Task { try await engine.turns(in: source.audio, speakers: speakers, phrases: source.phrases) { sender.yield($0) } }
         jobs[id]?.step = task

@@ -5,7 +5,7 @@ import Testing
 
 /// Answers as a test wants, and stops when told to, like the real one.
 actor StandInEngine: SpeakerEngine {
-    nonisolated let model = SpeakerEngineName.model
+    nonisolated let model: String
     nonisolated let requestedCompute = "none"
     private var ready = true
     private var held = false
@@ -14,6 +14,8 @@ actor StandInEngine: SpeakerEngine {
     private(set) var asked: [Int?] = []
     private(set) var phrases: [[Range<TimeInterval>]] = []
     private(set) var running = 0
+
+    init(model: String = SpeakerEngineName.model) { self.model = model }
 
     func set(ready: Bool) { self.ready = ready }
     func set(answer: [SpeakerTurn]) { self.answer = answer }

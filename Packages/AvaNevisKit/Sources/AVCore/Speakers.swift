@@ -140,14 +140,19 @@ public struct RecordingSpeakers: Hashable, Sendable {
 public enum SpeakerEngineName {
     static let prefix = "fluidaudio-"
     public static let model = prefix + "speaker-diarization-community-1"
+    public static let nemotron = prefix + "nemotron-3-diarization-s32"
 
     /// Whether this app found the speakers. Everything else came from the desktop app.
     public static func isOwn(_ model: String) -> Bool { model.hasPrefix(prefix) }
 
     /// For people. `nil` for an engine this version does not know.
     public static func label(_ model: String) -> String? {
-        isOwn(model) ? "FluidAudio" : model.hasPrefix("speakrs-") ? "Speakrs" : nil
+        model == nemotron ? "Nemotron 3" : isOwn(model) ? "FluidAudio" : model.hasPrefix("speakrs-") ? "Speakrs" : nil
     }
+
+    /// The most people a model can tell apart. Above that it gives several of them one label,
+    /// without a sign. `nil` when it has no such limit, or this version does not know it.
+    public static func mostSpeakers(_ model: String) -> Int? { model == nemotron ? 8 : nil }
 }
 
 public enum SpeakerSaveError: Error, Hashable, Sendable {
