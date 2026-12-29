@@ -1,5 +1,7 @@
 #!/bin/sh
-# Builds the app for the iOS simulator.
+# Builds the app for the iOS simulator, for this Mac's processor only. A caller's
+# ARCHS= or -arch counts instead. A simulator build is never shipped: the licence
+# check of what ships runs in scripts/device.sh and before an upload.
 #
 #   scripts/build.sh
 #   scripts/build.sh -configuration Release
@@ -18,6 +20,8 @@ set -eu
 # As in xcodebuild, the last -configuration counts.
 configuration=Debug
 previous=""
+# Without this, a generic destination compiles everything for two processors.
+archs="ARCHS=$(uname -m)"
 for argument in "$@"; do
     reason=""
     # The settings can carry a condition: SYMROOT[sdk=iphonesimulator*]=...
@@ -27,6 +31,9 @@ for argument in "$@"; do
             ;;
         PRODUCT_NAME[=[]*|TARGET_NAME[=[]*|FULL_PRODUCT_NAME[=[]*|WRAPPER_NAME[=[]*|WRAPPER_SUFFIX[=[]*|WRAPPER_EXTENSION[=[]*)
             reason="would give the app another name, so an older AvaNevis.app would be checked."
+            ;;
+        -arch)
+            archs=""
             ;;
         -sdk|SDKROOT[=[]*)
             reason="can build for another platform than the simulator, so an older simulator app would be checked."
@@ -49,7 +56,7 @@ for argument in "$@"; do
     previous="$argument"
 done
 
-xcode build -destination "generic/platform=iOS Simulator" "$@"
+xcode build -destination "generic/platform=iOS Simulator" ${archs:+"$archs"} "$@"
 
 # The app must not contain the parts of FluidAudio it leaves out for licence
 # reasons.

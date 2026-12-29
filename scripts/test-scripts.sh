@@ -309,6 +309,21 @@ for argument in -n -dry-run -showBuildSettings -showBuildSettingsForIndex -showd
 done
 build elsewhere 0 "$ok" OBJROOT=/x ARCHS=arm64 -arch arm64 -destination-timeout 60 -showBuildTimingSummary
 
+# build.sh asks for this Mac's processor, and a caller's choice counts.
+mkdir -p "$tmp/archs/bin"
+printf '#!/bin/sh\necho "$*" >"%s"\n' "$tmp/archs/arguments" >"$tmp/archs/bin/xcodebuild"
+chmod +x "$tmp/archs/bin/xcodebuild"
+built archs Debug clean
+asked() { # case name, text in xcodebuild's arguments, arguments of build.sh
+    name="$1" text="$2"
+    shift 2
+    expect "build.sh: $name" 0 "$text" sh -c 'arguments="$1"; shift; "$@" >/dev/null && cat "$arguments"' sh "$tmp/archs/arguments" \
+        env PATH="$tmp/archs/bin:$PATH" AVANEVIS_DERIVED_DATA="$tmp/archs/derived data" "$scripts/build.sh" "$@"
+}
+asked "one processor" "ARCHS=$(uname -m) -quiet"
+asked "a caller's ARCHS comes later and counts" "ARCHS=$(uname -m) ARCHS=x86_64" ARCHS=x86_64
+asked "with -arch no other one is named" "iOS Simulator -arch x86_64" -arch x86_64
+
 # test.sh, with tests of the scripts that hang.
 mkdir -p "$tmp/hanging/scripts" "$tmp/hanging/bin"
 cp "$scripts/test.sh" "$scripts/common.sh" "$scripts/with-limit.py" "$scripts/with-test-disk.py" "$tmp/hanging/scripts"
