@@ -199,7 +199,7 @@ enum ImportWording {
     static var alreadyImported: String { String(localized: "Already imported") }
     static var alreadyImportedDetail: String { String(localized: "You can remove these copies.") }
 
-    static var libraryUnknownTitle: String { String(localized: "Can’t check History") }
+    static var libraryUnknownTitle: String { String(localized: "Can’t check the library") }
 
     static var libraryUnknownDetail: String {
         String(localized: "AvaNevis can’t tell whether these files have already been imported. Importing is unavailable until it can.")
@@ -211,7 +211,7 @@ enum ImportWording {
 
     /// For a row whose recording is saved, where "AvaNevis's copy" could mean the recording.
     static var removeImportedMessage: String {
-        String(localized: "This permanently deletes the waiting copy. It doesn’t delete a recording in History.")
+        String(localized: "This permanently deletes the waiting copy. It doesn’t delete a recording in the library.")
     }
 
     static var removeConfirmMessage: String {

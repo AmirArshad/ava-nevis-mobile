@@ -22,7 +22,7 @@ struct TranscriptionHandoff: Sendable {
             audioOnly = options.audioOnly
             request = options.transcription
         } else {
-            return .notQueued(String(localized: "Could not read the saved recording. Try again in History."))
+            return .notQueued(String(localized: "Could not read the saved recording. Try again in Library."))
         }
         if audioOnly { return .audioOnly }
         guard let request else { return .noEngine }
@@ -38,7 +38,7 @@ struct TranscriptionHandoff: Sendable {
 
     /// Queues the recording and shows what becomes of it: first the answer of the queue, then
     /// each new state of its job until it has completed or the returned task is cancelled.
-    /// A failed job is followed on: the user can try again in History. `nil` when there is
+    /// A failed job is followed on: the user can try again in Library. `nil` when there is
     /// nothing to follow: no job was queued, or it has completed already.
     @MainActor func follow(
         _ id: RecordingID, options: RecordingOptions?, show: @escaping @MainActor (TranscriptionOutcome) -> Void
@@ -99,7 +99,7 @@ struct TranscriptionHandoff: Sendable {
         case .cancelled: .notQueued(String(localized: "Transcription was cancelled."))
         // A recording that was just saved has no transcript. Should one be there after all, nothing is replaced from here.
         case .replacementNeedsAnswer:
-            .notQueued(String(localized: "Kept the edited transcript. To transcribe again, open it in History."))
+            .notQueued(String(localized: "Kept the edited transcript. To transcribe again, open it in Library."))
         }
     }
 }

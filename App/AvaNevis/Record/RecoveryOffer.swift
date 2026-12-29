@@ -59,7 +59,7 @@ struct RecoverySheet: View {
             List {
                 Section {
                     ForEach(model.notices) { notice in
-                        AttentionNoticeRow(notice: notice, model: model.attention, openTitle: "Open in History", open: open)
+                        AttentionNoticeRow(notice: notice, model: model.attention, openTitle: RecordNoticeContent.openHint, open: open)
                     }
                     ForEach(model.items) { row($0) }
                 } header: {
@@ -72,7 +72,7 @@ struct RecoverySheet: View {
                     }
                 } footer: {
                     if model.otherCount > 0 {
-                        Text("\(model.otherCount) more need attention. See History.")
+                        Text("\(model.otherCount) more need attention. See Library.")
                     }
                 }
                 .listRowBackground(AvaTheme.surface)

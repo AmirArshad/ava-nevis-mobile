@@ -138,7 +138,7 @@ func abandonedCapture(in directories: AppDirectories, request: TranscriptionRequ
         let (bench, model) = await make(others: [damaged])
         #expect(model.items.map(\.capture) == [capture], "only what was never saved")
         #expect(model.otherCount == 1)
-        #expect(model.items == model.attention.captures.filter { $0.id == capture.id }, "the same facts as in History")
+        #expect(model.items == model.attention.captures.filter { $0.id == capture.id }, "the same facts as in Library")
         #expect(await bench.recorder.calls.isEmpty)
     }
 
@@ -155,7 +155,7 @@ func abandonedCapture(in directories: AppDirectories, request: TranscriptionRequ
         #expect(model.notices.map(\.recordingID) == [RecordingID("1")])
         await model.load()
         #expect(model.notices.count == 1 && !model.isFinished, "the result stays readable")
-        #expect(model.attention.notices == model.notices, "History says the same")
+        #expect(model.attention.notices == model.notices, "Library says the same")
     }
 
     @Test func discardRemovesTheRowAndQueuesNothing() async {

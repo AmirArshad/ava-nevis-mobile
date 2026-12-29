@@ -6,15 +6,18 @@ enum AppTab: Hashable {
     case importing
     case history
     case settings
+
+    /// The symbol of the Library tab, which is `history` in code.
+    static let librarySymbol = "rectangle.stack"
 }
 
-/// Record, Import, History and Settings. Chat is added only on devices where a
+/// Record, Import, Library and Settings. Chat is added only on devices where a
 /// model has qualified, so it is not here.
 struct RootView: View {
     @Environment(AppPreferences.self) private var preferences
     @State private var tab = AppTab.record
     @State private var historyHost: HistoryHost?
-    /// A recording Record asked History to open, and a token that makes History
+    /// A recording Record asked Library to open, and a token that makes Library
     /// start again on it.
     @State private var historyOpening: HistorySelection?
     @State private var historyToken = 0
@@ -58,12 +61,12 @@ struct RootView: View {
                 ImportScreen(openSettings: { tab = .settings })
             }
             .badge(waitingBadgeCount)
-            Tab("History", systemImage: "clock.arrow.circlepath", value: AppTab.history) {
+            Tab("Library", systemImage: AppTab.librarySymbol, value: AppTab.history) {
                 HistoryScreen(selection: historyOpening)
                     .id(historyToken)
                     .environment(historyHost)
             }
-            // Only a number: what it counts is behind the app lock with the rest of History.
+            // Only a number: what it counts is behind the app lock with the rest of Library.
             .badge(attention.count)
             Tab("Settings", systemImage: "gearshape", value: AppTab.settings) {
                 SettingsScreen()

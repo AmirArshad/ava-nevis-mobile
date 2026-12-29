@@ -192,7 +192,7 @@ private final class Page {
         let attention = NeedsAttentionModel(services: bench.services)
         let questions = AttentionQuestions()
         let hosted = try Hosted(
-            TabView { Tab("History", systemImage: "clock") { HistoryScreen() }.badge(attention.count) }
+            TabView { Tab("Library", systemImage: AppTab.librarySymbol) { HistoryScreen() }.badge(attention.count) }
                 .attentionQuestions(questions, model: attention)
                 .appLock()
                 .environment(bench.services)

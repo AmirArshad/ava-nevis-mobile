@@ -11,7 +11,7 @@ final class AttentionQuestions {
     var removing: UnreadableDeletedEntry?
 }
 
-/// "Needs attention" at the top of History: every kept capture and every finding of the
+/// "Needs attention" at the top of Library: every kept capture and every finding of the
 /// library, and why others have left. Nothing here is hidden or settled without a tap.
 struct NeedsAttentionSection: View {
     let model: NeedsAttentionModel
@@ -211,7 +211,7 @@ struct AttentionProgress: View {
 struct AttentionNoticeRow: View {
     let notice: AttentionNotice
     let model: NeedsAttentionModel
-    var openTitle: LocalizedStringKey = "Open"
+    var openTitle = String(localized: "Open")
     var open: ((RecordingID) -> Void)?
     var dismiss: (() -> Void)?
 

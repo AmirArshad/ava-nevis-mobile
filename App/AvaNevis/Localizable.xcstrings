@@ -213,7 +213,7 @@
     "%@. There will be no transcript." : {
 
     },
-    "%lld audio files that no recording listed were added to History." : {
+    "%lld audio files that no recording listed were added to the library." : {
       "localizations" : {
         "en" : {
           "variations" : {
@@ -221,13 +221,13 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld audio file that no recording listed was added to History."
+                  "value" : "%lld audio file that no recording listed was added to the library."
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld audio files that no recording listed were added to History."
+                  "value" : "%lld audio files that no recording listed were added to the library."
                 }
               }
             }
@@ -282,7 +282,7 @@
     "%lld languages and regions" : {
 
     },
-    "%lld more need attention. See History." : {
+    "%lld more need attention. See Library." : {
       "localizations" : {
         "en" : {
           "variations" : {
@@ -290,13 +290,13 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld more needs attention. See History."
+                  "value" : "%lld more needs attention. See Library."
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld more need attention. See History."
+                  "value" : "%lld more need attention. See Library."
                 }
               }
             }
@@ -462,7 +462,7 @@
     "Already imported" : {
 
     },
-    "Already saved in History." : {
+    "Already saved in the library." : {
 
     },
     "Also saved to Exports in Files. Not covered by app lock, and follows this %@’s backup." : {
@@ -630,7 +630,7 @@
     "Before you record" : {
 
     },
-    "Can’t check History" : {
+    "Can’t check the library" : {
 
     },
     "Can’t check waiting files" : {
@@ -765,7 +765,7 @@
     "Could not get the video from Photos. %@" : {
 
     },
-    "Could not read the saved recording. Try again in History." : {
+    "Could not read the saved recording. Try again in Library." : {
 
     },
     "Could not start audio output. Try again." : {
@@ -1188,9 +1188,6 @@
     "Hide recording details" : {
 
     },
-    "History" : {
-
-    },
     "If excluded, they stay only on this %@ and are lost with it." : {
 
     },
@@ -1231,10 +1228,10 @@
         }
       }
     },
-    "In History with a transcript, but audio is missing or incomplete." : {
+    "In the library with a transcript, but audio is missing or incomplete." : {
 
     },
-    "In History with no transcript, and audio is missing or incomplete." : {
+    "In the library with no transcript, and audio is missing or incomplete." : {
 
     },
     "Include recordings" : {
@@ -1307,7 +1304,7 @@
     "Keep recording" : {
 
     },
-    "Kept because AvaNevis couldn’t match or add them to History. Nothing can be done in the app." : {
+    "Kept because AvaNevis couldn’t match or add them to the library. Nothing can be done in the app." : {
 
     },
     "Kept for %lld days, then deleted permanently. Using %@ until then." : {
@@ -1326,7 +1323,7 @@
     "Kept only on this %@. If it’s lost, they’re lost too." : {
 
     },
-    "Kept the edited transcript. To transcribe again, open it in History." : {
+    "Kept the edited transcript. To transcribe again, open it in Library." : {
 
     },
     "Kept when “%@” was transcribed again. Current transcript not listed." : {
@@ -1372,6 +1369,9 @@
 
     },
     "Less than a minute left" : {
+
+    },
+    "Library" : {
 
     },
     "Library unreadable, so this isn’t offered as unsaved and can’t be deleted yet." : {
@@ -1672,7 +1672,7 @@
     "Not chosen yet. Until you choose, the system includes recordings in backups." : {
 
     },
-    "Not deleted. Already saved in History." : {
+    "Not deleted. Already saved in the library." : {
 
     },
     "Not enough storage on this %@." : {
@@ -1726,13 +1726,13 @@
     "Not imported" : {
 
     },
-    "Not in History yet. Recover saves it as a recording that ended early." : {
+    "Not in the library yet. Recover saves it as a recording that ended early." : {
 
     },
-    "Not in History. Cannot be recovered right now." : {
+    "Not in the library. Cannot be recovered right now." : {
 
     },
-    "Not in History. Recover tries saving again." : {
+    "Not in the library. Recover tries saving again." : {
 
     },
     "Not moved to Recently Deleted. Cannot be recovered." : {
@@ -1855,7 +1855,7 @@
     "Open Files, then On My %@, AvaNevis, Exports." : {
 
     },
-    "Open in History" : {
+    "Open in Library" : {
 
     },
     "Open questions" : {
@@ -2155,10 +2155,10 @@
     "Recover recordings" : {
 
     },
-    "Recovered to History (ended early)." : {
+    "Recovered to the library (ended early)." : {
 
     },
-    "Recovered to History." : {
+    "Recovered to the library." : {
 
     },
     "Remaining: %@" : {
@@ -2819,7 +2819,7 @@
     "This permanently deletes AvaNevis’s copy. It doesn’t delete anything in the other app." : {
 
     },
-    "This permanently deletes the waiting copy. It doesn’t delete a recording in History." : {
+    "This permanently deletes the waiting copy. It doesn’t delete a recording in the library." : {
 
     },
     "This recording cannot be transcribed here" : {

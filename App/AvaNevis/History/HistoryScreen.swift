@@ -1,7 +1,7 @@
 import AVCore
 import SwiftUI
 
-/// The History tab. A compact window pushes the detail; a regular one shows it
+/// The Library tab. A compact window pushes the detail; a regular one shows it
 /// beside the list. For another shell, use `HistoryList` and `RecordingDetail` directly.
 struct HistoryScreen: View {
     @State private var page: HistoryPage?
@@ -130,7 +130,7 @@ private struct HistoryListContent: View {
         .scrollContentBackground(.hidden)
         .background(AvaTheme.background)
         .overlay { if !placeholderIsRow { placeholder } }
-        .brandedTitle("History", spaceBelow: AvaTheme.gap, inline: isColumn)
+        .brandedTitle("Library", spaceBelow: AvaTheme.gap, inline: isColumn)
         .searchable(text: $query, prompt: "Titles and transcripts")
         .task { await model.run() }
         .task { await attention.load() }

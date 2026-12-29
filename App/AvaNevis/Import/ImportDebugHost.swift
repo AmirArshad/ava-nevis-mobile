@@ -48,7 +48,7 @@ struct ImportDebugHost: View {
                 Tab("Record", systemImage: "mic", value: 0) { Text(verbatim: "Debug host") }
                 Tab("Import", systemImage: "tray.and.arrow.down", value: 1) { ImportScreen(openSettings: { tab = 3 }) }
                     .badge(stage.waitingBadgeCount)
-                Tab("History", systemImage: "clock.arrow.circlepath", value: 2) { Text(verbatim: "Debug host") }
+                Tab("Library", systemImage: AppTab.librarySymbol, value: 2) { Text(verbatim: "Debug host") }
                 Tab("Settings", systemImage: "gearshape", value: 3) { SettingsScreen() }
             }
             .tabViewStyle(.sidebarAdaptable)

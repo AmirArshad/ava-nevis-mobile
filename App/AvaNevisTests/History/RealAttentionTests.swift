@@ -76,7 +76,7 @@ import Testing
         let (real, capture) = try await cutOff(in: directories, request: .init(engine: .parakeetV3))
         await real.model.recover(capture.id)
         #expect(real.model.count == 0)
-        #expect(real.notices == ["Recovered to History (ended early)."])
+        #expect(real.notices == ["Recovered to the library (ended early)."])
         let recordings = try await real.library.recordings()
         #expect(recordings.map(\.id) == [real.model.notices.first?.recordingID])
         #expect(await real.bench.queue.enqueued == recordings.map(\.id))
@@ -103,7 +103,7 @@ import Testing
         let (real, capture) = try await cutOff(in: directories)
         let saved = try await real.recorder.recover(capture.id)
         await real.model.delete(capture)
-        #expect(real.notices == ["Not deleted. Already saved in History."])
+        #expect(real.notices == ["Not deleted. Already saved in the library."])
         #expect(real.model.notices.first?.recordingID == saved.recordingID)
         #expect(try await real.library.recordings().map(\.id) == [saved.recordingID])
     }

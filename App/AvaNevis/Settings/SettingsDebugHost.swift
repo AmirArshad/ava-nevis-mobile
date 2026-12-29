@@ -51,7 +51,7 @@ struct SettingsDebugHost: View {
             TabView(selection: .constant(3)) {
                 Tab("Record", systemImage: "mic", value: 0) { Color(.background) }
                 Tab("Import", systemImage: "tray.and.arrow.down", value: 1) { Color(.background) }
-                Tab("History", systemImage: "clock.arrow.circlepath", value: 2) { Color(.background) }
+                Tab("Library", systemImage: AppTab.librarySymbol, value: 2) { Color(.background) }
                 Tab("Settings", systemImage: "gearshape", value: 3) { SettingsScreen(startsUnfolded: page == .settingsopen) }
             }
             .task {

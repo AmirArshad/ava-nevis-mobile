@@ -111,8 +111,8 @@ private struct AttentionBench {
         #expect(entry(.unfinishedWork(["x"])).facts == "1 unfinished task")
         #expect(AttentionWording.unreadableParts(1) == "1 part could not be read. It is missing from the file or cut short.")
         #expect(AttentionWording.unreadableParts(2) == "2 parts could not be read. They are missing from the file or cut short.")
-        #expect(AttentionWording.imported(1) == "1 audio file that no recording listed was added to History.")
-        #expect(AttentionWording.imported(4) == "4 audio files that no recording listed were added to History.")
+        #expect(AttentionWording.imported(1) == "1 audio file that no recording listed was added to the library.")
+        #expect(AttentionWording.imported(4) == "4 audio files that no recording listed were added to the library.")
     }
 
     @Test func whereTheFilesAreIsAFolderBelowTheStorage() throws {
@@ -179,7 +179,7 @@ private struct AttentionBench {
         await bench.recorder.release()
         await work.value
         #expect(bench.model.captures.isEmpty)
-        #expect(bench.notice == "Recovered to History (ended early).")
+        #expect(bench.notice == "Recovered to the library (ended early).")
         #expect(bench.model.notices.map(\.recordingID) == [RecordingID("r")])
         #expect(await bench.bench.queue.enqueued == [RecordingID("r")])
     }
@@ -219,7 +219,7 @@ private struct AttentionBench {
         await bench.recorder.settle(kept().id, .saved(.init("r")))
         await bench.model.delete(kept())
         #expect(await bench.recorder.calls.isEmpty)
-        #expect(bench.notice == "Not deleted. Already saved in History.")
+        #expect(bench.notice == "Not deleted. Already saved in the library.")
     }
 
     @Test func aSupersededDeleteDeletesNothingAndSaysWhy() async {
@@ -235,7 +235,7 @@ private struct AttentionBench {
         await bench.recorder.settle(kept().id, .saved(.init("r")))
         await bench.recorder.release()
         await work.value
-        #expect(bench.notice == "Not deleted. Already saved in History.")
+        #expect(bench.notice == "Not deleted. Already saved in the library.")
         #expect(bench.model.notices.first?.recordingID == RecordingID("r"))
     }
 
@@ -256,7 +256,7 @@ private struct AttentionBench {
     }
 
     @Test(arguments: [
-        (SettledCapture.Outcome.saved(RecordingID("r")), "Already saved in History."),
+        (SettledCapture.Outcome.saved(RecordingID("r")), "Already saved in the library."),
         (.recordingDeleted, "Removed. Its recording was deleted earlier."),
         (.discarded, "Deleted permanently."), (.empty, "It held no audio and was removed."),
     ])

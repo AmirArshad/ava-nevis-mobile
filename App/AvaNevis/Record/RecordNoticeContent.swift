@@ -36,7 +36,7 @@ struct RecordNoticeContent: Equatable {
     }
 
     /// Where a row leads.
-    static var openHint: String { String(localized: "Open in History") }
+    static var openHint: String { String(localized: "Open in Library") }
 
     static func card(
         _ tone: StatusLine.Tone, title: String, detail: String, actions: [Action], technical: String? = nil

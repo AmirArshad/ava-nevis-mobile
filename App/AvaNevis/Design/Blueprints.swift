@@ -21,7 +21,7 @@ struct Blueprint: View {
                         Label("Record", systemImage: "mic")
                         Label("Import", systemImage: "tray.and.arrow.down")
                         Label("Settings", systemImage: "gearshape")
-                        Section("History") {
+                        Section("Library") {
                             if page != .empty { HistoryRows() }
                         }
                     }
@@ -41,7 +41,7 @@ struct Blueprint: View {
                         NavigationStack { CapturePreview(page: page) }
                     }
                     Tab("Import", systemImage: "tray.and.arrow.down", value: 3) { AvaTheme.background }
-                    Tab("History", systemImage: "clock.arrow.circlepath", value: 1) {
+                    Tab("Library", systemImage: AppTab.librarySymbol, value: 1) {
                         NavigationStack {
                             if page == .transcript { ReaderPreview() }
                             else { HistoryPreview(empty: page == .empty) }
@@ -143,7 +143,7 @@ private struct CapturePreview: View {
     }
 }
 
-/// History pushes detail on phone. Keep progress on the affected row.
+/// Library pushes detail on phone. Keep progress on the affected row.
 private struct HistoryRows: View {
     var body: some View {
         ForEach(DesignSamples.rows, id: \.0.id) { recording, job in
@@ -170,7 +170,7 @@ private struct HistoryPreview: View {
                            message: "Start in Record. Audio and transcripts appear here.")
             }
         }
-        .navigationTitle("History")
+        .navigationTitle("Library")
     }
 }
 

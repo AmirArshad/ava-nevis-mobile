@@ -42,15 +42,15 @@ enum AttentionWording {
             entry = AttentionEntry(
                 title: String(localized: "Recording cut off before saving"), facts: "",
                 reason: capture.canRecover
-                    ? String(localized: "Not in History yet. Recover saves it as a recording that ended early.")
-                    : String(localized: "Not in History. Cannot be recovered right now.")
+                    ? String(localized: "Not in the library yet. Recover saves it as a recording that ended early.")
+                    : String(localized: "Not in the library. Cannot be recovered right now.")
             )
         case .saveFailed:
             entry = AttentionEntry(
                 title: String(localized: "Recording stopped but not saved"), facts: "",
                 reason: capture.canRecover
-                    ? String(localized: "Not in History. Recover tries saving again.")
-                    : String(localized: "Not in History. Cannot be recovered right now.")
+                    ? String(localized: "Not in the library. Recover tries saving again.")
+                    : String(localized: "Not in the library. Cannot be recovered right now.")
             )
         case .unreadable:
             entry = AttentionEntry(
@@ -137,15 +137,15 @@ enum AttentionWording {
                 title: String(localized: "“\(recording.title)” has no complete audio file"),
                 facts: line([date(recording.date), RecordWording.length(recording.duration)]),
                 reason: recording.transcription == .completed || recording.engineRun != nil
-                    ? String(localized: "In History with a transcript, but audio is missing or incomplete.")
-                    : String(localized: "In History with no transcript, and audio is missing or incomplete."),
+                    ? String(localized: "In the library with a transcript, but audio is missing or incomplete.")
+                    : String(localized: "In the library with no transcript, and audio is missing or incomplete."),
                 actions: [.open(recording.id), .deleteRecording(recording)]
             )
         case .filesKeptInDoubt(let count, let bytes):
             AttentionEntry(
                 title: String(localized: "Files that match no recording"),
                 facts: line([files(count), size(bytes)]),
-                reason: String(localized: "Kept because AvaNevis couldn’t match or add them to History. Nothing can be done in the app."),
+                reason: String(localized: "Kept because AvaNevis couldn’t match or add them to the library. Nothing can be done in the app."),
                 place: place(library.recordingsLocation, device: device)
             )
         case .earlierDamagedLists(let count, let bytes):
@@ -186,7 +186,7 @@ enum AttentionWording {
     private static func tasks(_ count: Int) -> String { String(localized: "\(count) unfinished tasks") }
 
     static func imported(_ count: Int) -> String {
-        String(localized: "\(count) audio files that no recording listed were added to History.")
+        String(localized: "\(count) audio files that no recording listed were added to the library.")
     }
 
     // MARK: - Notices
@@ -196,13 +196,13 @@ enum AttentionWording {
         switch notice.outcome {
         case .recovered(let recording):
             recording.endReason == .stopped
-                ? String(localized: "Recovered to History.")
-                : String(localized: "Recovered to History (ended early).")
+                ? String(localized: "Recovered to the library.")
+                : String(localized: "Recovered to the library (ended early).")
         case .deleted: String(localized: "Deleted permanently.")
         case .alreadySaved:
             notice.nothingWasDeleted
-                ? String(localized: "Not deleted. Already saved in History.")
-                : String(localized: "Already saved in History.")
+                ? String(localized: "Not deleted. Already saved in the library.")
+                : String(localized: "Already saved in the library.")
         case .recordingDeleted: String(localized: "Removed. Its recording was deleted earlier.")
         case .empty: String(localized: "It held no audio and was removed.")
         case .libraryReadable: String(localized: "The library can be read again.")

@@ -42,7 +42,7 @@ import Testing
 
     @Test func withNeitherTheUserIsToldToTryAgain() async {
         guard case .notQueued(let why) = await run(nil) else { Issue.record("something was queued"); return }
-        #expect(why.contains("History"))
+        #expect(why.contains("Library"))
         #expect(await queue.enqueued.isEmpty)
     }
 
@@ -84,7 +84,7 @@ import Testing
     }
 
     /// Following ends with the transcript. A failure does not end it: the user can try again
-    /// from History while the notice is up.
+    /// from Library while the notice is up.
     @MainActor @Test func followingEndsWhenTheJobHasCompleted() async throws {
         final class Shown { var outcomes: [TranscriptionOutcome] = [] }
         let shown = Shown()

@@ -73,7 +73,7 @@ struct HistoryDebugHost: View {
                 TabView(selection: .constant(1)) {
                     Tab("Record", systemImage: "mic", value: 0) { Color.clear }
                     Tab("Import", systemImage: "tray.and.arrow.down", value: 3) { Color.clear }
-                    Tab("History", systemImage: "clock.arrow.circlepath", value: 1) { screen(fixture) }
+                    Tab("Library", systemImage: AppTab.librarySymbol, value: 1) { screen(fixture) }
                         .badge(fixture.attention.count)
                     Tab("Settings", systemImage: "gearshape", value: 2) { Color.clear }
                 }
