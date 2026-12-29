@@ -136,31 +136,31 @@ enum RecordWording {
 /// What happens to the audio after Stop. Shown before the recording starts.
 enum AfterStopPlan: Equatable, Sendable {
     case audioOnly
-    case noEngine
-    case transcribe(engine: String)
-    case needsSetup(engine: String)
-    case unsupportedLanguage(engine: String)
-    case unsupportedDevice(engine: String, reason: String)
+    case noLanguage
+    case transcribe
+    case needsDownload
+    /// Nobody here takes the language, or the engine kept for it does not.
+    case unsupportedLanguage(String)
+    case unsupportedDevice(reason: String)
 
     func text(device: String) -> String {
         switch self {
         case .audioOnly:
             String(localized: "Saves audio on this \(device), without transcribing.")
-        case .noEngine:
-            String(localized: "Saves on this \(device). Choose an engine in Settings to transcribe.")
-        case .transcribe(let engine):
-            String(localized: "Saves and transcribes on this \(device) with \(engine).")
-        case .needsSetup(let engine):
-            String(localized: "Saves and waits. Set up \(engine) in Settings to transcribe on this \(device).")
-        case .unsupportedLanguage(let engine):
-            String(localized: "Saves without transcribing. \(engine) doesn’t support the chosen language.")
-        case .unsupportedDevice(let engine, let reason):
-            String(localized: "Saves without transcribing. \(engine) can’t run on this \(device): \(reason)")
+        case .noLanguage:
+            String(localized: "Saves on this \(device). Choose your language in Settings to transcribe.")
+        case .transcribe:
+            String(localized: "Transcribes on this \(device).")
+        case .needsDownload:
+            String(localized: "Saves now. Transcription waits for a download.")
+        case .unsupportedLanguage(let language):
+            String(localized: "Saves now. \(LanguageNames.waits(language, device: device))")
+        case .unsupportedDevice(let reason):
+            String(localized: "Saves without transcribing. \(reason)")
         }
     }
 }
 
-/// What became of the transcription of a saved recording.
 enum TranscriptionOutcome: Equatable, Sendable {
     case audioOnly
     case noEngine
@@ -174,7 +174,7 @@ enum TranscriptionOutcome: Equatable, Sendable {
         case .audioOnly:
             String(localized: "Audio only, not transcribed.")
         case .noEngine:
-            String(localized: "Not transcribed yet. Choose an engine in Settings.")
+            String(localized: "Not transcribed yet.")
         case .notQueued(let reason):
             String(localized: "Not transcribed. \(reason)")
         case .noSpeech:
@@ -182,7 +182,7 @@ enum TranscriptionOutcome: Equatable, Sendable {
         case .queued(let engine, let state):
             switch state {
             case .waiting(.needsModelSetup):
-                String(localized: "Waiting to be transcribed. Set up \(engine) in Settings first.")
+                String(localized: "Waiting for a download.")
             case .waiting(.appNotActive):
                 String(localized: "Transcription paused. Continues while AvaNevis is open.")
             case .waiting:

@@ -66,6 +66,9 @@ private struct RecordContent: View {
     @Environment(\.openRecording) private var openRecording
     @State private var isConfirmingDiscard = false
     @State private var isShowingRecovery = false
+    /// The list of every language, and the recording it is about.
+    @State private var isChoosingLanguage = false
+    @State private var languageSession: CaptureSessionID?
     @State private var scroll = ScrollPosition(edge: .top)
     /// Of everything between the bars.
     @State private var height: CGFloat = 0
@@ -76,6 +79,7 @@ private struct RecordContent: View {
     private struct Choices: Equatable {
         var audioOnly: Bool
         var request: TranscriptionRequest?
+        var systemLanguages: [String]
     }
 
     var body: some View {
@@ -121,6 +125,9 @@ private struct RecordContent: View {
         .toolbar {
             // Always there, so that the bar stays still: dimmed while nothing can be chosen.
             ToolbarItem(placement: .primaryAction) {
+                languageMenu.disabled(display.controls == .starting || display.controls == .finishing)
+            }
+            ToolbarItem(placement: .primaryAction) {
                 tagMenu.disabled(display.controls == .starting || display.controls == .finishing)
             }
             ToolbarItem(placement: .primaryAction) {
@@ -140,7 +147,10 @@ private struct RecordContent: View {
         .task(id: canSeeWaveform) {
             if canSeeWaveform { await model.followLevels() }
         }
-        .task(id: Choices(audioOnly: preferences.recordAudioOnly, request: preferences.transcriptionRequest)) {
+        .task(id: Choices(
+            audioOnly: preferences.recordAudioOnly, request: preferences.transcriptionRequest,
+            systemLanguages: preferences.systemLanguages
+        )) {
             await model.refreshPlan()
         }
         // Not for the outcome of its transcription, which can change while the user reads.
@@ -162,6 +172,10 @@ private struct RecordContent: View {
             Button("OK", role: .cancel) {}
         } message: { problem in
             Text(verbatim: problem.detail)
+        }
+        .languageSheet(isPresented: $isChoosingLanguage, selection: model.languagePick?.language) { code in
+            let session = languageSession
+            Task { await model.chooseLanguage(.language(code), for: session) }
         }
         .sheet(isPresented: $isShowingRecovery, onDismiss: { Task { await model.recoveryClosed() } }) {
             RecoverySheet(model: RecoveryModel(attention: attention))
@@ -247,6 +261,36 @@ private struct RecordContent: View {
         return width == .regular ? 200 : min(Self.tallestTrace, max(64, height - heightWithoutTrace))
     }
 
+    /// A long name, or large text, would crowd the title: a globe stands for it in the bar,
+    /// and the name stands under the storage.
+    private var isLanguageCrowded: Bool { isLarge || LanguageNames.name(model.languagePick).count > 10 }
+
+    private var languageLabel: String {
+        model.tagSession == nil ? String(localized: "Next recording language") : String(localized: "Recording language")
+    }
+
+    private var languageMenu: some View {
+        let pick = model.languagePick
+        // The recording can end while the menu is open, and its choice is still about that one.
+        let session = model.tagSession
+        return Menu {
+            LanguageChoices(selection: pick) { chosen in
+                Task { await model.chooseLanguage(chosen, for: session) }
+            } other: {
+                languageSession = session
+                isChoosingLanguage = true
+            }
+        } label: {
+            if isLanguageCrowded {
+                Label("Language", systemImage: "globe").labelStyle(.iconOnly)
+            } else {
+                Text(verbatim: LanguageNames.name(pick))
+            }
+        }
+        .accessibilityLabel(languageLabel)
+        .accessibilityValue(LanguageNames.name(pick))
+    }
+
     /// Optional, and never asked for.
     private var tagMenu: some View {
         // The recording can end while the menu is open, and its choice is still about that one.
@@ -320,6 +364,12 @@ private struct RecordContent: View {
                 Label("Storage left is unknown", systemImage: "internaldrive")
                     .foregroundStyle(AvaTheme.secondary)
             }
+            if isLanguageCrowded {
+                // The menu in the bar says it to VoiceOver.
+                Label("Language · \(LanguageNames.name(model.languagePick))", systemImage: "globe")
+                    .foregroundStyle(AvaTheme.secondary)
+                    .accessibilityHidden(true)
+            }
             if marks { markConfirmation }
         }
         .multilineTextAlignment(.leading)
@@ -349,6 +399,13 @@ private struct RecordContent: View {
             .foregroundStyle(AvaTheme.secondary)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: textWidth)
+        if case .language(let code)? = model.languagePick, preferences.table.isWeak(code), !preferences.recordAudioOnly {
+            Text(verbatim: LanguageNames.weak)
+                .font(.footnote)
+                .foregroundStyle(AvaTheme.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: textWidth)
+        }
         if !attention.unsaved.isEmpty {
             Button("Recordings to recover: \(attention.unsaved.count)", systemImage: "arrow.counterclockwise") {
                 isShowingRecovery = true

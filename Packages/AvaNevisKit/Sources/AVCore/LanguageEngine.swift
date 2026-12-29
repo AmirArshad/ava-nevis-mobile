@@ -16,6 +16,13 @@ public enum LanguagePick: Hashable, Codable, Sendable {
     public var language: String? { if case .language(let code) = self { code } else { nil } }
 }
 
+public extension TranscriptionRequest {
+    /// The language asked for, as it is shown and chosen.
+    var pick: LanguagePick? {
+        language.map(LanguagePick.language) ?? (engine == .parakeetV3 ? .automatic : nil)
+    }
+}
+
 /// What has to be on the device before a language can be transcribed.
 public enum SpeechAsset: Hashable, Sendable {
     case parakeet
@@ -23,12 +30,6 @@ public enum SpeechAsset: Hashable, Sendable {
     /// Apple's pack for this language.
     case appleSpeech(String)
 }
-
-/// `TinyASRLanguage` says which of its languages make many mistakes. Its own `isWeak`, once
-/// it has one, is used in place of this one.
-public protocol MayBeWeak { var isWeak: Bool { get } }
-public extension MayBeWeak { var isWeak: Bool { false } }
-extension TinyASRLanguage: MayBeWeak {}
 
 public struct EngineTable: Hashable, Sendable {
     /// What the system offers Apple Speech on this device, as BCP 47 codes.

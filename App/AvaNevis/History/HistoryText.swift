@@ -155,6 +155,12 @@ extension HistoryText {
 }
 
 /// The stored engine facts, one row each. What was not stored says so.
+extension HistoryText {
+    static var languageTooLate: String {
+        String(localized: "Transcription has started. Use Transcribe again when it finishes.")
+    }
+}
+
 struct EngineFact: Hashable, Identifiable {
     let label: String
     let value: String

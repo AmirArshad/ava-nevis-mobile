@@ -25,7 +25,7 @@ struct TranscriptionHandoff: Sendable {
             return .notQueued(String(localized: "Could not read the saved recording. Try again in Library."))
         }
         if audioOnly { return .audioOnly }
-        guard let request else { return .noEngine }
+        guard let request, request.engine != .unassigned else { return .noEngine }
 
         let name = await engineName(request.engine)
         do {
@@ -74,13 +74,15 @@ struct TranscriptionHandoff: Sendable {
 
     /// What will happen to a recording that is saved with this request.
     func plan(for request: TranscriptionRequest?) async -> AfterStopPlan {
-        guard let request else { return .noEngine }
-        let name = await engineName(request.engine)
+        guard let request else { return .noLanguage }
+        if request.engine == .unassigned {
+            return request.language.map(AfterStopPlan.unsupportedLanguage) ?? .noLanguage
+        }
         return switch await transcription.availability(of: request.engine, language: request.language) {
-        case .ready: .transcribe(engine: name)
-        case .needsSetup: .needsSetup(engine: name)
-        case .unsupportedLanguage: .unsupportedLanguage(engine: name)
-        case .unsupportedDevice(let reason): .unsupportedDevice(engine: name, reason: reason)
+        case .ready: .transcribe
+        case .needsSetup: .needsDownload
+        case .unsupportedLanguage: .unsupportedLanguage(request.language ?? "")
+        case .unsupportedDevice(let reason): .unsupportedDevice(reason: reason)
         }
     }
 

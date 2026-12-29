@@ -62,6 +62,7 @@ final class RecordModel {
     private(set) var canAskForNotifications = false
     /// Chosen for the next recording.
     private var chosenTag: String?
+    private var chosenPick: LanguagePick?
     /// Why the recording does not have the tag that was chosen.
     private(set) var tagProblem: RecordWording.Message?
 
@@ -94,6 +95,7 @@ final class RecordModel {
     @ObservationIgnored private var follower = 0
     /// Who waits for the recordings of `AppPreferences.lateTags` to be in the library.
     @ObservationIgnored private var lateTags: [CaptureSessionID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var lateLanguages: [CaptureSessionID: Task<Void, Never>] = [:]
 
     private var recorder: any Recorder { services.recorder }
 
@@ -119,6 +121,7 @@ final class RecordModel {
         jobWatch?.cancel()
         markTimer?.cancel()
         for task in lateTags.values { task.cancel() }
+        for task in lateLanguages.values { task.cancel() }
     }
 
     // MARK: - What is shown
@@ -158,6 +161,14 @@ final class RecordModel {
         switch display.controls {
         case .start, .starting: chosenTag
         case .session, .finishing: shownStatus.tag
+        }
+    }
+
+    /// The language of the open recording, or what was chosen for the next one.
+    var languagePick: LanguagePick? {
+        switch display.controls {
+        case .start, .starting: chosenPick ?? preferences.startPick
+        case .session, .finishing: shownStatus.transcription?.pick
         }
     }
 
@@ -205,6 +216,7 @@ final class RecordModel {
         ]
         // Left by an earlier run: their recordings may be recovered now.
         for session in preferences.lateTags.keys { deliverLateTag(of: CaptureSessionID(rawValue: session)) }
+        for session in preferences.lateLanguages.keys { deliverLateLanguage(of: CaptureSessionID(rawValue: session)) }
     }
 
     /// Draws the levels until the task is cancelled. Call it only while the waveform can
@@ -263,10 +275,11 @@ final class RecordModel {
     /// Call when the choices in `AppPreferences` change.
     func refreshPlan() async {
         guard !preferences.recordAudioOnly else { return plan = .audioOnly }
-        guard let request = preferences.transcriptionRequest else { return plan = .noEngine }
+        await preferences.readSystemLanguages(services.transcription)
+        let request = preferences.request(for: chosenPick)
         let found = await handoff.plan(for: request)
         // The user may have changed the choice meanwhile.
-        guard preferences.transcriptionRequest == request else { return }
+        guard preferences.request(for: chosenPick) == request else { return }
         plan = found
     }
 
@@ -303,6 +316,7 @@ final class RecordModel {
             break
         case .discarded(let session):
             forgetLateTag(of: session)
+            forgetLateLanguage(of: session)
         case .endedEarly(let recording):
             // A Stop that is waiting gets the same answer itself.
             guard request != .stopping, !isShowing(recording.recordingID) else { return }
@@ -367,40 +381,102 @@ final class RecordModel {
     /// when it is only recovered by a later run of the app.
     private func deliverLateTag(of session: CaptureSessionID) {
         lateTags[session]?.cancel()
+        lateTags[session] = deliver(session) { [weak self, library = services.library, preferences] recording in
+            // Without an entry another window has given it.
+            guard let tag = preferences.lateTags[session.rawValue] else { return }
+            var problem: RecordWording.Message?
+            do {
+                try await library.setTag(tag.isEmpty ? nil : tag, for: recording.id)
+            } catch {
+                problem = .init(title: String(localized: "The tag was not saved"), detail: HistoryText.message(for: error))
+            }
+            // A later choice has its own task.
+            guard !Task.isCancelled else { return }
+            self?.forgetLateTag(of: session)
+            if let problem { self?.tell(problem) }
+        } gone: { [weak self] in
+            self?.forgetLateTag(of: session)
+        }
+    }
+
+    /// Waits until the recording of `session` is in the library, and hands it over.
+    /// `gone`: it will never be there.
+    private func deliver(
+        _ session: CaptureSessionID, to take: @escaping @MainActor (Recording) async -> Void, gone: @escaping @MainActor () -> Void
+    ) -> Task<Void, Never> {
         let folder = services.directories.captures.appendingPathComponent("\(session.rawValue).capture").path
-        lateTags[session] = Task { [weak self, library = services.library, preferences] in
+        return Task { [library = services.library] in
             // The first change says to look now.
             for await _ in await library.changes() {
                 // Asked first: the recorder removes the folder only once the recording is listed.
                 let mayStillBeSaved = FileManager.default.fileExists(atPath: folder)
                 let recording: Recording?
                 do { recording = try await library.recording(savedFrom: session) } catch { continue }
-                // Without an entry another window has given it.
-                guard !Task.isCancelled, let tag = preferences.lateTags[session.rawValue] else { break }
-                guard let recording else {
-                    if mayStillBeSaved { continue }
-                    self?.forgetLateTag(of: session)
-                    return
-                }
-                var problem: RecordWording.Message?
-                do {
-                    try await library.setTag(tag.isEmpty ? nil : tag, for: recording.id)
-                } catch {
-                    problem = .init(title: String(localized: "The tag was not saved"), detail: HistoryText.message(for: error))
-                }
-                // A later choice has its own task.
                 guard !Task.isCancelled else { return }
-                self?.forgetLateTag(of: session)
-                if let problem { self?.tell(problem) }
-                return
+                if let recording { return await take(recording) }
+                if mayStillBeSaved { continue }
+                return gone()
             }
-            if !Task.isCancelled { self?.lateTags[session] = nil }
         }
     }
 
     private func forgetLateTag(of session: CaptureSessionID) {
         preferences.lateTags[session.rawValue] = nil
         lateTags.removeValue(forKey: session)?.cancel()
+    }
+
+    // MARK: - Language
+
+    /// - Parameter session: `tagSession` when the menu was opened, as for a tag.
+    func chooseLanguage(_ pick: LanguagePick, for session: CaptureSessionID?) async {
+        guard let session = session ?? tagSession else {
+            if display.controls == .start {
+                chosenPick = pick
+                await refreshPlan()
+            }
+            return
+        }
+        await preferences.readSystemLanguages(services.transcription)
+        guard let request = preferences.request(for: pick) else { return }
+        switch await recorder.setTranscription(request, for: session) {
+        case .changed:
+            receive(await recorder.status())
+        case .notOpen:
+            preferences.lateLanguages[session.rawValue] = request
+            deliverLateLanguage(of: session)
+        case .notWritten(let reason):
+            tell(.init(
+                title: String(localized: "The language was not changed"),
+                detail: String(localized: "\(reason.text) The recording is not affected.")
+            ))
+        }
+    }
+
+    /// Like a late tag, through the queue, which takes it only while nothing has started.
+    private func deliverLateLanguage(of session: CaptureSessionID) {
+        lateLanguages[session]?.cancel()
+        lateLanguages[session] = deliver(session) { [weak self, preferences, transcription = services.transcription] recording in
+            guard let request = preferences.lateLanguages[session.rawValue] else { return }
+            var problem: RecordWording.Message?
+            do {
+                if try await !transcription.change(recording.id, to: request) {
+                    problem = .init(title: String(localized: "The language was not changed"), detail: HistoryText.languageTooLate)
+                }
+            } catch {
+                problem = .init(title: String(localized: "The language was not changed"), detail: HistoryText.message(for: error))
+            }
+            // A later choice has its own task.
+            guard !Task.isCancelled else { return }
+            self?.forgetLateLanguage(of: session)
+            if let problem { self?.tell(problem) }
+        } gone: { [weak self] in
+            self?.forgetLateLanguage(of: session)
+        }
+    }
+
+    private func forgetLateLanguage(of session: CaptureSessionID) {
+        preferences.lateLanguages[session.rawValue] = nil
+        lateLanguages.removeValue(forKey: session)?.cancel()
     }
 
     // MARK: - Start
@@ -483,8 +559,10 @@ final class RecordModel {
         _ = await waveformBegin.value
         let audioOnly = audioOnlyOverride ?? preferences.recordAudioOnly
         audioOnlyOverride = nil
+        await preferences.readSystemLanguages(services.transcription)
         let options = RecordingOptions(
-            audioOnly: audioOnly, transcription: audioOnly ? nil : preferences.transcriptionRequest, tag: chosenTag
+            // Audio only keeps the language too, for when it is transcribed after all.
+            audioOnly: audioOnly, transcription: preferences.request(for: chosenPick), tag: chosenTag
         )
         do {
             _ = try await recorder.start(options)
@@ -494,8 +572,9 @@ final class RecordModel {
             if cancelRequested {
                 await discard()
             } else {
-                // The recording has it now. The next one starts without.
+                // The recording has them now. The next one starts without.
                 chosenTag = nil
+                chosenPick = nil
                 pulse(.start)
             }
         } catch {
@@ -595,7 +674,10 @@ final class RecordModel {
         do {
             try await recorder.discard()
             options = nil
-            if let session = lastSession.sessionID { forgetLateTag(of: session) }
+            if let session = lastSession.sessionID {
+                forgetLateTag(of: session)
+                forgetLateLanguage(of: session)
+            }
             announce(String(localized: "Recording discarded"))
         } catch {
             report(error, during: .discard)
@@ -637,6 +719,8 @@ final class RecordModel {
         self.options = nil
         canAskForNotifications = await system.canAskForNotifications()
 
+        // A language chosen while it was being saved goes first, so the old one is never asked.
+        if let session = lastSession.sessionID { await lateLanguages[session]?.value }
         let id = recording.recordingID
         let watch = await handoff.follow(id, options: options) { [weak self] in self?.setOutcome($0, for: id) }
         // The notice can be gone by now.

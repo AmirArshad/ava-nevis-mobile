@@ -13,8 +13,13 @@ final class AppPreferences {
         static let firstLaunchDone = "firstLaunchDone"
         static let backupChoice = "includeRecordingsInDeviceBackup"
         static let recordingReminderSeen = "recordingReminderSeen"
+        /// What earlier versions chose: read once.
         static let engine = "transcriptionEngine"
         static let language = "transcriptionLanguage"
+        static let languageSettings = "languageSettings"
+        static let systemLanguages = "systemSpeechLanguages"
+        static let speechPacks = "speechPackLanguages"
+        static let lateLanguages = "lateLanguages"
         static let audioOnly = "recordAudioOnly"
         static let appLock = "appLockEnabled"
         static let cellularDownloads = "allowCellularModelDownloads"
@@ -41,14 +46,18 @@ final class AppPreferences {
     /// The one-time consent reminder shown before the first recording was seen.
     var recordingReminderSeen: Bool { didSet { defaults.set(recordingReminderSeen, forKey: Key.recordingReminderSeen) } }
 
-    /// The engine new recordings are transcribed with. `nil` until chosen:
-    /// nothing is transcribed and nothing is picked silently.
-    var transcriptionEngine: EngineID? {
-        didSet { defaults.set(transcriptionEngine?.rawValue, forKey: Key.engine) }
-    }
+    /// The languages the person speaks. Which engine takes each is `table`'s business.
+    var languages: LanguageSettings { didSet { save(languages, as: Key.languageSettings) } }
 
-    /// BCP 47 code of the language for new recordings, when chosen.
-    var transcriptionLanguage: String? { didSet { defaults.set(transcriptionLanguage, forKey: Key.language) } }
+    /// What the system offers Apple Speech here, as last asked.
+    var systemLanguages: [String] { didSet { defaults.set(systemLanguages, forKey: Key.systemLanguages) } }
+
+    /// Languages whose pack from Apple the person agreed to, so that it can be removed
+    /// after the language is gone from the list.
+    var speechPackLanguages: [String] { didSet { defaults.set(speechPackLanguages, forKey: Key.speechPacks) } }
+
+    /// Languages chosen when their recording was already being saved, by its session.
+    var lateLanguages: [String: TranscriptionRequest] { didSet { save(lateLanguages, as: Key.lateLanguages) } }
 
     /// "Record audio only" as the default for new recordings.
     var recordAudioOnly: Bool { didSet { defaults.set(recordAudioOnly, forKey: Key.audioOnly) } }
@@ -89,8 +98,6 @@ final class AppPreferences {
         firstLaunchDone = defaults.bool(forKey: Key.firstLaunchDone)
         includeRecordingsInDeviceBackup = defaults.object(forKey: Key.backupChoice) as? Bool
         recordingReminderSeen = defaults.bool(forKey: Key.recordingReminderSeen)
-        transcriptionEngine = defaults.string(forKey: Key.engine).map(EngineID.init(rawValue:))
-        transcriptionLanguage = defaults.string(forKey: Key.language)
         recordAudioOnly = defaults.bool(forKey: Key.audioOnly)
         appLockEnabled = defaults.bool(forKey: Key.appLock)
         allowCellularModelDownloads = defaults.bool(forKey: Key.cellularDownloads)
@@ -101,6 +108,28 @@ final class AppPreferences {
         wantedSpeakerModel = defaults.string(forKey: Key.wantedSpeakerModel).map(ModelID.init(rawValue:))
         wantedSummaryModel = defaults.string(forKey: Key.wantedSummaryModel).map(ModelID.init(rawValue:))
         lateTags = defaults.dictionary(forKey: Key.lateTags) as? [String: String] ?? [:]
+        systemLanguages = defaults.stringArray(forKey: Key.systemLanguages) ?? []
+        speechPackLanguages = defaults.stringArray(forKey: Key.speechPacks) ?? []
+        lateLanguages = Self.read(Key.lateLanguages, from: defaults) ?? [:]
+        if let stored: LanguageSettings = Self.read(Key.languageSettings, from: defaults) {
+            languages = stored
+        } else {
+            languages = LanguageSettings.reading(
+                engine: defaults.string(forKey: Key.engine).map(EngineID.init(rawValue:)),
+                language: defaults.string(forKey: Key.language),
+                firstLaunchDone: defaults.bool(forKey: Key.firstLaunchDone)
+            )
+            // Once: somebody who skips first launch today has not said "no engine".
+            save(languages, as: Key.languageSettings)
+        }
+    }
+
+    private func save(_ value: some Encodable, as key: String) {
+        defaults.set(try? JSONEncoder().encode(value), forKey: key)
+    }
+
+    private static func read<Value: Decodable>(_ key: String, from defaults: UserDefaults) -> Value? {
+        defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(Value.self, from: $0) }
     }
 
     /// Tells `service` about the switch, now and whenever it changes, until the task is cancelled.
@@ -113,10 +142,32 @@ final class AppPreferences {
         for await model in Observations({ self.speakerModel }) { await service.setModel(model) }
     }
 
-    /// What a new recording asks the transcription queue for. `nil` means the
-    /// recording is saved and waits until the user chooses an engine.
-    var transcriptionRequest: TranscriptionRequest? {
-        guard !recordAudioOnly, let transcriptionEngine else { return nil }
-        return TranscriptionRequest(engine: transcriptionEngine, language: transcriptionLanguage)
+    var table: EngineTable { EngineTable(apple: systemLanguages, preferred: languages.preferred) }
+
+    /// Call before the table is used for the first time and when a screen about languages
+    /// appears.
+    func readSystemLanguages(_ transcription: any TranscriptionService) async {
+        let found = await transcription.engines().first { $0.id == .appleSpeech }?.languages ?? []
+        if systemLanguages != found { systemLanguages = found }
+    }
+
+    /// What a new recording starts on. `nil` without a chosen language.
+    var startPick: LanguagePick? { languages.start(table) }
+
+    /// What a recording asks the transcription queue for, also when it is audio only and
+    /// keeps it for later. `nil`: nothing is chosen.
+    /// - Parameter pick: chosen for this one recording.
+    func request(for pick: LanguagePick?) -> TranscriptionRequest? { languages.request(for: pick, table: table) }
+
+    /// What a new recording asks for, when a transcript is wanted.
+    var transcriptionRequest: TranscriptionRequest? { recordAudioOnly ? nil : request(for: nil) }
+}
+
+#if DEBUG
+extension AppPreferences {
+    /// An engine and a language as an earlier version stored them, for tests and pictures.
+    func keep(engine: EngineID?, language: String? = nil) {
+        languages = LanguageSettings.reading(engine: engine, language: language, firstLaunchDone: true)
     }
 }
+#endif
