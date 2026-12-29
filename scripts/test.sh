@@ -108,7 +108,9 @@ run_sim_half() {
         if [ -z "$half" ] || [ "$half" = "$wanted" ]; then set -- "$@" "$argument"; fi
     done
     if [ "$wanted" = app ]; then
-        # The app's own tests.
+        # The app's own tests. As in build.sh, not with the app of an earlier build: Xcode does
+        # not copy a new resource of a module into an app that is there.
+        rm -rf "$DERIVED_DATA/Build/Products/Debug-iphonesimulator/AvaNevis.app"
         xcode test -destination "platform=iOS Simulator,name=$SIMULATOR" "$@"
         return
     fi

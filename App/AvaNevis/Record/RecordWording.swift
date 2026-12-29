@@ -161,6 +161,7 @@ enum AfterStopPlan: Equatable, Sendable {
     }
 }
 
+/// What became of the transcription of a saved recording.
 enum TranscriptionOutcome: Equatable, Sendable {
     case audioOnly
     case noEngine

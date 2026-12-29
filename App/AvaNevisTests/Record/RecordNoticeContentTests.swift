@@ -37,7 +37,7 @@ import Testing
         .init(outcome: job(.waiting(.deviceBusy)), line: "Waiting to transcribe", tone: .neutral,
               spoken: " Waiting to transcribe on this iPhone with Parakeet v3."),
         .init(outcome: job(.waiting(.needsModelSetup)), line: "Set up Parakeet v3 to transcribe",
-              tone: .neutral, spoken: " Waiting to be transcribed. Set up Parakeet v3 in Settings first."),
+              tone: .neutral, spoken: " Waiting for a download."),
         .init(outcome: job(.waiting(.appNotActive)), line: "Transcription paused", tone: .neutral,
               spoken: " Transcription paused. Continues while AvaNevis is open."),
         .init(outcome: job(.preparing), line: "Transcribing…", tone: .neutral,

@@ -29,7 +29,8 @@ import UniformTypeIdentifiers
 
     @Test func whatStandsBelowTheLanguageSaysWhatBecomesOfTheFile() {
         #expect(display(.confirming, .needsDownload).languageNote?.text == "Transcription waits for a download.")
-        #expect(display(.confirming, .needsDownload).languageNote?.leadsToSettings == true)
+        // A way to Settings would leave the chosen file. The download is offered on the recording's page.
+        #expect(display(.confirming, .needsDownload).languageNote?.leadsToSettings == false)
         #expect(display(.confirming, .needsDownload).start?.isEnabled == true)
         #expect(display(.confirming, .noLanguage).languageNote != nil)
         #expect(display(.confirming, .unsupportedDevice(reason: "Too old.")).languageNote?.text == "Too old. There will be no transcript.")

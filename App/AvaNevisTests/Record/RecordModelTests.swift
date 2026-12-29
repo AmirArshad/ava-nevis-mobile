@@ -151,7 +151,7 @@ import os
         await bench.model.stop()
         bench.preferences.recordAudioOnly = true
         await bench.model.startTapped()
-        #expect(await bench.recorder.startOptions.last == RecordingOptions(audioOnly: true, transcription: nil))
+        #expect(await bench.recorder.startOptions.last == RecordingOptions(audioOnly: true, transcription: .init(engine: .parakeetV3)))
     }
 
     @Test func thePlanSaysWhatHappensAfterStop() async {
