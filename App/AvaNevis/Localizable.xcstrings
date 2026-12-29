@@ -4,9 +4,6 @@
     "Choice saved, but unfinished recordings and temporary files may still be in backups. AvaNevis will try again when it next opens." : {
 
     },
-    "Choose an engine to transcribe" : {
-
-    },
     "Collapsed" : {
 
     },
@@ -103,42 +100,13 @@
     "%@ bytes" : {
 
     },
-    "%@ can’t be used. %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "%1$@ can’t be used. %2$@"
-          }
-        }
-      }
-    },
-    "%@ can’t transcribe with these settings. Recordings are still saved." : {
-
-    },
     "%@ does not support the chosen language." : {
-
-    },
-    "%@ doesn’t support the chosen language" : {
 
     },
     "%@ is not available." : {
 
     },
-    "%@ isn’t supported on this %@ yet. Recordings are kept. The AvaNevis desktop app transcribes more languages, but recordings can’t be moved between devices yet." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "%1$@ isn’t supported on this %2$@ yet. Recordings are kept. The AvaNevis desktop app transcribes more languages, but recordings can’t be moved between devices yet."
-          }
-        }
-      }
-    },
     "%@ microphone" : {
-
-    },
-    "%@ needs setup to transcribe" : {
 
     },
     "%@ No recoverable audio was found." : {
@@ -210,9 +178,6 @@
         }
       }
     },
-    "%@. There will be no transcript." : {
-
-    },
     "%lld audio files that no recording listed were added to the library." : {
       "localizations" : {
         "en" : {
@@ -278,9 +243,6 @@
           }
         }
       }
-    },
-    "%lld languages and regions" : {
-
     },
     "%lld more need attention. See Library." : {
       "localizations" : {
@@ -502,15 +464,6 @@
     "Apple Speech" : {
 
     },
-    "Apple Speech doesn’t support %@. Recordings are kept. The AvaNevis desktop app transcribes more languages, but recordings can’t be moved between devices yet." : {
-
-    },
-    "Apple Speech is chosen for new recordings." : {
-
-    },
-    "Apple Speech needs a language and its language pack." : {
-
-    },
     "As saved" : {
 
     },
@@ -663,9 +616,6 @@
     "Checking" : {
 
     },
-    "Checking %@…" : {
-
-    },
     "Checking file sizes and fingerprints before use." : {
 
     },
@@ -673,12 +623,6 @@
 
     },
     "Checking what is installed" : {
-
-    },
-    "Choose a language" : {
-
-    },
-    "Choose a language first" : {
 
     },
     "Choose a recording to read or listen." : {
@@ -696,13 +640,7 @@
     "Choose from Photos" : {
 
     },
-    "Choose how recordings become text. Both ways run on this %@." : {
-
-    },
     "Choose the file again to import it." : {
-
-    },
-    "Chosen for new recordings" : {
 
     },
     "Close" : {
@@ -799,9 +737,6 @@
 
     },
     "Decide later" : {
-
-    },
-    "Decide later and record now" : {
 
     },
     "Delete" : {
@@ -953,12 +888,6 @@
     "Details" : {
 
     },
-    "Detect automatically" : {
-
-    },
-    "Detected automatically" : {
-
-    },
     "Device" : {
 
     },
@@ -989,12 +918,6 @@
     "Dismiss speaker suggestion permanently" : {
 
     },
-    "Doesn’t support %@" : {
-
-    },
-    "Doesn’t support this language" : {
-
-    },
     "Done" : {
 
     },
@@ -1002,9 +925,6 @@
 
     },
     "Download details are missing, so it can’t start." : {
-
-    },
-    "Download or update the chosen engine’s model to start." : {
 
     },
     "Download size: %@" : {
@@ -1237,9 +1157,6 @@
     "Installed on this %@. The system updates it automatically." : {
 
     },
-    "Installed, not chosen for new recordings." : {
-
-    },
     "Interrupted" : {
 
     },
@@ -1372,9 +1289,6 @@
 
     },
     "Listen to %@" : {
-
-    },
-    "Loading languages" : {
 
     },
     "Loading model. First time can take over a minute." : {
@@ -1530,12 +1444,6 @@
     "Needs a device passcode. Set one in Settings first." : {
 
     },
-    "Needs a download first" : {
-
-    },
-    "Needs a language pack first" : {
-
-    },
     "Needs attention (%lld)" : {
 
     },
@@ -1547,22 +1455,6 @@
     },
     "Network is used only for model downloads you start. The system updates installed Apple Speech packs automatically." : {
 
-    },
-    "New recordings are saved and wait until %@ is set up." : {
-
-    },
-    "New recordings are saved without a transcript." : {
-
-    },
-    "New recordings are transcribed on this %@ with %@." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "New recordings are transcribed on this %1$@ with %2$@."
-          }
-        }
-      }
     },
     "Next steps" : {
 
@@ -1595,15 +1487,6 @@
 
     },
     "No device passcode set. Add one in Settings, then try again." : {
-
-    },
-    "No engine chosen for transcription" : {
-
-    },
-    "No engine chosen. New recordings are saved and wait until you choose one." : {
-
-    },
-    "No engine for now" : {
 
     },
     "No longer needs attention (reason unknown)." : {
@@ -1643,12 +1526,6 @@
 
     },
     "Not available on this %@" : {
-
-    },
-    "Not available on this %@ yet" : {
-
-    },
-    "Not chosen" : {
 
     },
     "Not chosen yet. Until you choose, the system includes recordings in backups." : {
@@ -1739,9 +1616,6 @@
 
     },
     "Not transcribed yet" : {
-
-    },
-    "Not transcribed yet. Choose an engine in Settings." : {
 
     },
     "Not transcribed. %@" : {
@@ -1864,15 +1738,6 @@
     "Outcomes and takeaways" : {
 
     },
-    "Parakeet v3" : {
-
-    },
-    "Parakeet v3 detects the language automatically. Choosing one only labels it." : {
-
-    },
-    "Parakeet v3 is chosen for new recordings." : {
-
-    },
     "Part %lld of %lld" : {
 
     },
@@ -1979,9 +1844,6 @@
 
     },
     "Ready" : {
-
-    },
-    "Ready on this %@" : {
 
     },
     "Ready to import" : {
@@ -2114,9 +1976,6 @@
 
     },
     "Recordings are hidden while this lasts. Nothing is removed." : {
-
-    },
-    "Recordings are saved and wait until you choose one." : {
 
     },
     "Recordings could not be read" : {
@@ -2252,43 +2111,7 @@
     "Saved with the transcript when it was made." : {
 
     },
-    "Saves and transcribes on this %@ with %@." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Saves and transcribes on this %1$@ with %2$@."
-          }
-        }
-      }
-    },
-    "Saves and waits. Set up %@ in Settings to transcribe on this %@." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Saves and waits. Set up %1$@ in Settings to transcribe on this %2$@."
-          }
-        }
-      }
-    },
     "Saves audio on this %@, without transcribing." : {
-
-    },
-    "Saves on this %@. Choose an engine in Settings to transcribe." : {
-
-    },
-    "Saves without transcribing. %@ can’t run on this %@: %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Saves without transcribing. %1$@ can’t run on this %2$@: %3$@"
-          }
-        }
-      }
-    },
-    "Saves without transcribing. %@ doesn’t support the chosen language." : {
 
     },
     "Saving" : {
@@ -2324,16 +2147,7 @@
     "Set up %@" : {
 
     },
-    "Set up model" : {
-
-    },
-    "Set up the model in Settings." : {
-
-    },
     "Settings" : {
-
-    },
-    "Setup" : {
 
     },
     "Setup did not finish" : {
@@ -2656,9 +2470,6 @@
     "The recording is open, but no audio is arriving yet." : {
 
     },
-    "The recording is saved and waits until you choose one." : {
-
-    },
     "The recording is still on this %@. %@" : {
       "localizations" : {
         "en" : {
@@ -2668,12 +2479,6 @@
           }
         }
       }
-    },
-    "The recording waits until %@ is set up." : {
-
-    },
-    "The recording waits until you choose an engine." : {
-
     },
     "The recording was not deleted" : {
 
@@ -2759,9 +2564,6 @@
     "This cannot be undone." : {
 
     },
-    "This engine doesn’t support %@. Choose another engine or language." : {
-
-    },
     "This engine doesn’t support this recording’s language." : {
 
     },
@@ -2792,9 +2594,6 @@
     "this language" : {
 
     },
-    "This language isn’t available yet" : {
-
-    },
     "This older transcript is no longer in the library." : {
 
     },
@@ -2802,9 +2601,6 @@
 
     },
     "This permanently deletes the waiting copy. It doesn’t delete a recording in the library." : {
-
-    },
-    "This recording cannot be transcribed here" : {
 
     },
     "This recording changed. Review it again first." : {
@@ -2865,9 +2661,6 @@
 
     },
     "Transcribe “%@” again?" : {
-
-    },
-    "Transcribe “%@”?" : {
 
     },
     "Transcribe again" : {
@@ -3005,16 +2798,7 @@
     "Update required" : {
 
     },
-    "Use %@" : {
-
-    },
-    "Use %@ after setup" : {
-
-    },
     "Use %lld characters or fewer." : {
-
-    },
-    "Use for new recordings" : {
 
     },
     "Use mobile data" : {
@@ -3048,9 +2832,6 @@
 
     },
     "Waiting for the recording to finish" : {
-
-    },
-    "Waiting to be transcribed. Set up %@ in Settings first." : {
 
     },
     "Waiting to import" : {
@@ -3313,6 +3094,156 @@
 
     },
     "Use to find speakers" : {
+
+    },
+    "Saves on this %@. Choose a language to transcribe." : {
+
+    },
+    "Transcribes on this %@." : {
+
+    },
+    "Saves now. Transcription waits for a download." : {
+
+    },
+    "Saves now. Checking your language." : {
+
+    },
+    "Saves now. %@" : {
+
+    },
+    "Saves without transcribing. %@" : {
+
+    },
+    "Not transcribed yet." : {
+
+    },
+    "Waiting for a download." : {
+
+    },
+    "Language for %@" : {
+
+    },
+    "Languages" : {
+
+    },
+    "Languages you speak" : {
+
+    },
+    "Still using %@ for %@ until you change your languages." : {
+
+    },
+    "Not transcribing yet. Recordings are saved and wait until you change your languages." : {
+
+    },
+    "Preferred engine" : {
+
+    },
+    "Used when a language can use either engine." : {
+
+    },
+    "New recordings start on %@." : {
+
+    },
+    "Downloads" : {
+
+    },
+    "Size unavailable" : {
+
+    },
+    "Add language…" : {
+
+    },
+    "Usual" : {
+
+    },
+    "Removes this language" : {
+
+    },
+    "Change your usual language before removing it." : {
+
+    },
+    "Usual language" : {
+
+    },
+    "Can’t be transcribed on this %@." : {
+
+    },
+    "Transcription has started. Use Transcribe again when it finishes." : {
+
+    },
+    "The language was not changed" : {
+
+    },
+    "Parakeet v3 detects the language. Your choice only labels the recording." : {
+
+    },
+    "Other language…" : {
+
+    },
+    "Recording language" : {
+
+    },
+    "Transcription waits for a download." : {
+
+    },
+    "Downloading" : {
+
+    },
+    "Choose language" : {
+
+    },
+    "No engine" : {
+
+    },
+    "Expect more mistakes in this language." : {
+
+    },
+    "This %@ can’t transcribe %@." : {
+
+    },
+    "Choose a language to transcribe." : {
+
+    },
+    "Transcription waits until you choose a language." : {
+
+    },
+    "Recording language, %@" : {
+
+    },
+    "Waiting for a download" : {
+
+    },
+    "Language not supported" : {
+
+    },
+    "Recording saved. %@" : {
+
+    },
+    "Recording saved. %@ needs %@ (%@)." : {
+
+    },
+    "Recording saved. Transcription needs %@ (%@)." : {
+
+    },
+    "Recordings waiting for this language will need the pack again. Recordings and transcripts stay. The system removes the pack when unused." : {
+
+    },
+    "1 download needed" : {
+
+    },
+    "%lld downloads needed" : {
+
+    },
+    "Which languages do you speak?" : {
+
+    },
+    "Transcription runs on this %@." : {
+
+    },
+    "Next recording language" : {
+
+    },
+    "Language · %@" : {
 
     }
   },
