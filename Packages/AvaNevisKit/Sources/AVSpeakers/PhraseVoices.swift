@@ -33,7 +33,10 @@ enum PhraseVoices {
     }
 
     /// - Parameter sounds: one for each phrase.
-    static func corrected(_ turns: [SpeakerTurn], phrases: [Range<TimeInterval>], sounds: [[Float]]) -> [SpeakerTurn] {
+    /// - Parameter brief: turns of the engine that are shorter stay as they are.
+    static func corrected(
+        _ turns: [SpeakerTurn], phrases: [Range<TimeInterval>], sounds: [[Float]], keepingTurnsUnder brief: TimeInterval = 0
+    ) -> [SpeakerTurn] {
         guard phrases.count == sounds.count, Set(turns.map(\.voice)).count > 1 else { return turns }
         let heard = zip(phrases, sounds).compactMap { phrase, sound in unit(sound.map(Double.init)).map { (phrase: phrase, sound: $0) } }
         guard let size = heard.first?.sound.count, heard.allSatisfy({ $0.sound.count == size }) else { return turns }
@@ -70,7 +73,8 @@ enum PhraseVoices {
             guard let choice = choices[index], choice.isClear, engine[index].together < together else { return nil }
             return SpeakerTurn(start: heard[index].phrase.lowerBound, end: heard[index].phrase.upperBound, voice: choice.voice)
         }
-        return replacing(turns, with: clear)
+        let kept = joined(turns.filter { $0.end - $0.start < brief })
+        return replacing(turns, with: clear.flatMap { rest(of: $0, without: kept) })
     }
 
     private static func length(_ phrase: Range<TimeInterval>) -> TimeInterval { phrase.upperBound - phrase.lowerBound }
@@ -103,21 +107,8 @@ enum PhraseVoices {
 
     /// In the time of a clear phrase only its own voice speaks. `clear` is in order.
     private static func replacing(_ turns: [SpeakerTurn], with clear: [SpeakerTurn]) -> [SpeakerTurn] {
-        var result = clear
-        for turn in turns {
-            var start = turn.start
-            var low = 0, high = clear.count
-            while low < high {
-                let middle = (low + high) / 2
-                if clear[middle].end > start { high = middle } else { low = middle + 1 }
-            }
-            for phrase in clear[low...] {
-                guard phrase.start < turn.end else { break }
-                if phrase.start > start { result.append(SpeakerTurn(start: start, end: phrase.start, voice: turn.voice)) }
-                start = max(start, phrase.end)
-            }
-            if start < turn.end { result.append(SpeakerTurn(start: start, end: turn.end, voice: turn.voice)) }
-        }
+        let taken = clear.map { $0.start..<$0.end }
+        let result = clear + turns.flatMap { rest(of: $0, without: taken) }
         // Pieces of one voice that touch are one turn again.
         var joined: [SpeakerTurn] = []
         var last: [Int: Int] = [:]
@@ -130,5 +121,34 @@ enum PhraseVoices {
             }
         }
         return joined
+    }
+
+    /// What is left of a turn outside `times`, which are in order and not over each other.
+    private static func rest(of turn: SpeakerTurn, without times: [Range<TimeInterval>]) -> [SpeakerTurn] {
+        var result: [SpeakerTurn] = []
+        var start = turn.start
+        var low = 0, high = times.count
+        while low < high {
+            let middle = (low + high) / 2
+            if times[middle].upperBound > start { high = middle } else { low = middle + 1 }
+        }
+        for time in times[low...] {
+            guard time.lowerBound < turn.end else { break }
+            if time.lowerBound > start { result.append(SpeakerTurn(start: start, end: time.lowerBound, voice: turn.voice)) }
+            start = max(start, time.upperBound)
+        }
+        if start < turn.end { result.append(SpeakerTurn(start: start, end: turn.end, voice: turn.voice)) }
+        return result
+    }
+
+    /// The times of these turns, in order and joined where they lie over each other.
+    private static func joined(_ turns: [SpeakerTurn]) -> [Range<TimeInterval>] {
+        turns.sorted { $0.start < $1.start }.reduce(into: []) { times, turn in
+            if let last = times.last, turn.start <= last.upperBound {
+                times[times.count - 1] = last.lowerBound..<max(last.upperBound, turn.end)
+            } else {
+                times.append(turn.start..<turn.end)
+            }
+        }
     }
 }

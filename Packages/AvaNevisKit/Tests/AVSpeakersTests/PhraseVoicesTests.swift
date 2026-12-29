@@ -38,6 +38,22 @@ import Testing
         #expect(PhraseVoices.corrected(turns, phrases: [0..<4, 5..<9, 10..<12], sounds: [Self.one, Self.two, Self.two]) == turns)
     }
 
+    /// Somebody says "yes" inside a longer phrase of somebody else.
+    @Test func aShortTurnTheEngineHeardCanBeKept() {
+        let turns = [turn(0, 4, 0), turn(5, 9, 1), turn(10, 12, 0), turn(12, 13, 1), turn(13, 15, 0), turn(20, 24, 1)]
+        let phrases = [0.0..<4, 5..<9, 10..<16, 20..<24], sounds = [Self.one, Self.two, Self.one, Self.one]
+        #expect(PhraseVoices.corrected(turns, phrases: phrases, sounds: sounds) == [turn(0, 4, 0), turn(5, 9, 1), turn(10, 16, 0), turn(20, 24, 0)])
+        // What has no turn still gets one, and a long turn is still put right.
+        #expect(PhraseVoices.corrected(turns, phrases: phrases, sounds: sounds, keepingTurnsUnder: 1.5)
+            == [turn(0, 4, 0), turn(5, 9, 1), turn(10, 12, 0), turn(12, 13, 1), turn(13, 16, 0), turn(20, 24, 0)])
+    }
+
+    @Test func shortTurnsOverEachOtherAreAllKept() {
+        let turns = [turn(0, 4, 0), turn(5, 9, 1), turn(10, 11.4, 1), turn(10.5, 11, 0), turn(14, 15, 1)]
+        let found = PhraseVoices.corrected(turns, phrases: [0..<4, 5..<9, 9.5..<15.5], sounds: [Self.one, Self.two, Self.one], keepingTurnsUnder: 1.5)
+        #expect(found == [turn(0, 4, 0), turn(5, 9, 1), turn(9.5, 10, 0), turn(10, 11.4, 1), turn(10.5, 11, 0), turn(11.4, 14, 0), turn(14, 15, 1), turn(15, 15.5, 0)])
+    }
+
     @Test func withoutTwoVoicesOrUsableSoundsNothingChanges() {
         let alone = [turn(0, 4, 0), turn(5, 9, 0)], both = [turn(0, 4, 0), turn(5, 9, 1)]
         #expect(PhraseVoices.corrected(alone, phrases: [0..<4, 5..<9], sounds: [Self.one, Self.two]) == alone)

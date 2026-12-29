@@ -16,6 +16,11 @@ struct NemotronRuntime: LoadedSpeakerModel {
     private static let network = "split/Nemotron3Diarizer_s32_split_w8a8.mlmodelc"
     static let requiredFiles = [silence, projection, network]
 
+    /// Nemotron is good at short turns, and a phrase often has one of somebody else in it. Chosen
+    /// from 1 to 3 seconds, on four public meetings (AMI) and three made-up conversations, for the
+    /// fewest wrong labels without losing right ones.
+    static let brief: TimeInterval = 1.5
+
     private let config: Nemotron3Config
     /// They write into buffers of their own, so only one search at a time may use them. Each
     /// search loads its own.
@@ -62,7 +67,7 @@ struct NemotronRuntime: LoadedSpeakerModel {
             manager.initialize(models: voices)
             let sounds = try await manager.embedSpans(audioSource: audio, spans: phrases)
             try Task.checkCancellation()
-            return PhraseVoices.corrected(turns, phrases: phrases, sounds: sounds)
+            return PhraseVoices.corrected(turns, phrases: phrases, sounds: sounds, keepingTurnsUnder: Self.brief)
         } catch let error where error is Nemotron3Error || error is OfflineDiarizationError {
             // Their own texts are for developers.
             throw SpeakerEngineError.failed("The speaker models could not finish.")
