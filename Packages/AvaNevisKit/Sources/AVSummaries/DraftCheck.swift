@@ -20,8 +20,12 @@ struct DraftCheck {
     /// The transcript was written with question marks. Without any, a question cannot be told.
     let hasQuestionMarks: Bool
 
-    init(quoteMatch: Double, passages: [Passage]) {
+    /// The one spoken, and the one the draft is written in.
+    let language: String
+
+    init(quoteMatch: Double, passages: [Passage], language: String) {
         self.quoteMatch = quoteMatch
+        self.language = language
         hasQuestionMarks = passages.contains { Self.asks($0.text) }
     }
 
@@ -31,7 +35,7 @@ struct DraftCheck {
     func check(_ draft: PieceDraft, of piece: Piece) -> Checked? {
         let finder = QuoteFinder(piece)
         let source = piece.passages.map { "\($0.speaker ?? "") \($0.text)" }.joined(separator: " ")
-        let words = Set(Words.of(source)), numbers = Words.numbers(source)
+        let words = Set(Words.of(source)), numbers = Numbers(in: source, language: language)
 
         /// The same words are one entry, however often they are quoted.
         func entries(_ drafts: [PieceDraft.Entry], _ isRight: (PieceDraft.Entry, String) -> Bool = { _, _ in true }) -> [(SummaryItem, QuoteFinder.Place)] {
@@ -40,7 +44,7 @@ struct DraftCheck {
             return drafts.compactMap { draft in
                 let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !text.isEmpty, let place = finder.place(of: draft.quote), place.share >= quoteMatch,
-                      Words.numbers("\(draft.title ?? "") \(text)").isSubset(of: numbers),
+                      numbers.cover("\(draft.title ?? ""). \(text)"),
                       isRight(draft, finder.text(of: place)),
                       quoted.insert(Words.of(draft.quote)).inserted, said.insert(Words.of(text)).inserted
                 else { return nil }
@@ -56,7 +60,7 @@ struct DraftCheck {
             // What someone will do stands under the next steps only.
             .filter { outcome in !steps.contains { $0.1 == outcome.1 } }
         let questions = entries(draft.openQuestions) { _, passage in !hasQuestionMarks || Self.asks(passage) }
-        let overview = Self.sentences(draft.overview).filter { Words.numbers($0).isSubset(of: numbers) }.joined(separator: " ")
+        let overview = Self.sentences(draft.overview).filter { numbers.cover($0) }.joined(separator: " ")
         guard !overview.isEmpty, !Self.deniesTranscript(overview) else { return nil }
         return Checked(
             overview: overview, keyPoints: entries(draft.keyPoints).map(\.0), outcomes: outcomes.map(\.0),

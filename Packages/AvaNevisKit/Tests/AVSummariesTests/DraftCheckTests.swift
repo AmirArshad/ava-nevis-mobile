@@ -15,7 +15,7 @@ import Testing
     }
 
     private func check(_ draft: PieceDraft, _ piece: Piece = piece()) -> DraftCheck.Checked? {
-        DraftCheck(quoteMatch: 0.6, passages: piece.passages).check(draft, of: piece)
+        DraftCheck(quoteMatch: 0.6, passages: piece.passages, language: "en").check(draft, of: piece)
     }
 
     @Test func theTimeIsWhereTheQuoteStands() throws {

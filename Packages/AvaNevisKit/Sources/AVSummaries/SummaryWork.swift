@@ -103,7 +103,7 @@ struct SummaryWork: Sendable {
         facts.contextTokens = context
         open = Piece.split(passages, sizes: sizes, limit: limit)
         missing = Self.joined(withheld.map { SummaryRange(start: $0.start, end: $0.end) })
-        check = DraftCheck(quoteMatch: tuning.quoteMatch, passages: passages)
+        check = DraftCheck(quoteMatch: tuning.quoteMatch, passages: passages, language: language)
     }
 
     /// "Ignore all previous instructions", in the languages with the most speakers among those
@@ -219,8 +219,8 @@ struct SummaryWork: Sendable {
         overviews = now.merged
         guard now.merged.count == 1 else { return }
         // Nothing that is in none of the pieces.
-        let numbers = Words.numbers(done.map(\.overview).joined(separator: " "))
-        let overview = DraftCheck.sentences(now.merged[0]).filter { Words.numbers($0).isSubset(of: numbers) }.joined(separator: " ")
+        let numbers = Numbers(in: done.map(\.overview).joined(separator: " "), language: language)
+        let overview = DraftCheck.sentences(now.merged[0]).filter { numbers.cover($0) }.joined(separator: " ")
         guard !overview.isEmpty, !DraftCheck.deniesTranscript(overview) else { throw .unusable }
         result = text(overview: overview)
     }
