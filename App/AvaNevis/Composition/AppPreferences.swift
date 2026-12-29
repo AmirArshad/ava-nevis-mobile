@@ -24,6 +24,7 @@ final class AppPreferences {
         static let summaryWriter = "summaryWriter"
         static let wantedSpeakerModel = "wantedSpeakerModel"
         static let wantedSummaryModel = "wantedSummaryModel"
+        static let lateTags = "lateTags"
     }
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -75,6 +76,10 @@ final class AppPreferences {
     var wantedSpeakerModel: ModelID? { didSet { defaults.set(wantedSpeakerModel?.rawValue, forKey: Key.wantedSpeakerModel) } }
     var wantedSummaryModel: ModelID? { didSet { defaults.set(wantedSummaryModel?.rawValue, forKey: Key.wantedSummaryModel) } }
 
+    /// Tags chosen when their recording was already being saved, by its session; an empty one
+    /// takes the tag away. Each goes once the saved recording has it, or was discarded.
+    var lateTags: [String: String] { didSet { defaults.set(lateTags, forKey: Key.lateTags) } }
+
     /// Who was asked for the latest summary of a recording, and whether only this once.
     /// The page says why it failed, also after it was left and opened again.
     @ObservationIgnored var askedSummaries: [RecordingID: (writer: SummaryWriter, isOnce: Bool)] = [:]
@@ -95,6 +100,7 @@ final class AppPreferences {
         summaryWriter = SummaryWriter(stored: defaults.string(forKey: Key.summaryWriter))
         wantedSpeakerModel = defaults.string(forKey: Key.wantedSpeakerModel).map(ModelID.init(rawValue:))
         wantedSummaryModel = defaults.string(forKey: Key.wantedSummaryModel).map(ModelID.init(rawValue:))
+        lateTags = defaults.dictionary(forKey: Key.lateTags) as? [String: String] ?? [:]
     }
 
     /// Tells `service` about the switch, now and whenever it changes, until the task is cancelled.

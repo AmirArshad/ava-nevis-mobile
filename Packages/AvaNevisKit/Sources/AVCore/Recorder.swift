@@ -258,6 +258,18 @@ public enum RecorderEvent: Hashable, Sendable {
     /// The recording ended without the user and could not be saved; it is kept
     /// for recovery. With what went wrong, for the details.
     case endedEarlyUnsaved(CaptureSessionID, CaptureEndReason, technical: String? = nil)
+    /// A kept capture was discarded with `discardRecoverable`. It can never come back.
+    case discarded(CaptureSessionID)
+}
+
+/// What came of `Recorder.setTag`.
+public enum TagChange: Hashable, Sendable {
+    case changed
+    /// That recording is not open, or it is already being saved or discarded. The tag is
+    /// not in it: once saved, it has to be given it with `RecordingLibrary.setTag`.
+    case notOpen
+    /// The recording keeps the tag it had.
+    case notWritten(FailureReason)
 }
 
 /// The last levels a recorder sent, for readers that do not follow the stream.
@@ -287,7 +299,7 @@ public extension Recorder {
     }
 
     /// For doubles without tags. It says so: the tag is not in the recording.
-    func setTag(_ tag: String?) async -> Bool { false }
+    func setTag(_ tag: String?, for session: CaptureSessionID) async -> TagChange { .notOpen }
 }
 
 /// The app builds exactly one recorder per process and keeps it: a capture
@@ -329,11 +341,10 @@ public protocol Recorder: Sendable {
     /// question and the mark. For whoever cannot see the screen.
     func markIfRecording() async -> MarkResult
 
-    /// Gives the recording that is going on, also while it starts or is paused, a tag by
-    /// its slug, or takes it away. `false` when there is none, or it is already being
-    /// saved or discarded: then the tag is not in it, and the saved recording has to be
-    /// given it with `RecordingLibrary.setTag`.
-    func setTag(_ tag: String?) async -> Bool
+    /// Gives the recording of `session`, also while it starts or is paused, a tag by its
+    /// slug, or takes it away. A tag that cannot be written changes nothing else: the
+    /// recording goes on as it was.
+    func setTag(_ tag: String?, for session: CaptureSessionID) async -> TagChange
 
     /// Finishes the file, saves it to the library and only then removes the
     /// capture data. Stop and Discard are mutually exclusive: the first wins.

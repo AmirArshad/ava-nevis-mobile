@@ -50,7 +50,7 @@ import Testing
             let recorder = bench.recorder()
             id = try await recorder.start(RecordingOptions(tag: "lecture"))
             await bench.record(recorder, seconds: 2)
-            if isChanged { #expect(await recorder.setTag(later)) }
+            if isChanged { #expect(await recorder.setTag(later, for: id) == .changed) }
             #expect(await recorder.status().tag == (isChanged ? later : "lecture"))
         }
         _ = try await bench.recorder().recover(id)
@@ -77,14 +77,59 @@ import Testing
     @Test func aTagIsSavedAndThenNoLongerTaken() async throws {
         let bench = Bench()
         let recorder = bench.recorder()
-        #expect(await recorder.setTag("call") == false)
-        _ = try await recorder.start(RecordingOptions())
+        #expect(await recorder.setTag("call", for: CaptureSessionID()) == .notOpen)
+        let id = try await recorder.start(RecordingOptions())
         await bench.record(recorder, seconds: 1)
         try await recorder.pause()
-        #expect(await recorder.setTag("call"))
+        #expect(await recorder.setTag("music", for: CaptureSessionID()) == .notOpen, "another recording's")
+        #expect(await recorder.setTag("call", for: id) == .changed)
         _ = try await recorder.stop()
         #expect(bench.library.saved.first?.capture.tag == "call")
-        #expect(await recorder.setTag("music") == false)
+        #expect(await recorder.setTag("music", for: id) == .notOpen)
+    }
+
+    /// A full or failing disk at the tag alone: the recording goes on and keeps its tag,
+    /// also when it is recovered after a crash.
+    @Test(arguments: [ENOSPC, EIO], [true, false])
+    func aTagThatCannotBeWrittenChangesNothing(error: Int32, isPaused: Bool) async throws {
+        let bench = Bench()
+        let recorder = bench.recorder()
+        let id = try await recorder.start(RecordingOptions(tag: "lecture"))
+        await bench.record(recorder, seconds: 1.5)
+        if isPaused { try await recorder.pause() }
+        bench.disk.failManifests([error])
+        guard case .notWritten = await recorder.setTag("call", for: id) else { Issue.record("not told"); return }
+        let status = await recorder.status()
+        #expect(status.phase == (isPaused ? .paused : .recording))
+        #expect(status.tag == "lecture")
+        #expect(status.warnings.isEmpty)
+        #expect(try bench.manifest(id).tag == "lecture")
+
+        // The next audio does not repeat that write, so a disk that is still full ends nothing for it.
+        if !isPaused {
+            bench.disk.failManifests([error])
+            await bench.record(recorder, seconds: 2)
+            #expect(await recorder.status().phase == .recording)
+            #expect(await recorder.status().warnings.isEmpty)
+            bench.disk.failManifests([])
+        }
+        #expect(await recorder.setTag("call", for: id) == .changed)
+        _ = try await recorder.stop()
+        #expect(bench.library.saved.first?.capture.tag == "call")
+    }
+
+    @Test func discardingAKeptCaptureIsTold() async throws {
+        let bench = Bench()
+        var id: CaptureSessionID!
+        do {
+            let recorder = bench.recorder()
+            id = try await recorder.start(RecordingOptions())
+            await bench.record(recorder, seconds: 2)
+        }
+        let recorder = bench.recorder()
+        var events = await recorder.eventStream().makeAsyncIterator()
+        try await recorder.discardRecoverable(id)
+        #expect(await events.next() == .discarded(id))
     }
 
     @Test(arguments: [CaptureStep.microphoneClosed, .lastAudioCommitted, .encoded, .markedEncoded])

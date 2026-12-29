@@ -81,12 +81,17 @@ actor ScriptedRecorder: Recorder {
     private var takesTags = true
     func refusesTags() { takesTags = false }
 
-    func setTag(_ tag: String?) -> Bool {
+    private var tagFailure: FailureReason?
+    func failsTags(_ reason: FailureReason) { tagFailure = reason }
+
+    func setTag(_ tag: String?, for session: CaptureSessionID) -> TagChange {
         calls.append("tag \(tag ?? "none")")
-        guard takesTags, [.starting, .recording, .paused, .interrupted].contains(current.phase) else { return false }
+        guard takesTags, current.sessionID == session, [.starting, .recording, .paused, .interrupted].contains(current.phase)
+        else { return .notOpen }
+        if let tagFailure { return .notWritten(tagFailure) }
         current.tag = tag
         set(current)
-        return true
+        return .changed
     }
 
     func start(_ options: RecordingOptions) async throws(RecorderError) -> CaptureSessionID {
@@ -340,6 +345,13 @@ struct RecordBench {
         await bench.follow()
         await bench.model.startTapped()
         return bench
+    }
+
+    /// The folder of a capture that is not settled yet.
+    func leaveCapture(_ id: CaptureSessionID) throws {
+        try FileManager.default.createDirectory(
+            at: services.directories.captures.appendingPathComponent("\(id.rawValue).capture"), withIntermediateDirectories: true
+        )
     }
 
     var saved: RecordNotice.Saved? {

@@ -34,11 +34,13 @@ import Testing
             first.recordAudioOnly = true
             first.appLockEnabled = true
             first.allowCellularModelDownloads = true
+            first.lateTags = ["session": "call", "other": ""]
 
             let second = AppPreferences(defaults: defaults)
             #expect(second.firstLaunchDone && second.recordingReminderSeen && second.recordAudioOnly)
             #expect(second.appLockEnabled && second.allowCellularModelDownloads)
             #expect(second.includeRecordingsInDeviceBackup == false)
+            #expect(second.lateTags == ["session": "call", "other": ""])
             #expect(second.transcriptionEngine == .parakeetV3)
             #expect(second.transcriptionLanguage == "fa")
 

@@ -155,13 +155,13 @@ private struct RecordContent: View {
             RecordStartSheet(model: model)
         }
         .alert(
-            "The tag was not saved",
+            Text(verbatim: model.tagProblem?.title ?? ""),
             isPresented: Binding(get: { model.tagProblem != nil }, set: { if !$0 { model.dismissTagProblem() } }),
             presenting: model.tagProblem
         ) { _ in
             Button("OK", role: .cancel) {}
-        } message: { reason in
-            Text(verbatim: reason)
+        } message: { problem in
+            Text(verbatim: problem.detail)
         }
         .sheet(isPresented: $isShowingRecovery, onDismiss: { Task { await model.recoveryClosed() } }) {
             RecoverySheet(model: RecoveryModel(attention: attention))
@@ -250,13 +250,15 @@ private struct RecordContent: View {
     /// Optional, and never asked for.
     private var tagMenu: some View {
         let label = TagWording.label(model.tag)
+        // The recording can end while the menu is open.
+        let session = model.tagSession
         return Menu("Recording tag", systemImage: label == nil ? "tag" : "tag.fill") {
             RecordingTagPicker(selection: Binding {
                 label == nil ? nil : model.tag
             } set: { slug in
                 // Choosing "No tag" again must not remove a tag this app does not know.
                 guard slug != (label == nil ? nil : model.tag) else { return }
-                Task { await model.chooseTag(slug) }
+                Task { await model.chooseTag(slug, for: session) }
             })
         }
         .accessibilityValue(label ?? String(localized: "No tag"))

@@ -45,7 +45,7 @@ struct RecordingNotifier: Sendable {
                 title: String(localized: "Recording continues"),
                 body: String(localized: "A gap of \(RecordWording.length(gap)) is marked.")
             )
-        case .interruptionEndedByPause:
+        case .interruptionEndedByPause, .discarded:
             nil
         case .endedEarly(let recording):
             Alert(
@@ -105,6 +105,8 @@ final class RecordingAlerts {
     }
 
     func handle(_ event: RecorderEvent) async {
+        // About an earlier recording, not the one that may be interrupted now.
+        if case .discarded = event { return }
         let mustNotify = !isAppActive()
         var isRecoverable = false
         if case .endedEarlyUnsaved(let id, _, _) = event {

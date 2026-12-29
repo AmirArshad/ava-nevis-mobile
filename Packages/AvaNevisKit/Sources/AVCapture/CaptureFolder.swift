@@ -248,6 +248,25 @@ final class CaptureWriter {
         needsManifestBeforeAudio = false
     }
 
+    /// Writes a changed tag and nothing else that is new. When it throws, everything is as
+    /// it was: the next commit does not have to write the manifest because of it.
+    func changeTag(to tag: String?) throws {
+        let (known, before) = (written, manifest.tag)
+        manifest.tag = tag
+        do { try writeManifest() } catch {
+            let onDisk = try? Data(contentsOf: folder.manifestURL)
+            if let onDisk, onDisk == (try? manifest.data()) {
+                // In place, and only its flush failed. A power cut can take back the tag alone.
+                CaptureFolder.allowWritingWhileLocked(folder.manifestURL)
+                if known != nil { written = manifest }
+                return
+            }
+            manifest.tag = before
+            if let known, onDisk == (try? known.data()) { written = known }
+            throw error
+        }
+    }
+
     /// Writes the manifest after a commit, unless the one on disk differs only in the
     /// count of the piece being written, and that piece goes on. Recovery does not need
     /// that count: it takes every whole frame an open piece holds. Replacing the manifest

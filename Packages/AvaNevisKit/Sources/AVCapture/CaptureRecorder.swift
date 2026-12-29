@@ -418,20 +418,22 @@ public actor CaptureRecorder: Recorder {
     }
 
     // `async` although it does not wait: see `levelStream`.
-    public func setTag(_ tag: String?) async -> Bool {
+    public func setTag(_ tag: String?, for session: CaptureSessionID) async -> TagChange {
         drain()
-        guard let s = current, [.starting, .recording, .paused, .interrupted].contains(s.phase) else { return false }
-        guard s.writer.manifest.tag != tag else { return true }
-        s.writer.manifest.tag = tag
-        if s.phase == .starting {
-            // No audio yet, so a full disk is not this one's to report. The first commit
-            // writes the manifest again when this fails.
-            try? s.writer.writeManifest()
-            publish()
-        } else {
-            writeSoon(s)
+        guard let s = current, s.id == session, [.starting, .recording, .paused, .interrupted].contains(s.phase) else { return .notOpen }
+        guard s.writer.manifest.tag != tag else { return .changed }
+        // Optional, so a disk that refuses it says nothing about the audio: no warning, and
+        // the recording does not end. The audio that waits in memory stays there.
+        var failure: (any Error)?
+        watchingTheDisk {
+            do { try s.writer.changeTag(to: tag) } catch { failure = error }
         }
-        return true
+        if let failure {
+            log.error("Tag not written: \(failure)")
+            return .notWritten(Self.failure(failure))
+        }
+        publish()
+        return .changed
     }
 
     private func mark(_ s: Session) {
@@ -1088,7 +1090,10 @@ public actor CaptureRecorder: Recorder {
         }
         let result = await discard(folder, manifest, running: false)
         // Without its folder it cannot come back, whatever else went wrong.
-        if (try? result.get()) != nil || !folder.exists { settle(id, .discarded) }
+        if (try? result.get()) != nil || !folder.exists {
+            settle(id, .discarded)
+            events.send(.discarded(id))
+        }
         try result.get()
     }
 

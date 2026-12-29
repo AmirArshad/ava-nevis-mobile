@@ -146,7 +146,7 @@ struct RecordDebugStage {
     func play(_ state: RecordDebugHost.State) async {
         guard state != .idle, state != .recovery else { return }
         await model.activate()
-        if state == .tagidle || state == .tagged { await model.chooseTag("meeting") }
+        if state == .tagidle || state == .tagged { await model.chooseTag("meeting", for: nil) }
         guard state != .tagidle else { return }
         await model.startTapped()
         guard state != .reminder else { return }

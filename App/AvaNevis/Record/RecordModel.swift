@@ -62,8 +62,8 @@ final class RecordModel {
     private(set) var canAskForNotifications = false
     /// Chosen for the next recording.
     private var chosenTag: String?
-    /// Why a tag chosen while its recording was being saved is not on it.
-    private(set) var tagProblem: String?
+    /// Why the recording does not have the tag that was chosen.
+    private(set) var tagProblem: RecordWording.Message?
 
     private var request: Request?
     @ObservationIgnored private var isMarking = false
@@ -92,7 +92,7 @@ final class RecordModel {
     @ObservationIgnored private(set) var levelsDrawn: Int?
     /// The latest call of `followLevels()`. An earlier one draws nothing more.
     @ObservationIgnored private var follower = 0
-    /// Tags that wait for their recording to be in the library.
+    /// Who waits for the recordings of `AppPreferences.lateTags` to be in the library.
     @ObservationIgnored private var lateTags: [CaptureSessionID: Task<Void, Never>] = [:]
 
     private var recorder: any Recorder { services.recorder }
@@ -203,6 +203,8 @@ final class RecordModel {
                 }
             },
         ]
+        // Left by an earlier run: their recordings may be recovered now.
+        for session in preferences.lateTags.keys { deliverLateTag(of: CaptureSessionID(rawValue: session)) }
     }
 
     /// Draws the levels until the task is cancelled. Call it only while the waveform can
@@ -299,6 +301,8 @@ final class RecordModel {
             pulse(.start)
         case .interruptionEndedByPause:
             break
+        case .discarded(let session):
+            forgetLateTag(of: session)
         case .endedEarly(let recording):
             // A Stop that is waiting gets the same answer itself.
             guard request != .stopping, !isShowing(recording.recordingID) else { return }
@@ -322,43 +326,81 @@ final class RecordModel {
 
     // MARK: - Tag
 
-    func chooseTag(_ slug: String?) async {
+    /// The recording a menu opened now is about. `nil`: the next one.
+    var tagSession: CaptureSessionID? {
         switch display.controls {
-        case .start:
-            chosenTag = slug
-        case .starting:
-            break
-        case .session, .finishing:
-            let session = lastSession.sessionID
-            if await recorder.setTag(slug) {
-                receive(await recorder.status())
-            } else if let session {
-                give(slug, toTheRecordingOf: session)
-            }
+        case .start, .starting: nil
+        case .session, .finishing: lastSession.sessionID
+        }
+    }
+
+    /// - Parameter session: `tagSession` when the menu was opened. That recording can be
+    ///   over by now, and the choice is still about it.
+    func chooseTag(_ slug: String?, for session: CaptureSessionID?) async {
+        guard let session = session ?? tagSession else {
+            if display.controls == .start { chosenTag = slug }
+            return
+        }
+        switch await recorder.setTag(slug, for: session) {
+        case .changed:
+            receive(await recorder.status())
+        case .notOpen:
+            preferences.lateTags[session.rawValue] = slug ?? ""
+            deliverLateTag(of: session)
+        case .notWritten(let reason):
+            tell(.init(
+                title: String(localized: "The tag was not changed"),
+                detail: String(localized: "\(reason.text) The recording is not affected.")
+            ))
         }
     }
 
     func dismissTagProblem() { tagProblem = nil }
 
+    private func tell(_ problem: RecordWording.Message) {
+        tagProblem = problem
+        warn("\(problem.title). \(problem.detail)")
+    }
+
     /// The recorder is saving already, so the tag is not in what it saves. The library gets
-    /// it as soon as the recording is there, however the recording was stopped.
-    private func give(_ tag: String?, toTheRecordingOf session: CaptureSessionID) {
+    /// it as soon as the recording is there, however the recording was stopped, and also
+    /// when it is only recovered by a later run of the app.
+    private func deliverLateTag(of session: CaptureSessionID) {
         lateTags[session]?.cancel()
-        lateTags[session] = Task { [weak self, library = services.library] in
+        let folder = services.directories.captures.appendingPathComponent("\(session.rawValue).capture").path
+        lateTags[session] = Task { [weak self, library = services.library, preferences] in
             // The first change says to look now.
             for await _ in await library.changes() {
-                guard !Task.isCancelled else { return }
-                guard let recording = try? await library.recording(savedFrom: session) else { continue }
-                do {
-                    try await library.setTag(tag, for: recording.id)
-                } catch {
-                    let reason = HistoryText.message(for: error)
-                    self?.tagProblem = reason
-                    self?.warn(String(localized: "The tag was not saved. \(reason)"))
+                // Asked first: the recorder removes the folder only once the recording is listed.
+                let mayStillBeSaved = FileManager.default.fileExists(atPath: folder)
+                let recording: Recording?
+                do { recording = try await library.recording(savedFrom: session) } catch { continue }
+                // Without an entry another window has given it.
+                guard !Task.isCancelled, let tag = preferences.lateTags[session.rawValue] else { break }
+                guard let recording else {
+                    if mayStillBeSaved { continue }
+                    self?.forgetLateTag(of: session)
+                    return
                 }
+                var problem: RecordWording.Message?
+                do {
+                    try await library.setTag(tag.isEmpty ? nil : tag, for: recording.id)
+                } catch {
+                    problem = .init(title: String(localized: "The tag was not saved"), detail: HistoryText.message(for: error))
+                }
+                // A later choice has its own task.
+                guard !Task.isCancelled else { return }
+                self?.forgetLateTag(of: session)
+                if let problem { self?.tell(problem) }
                 return
             }
+            if !Task.isCancelled { self?.lateTags[session] = nil }
         }
+    }
+
+    private func forgetLateTag(of session: CaptureSessionID) {
+        preferences.lateTags[session.rawValue] = nil
+        lateTags.removeValue(forKey: session)?.cancel()
     }
 
     // MARK: - Start
@@ -553,7 +595,7 @@ final class RecordModel {
         do {
             try await recorder.discard()
             options = nil
-            if let session = lastSession.sessionID { lateTags.removeValue(forKey: session)?.cancel() }
+            if let session = lastSession.sessionID { forgetLateTag(of: session) }
             announce(String(localized: "Recording discarded"))
         } catch {
             report(error, during: .discard)
