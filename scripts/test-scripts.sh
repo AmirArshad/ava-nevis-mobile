@@ -343,43 +343,59 @@ expect "test.sh stops tests of the scripts that hang" 124 "" env PATH="$tmp/hang
     AVANEVIS_TIME_LIMIT=1 "$tmp/hanging/scripts/test.sh" host
 
 # with-test-disk.py, with stand-ins for the disk tools: no disk is made. They write
-# down every call, and `hdiutil info` and `diskutil info` answer from files.
+# down every call. newfs_apfs notes which device has the volume, for `diskutil info`.
+# Files in $DISK_INFO change what they do: no-disk and no-volume (making it fails),
+# slow (attach waits while it is there), busy (detach fails), stop (detach first
+# sends TERM to the process named in it).
 mkdir -p "$tmp/disk/bin"
 cat >"$tmp/disk/bin/hdiutil" <<'EOF'
 #!/bin/sh
 echo "hdiutil $*" >>"$DISK_LOG"
 case "$1" in
-    attach) [ "${ATTACH_FAILS:-}" != 1 ] || { echo "hdiutil: attach failed" >&2; exit 1; }; echo "/dev/disk90   " ;;
-    detach) [ "${DETACH_FAILS:-}" != 1 ] || { echo "hdiutil: resource busy" >&2; exit 16; } ;;
-    info) cat "$DISK_INFO/images" 2>/dev/null || echo '<plist version="1.0"><dict><key>images</key><array/></dict></plist>' ;;
+    attach)
+        [ ! -e "$DISK_INFO/no-disk" ] || { echo "hdiutil: attach failed" >&2; exit 1; }
+        while [ -e "$DISK_INFO/slow" ]; do sleep 0.1; done
+        echo "/dev/disk90   "
+        ;;
+    detach)
+        [ ! -e "$DISK_INFO/stop" ] || { kill -TERM "$(cat "$DISK_INFO/stop")"; sleep 0.5; }
+        [ ! -e "$DISK_INFO/busy" ] || { echo "hdiutil: resource busy" >&2; exit 16; }
+        echo "removed $2" >>"$DISK_LOG"
+        ;;
 esac
 EOF
 cat >"$tmp/disk/bin/diskutil" <<'EOF'
 #!/bin/sh
 echo "diskutil $*" >>"$DISK_LOG"
 [ "$1" = info ] || exit 0
-cat "$DISK_INFO/${3##*/}" 2>/dev/null || exit 1
+cat "$DISK_INFO/$3" 2>/dev/null || exit 1
 EOF
-printf '#!/bin/sh\necho "newfs_apfs $*" >>"$DISK_LOG"\n' >"$tmp/disk/bin/newfs_apfs"
+cat >"$tmp/disk/bin/newfs_apfs" <<'EOF'
+#!/bin/sh
+echo "newfs_apfs $*" >>"$DISK_LOG"
+[ ! -e "$DISK_INFO/no-volume" ] || { echo "newfs_apfs: failed" >&2; exit 1; }
+printf '<plist version="1.0"><dict><key>VolumeName</key><string>%s</string><key>APFSPhysicalStores</key><array><dict><key>APFSPhysicalStore</key><string>%s</string></dict></array></dict></plist>' \
+    "$2" "${3##*/}" >"$DISK_INFO/$2"
+EOF
 chmod +x "$tmp/disk/bin/hdiutil" "$tmp/disk/bin/diskutil" "$tmp/disk/bin/newfs_apfs"
 export DISK_LOG="$tmp/disk/log" DISK_INFO="$tmp/disk/info"
 # Whatever the caller has set must not count here.
-unset AVANEVIS_TEST_DISK ATTACH_FAILS DETACH_FAILS
+unset AVANEVIS_TEST_DISK AVANEVIS_PERF TEST_RUNNER_AVANEVIS_PERF AVANEVIS_TEST_FOLDER TEST_RUNNER_AVANEVIS_TEST_FOLDER
 
-new_run() {
+new_run() { # files in $DISK_INFO
     rm -rf "$DISK_INFO" "$tmp/disk/tmp"
     mkdir "$DISK_INFO" "$tmp/disk/tmp"
     : >"$DISK_LOG"
+    for file in "$@"; do : >"$DISK_INFO/$file"; done
 }
 
 with_stand_ins() { # command
     env PATH="$tmp/disk/bin:$PATH" TMPDIR="$tmp/disk/tmp" "$@"
 }
 
-on_disk() { # case name, exit code, text, command for with-test-disk.py
+on_disk() { # case name, exit code, text, command for with-test-disk.py; after new_run
     name="$1" code="$2" text="$3"
     shift 3
-    new_run
     expect "with-test-disk.py: $name" "$code" "$text" with_stand_ins "$scripts/with-test-disk.py" "$@"
 }
 
@@ -392,80 +408,96 @@ logged() { # case name, number, text
     sed 's/^/    /' "$DISK_LOG" >&2
     failures=$((failures + 1))
 }
+
 folder_gone() { # case name
     expect "with-test-disk.py: $1" 0 gone sh -c '[ -z "$(ls -A "$1")" ] && echo gone' sh "$tmp/disk/tmp"
 }
 
+# For a disk that is removed after with-test-disk.py has ended: waits up to 20
+# seconds for the folder to go, the last thing that happens.
+removed_later() { # case name
+    tries=0
+    while [ -n "$(ls -A "$tmp/disk/tmp")" ] && [ "$tries" -lt 100 ]; do
+        tries=$((tries + 1))
+        sleep 0.2
+    done
+    logged "$1" 1 "^removed /dev/disk90$"
+    folder_gone "$1, and its folder"
+}
+
+show_folder='echo "folder: ${AVANEVIS_TEST_FOLDER:-none} ${TEST_RUNNER_AVANEVIS_TEST_FOLDER:-none}."'
+
+new_run
 on_disk "the command finds the folder, also in the simulator" 0 "same avanevis-test-" \
     sh -c '[ -d "$AVANEVIS_TEST_FOLDER" ] && [ "$AVANEVIS_TEST_FOLDER" = "$TEST_RUNNER_AVANEVIS_TEST_FOLDER" ] && echo "same ${AVANEVIS_TEST_FOLDER##*/}"'
 logged "the disk is mounted out of sight" 1 "diskutil mount nobrowse -mountPoint"
-logged "the disk is removed after success" 1 "hdiutil detach /dev/disk90"
+logged "the disk is removed after success" 1 "^removed /dev/disk90$"
 folder_gone "no folder is left after success"
 
+new_run
 on_disk "the exit code is passed on" 7 ran sh -c 'echo ran; exit 7'
-logged "the disk is removed after a failure" 1 "hdiutil detach /dev/disk90"
+logged "the disk is removed after a failure" 1 "^removed /dev/disk90$"
 folder_gone "no folder is left after a failure"
 
+new_run
 on_disk "stopped by TERM" 143 ran sh -c 'echo ran; kill -TERM $PPID; exec sleep 20'
-logged "the disk is removed after TERM" 1 "hdiutil detach /dev/disk90"
+logged "the disk is removed after TERM" 1 "^removed /dev/disk90$"
 
+new_run
 on_disk "a command that ignores TERM is ended" 143 ran sh -c 'trap "" TERM; echo ran; kill -TERM $PPID; exec sleep 20'
-logged "the disk is removed from under it" 1 "hdiutil detach /dev/disk90"
+logged "its disk is removed" 1 "^removed /dev/disk90$"
+
+new_run
+on_disk "TERM while the disk is removed after a success" 143 ran sh -c 'echo ran; echo $PPID >"$DISK_INFO/stop"'
+removed_later "that TERM does not stop the removal"
+
+new_run
+on_disk "killed outright" 137 ran sh -c 'echo ran; kill -KILL $PPID'
+removed_later "the disk of a run that was killed is removed"
 
 # Inside with-limit.py, as test.sh runs it.
 new_run
 expect "with-test-disk.py: the time limit" 124 "stopped after 2 seconds" \
     with_stand_ins "$scripts/with-limit.py" 2 "$scripts/with-test-disk.py" sleep 30
-logged "the disk is removed after the time limit" 1 "hdiutil detach /dev/disk90"
+logged "the disk is removed after the time limit" 1 "^removed /dev/disk90$"
 folder_gone "no folder is left after the time limit"
 
-export ATTACH_FAILS=1
-on_disk "without a disk the command runs all the same" 0 "folder: none" sh -c 'echo "folder: ${AVANEVIS_TEST_FOLDER:-none}"'
+new_run slow
+expect "with-test-disk.py: the time limit while the disk is made" 124 "stopped after 1 seconds" \
+    with_stand_ins "$scripts/with-limit.py" 1 "$scripts/with-test-disk.py" sleep 30
+logged "the disk is not there yet" 0 "^removed"
+rm "$DISK_INFO/slow"
+removed_later "a disk that comes after the run was stopped is removed"
+
+# A folder of the caller must not reach the tests in place of a disk.
+export AVANEVIS_TEST_FOLDER=/x TEST_RUNNER_AVANEVIS_TEST_FOLDER=/x
+new_run no-disk
+on_disk "without a disk the command runs all the same" 0 "folder: none none." sh -c "$show_folder"
 on_disk "a disk that cannot be made is said" 3 "no RAM disk, the tests run on the normal disk" sh -c 'exit 3'
-unset ATTACH_FAILS
+new_run no-volume
+on_disk "a disk that cannot be formatted is not used" 0 "folder: none none." sh -c "$show_folder"
+logged "and it is removed" 1 "^removed /dev/disk90$"
 
-export AVANEVIS_TEST_DISK=0
-on_disk "switched off" 0 "folder: none" sh -c 'echo "folder: ${AVANEVIS_TEST_FOLDER:-none}"'
-logged "switched off, no disk tool is called" 0 " "
-unset AVANEVIS_TEST_DISK
+for setting in AVANEVIS_TEST_DISK=0 AVANEVIS_PERF=1 TEST_RUNNER_AVANEVIS_PERF=1; do
+    export "$setting"
+    new_run
+    on_disk "with $setting the normal disk is used" 0 "folder: none none." sh -c "$show_folder"
+    logged "with $setting no disk tool is called" 0 " "
+    unset "${setting%%=*}"
+done
+unset AVANEVIS_TEST_FOLDER TEST_RUNNER_AVANEVIS_TEST_FOLDER
 
-export DETACH_FAILS=1
+new_run busy
 on_disk "a disk that stays is reported and the exit code kept" 5 "is still there" sh -c 'exit 5'
-logged "removing it was forced in the end" 1 "hdiutil detach /dev/disk90 -force"
-unset DETACH_FAILS
+logged "nothing is forced" 0 "force"
+rm "$DISK_INFO/busy"
+removed_later "a disk that was in use is removed later"
 
-# Disks that are there at the start. Of five, only one is ours and left over.
-image() { # image path, devices
-    printf '<dict><key>image-path</key><string>%s</string><key>system-entities</key><array>' "$1"
-    shift
-    for device in "$@"; do printf '<dict><key>dev-entry</key><string>/dev/%s</string></dict>' "$device"; done
-    printf '</array></dict>'
-}
-volume() { # device, volume name, physical disk
-    printf '<plist version="1.0"><dict><key>VolumeName</key><string>%s</string><key>APFSPhysicalStores</key><array><dict><key>APFSPhysicalStore</key><string>%s</string></dict></array></dict></plist>' \
-        "$2" "$3" >"$DISK_INFO/$1"
-}
+# Somebody removed the disk, and its number now belongs to another one.
 new_run
-{
-    printf '<plist version="1.0"><dict><key>images</key><array>'
-    image ram://100 disk20 disk21s1
-    image ram://100 disk30 disk31s1
-    image ram://100 disk40 disk41s1
-    image /some/file.dmg disk50 disk51s1
-    image ram://100 disk60 disk61s1
-    printf '</array></dict></plist>'
-} >"$DISK_INFO/images"
-# No process has this number.
-volume disk21s1 avanevis-test-99999999-0a1b disk20
-# The process of this one runs.
-volume disk31s1 "avanevis-test-$$-0a1b" disk30
-volume disk41s1 Untitled disk40
-volume disk51s1 avanevis-test-99999999-0a1b disk50
-# Its disk is not a part of the image.
-volume disk61s1 avanevis-test-99999999-0a1b disk0
-expect "with-test-disk.py: a disk left over is looked for" 0 ran with_stand_ins "$scripts/with-test-disk.py" echo ran
-logged "the disk of a run that is gone is removed" 1 "hdiutil detach /dev/disk20$"
-logged "and no other but this run's own" 2 "hdiutil detach"
+on_disk "a disk that is gone is no failure" 0 ran \
+    sh -c 'echo ran; name="${AVANEVIS_TEST_FOLDER##*/}"; sed s/disk90/disk91/ "$DISK_INFO/$name" >"$DISK_INFO/new"; mv "$DISK_INFO/new" "$DISK_INFO/$name"'
+logged "another disk with its number is left alone" 0 "hdiutil detach"
 unset DISK_LOG DISK_INFO
 
 # test.sh changed, in a small repository with a copy of the scripts and stand-ins
