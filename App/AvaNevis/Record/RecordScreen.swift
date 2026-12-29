@@ -270,10 +270,10 @@ private struct RecordContent: View {
         }
     }
 
-    /// The microphone, the storage and a marked moment: one block on the axis of the timer,
-    /// with the symbols and the words each in one column.
+    /// The microphone, the storage and a marked moment: each line is centred on the axis of the
+    /// timer, its symbol and its words as one.
     private func facts(marks: Bool) -> some View {
-        VStack(alignment: .leading, spacing: AvaTheme.gap) {
+        VStack(spacing: AvaTheme.gap) {
             // The system says which it is once the microphone is open.
             if let input = model.inputName {
                 Label(input, systemImage: "mic")
@@ -297,14 +297,12 @@ private struct RecordContent: View {
         .frame(maxWidth: textWidth)
     }
 
-    /// Keeps its place, and adds nothing to the width of the facts, so that nothing moves when
-    /// a moment is marked. The largest text sizes need the room more.
+    /// Keeps its place, so that nothing moves when a moment is marked. The largest text sizes
+    /// need the room more.
     @ViewBuilder private var markConfirmation: some View {
         if let position = model.markedPosition {
             Label("Marked at \(formatTranscriptTimestamp(position))", systemImage: "bookmark.fill")
                 .foregroundStyle(AvaTheme.accent)
-                .fixedSize(horizontal: !isLarge, vertical: false)
-                .frame(width: isLarge ? nil : 0, alignment: .leading)
                 .transition(isLarge || reduceMotion ? .identity : .opacity.animation(.easeOut(duration: 0.2)))
         } else if !isLarge, model.lastGap == nil {
             Text(verbatim: " ").accessibilityHidden(true)
@@ -434,13 +432,11 @@ struct SettingsButton: View {
     }
 }
 
-/// A symbol close before its words, in a column as wide for every symbol.
+/// A symbol close before its words, and only as wide as it is, so that the two are centred as one.
 private struct FactLabelStyle: LabelStyle {
-    @ScaledMetric(relativeTo: .subheadline) private var column = AvaTheme.iconColumn
-
     func makeBody(configuration: Configuration) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: AvaTheme.small) {
-            configuration.icon.frame(minWidth: column)
+            configuration.icon
             configuration.title
         }
     }
