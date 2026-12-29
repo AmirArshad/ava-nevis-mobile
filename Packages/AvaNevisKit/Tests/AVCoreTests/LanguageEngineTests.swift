@@ -7,7 +7,7 @@ private let tiny = [
     TinyASRLanguage("fa", model: "fa"), TinyASRLanguage("el", model: "el"), TinyASRLanguage("cs", model: "cs-sk"),
     TinyASRLanguage("sk", model: "cs-sk"), TinyASRLanguage("ja", model: "ja"),
 ]
-private func table(_ preferred: EngineID = .parakeetV3, apple list: [String] = apple) -> EngineTable {
+private func table(_ preferred: EngineID = .parakeetV3, apple list: [String]? = apple) -> EngineTable {
     EngineTable(apple: list, preferred: preferred, tiny: tiny)
 }
 
@@ -33,6 +33,18 @@ private func table(_ preferred: EngineID = .parakeetV3, apple list: [String] = a
         #expect(table(apple: []).engine(for: "ja") == .tinyASR)
         #expect(table(apple: []).engine(for: "ko") == nil)
         #expect(table(apple: []).request(for: "ko") == TranscriptionRequest(engine: .unassigned, language: "ko"))
+    }
+
+    /// No other engine in silence, and no "not supported", while the system has not answered.
+    @Test func whatDependsOnTheSystemWaitsForItsAnswer() {
+        #expect(table(apple: nil).engine(for: "ja") == nil)
+        #expect(table(.appleSpeech, apple: nil).engine(for: "en") == nil)
+        #expect(table(apple: nil).engine(for: "en") == .parakeetV3)
+        #expect(table(.appleSpeech, apple: nil).engine(for: "fa") == .tinyASR)
+        #expect(table(.appleSpeech, apple: nil).start(["en"], usual: "en") == .language("en"))
+        #expect(!table(apple: nil).isUnsupported("nb"))
+        #expect(table(apple: []).isUnsupported("nb"))
+        #expect(!table().isUnsupported("nb"))
     }
 
     @Test func automaticOnlyWhenParakeetDoesAllOfThem() {
@@ -80,6 +92,17 @@ private func table(_ preferred: EngineID = .parakeetV3, apple list: [String] = a
         #expect(settings.start(table()) == .automatic)
         #expect(settings.offersAutomatic(table()))
         #expect(settings.request(for: nil, table: table()) == TranscriptionRequest(engine: .parakeetV3))
+    }
+
+    /// Chosen before a language was added that Parakeet does not find out.
+    @Test func automaticIsNotTakenWhereItIsNoLongerOffered() {
+        var settings = LanguageSettings()
+        settings.add("en")
+        #expect(settings.request(for: .automatic, table: table()) == TranscriptionRequest(engine: .parakeetV3))
+        settings.add("fa")
+        #expect(settings.valid(.automatic, table()) == .language("en"))
+        #expect(settings.request(for: .automatic, table: table()) == TranscriptionRequest(engine: .parakeetV3, language: "en"))
+        #expect(settings.valid(.language("ja"), table()) == .language("ja"))
     }
 
     @Test func aSavedAppleEngineIsThePreferredOne() {

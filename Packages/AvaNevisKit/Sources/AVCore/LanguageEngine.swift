@@ -42,13 +42,14 @@ public enum SpeechAsset: Hashable, Sendable {
 }
 
 public struct EngineTable: Hashable, Sendable {
-    /// What the system offers Apple Speech on this device, as BCP 47 codes.
-    public var apple: [String]
+    /// What the system offers Apple Speech on this device, as BCP 47 codes. `nil`: it has not
+    /// said yet. Whatever depends on that has no engine until it has.
+    public var apple: [String]?
     /// Where Parakeet and Apple Speech are equally good.
     public var preferred: EngineID
     public var tiny: [TinyASRLanguage]
 
-    public init(apple: [String], preferred: EngineID = .parakeetV3, tiny: [TinyASRLanguage] = TinyASRLanguage.offered) {
+    public init(apple: [String]?, preferred: EngineID = .parakeetV3, tiny: [TinyASRLanguage] = TinyASRLanguage.offered) {
         self.apple = apple
         self.preferred = preferred
         self.tiny = tiny
@@ -71,19 +72,25 @@ public struct EngineTable: Hashable, Sendable {
 
     public func offersApple(_ language: String) -> Bool {
         let base = Self.base(language)
-        return apple.contains { Self.base($0) == base }
+        return apple?.contains { Self.base($0) == base } ?? false
     }
 
     /// `nil`: nobody takes it here.
     public func engine(for language: String) -> EngineID? {
         let base = Self.base(language)
         let system = offersApple(language)
-        if Self.appleFirst.contains(base), system { return .appleSpeech }
+        if Self.appleFirst.contains(base), system || apple == nil { return system ? .appleSpeech : nil }
         if TinyASRLanguage.entry(for: language, in: tiny) != nil { return .tinyASR }
-        if Self.either.contains(base) { return preferred == .appleSpeech && system ? .appleSpeech : .parakeetV3 }
+        if Self.either.contains(base) {
+            if preferred == .appleSpeech, apple == nil { return nil }
+            return preferred == .appleSpeech && system ? .appleSpeech : .parakeetV3
+        }
         if Self.parakeetLanguages.contains(base) { return .parakeetV3 }
         return system ? .appleSpeech : nil
     }
+
+    /// For certain: not while the system has not said what it offers.
+    public func isUnsupported(_ language: String) -> Bool { apple != nil && engine(for: language) == nil }
 
     public func request(for language: String) -> TranscriptionRequest {
         TranscriptionRequest(engine: engine(for: language) ?? .unassigned, language: language)
@@ -198,14 +205,22 @@ public struct LanguageSettings: Hashable, Codable, Sendable {
         start(table) == .automatic || table.allowsAutomatic(languages)
     }
 
+    /// The choice for a new recording: the start choice where nothing was chosen, or where
+    /// Automatic was and the languages have changed since.
+    public func valid(_ pick: LanguagePick?, _ table: EngineTable) -> LanguagePick? {
+        guard let pick, pick != .automatic || offersAutomatic(table) else { return start(table) }
+        return pick
+    }
+
     /// What to ask of the queue for a recording.
     /// - Parameter pick: chosen for this recording; `nil`: the start choice.
     public func request(for pick: LanguagePick?, table: EngineTable) -> TranscriptionRequest? {
-        if let kept, pick == nil || pick == start(table) {
+        let pick = valid(pick, table)
+        if let kept, pick == start(table) {
             if let engine = kept.engine { return TranscriptionRequest(engine: engine, language: kept.language) }
             return kept.language.map { TranscriptionRequest(engine: .unassigned, language: $0) }
         }
-        guard let pick = pick ?? start(table) else { return nil }
+        guard let pick else { return nil }
         // Somebody who wanted no engine gets none before they edit their languages.
         if let kept, kept.engine == nil { return TranscriptionRequest(engine: .unassigned, language: pick.language) }
         return switch pick {
