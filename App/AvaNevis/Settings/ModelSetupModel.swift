@@ -81,11 +81,22 @@ struct ModelSetupPresentation: Hashable {
 
     static let removeFailedCode = "MODEL_REMOVE_FAILED"
 
+    /// The words of a button that also chooses the model. `nil`: it says no more than `title`.
+    static func titleWithChoice(_ action: Action) -> String? {
+        switch action {
+        case .download: String(localized: "Download and use")
+        case .continueDownload: String(localized: "Continue and use")
+        case .tryAgain: String(localized: "Try again and use")
+        case .update, .cancel, .checkFiles, .remove, .deletePartial, .tryRemovingAgain: nil
+        }
+    }
+
     /// - Parameters:
     ///   - findsSpeakers: the model finds speakers and does not write words down.
+    ///   - continueTitle: the words of the button the notes speak of.
     ///   - updateProblem: Why the last update failed. The state does not
     ///     say it: after a failed update it is `updateRequired` again.
-    init(state: ModelSetupState, details: ModelProgressDetails?, deviceName: String, findsSpeakers: Bool = false, writesSummaries: Bool = false, updateProblem: String? = nil) {
+    init(state: ModelSetupState, details: ModelProgressDetails?, deviceName: String, findsSpeakers: Bool = false, writesSummaries: Bool = false, updateProblem: String? = nil, continueTitle: String = Action.continueDownload.title) {
         let staged = details?.stagedBytes ?? 0
         let keptNote = String(localized: "Cancelling keeps downloaded files.")
         let openNote = String(localized: "Downloads only while AvaNevis is open. You can continue later.")
@@ -94,7 +105,7 @@ struct ModelSetupPresentation: Hashable {
             title = String(localized: "Partly downloaded")
             notes = [
                 Self.staged(details, deviceName: deviceName),
-                String(localized: "Continues only when you tap Continue download."),
+                String(localized: "Continues only when you tap \(continueTitle)."),
             ]
             actions = [.continueDownload, .deletePartial]
             showsMobileData = true
@@ -143,7 +154,7 @@ struct ModelSetupPresentation: Hashable {
             if staged > 0, let details {
                 notes += [
                     String(localized: "\(Self.bytes(staged)) of \(Self.bytes(details.totalBytes)) update already on this \(deviceName)."),
-                    String(localized: "Continues only when you tap Continue download."),
+                    String(localized: "Continues only when you tap \(continueTitle)."),
                 ]
             }
             // Deleting only the part is not offered: the store removes a model whole.
@@ -221,8 +232,10 @@ final class ModelSetupModel {
     private(set) var removal = ModelRemoval()
     /// Whose first state has come since the page was opened: this model's, the other one's.
     @ObservationIgnored private var heardFrom: Set<Bool> = []
-    @ObservationIgnored private var ownState: ModelSetupState?
-    @ObservationIgnored private var dependencyState: ModelSetupState?
+    private var ownState: ModelSetupState?
+    private var dependencyState: ModelSetupState?
+    /// Of this model alone.
+    private var ownBytes: Int64?
 
     /// `nil` until the first answer.
     private(set) var state: ModelSetupState?
@@ -232,7 +245,6 @@ final class ModelSetupModel {
     private(set) var hasLoaded = false
     /// An answer that is not a state of the model, for example "busy".
     private(set) var notice: String?
-    @ObservationIgnored private var restarting = false
     @ObservationIgnored private let reading = NewestAnswer()
 
     init(
@@ -285,23 +297,54 @@ final class ModelSetupModel {
         writesSummaries ? preferences.summaryWriter == .downloaded(model) : findsSpeakers && preferences.speakerModel == model
     }
 
-    /// The words of the button that starts the first download.
-    var downloadTitle: String? {
-        guard choosesWhenReady else { return nil }
-        if dependency != nil, dependencyState?.isUsable != true, ownState?.isUsable != true {
+    /// Whether the tap also makes this the chosen model. An update only repairs what is there.
+    private func alsoChooses(_ action: ModelSetupPresentation.Action) -> Bool {
+        switch action {
+        case .download: choosesWhenReady
+        case .continueDownload, .tryAgain: choosesWhenReady && !isChosen && state != .updateRequired
+        case .update, .cancel, .checkFiles, .remove, .deletePartial, .tryRemovingAgain: false
+        }
+    }
+
+    /// The words of the button that starts a download.
+    func title(of action: ModelSetupPresentation.Action) -> String {
+        guard alsoChooses(action), let title = ModelSetupPresentation.titleWithChoice(action) else { return action.title }
+        if action == .download, dependency != nil, dependencyState?.isUsable != true, ownState?.isUsable != true {
             return String(localized: "Download both and use Nemotron 3")
         }
-        return String(localized: "Download and use")
+        return title
+    }
+
+    /// Below the name of a speaker model in the chooser.
+    var speakerDetail: String {
+        guard model == ModelCatalogue.speakersNemotron else { return facts?.downloadBytes.map(ModelSetupPresentation.bytes) ?? "" }
+        return SpeakerModels.nemotronDetail(
+            facts?.downloadBytes, isInstalled: ownState?.isUsable == true, hasOther: dependencyState?.isUsable == true
+        )
     }
 
     var gate: DownloadGate { DownloadGate(facts: facts, details: details, freeBytes: freeBytes) }
 
     var presentation: ModelSetupPresentation? {
-        state.map {
-            ModelSetupPresentation(
-                state: $0, details: details, deviceName: deviceName, findsSpeakers: findsSpeakers, writesSummaries: writesSummaries,
-                updateProblem: ModelSetupPresentation.problem(for: problems.errors[model])
-            )
+        guard let state else { return nil }
+        var shown = ModelSetupPresentation(
+            state: state, details: details, deviceName: deviceName, findsSpeakers: findsSpeakers, writesSummaries: writesSummaries,
+            updateProblem: ModelSetupPresentation.problem(for: problems.errors[model]), continueTitle: title(of: .continueDownload)
+        )
+        if dependency != nil, dependencyState?.isUsable != true {
+            // Removing the other one is tried again on its own page.
+            shown.actions.removeAll { $0 == .tryRemovingAgain }
+            // What is wrong with the other one says nothing about removing this one.
+            if isInstalled { shown.actions.append(.remove) }
+        }
+        return shown
+    }
+
+    /// This model's own files are there, also when they cannot be used now.
+    private var isInstalled: Bool {
+        switch ownState {
+        case .ready, .preparing, .updateRequired, .failed(code: ModelSetupPresentation.removeFailedCode, _): true
+        default: false
         }
     }
 
@@ -317,7 +360,10 @@ final class ModelSetupModel {
             return String(localized: "Deletes the model (\(size)) from this \(deviceName). Recordings, transcripts and summaries stay. To use it again, download it again.")
         }
         if model == ModelCatalogue.speakersNemotron {
-            return String(localized: "Deletes Nemotron 3 from this \(deviceName). Community-1, speaker labels and names stay.")
+            guard ownState != .updateRequired, let ownBytes else {
+                return String(localized: "Deletes Nemotron 3 from this \(deviceName). Community-1, speaker labels and names stay.")
+            }
+            return String(localized: "Deletes Nemotron 3 (\(ModelSetupPresentation.bytes(ownBytes))) from this \(deviceName). Community-1, speaker labels and names stay.")
         }
         if findsSpeakers {
             let size = facts?.downloadBytes.map(ModelSetupPresentation.bytes) ?? ""
@@ -388,6 +434,7 @@ final class ModelSetupModel {
     func refresh() async {
         await reading.ask {
             var facts = await detailsProvider.facts(for: model, deviceName: deviceName)
+            let ownBytes = facts?.downloadBytes
             var details = await detailsProvider.progressDetails(of: model)
             if let dependency {
                 let other = await setup.state(of: dependency)
@@ -402,9 +449,9 @@ final class ModelSetupModel {
                     )
                 }
             }
-            return (facts, details, await storage.freeBytes(), await removalNow())
+            return (facts, ownBytes, details, await storage.freeBytes(), await removalNow())
         } use: {
-            (facts, details, freeBytes, removal) = $0
+            (facts, ownBytes, details, freeBytes, removal) = $0
             hasLoaded = true
         }
     }
@@ -415,7 +462,7 @@ final class ModelSetupModel {
         let one = SpeakerModels.name(ModelCatalogue.speakers)
         if ownIsThere {
             own.downloadBytes = first
-            own.purpose = String(localized: "Needs \(one). Downloads \(ModelSetupPresentation.bytes(first)) more.")
+            own.purpose = String(localized: "Needs \(one). Downloads \(one) (\(ModelSetupPresentation.bytes(first))).")
             (own.source, own.revision, own.license, own.attribution) = (other.source, other.revision, other.license, other.attribution)
             return own
         }
@@ -448,8 +495,7 @@ final class ModelSetupModel {
         } else if model == ModelCatalogue.speakersNemotron {
             hasOther = await setup.state(of: Self.speakers).isUsable
         } else if model == Self.speakers {
-            nemotron = preferences.wantedSpeakerModel == ModelCatalogue.speakersNemotron
-                ? .verifying : await setup.state(of: ModelCatalogue.speakersNemotron)
+            nemotron = await setup.state(of: ModelCatalogue.speakersNemotron)
         }
         return .of(
             model, isChosen: isChosen, hasOtherChoice: hasOther, nemotron: nemotron,
@@ -461,14 +507,17 @@ final class ModelSetupModel {
     ///   before it starts. Not called when nothing is downloaded.
     func perform(_ action: ModelSetupPresentation.Action, willDownload: () -> Void = {}) async {
         notice = nil
+        // Before anything is waited for: a cancel from now on wins, and the button said
+        // what it would do.
+        let cancels = problems.cancels
+        let chooses = alsoChooses(action)
         switch action {
         case .download, .continueDownload, .tryAgain, .update:
             await refresh()
-            guard gate == .allowed else { return }
+            guard gate == .allowed, !isCancelled(since: cancels) else { return }
             willDownload()
-            // An update repairs what is there and chooses nothing.
-            if action != .update, choosesWhenReady { want(model) }
-            await install()
+            if chooses { want(model) }
+            await install(cancels: cancels)
         case .cancel:
             unwant()
             await cancelDownloads()
@@ -482,28 +531,44 @@ final class ModelSetupModel {
                     notice = String(localized: "All files verified.")
                 }
             } catch { report(error) }
-        case .remove, .deletePartial, .tryRemovingAgain:
-            if action != .deletePartial {
-                if await isInUse() {
-                    notice = busyNotice(checking: false)
-                    return
-                }
-                removal = await removalNow()
-                if let blocked = removal.blocked {
-                    notice = blocked
-                    return
-                }
+        case .deletePartial:
+            unwant()
+            await deletePartial()
+            await refresh()
+        case .remove, .tryRemovingAgain:
+            if await isInUse() {
+                notice = busyNotice(checking: false)
+                return
+            }
+            removal = await removalNow()
+            if let blocked = removal.blocked {
+                notice = blocked
+                return
             }
             unwant()
             do {
                 try await setup.remove(model)
-                if action != .deletePartial, removal.resetsChoice {
+                if removal.resetsChoice {
                     if writesSummaries { ModelChoices.choose(.apple, preferences) } else { ModelChoices.chooseSpeakers(Self.speakers, preferences) }
                 }
                 // Setting them up again is a new start, with the switch on.
-                if model == Self.speakers, action != .deletePartial { preferences.findsSpeakersAutomatically = true }
+                if model == Self.speakers { preferences.findsSpeakersAutomatically = true }
             } catch { report(error) }
             await refresh()
+        }
+    }
+
+    /// Of whichever model it belongs to: the page of two shows the parts of both.
+    private func deletePartial() async {
+        for id in [dependency, model].compactMap(\.self) {
+            guard await detailsProvider.progressDetails(of: id)?.stagedBytes ?? 0 > 0 else { continue }
+            do {
+                try await detailsProvider.deletePartial(of: id)
+            } catch {
+                if error == .busy { report(error) } else {
+                    notice = String(localized: "The partial download could not be deleted. Try again.")
+                }
+            }
         }
     }
 
@@ -536,53 +601,40 @@ final class ModelSetupModel {
     }
 
     private func cancelDownloads() async {
-        for id in [dependency, model].compactMap(\.self) {
-            problems.cancels[id, default: 0] += 1
-            await setup.cancel(id)
-        }
+        let ids = [dependency, model].compactMap(\.self)
+        for id in ids { problems.cancels[id, default: 0] += 1 }
+        for id in ids { await setup.cancel(id) }
     }
 
-    /// The store uses the setting from the next start, so a running or waiting
-    /// download is stopped and started again. What has arrived is kept.
+    private func isCancelled(since cancels: [ModelID: Int]) -> Bool {
+        [dependency, model].compactMap(\.self).contains { problems.cancels[$0] != cancels[$0] }
+    }
+
+    /// The store takes the setting to every download that runs or waits, whoever started
+    /// it. None begins here.
     func setMobileData(_ allowed: Bool) async {
         preferences.allowCellularModelDownloads = allowed
         await detailsProvider.setMobileDataAllowed(allowed)
-        switch state {
-        case .waiting, .downloading: break
-        default: return
-        }
-        guard !restarting else { return }
-        restarting = true
-        await cancelDownloads()
-        var current = await setup.state(of: model)
-        if let dependency {
-            let other = await setup.state(of: dependency)
-            if !other.isUsable { current = other }
-        }
-        restarting = false
-        // It may have finished, or failed, in the meantime.
-        guard current == .notInstalled || current == .updateRequired else { return }
-        await install()
     }
 
-    private func install() async {
-        await detailsProvider.setMobileDataAllowed(preferences.allowCellularModelDownloads)
+    /// - Parameter cancels: how often each download had been cancelled when this one was asked for.
+    private func install(cancels: [ModelID: Int]) async {
         let ids = [dependency, model].compactMap(\.self)
-        let cancels = ids.map { problems.cancels[$0, default: 0] }
         for id in ids { problems.errors[id] = nil }
+        await detailsProvider.setMobileDataAllowed(preferences.allowCellularModelDownloads)
         for id in ids {
             let isLast = id == model
             var current = await setup.state(of: id)
-            if !isLast, current.isUsable { continue }
             // Already on its way from its own page: wait for it, and go on only if it arrived.
-            if !isLast, current.isBusy {
+            if !isLast, current.isBusy, !current.isUsable {
                 for await next in await setup.stateStream(of: id) where !next.isBusy || next.isUsable {
                     current = next
                     break
                 }
-                guard current.isUsable else { break }
-                continue
+                guard current.isUsable else { return unwant() }
             }
+            guard !isCancelled(since: cancels) else { return }
+            if !isLast, current.isUsable { continue }
             do {
                 try await setup.install(id)
             } catch {
@@ -597,7 +649,7 @@ final class ModelSetupModel {
             }
             current = await setup.state(of: id)
             if case .failed = current { unwant() }
-            guard current.isUsable, cancels == ids.map({ problems.cancels[$0, default: 0] }) else { return }
+            guard current.isUsable, !isCancelled(since: cancels) else { return }
         }
         await ModelChoices.adopt(preferences, models: setup)
     }

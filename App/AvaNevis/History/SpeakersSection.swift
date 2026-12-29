@@ -101,18 +101,17 @@ struct SpeakersSection: View {
         if availability == .ready {
             Button("Find speakers", systemImage: "person.2") { model.find() }.contentButton(.quiet)
         } else if let preferences, !preferences.speakerOfferDismissed {
-            SpeakerOffer(open: { model.isSettingUp = true }, dismiss: { preferences.speakerOfferDismissed = true })
+            SpeakerOffer(bytes: model.missingBytes, open: { model.isSettingUp = true }, dismiss: { preferences.speakerOfferDismissed = true })
         }
     }
 }
 
 /// On the surface of a notice. All of it opens the setup; only the cross does not.
 private struct SpeakerOffer: View {
+    /// Still to be downloaded, when it is known.
+    let bytes: Int64?
     let open: () -> Void
     let dismiss: () -> Void
-    @State private var bytes: Int64?
-    @Environment(AppServices.self) private var services
-    @Environment(AppPreferences.self) private var preferences: AppPreferences?
 
     var body: some View {
         Button(action: open) {
@@ -143,19 +142,6 @@ private struct SpeakerOffer: View {
                 .contentButton(.quietest)
                 .font(.footnote)
         }
-        .task(id: preferences?.speakerModel) { bytes = await missing() }
-    }
-
-    /// What the chosen model still needs, together.
-    private func missing() async -> Int64? {
-        let listed = await services.models.models()
-        var sum: Int64 = 0
-        for id in SpeakerModels.needed(for: preferences?.speakerModel ?? ModelSetupModel.speakers) {
-            if await services.models.state(of: id).isUsable { continue }
-            guard let size = listed.first(where: { $0.id == id })?.downloadSize else { return nil }
-            sum += size
-        }
-        return sum > 0 ? sum : nil
     }
 
     private var detail: String {

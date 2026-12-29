@@ -27,6 +27,7 @@ private actor CountedDetails: ModelSetupDetailsProviding {
     func progressDetails(of model: ModelID) async -> ModelProgressDetails? { await store.progressDetails(of: model) }
     func checkFiles(of model: ModelID) async throws(ModelSetupError) -> Bool { try await store.checkFiles(of: model) }
     func setMobileDataAllowed(_ allowed: Bool) async { await store.setMobileDataAllowed(allowed) }
+    func deletePartial(of model: ModelID) async throws(ModelSetupError) { try await store.deletePartial(of: model) }
 }
 
 /// Answers with what is true when asked. The first answer arrives only once released.

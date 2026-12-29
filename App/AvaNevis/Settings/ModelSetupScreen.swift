@@ -142,7 +142,7 @@ struct DownloadSetup: View {
     @ViewBuilder private func consentCard(_ presentation: ModelSetupPresentation) -> some View {
         if let facts = model.facts, let action = presentation.actions.first(where: \.startsDownload) {
             ConsentCard(
-                model: descriptor(facts), buttonTitle: (action == .download ? model.downloadTitle : nil) ?? action.title,
+                model: descriptor(facts), buttonTitle: model.title(of: action),
                 isEnabled: model.gate == .allowed,
                 download: { run(action) }
             ) {

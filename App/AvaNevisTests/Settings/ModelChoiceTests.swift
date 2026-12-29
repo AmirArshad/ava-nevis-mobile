@@ -136,4 +136,171 @@ private let nemotron = ModelCatalogue.speakersNemotron
         await second.refresh()
         #expect(second.removal.blocked == nil)
     }
+
+    /// Only Community-1 waits for Wi-Fi. Nemotron 3's page shows that, and its switch does not
+    /// begin the download nobody asked for.
+    @Test func theSwitchOnNemotronsPageStartsNothing() async {
+        await store.set(.waiting(.waitingForWiFi), of: community)
+        let setup = await model(nemotron)
+        #expect(setup.state == .waiting(.waitingForWiFi))
+        await setup.setMobileData(true)
+        #expect(await store.installed.isEmpty)
+        #expect(await store.mobileDataAllowed == true)
+
+        // From the page of a model at rest as well: another one may be on its way.
+        let idle = await model(bonsai)
+        await idle.setMobileData(false)
+        #expect(await store.mobileDataAllowed == false)
+    }
+
+    @Test(arguments: [[community], [nemotron], [community, nemotron]])
+    func deletingAPartTakesOnlyWhatIsStaged(parts: [ModelID]) async {
+        for part in parts { await store.set(staged: 5, of: part) }
+        let setup = await model(nemotron)
+        #expect(setup.presentation?.actions == [.continueDownload, .deletePartial])
+        await setup.perform(.deletePartial)
+        #expect(await store.deletedParts == parts)
+        #expect(await store.removed.isEmpty)
+    }
+
+    @Test(arguments: [ModelSetupState.notInstalled, .waiting(.waitingForWiFi), .failed(code: "MODEL_STORAGE_LOW", message: "Full."),
+                      .failed(code: ModelSetupPresentation.removeFailedCode, message: "No.")])
+    func installedNemotronIsRemovedWhateverTheOtherIs(other: ModelSetupState) async throws {
+        await store.set(.ready, of: nemotron)
+        await store.set(other, of: community)
+        preferences.speakerModel = nemotron
+        let setup = await model(nemotron)
+        let actions = try #require(setup.presentation?.actions)
+        #expect(actions.contains(.remove) && !actions.contains(.tryRemovingAgain))
+        #expect(setup.removal.blocked == nil)
+        // Its own size, not that of what is missing.
+        let own = try #require(try ModelCatalogue.bundled()[nemotron]).totalSizeBytes
+        #expect(setup.removalMessage.contains(ModelSetupPresentation.bytes(own)))
+        await setup.perform(.remove)
+        #expect(await store.removed == [nemotron])
+        #expect(preferences.speakerModel == community)
+    }
+
+    @Test func aWishWithoutADownloadDoesNotKeepCommunity() async {
+        await store.set(.ready, of: community)
+        preferences.wantedSpeakerModel = nemotron
+        let setup = await model(community)
+        #expect(setup.removal.blocked == nil)
+        await setup.perform(.remove)
+        #expect(await store.removed == [community])
+        #expect(preferences.wantedSpeakerModel == nil)
+
+        // One that runs does.
+        await store.set(.ready, of: community)
+        await store.set(.waiting(.waitingForWiFi), of: nemotron)
+        await setup.refresh()
+        #expect(setup.removal.blocked != nil)
+    }
+
+    @Test func aButtonThatAlsoChoosesSaysSo() async {
+        await store.set(staged: 5, of: gemma)
+        let setup = await model(gemma)
+        #expect(setup.title(of: .continueDownload) == "Continue and use")
+        #expect(setup.title(of: .tryAgain) == "Try again and use")
+        #expect(setup.presentation?.notes.contains { $0.contains("Continue and use") } == true)
+
+        // Chosen already: the words stay.
+        preferences.summaryWriter = .downloaded(gemma)
+        #expect(setup.title(of: .continueDownload) == "Continue download")
+        #expect(setup.title(of: .tryAgain) == "Try again")
+    }
+
+    /// The rest of an update repairs what is there. The later choice stays.
+    @Test func continuingAnUpdateChoosesNothing() async {
+        await store.set(.updateRequired, of: gemma)
+        await store.set(staged: 5, of: gemma)
+        await store.script(install: [.ready])
+        let setup = await model(gemma)
+        #expect(setup.presentation?.actions.first == .continueDownload)
+        #expect(setup.title(of: .continueDownload) == "Continue download")
+        await setup.perform(.continueDownload)
+        #expect(await store.installed == [gemma])
+        #expect(preferences.summaryWriter == .apple)
+    }
+
+    /// Asked on one page, cancelled on another before the first answer of the store.
+    @Test func aCancelBeforeTheDownloadBeginsWins() async {
+        let problems = script.dependencies.downloadProblems
+        let storage = HeldStorage()
+        let asking = ModelSetupModel(
+            model: gemma, setup: store, details: store, storage: storage, preferences: preferences, deviceName: "iPhone", problems: problems
+        )
+        let other = await model(gemma)
+        let download = Task { await asking.perform(.download) }
+        #expect(await eventually { await storage.isHolding })
+        await other.perform(.cancel)
+        await storage.release()
+        await download.value
+        #expect(await store.installed.isEmpty)
+        #expect(preferences.wantedSummaryModel == nil)
+    }
+
+    @Test func aFinishedWishIsAdoptedBeforeSpeakersAreFound() async {
+        actor Service: SpeakerService {
+            var calls: [String] = []
+            func setAutomatic(_ isOn: Bool) { calls.append("automatic \(isOn)") }
+            func setModel(_ model: ModelID) { calls.append("model \(model)") }
+            func availability() -> SpeakerAvailability { .ready }
+            func start(_ id: RecordingID, _ request: SpeakerRequest) {}
+            func transcriptWasSaved(for id: RecordingID) {}
+            func cancel(_ id: RecordingID) {}
+            func setAppActive(_ active: Bool) {}
+            func setRecording(_ isRecording: Bool) {}
+            func jobState(for id: RecordingID) -> SpeakerJobState? { nil }
+            func jobUpdates() -> AsyncStream<SpeakerJobUpdate> { AsyncStream { $0.finish() } }
+        }
+        let service = Service()
+        await store.set(.ready, of: community)
+        await store.set(.ready, of: nemotron)
+        preferences.wantedSpeakerModel = nemotron
+        await ModelChoices.prepare(service, preferences, models: store)
+        #expect(await service.calls == ["model \(nemotron)", "automatic true"])
+        #expect(preferences.speakerModel == nemotron && preferences.wantedSpeakerModel == nil)
+    }
+
+    @Test func onlyAUsableChoiceIsShownAsChosen() {
+        #expect(ChoiceStatus(state: .ready, isPartly: false, isChosen: true, isDefault: true) == .chosen)
+        #expect(ChoiceStatus(state: .notInstalled, isPartly: false, isChosen: true, isDefault: true) == .notSetUp)
+        #expect(ChoiceStatus(state: .notInstalled, isPartly: true, isChosen: true, isDefault: true) == .partly)
+        #expect(ChoiceStatus(state: .notInstalled, isPartly: false, isChosen: true) == .chosenNeedsSetup)
+        #expect(ChoiceStatus.apple(isKnown: false, problem: nil, isChosen: true) == .checking)
+        #expect(ChoiceStatus.apple(isKnown: true, problem: nil, isChosen: true) == .chosen)
+        #expect(ChoiceStatus.apple(isKnown: true, problem: nil, isChosen: false) == .ready)
+        #expect(ChoiceStatus.apple(isKnown: true, problem: .turnedOff, isChosen: true) == nil)
+    }
+
+    @Test func nemotronsRowSaysWhatItsSizeIncludes() async throws {
+        let catalogue = try ModelCatalogue.bundled()
+        let own = try #require(catalogue[nemotron]).totalSizeBytes
+        let other = try #require(catalogue[community]).totalSizeBytes
+        let setup = await model(nemotron)
+        #expect(setup.speakerDetail == ModelSetupPresentation.bytes(own + other) + " including Community-1 · Up to 8 speakers")
+        await store.set(.ready, of: community)
+        await setup.load()
+        #expect(setup.speakerDetail == ModelSetupPresentation.bytes(own) + " more · Up to 8 speakers")
+        await store.set(.ready, of: nemotron)
+        await setup.load()
+        #expect(setup.speakerDetail == ModelSetupPresentation.bytes(own) + " · Up to 8 speakers")
+    }
+}
+
+/// Answers once released.
+private actor HeldStorage: StorageReporting {
+    private var held: CheckedContinuation<Void, Never>?
+    private var isOpen = false
+    var isHolding: Bool { held != nil }
+    func release() { isOpen = true; held?.resume(); held = nil }
+    func freeBytes() async -> Int64? {
+        if !isOpen { await withCheckedContinuation { held = $0 } }
+        return nil
+    }
+    func usage() -> StorageUsage { StorageUsage(recordings: 0, recentlyDeleted: nil, models: 0, exports: 0, free: nil) }
+    func prepareExports() {}
+    func exportedFiles() -> ExportedFiles { ExportedFiles() }
+    func deleteExportedFiles() {}
 }

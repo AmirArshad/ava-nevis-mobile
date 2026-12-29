@@ -1,4 +1,5 @@
 import AVCore
+import AVModels
 import Foundation
 import SwiftUI
 import Testing
@@ -164,6 +165,30 @@ private func speakers(_ names: [String?], lines: [String?], count: Int? = nil, m
             #expect(model.isSettingUp && model.question == nil)
             #expect(await double.requests.count == 2)
         }
+    }
+
+    /// One of the two arrives while the transcript stays open and the other one fails.
+    @Test func theOfferedSizeFollowsBothInstallations() async throws {
+        let both = [ModelCatalogue.speakers, ModelCatalogue.speakersNemotron]
+        let sizes = try both.map { try #require(try ModelCatalogue.bundled()[$0]).totalSizeBytes }
+        let store = ScriptedModelStore(separate: [:])
+        await double.set(state: .needsSetup)
+        let services = AppServices(
+            recorder: RecorderDouble(), library: library, transcription: TranscriptionDouble(), models: store,
+            audioDecoder: NoAudioDecoder(), directories: .temporary(), speakers: double, speakerService: double
+        )
+        let model = RecordingSpeakersModel(page: page, services: services) { _ in }
+        let preferences = SettingsScript().preferences
+        preferences.speakerModel = both[1]
+        let running = Task { await model.run() }
+        defer { running.cancel() }
+        await model.follow(preferences)
+        #expect(await eventually { model.missingBytes == sizes[0] + sizes[1] })
+        await store.set(.ready, of: both[0])
+        await store.set(.failed(code: "X", message: "No."), of: both[1])
+        #expect(await eventually { model.missingBytes == sizes[1] })
+        await store.set(.ready, of: both[1])
+        #expect(await eventually { model.missingBytes == nil })
     }
 
     @Test(arguments: [false, true]) func deletingStopsTheWork(isKept: Bool) async throws {

@@ -209,7 +209,8 @@ private let total: Int64 = 632_169_729
         watching.cancel()
     }
 
-    @Test func allowingMobileDataRestartsAWaitingDownload() async {
+    /// The store takes the setting to the download itself: see `MobileDataTests`.
+    @Test func allowingMobileDataLeavesAWaitingDownloadToTheStore() async {
         let script = SettingsScript(models: ScriptedModelStore(.waiting(.waitingForWiFi)))
         let model = makeModel(script)
         let watching = Task { await model.observe() }
@@ -217,8 +218,8 @@ private let total: Int64 = 632_169_729
         await model.setMobileData(true)
         #expect(script.preferences.allowCellularModelDownloads)
         #expect(await script.models.mobileDataAllowed == true)
-        #expect(await script.models.cancelCalls == 1)
-        #expect(await script.models.installCalls == 1)
+        #expect(await script.models.cancelCalls == 0)
+        #expect(await script.models.installCalls == 0)
         watching.cancel()
     }
 

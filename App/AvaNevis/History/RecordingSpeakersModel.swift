@@ -27,6 +27,10 @@ final class RecordingSpeakersModel {
     /// `nil` until it is known.
     private(set) var availability: SpeakerAvailability?
     private(set) var job: SpeakerJobState?
+    /// What the chosen model still needs, together. `nil`: nothing, or it is not known.
+    private(set) var missingBytes: Int64?
+    @ObservationIgnored private var chosen: ModelID?
+    @ObservationIgnored private let sizing = NewestAnswer()
     /// What came of a run asked for on this page, when it left nothing to see in the text.
     private(set) var outcome: String?
     var question: Question?
@@ -93,16 +97,31 @@ final class RecordingSpeakersModel {
     func follow(_ preferences: AppPreferences?) async {
         guard let preferences else { return }
         await ModelChoices.adopt(preferences, models: models)
+        chosen = preferences.speakerModel
         // Also told by the app, which may be later than this question.
         await service.setModel(preferences.speakerModel)
         await refreshAvailability()
     }
 
+    /// After each change of either installation, and of the choice.
     private func refreshAvailability() async {
+        await sizing.ask(missing) { missingBytes = $0 }
         let current = await service.availability()
         if availability != current { availability = current }
         // What was missing is there now.
         if current == .ready, failure == .needsSetup { job = nil }
+    }
+
+    private func missing() async -> Int64? {
+        guard let chosen else { return nil }
+        let listed = await models.models()
+        var sum: Int64 = 0
+        for id in SpeakerModels.needed(for: chosen) {
+            if await models.state(of: id).isUsable { continue }
+            guard let size = listed.first(where: { $0.id == id })?.downloadSize else { return nil }
+            sum += size
+        }
+        return sum > 0 ? sum : nil
     }
 
     private func apply(_ state: SpeakerJobState?) async {

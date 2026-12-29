@@ -72,7 +72,7 @@ import Testing
         watching.cancel()
     }
 
-    @Test func changingMobileDataRestartsARunningUpdateOnly() async {
+    @Test func changingMobileDataStartsAndEndsNoUpdate() async {
         let script = SettingsScript(models: ScriptedModelStore(.updateRequired))
         let model = makeModel(script)
         let watching = Task { await model.observe() }
@@ -83,8 +83,8 @@ import Testing
         await script.models.set(.waiting(.waitingForWiFi))
         #expect(await eventually { model.state == .waiting(.waitingForWiFi) })
         await model.setMobileData(true)
-        #expect(await script.models.cancelCalls == 1)
-        #expect(await script.models.installCalls == 1)
+        #expect(await script.models.cancelCalls == 0)
+        #expect(await script.models.installCalls == 0)
         #expect(await script.models.mobileDataAllowed == true)
         watching.cancel()
     }

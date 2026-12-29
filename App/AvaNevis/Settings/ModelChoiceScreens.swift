@@ -22,8 +22,9 @@ struct SummaryModelScreen: View {
 private struct SummaryModelList: View {
     let fit: SummaryModelFit
     @State var rows: [ModelSetupModel]
-    /// Why the system's model cannot be chosen.
+    /// Why the system's model cannot be chosen, once that is known.
     @State private var appleProblem: SummaryAvailability?
+    @State private var isAppleKnown = false
     @Environment(AppServices.self) private var services
     @Environment(AppPreferences.self) private var preferences
     @Environment(\.scenePhase) private var scenePhase
@@ -50,22 +51,21 @@ private struct SummaryModelList: View {
         .navigationBarTitleDisplayMode(.inline)
         .task { await ModelChoices.adopt(preferences, models: services.models) }
         // Again after a visit to Settings.
-        .task(id: scenePhase) { appleProblem = await SummaryModels.appleProblem(services.summaryService) }
+        .task(id: scenePhase) {
+            appleProblem = await SummaryModels.appleProblem(services.summaryService)
+            isAppleKnown = true
+        }
     }
 
     @ViewBuilder private var apple: some View {
-        let isChosen = preferences.summaryWriter == .apple
+        let status = ChoiceStatus.apple(isKnown: isAppleKnown, problem: appleProblem, isChosen: preferences.summaryWriter == .apple)
         Button { ModelChoices.choose(.apple, preferences) } label: {
             ModelRow(name: SummaryModels.name(.apple), detail: SummaryModels.detail(.apple)) {
-                if isChosen {
-                    ChoiceStatusLine(status: .chosen)
-                } else if appleProblem == nil {
-                    ChoiceStatusLine(status: .ready)
-                }
+                if let status { ChoiceStatusLine(status: status) }
             }
         }
-        .disabled(appleProblem != nil)
-        .accessibilityAddTraits(isChosen ? .isSelected : [])
+        .disabled(!isAppleKnown || appleProblem != nil)
+        .accessibilityAddTraits(status == .chosen ? .isSelected : [])
         if let appleProblem, let reason = SummaryWording.unavailable(appleProblem) {
             StatusLine(text: reason, tone: .warning)
             if appleProblem == .turnedOff { SettingsButton() }
@@ -88,13 +88,14 @@ struct ChoiceRow<Page: View>: View {
                 ChoiceStatusLine(status: status)
             }
         }
-        .accessibilityAddTraits(model.isChosen ? .isSelected : [])
+        .accessibilityAddTraits(status == .chosen ? .isSelected : [])
         .task { await model.observe() }
     }
 
     private var status: ChoiceStatus {
         ChoiceStatus(
-            state: model.state, isPartly: model.presentation?.title != nil && model.state == .notInstalled, isChosen: model.isChosen
+            state: model.state, isPartly: model.presentation?.title != nil && model.state == .notInstalled,
+            isChosen: model.isChosen, isDefault: model.model == ModelSetupModel.speakers
         )
     }
 }
@@ -163,7 +164,7 @@ private struct SpeakerModelList: View {
         Form {
             Section {
                 ForEach(rows, id: \.model) { row in
-                    ChoiceRow(model: row, name: SpeakerModels.name(row.model), detail: detail(row)) { ModelChoicePage(model: row.model) }
+                    ChoiceRow(model: row, name: SpeakerModels.name(row.model), detail: row.speakerDetail) { ModelChoicePage(model: row.model) }
                 }
             } header: {
                 if !isReady {
@@ -189,12 +190,5 @@ private struct SpeakerModelList: View {
         .navigationTitle("Find speakers")
         .navigationBarTitleDisplayMode(.inline)
         .task { await ModelChoices.adopt(preferences, models: services.models) }
-    }
-
-    /// The size of what is still to be downloaded, or of the model.
-    private func detail(_ row: ModelSetupModel) -> String? {
-        let size = row.facts?.downloadBytes.map(ModelSetupPresentation.bytes) ?? ""
-        guard row.model == ModelCatalogue.speakersNemotron else { return size }
-        return String(localized: "Up to 8 speakers. Needs Community-1.") + " " + size
     }
 }

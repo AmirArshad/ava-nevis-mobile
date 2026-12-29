@@ -36,8 +36,10 @@ protocol ModelSetupDetailsProviding: Sendable {
     func progressDetails(of model: ModelID) async -> ModelProgressDetails?
     /// `false` when nothing is installed.
     func checkFiles(of model: ModelID) async throws(ModelSetupError) -> Bool
-    /// Takes effect with the next install.
+    /// Also for the downloads that run or wait. Starts none.
     func setMobileDataAllowed(_ allowed: Bool) async
+    /// Deletes what an unfinished download left, and nothing that is installed.
+    func deletePartial(of model: ModelID) async throws(ModelSetupError)
 }
 
 /// Apple's speech language packs, which iOS downloads and manages.
@@ -113,6 +115,8 @@ extension PinnedModelStore: ModelSetupDetailsProviding {
     func checkFiles(of model: ModelID) async throws(ModelSetupError) -> Bool { try await verifyInstalled(model) }
 
     func setMobileDataAllowed(_ allowed: Bool) async { setAllowsCellular(allowed) }
+
+    func deletePartial(of model: ModelID) async throws(ModelSetupError) { try await discardPartial(model) }
 }
 
 extension AppleSpeechAssets: SpeechLanguageSetup {}

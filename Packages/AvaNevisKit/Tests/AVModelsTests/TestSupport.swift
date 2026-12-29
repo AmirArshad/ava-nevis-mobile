@@ -121,6 +121,7 @@ final class Rig: Sendable {
         policy: DownloadPolicy? = nil,
         freeBytes: Int64? = nil,
         crashAt: PinnedModelStore.Step? = nil,
+        onConnect: @escaping @Sendable (_ allowsCellular: Bool) -> Void = { _ in },
         checkpoint: (@Sendable (PinnedModelStore.Step) throws -> Void)? = nil
     ) throws -> PinnedModelStore {
         var environment = PinnedModelStore.Environment.live
@@ -135,7 +136,10 @@ final class Rig: Sendable {
             environment.checkpoint = { if $0 == crashAt { throw SimulatedCrash() } }
         }
         // The Mac running the tests may itself be on a metered connection.
-        environment.configuration = { _ in DownloadRules.configuration(allowsCellular: true) }
+        environment.configuration = {
+            onConnect($0)
+            return DownloadRules.configuration(allowsCellular: true)
+        }
         return PinnedModelStore(
             directories: directories, catalogue: try ModelCatalogue(models: models), environment: environment
         )

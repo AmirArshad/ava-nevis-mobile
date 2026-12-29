@@ -93,6 +93,7 @@ actor ScriptedModelStore: ModelSetupService, ModelSetupDetailsProviding {
     func remove(_ model: ModelID) async throws(ModelSetupError) {
         removeCalls += 1
         if let removeError { throw removeError }
+        removed.append(model)
         details?.stagedBytes = 0
         set(.notInstalled, of: model)
     }
@@ -112,6 +113,7 @@ actor ScriptedModelStore: ModelSetupService, ModelSetupDetailsProviding {
     func progressDetails(of model: ModelID) -> ModelProgressDetails? {
         guard let pinned = pinned(model), var details else { return details }
         details.totalBytes = pinned.totalSizeBytes
+        if let part = parts[model] { details.stagedBytes = part }
         details.neededBytes = pinned.totalSizeBytes * 2 + 200_000_000
         return details
     }
@@ -123,6 +125,18 @@ actor ScriptedModelStore: ModelSetupService, ModelSetupDetailsProviding {
         return true
     }
     func setMobileDataAllowed(_ allowed: Bool) { mobileDataAllowed = allowed }
+
+    private(set) var deletedParts: [ModelID] = []
+    private var parts: [ModelID: Int64] = [:]
+    private(set) var removed: [ModelID] = []
+    /// What is staged of a model that is not Parakeet.
+    func set(staged: Int64, of model: ModelID) { parts[model] = staged }
+    func deletePartial(of model: ModelID) async throws(ModelSetupError) {
+        if let removeError { throw removeError }
+        deletedParts.append(model)
+        parts[model] = nil
+        if model == ModelCatalogue.parakeetV3 { details?.stagedBytes = 0 }
+    }
 }
 
 actor ScriptedSpeech: SpeechLanguageSetup {

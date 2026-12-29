@@ -233,18 +233,16 @@ final class LiveServices {
                         await speakerService.setRecording(status.phase != .idle)
                     }
                 }
-                Task { [preferences = self.preferences, speakerService = self.speakerService] in
-                    await preferences.followSpeakerSwitch(speakerService)
-                }
-                Task { [preferences = self.preferences, speakerService = self.speakerService] in
-                    await preferences.followSpeakerModel(speakerService)
-                }
-                // Before the first transcript of this launch can be saved.
-                await self.speakerService.setModel(self.preferences.speakerModel)
-                await self.speakerService.setAutomatic(self.preferences.findsSpeakersAutomatically)
-                Task { [transcription = self.transcription, speakerService = self.speakerService] in
+                // Listens before the first transcript of this launch can be saved.
+                let updates = await self.transcription.jobUpdates()
+                Task { [preferences = self.preferences, models = self.models, speakerService = self.speakerService] in
+                    // Can take long after a download whose files are still to be checked, and a
+                    // recording must not wait for that. A transcript saved meanwhile waits in the stream.
+                    await ModelChoices.prepare(speakerService, preferences, models: models)
+                    Task { await preferences.followSpeakerSwitch(speakerService) }
+                    Task { await preferences.followSpeakerModel(speakerService) }
                     // The transcript is saved and shown first; its speakers follow when they are set up.
-                    for await update in await transcription.jobUpdates() where update.state == .completed {
+                    for await update in updates where update.state == .completed {
                         await speakerService.transcriptWasSaved(for: update.recordingID)
                     }
                 }

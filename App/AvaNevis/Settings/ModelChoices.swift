@@ -33,7 +33,7 @@ enum SummaryModels {
         case .fits: nil
         case .tooLittleMemory: String(localized: "This \(device) doesn’t have enough memory to run downloaded summary models.")
         case .unknown:
-            String(localized: "AvaNevis couldn’t read how much memory this \(device) has, so it doesn’t offer downloaded summary models.")
+            String(localized: "Couldn’t check this \(device)’s memory, so downloaded summary models aren’t offered.")
         }
     }
 
@@ -59,6 +59,19 @@ enum SpeakerModels {
 
     static func name(_ id: ModelID) -> String {
         id == ModelCatalogue.speakersNemotron ? String(localized: "Nemotron 3 (trial)") : "Community-1"
+    }
+
+    /// The size says what it includes: both models, what is still missing, or itself.
+    static func nemotronDetail(_ bytes: Int64?, isInstalled: Bool, hasOther: Bool) -> String {
+        let limit = String(localized: "Up to 8 speakers")
+        guard let bytes else { return limit }
+        let size = ModelSetupPresentation.bytes(bytes)
+        let what = switch (isInstalled, hasOther) {
+        case (true, true): size
+        case (false, false): String(localized: "\(size) including Community-1")
+        case (false, true), (true, false): String(localized: "\(size) more")
+        }
+        return what + " · " + limit
     }
 
     /// What must be downloaded before this one works, and in which order.
@@ -91,16 +104,16 @@ struct ModelRemoval: Hashable {
         if model == ModelCatalogue.speakersNemotron {
             guard isChosen else { return ModelRemoval() }
             if hasOtherChoice { return ModelRemoval(blocked: String(localized: "Choose Community-1 before removing Nemotron 3.")) }
-            return ModelRemoval(note: String(localized: "Community-1 is chosen again."), resetsChoice: true)
+            return ModelRemoval(note: String(localized: "Finding speakers goes back to Community-1."), resetsChoice: true)
         }
         if model == ModelCatalogue.speakers {
             switch nemotron {
             case .ready, .preparing, .updateRequired, .downloading, .waiting, .verifying:
-                return ModelRemoval(blocked: String(localized: "Remove Nemotron 3 first."))
+                return ModelRemoval(blocked: String(localized: "Nemotron 3 needs Community-1. Remove Nemotron 3 first."))
             case .notInstalled, .removing, .failed, nil:
                 break
             }
-            if isNemotronChosen { return ModelRemoval(blocked: String(localized: "Nemotron 3 is chosen and needs Community-1.")) }
+            if isNemotronChosen { return ModelRemoval(blocked: String(localized: "Nemotron 3 is chosen and needs Community-1. Choose Community-1 first.")) }
         }
         return ModelRemoval()
     }
@@ -116,13 +129,22 @@ enum ChoiceStatus: Hashable {
     case state(ModelSetupState)
     case checking
 
-    init(state: ModelSetupState?, isPartly: Bool, isChosen: Bool) {
+    /// - Parameter isDefault: it is the choice before anybody has made one, so without its
+    ///   files nothing is wrong. Whether it was there before is not known.
+    init(state: ModelSetupState?, isPartly: Bool, isChosen: Bool, isDefault: Bool = false) {
         self = switch state {
         case nil: .checking
         case .ready?, .preparing?: isChosen ? .chosen : .ready
-        case .notInstalled?: isChosen ? .chosenNeedsSetup : isPartly ? .partly : .notSetUp
+        case .notInstalled?: isChosen && !isDefault ? .chosenNeedsSetup : isPartly ? .partly : .notSetUp
         case let state?: .state(state)
         }
+    }
+
+    /// The system's summary model. `nil` when it cannot be used: the reason stands below the row.
+    static func apple(isKnown: Bool, problem: SummaryAvailability?, isChosen: Bool) -> ChoiceStatus? {
+        guard isKnown else { return .checking }
+        guard problem == nil else { return nil }
+        return isChosen ? .chosen : .ready
     }
 }
 
@@ -139,6 +161,15 @@ enum ModelChoices {
             for id in SpeakerModels.needed(for: wanted) where await !models.state(of: id).isUsable { return }
             if preferences.wantedSpeakerModel == wanted { chooseSpeakers(wanted, preferences) }
         }
+    }
+
+    /// Before the first transcript of a launch is given to `service`: it starts with the
+    /// model a finished "Download and use" asked for, not with the one before.
+    @MainActor
+    static func prepare(_ service: any SpeakerService, _ preferences: AppPreferences, models: any ModelSetupService) async {
+        await adopt(preferences, models: models)
+        await service.setModel(preferences.speakerModel)
+        await service.setAutomatic(preferences.findsSpeakersAutomatically)
     }
 
     @MainActor
