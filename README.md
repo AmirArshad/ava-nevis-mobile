@@ -96,10 +96,14 @@ Before the first public release, which goes out together with private sync on th
 - Import an audio or video file, from Files, Photos or another app's share button, and transcribe it on the device. Of a video, only the sound is kept. Built.
 - Summaries made on the device with Apple's built-in model, started by the user. Built; long recordings are still to be tested on a real iPhone.
 - Finding speakers on the device, after its own model is set up. Built; a second pass that puts short turns right is still to be tested on a real iPhone.
+- Better speaker detection: other engines are compared, and the best one is used.
+- Downloadable summary models beside Apple's, chosen by the user and run on the device.
+- Recording tags, and a summary format for each kind of recording, as on the desktop.
 - Private sync, off until it is turned on.
 
 Later:
 
+- Questions about a recording, answered on the device with checked citations. In the first release if it is ready in time.
 - A stats page, also on the desktop: recordings, transcripts, summaries and chats, by model and by device, counted from the library itself.
 
 ## Licence and credits
