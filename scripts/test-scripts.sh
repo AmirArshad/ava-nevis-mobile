@@ -34,6 +34,11 @@ program referenced 'extern int nemo_normalize(void); static int helper(void) { r
 program hidden 'static int nemo_hidden(int x) { return x + 1; } int main(int c, char **v) { return nemo_hidden(c); }'
 program nemo_swift 'static int helper(void) __asm__("_$s18NemoTextProcessing3fooyyF"); static int helper(void) { return 0; } int main(void) { return helper(); }'
 program lux_swift 'static int helper(void) __asm__("_$s18LuxTtsG2pResources3fooyyF"); static int helper(void) { return 0; } int main(void) { return helper(); }'
+# The crate of the prebuilt binary, in both manglings of Rust, and a name of
+# FluidAudio's own that is close to it.
+program rust_legacy 'static int helper(void) __asm__("__ZN18text_processing_rs9normalize17h0123456789abcdefE"); static int helper(void) { return 0; } int main(void) { return helper(); }'
+program rust_v0 'static int helper(void) __asm__("__RNvCs64OsW42UVdB_18text_processing_rs9normalize"); static int helper(void) { return 0; } int main(void) { return helper(); }'
+program own_swift 'static int helper(void) __asm__("_$s10FluidAudio18NemoTextNormalizerV9normalizeyS2SF"); static int helper(void) { return 0; } int main(void) { return helper(); }'
 program both "$(cat "$src/clean.c")" -arch arm64 -arch x86_64
 : >"$src/empty.c"
 xcrun clang -dynamiclib -o "$src/codeless.dylib" "$src/empty.c"
@@ -90,7 +95,14 @@ new_app nemo clean
 mkdir -p "$app/Frameworks/NemoTextProcessing.framework"
 check "the normalization framework fails" 1 "$parts"
 
-for kind in defined referenced hidden nemo_swift lux_swift; do
+new_app rust-library clean
+echo text >"$app/libtext_processing_rs.dylib"
+check "a file named after the crate fails" 1 "$parts"
+
+new_app own-name own_swift
+check "FluidAudio's own normalizer name passes" 0 "$ok"
+
+for kind in defined referenced hidden nemo_swift lux_swift rust_legacy rust_v0; do
     new_app "$kind" "$kind"
     check "a $kind symbol fails" 1 "$symbols"
 done
@@ -250,7 +262,7 @@ built() { # case name, configuration, "clean" or "dirty"
 build() { # case name, exit code, text, arguments of build.sh
     name="$1" code="$2" text="$3"
     shift 3
-    expect "build.sh: $name" "$code" "$text" env PATH="$tmp/bin:$PATH" \
+    expect "build.sh: $name $*" "$code" "$text" env PATH="$tmp/bin:$PATH" \
         AVANEVIS_DERIVED_DATA="$tmp/$name/derived data" "$scripts/build.sh" "$@"
 }
 
@@ -279,7 +291,23 @@ built elsewhere Debug clean
 for argument in SYMROOT=/x BUILD_DIR=/x CONFIGURATION_BUILD_DIR=/x 'SYMROOT[sdk=iphonesimulator*]=/x' -derivedDataPath; do
     build elsewhere 2 "does not look for it" "$argument" /x
 done
-build elsewhere 0 "$ok" OBJROOT=/x
+for argument in CONFIGURATION=Release EFFECTIVE_PLATFORM_NAME=-x DEPLOYMENT_LOCATION=YES; do
+    build elsewhere 2 "does not look for it" "$argument"
+done
+for argument in PRODUCT_NAME=x 'PRODUCT_NAME[sdk=*]=x' TARGET_NAME=x WRAPPER_NAME=x.app WRAPPER_SUFFIX=.x WRAPPER_EXTENSION=x FULL_PRODUCT_NAME=x.app; do
+    build elsewhere 2 "another name" "$argument"
+done
+for argument in -sdk SDKROOT=iphoneos 'SDKROOT[arch=*]=iphoneos'; do
+    build elsewhere 2 "another platform" "$argument"
+done
+build elsewhere 2 "any build setting" -xcconfig /x
+for argument in -destination -scheme -target -alltargets -project -workspace; do
+    build elsewhere 2 "chooses what is built" "$argument" x
+done
+for argument in -n -dry-run -showBuildSettings -showBuildSettingsForIndex -showdestinations -showsdks -showTestPlans -list -version -usage -help -license -checkFirstLaunchStatus; do
+    build elsewhere 2 "builds nothing" "$argument"
+done
+build elsewhere 0 "$ok" OBJROOT=/x ARCHS=arm64 -arch arm64 -destination-timeout 60 -showBuildTimingSummary
 
 # test.sh, with tests of the scripts that hang.
 mkdir -p "$tmp/hanging/scripts" "$tmp/hanging/bin"

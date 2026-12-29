@@ -6,8 +6,10 @@
 #
 # Further arguments go to xcodebuild. Then checks the app of the built
 # configuration (Debug unless -configuration names another) with
-# scripts/check-bundle.sh, and fails when that app is not there. Arguments that put
-# the app elsewhere are refused: an older app would be checked in its place.
+# scripts/check-bundle.sh, and fails when that app is not there. Arguments after
+# which an older app could be checked in place of the one asked for are refused.
+# Actions such as `clean` or `archive` are not: they run after `build`, and an app
+# that is then gone fails the check.
 #
 # AVANEVIS_DERIVED_DATA  where build products go (default: build/DerivedData)
 set -eu
@@ -17,13 +19,32 @@ set -eu
 configuration=Debug
 previous=""
 for argument in "$@"; do
+    reason=""
+    # The settings can carry a condition: SYMROOT[sdk=iphonesimulator*]=...
     case "$argument" in
-        # The settings can carry a condition: SYMROOT[sdk=iphonesimulator*]=...
-        -derivedDataPath|SYMROOT[=[]*|BUILD_DIR[=[]*|CONFIGURATION_BUILD_DIR[=[]*|BUILT_PRODUCTS_DIR[=[]*|TARGET_BUILD_DIR[=[]*)
-            echo "build: $argument would put the app where this script does not look for it. To build into another folder, set AVANEVIS_DERIVED_DATA." >&2
-            exit 2
+        -derivedDataPath|SYMROOT[=[]*|BUILD_DIR[=[]*|CONFIGURATION_BUILD_DIR[=[]*|BUILT_PRODUCTS_DIR[=[]*|TARGET_BUILD_DIR[=[]*|CONFIGURATION[=[]*|EFFECTIVE_PLATFORM_NAME[=[]*|DEPLOYMENT_LOCATION[=[]*)
+            reason="would put the app where this script does not look for it. To build into another folder, set AVANEVIS_DERIVED_DATA; to build another configuration, use -configuration."
+            ;;
+        PRODUCT_NAME[=[]*|TARGET_NAME[=[]*|FULL_PRODUCT_NAME[=[]*|WRAPPER_NAME[=[]*|WRAPPER_SUFFIX[=[]*|WRAPPER_EXTENSION[=[]*)
+            reason="would give the app another name, so an older AvaNevis.app would be checked."
+            ;;
+        -sdk|SDKROOT[=[]*)
+            reason="can build for another platform than the simulator, so an older simulator app would be checked."
+            ;;
+        -xcconfig)
+            reason="can change any build setting, also where the app goes and what it is called."
+            ;;
+        -destination|-scheme|-target|-alltargets|-project|-workspace)
+            reason="is not allowed: this script chooses what is built and for which destination."
+            ;;
+        -n|-dry-run|-showBuildSettings|-showBuildSettingsForIndex|-showdestinations|-showsdks|-showTestPlans|-list|-version|-usage|-help|-license|-checkFirstLaunchStatus)
+            reason="builds nothing, so an older app would be checked."
             ;;
     esac
+    if [ -n "$reason" ]; then
+        echo "build: $argument $reason" >&2
+        exit 2
+    fi
     [ "$previous" != -configuration ] || configuration="$argument"
     previous="$argument"
 done

@@ -1,7 +1,8 @@
 #!/bin/sh
 # Checks that a built app contains nothing from the two parts of FluidAudio this
 # project must not ship: the text-to-speech lexicon (`LuxTtsG2pResources`) and the
-# prebuilt text-normalization binary (`NemoTextProcessing`). Both are licensed
+# prebuilt text-normalization binary (`NemoTextProcessing`, a static library of the
+# Rust crate `text_processing_rs`). Both are licensed
 # GPL-3.0-or-later; the app is MIT. The package manifest asks for the `Diarizer`
 # trait only, which leaves them out today. This check fails the build if a renamed
 # trait or a changed manifest brings them back.
@@ -33,7 +34,7 @@ trap 'rm -rf "$work"' EXIT
 failed=0
 
 # Files, folders and resource bundles named after either part.
-found="$(find "$app" \( -iname '*LuxTtsG2pResources*' -o -iname '*NemoTextProcessing*' \) -print)"
+found="$(find "$app" \( -iname '*LuxTtsG2pResources*' -o -iname '*NemoTextProcessing*' -o -iname '*text_processing_rs*' \) -print)"
 if [ -n "$found" ]; then
     echo "check-bundle: excluded FluidAudio parts are in the app:" >&2
     echo "$found" >&2
@@ -41,7 +42,8 @@ if [ -n "$found" ]; then
 fi
 
 # Symbols in every binary: the C interface of the prebuilt binary (`nemo_...`),
-# defined or merely referenced, and anything from either Swift or Clang module.
+# defined or merely referenced, anything from either Swift or Clang module, and
+# anything from the Rust crate (both of Rust's manglings write its length first).
 # Plain strings are not checked: FluidAudio's own log text names the engine.
 
 fail() {
@@ -63,7 +65,7 @@ read_symbols() { # file to write, architecture, binary, further nm options
 forbidden() { # symbol file, binary or dSYM it came from
     # grep gives 1 when there is none, and more than that when it could not look.
     status=0
-    symbols="$(grep -E ' _nemo_|18LuxTtsG2pResources|18NemoTextProcessing' "$1")" || status=$?
+    symbols="$(grep -E ' _nemo_|18LuxTtsG2pResources|18NemoTextProcessing|18text_processing_rs' "$1")" || status=$?
     case "$status" in
         0)
             fail "symbols of excluded FluidAudio parts in $2:"
