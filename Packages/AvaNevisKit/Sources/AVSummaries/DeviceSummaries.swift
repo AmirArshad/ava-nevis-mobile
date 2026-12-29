@@ -6,11 +6,15 @@ import Foundation
 /// Each job goes through the `HeavyWorkGate`, so it never runs beside a transcription or
 /// another summary. It holds the gate only while it works: when a recording starts or the
 /// app leaves the screen it gives the gate back, keeps the pieces it has finished, and goes
-/// on later. A recording stops the piece in hand at once; leaving the app lets it finish.
+/// on later. A recording stops the piece in hand at once. Leaving the app lets Apple's model
+/// finish it and stops a downloaded one, which cannot work off screen.
+///
+/// A downloaded model is in memory only while the job holds the gate.
 public actor DeviceSummaries: SummaryService {
     private struct Job {
         var token: UUID
-        var writer: SummaryWriter
+        /// Of the writer the job was started with. `nil` for one that this version does not know.
+        var writer: (model: any SummaryModel, tuning: SummaryTuning)?
         var task: Task<Void, Never>
         /// The call into the model.
         var step: Task<StepResult, Never>?
@@ -25,9 +29,9 @@ public actor DeviceSummaries: SummaryService {
 
     private let library: any SummaryLibrary
     private let gate: HeavyWorkGate
-    private let model: any SummaryModel
     private let device: SummaryDevice
-    private let tuning: SummaryTuning
+    /// A new model for each job, so none finds what another left.
+    private let writer: @Sendable (SummaryWriter) -> (model: any SummaryModel, tuning: SummaryTuning)?
     private let sleep: @Sendable (Duration) async throws -> Void
     private let now: @Sendable () -> Date
     private let updates = Broadcaster<SummaryJobUpdate>()
@@ -41,46 +45,56 @@ public actor DeviceSummaries: SummaryService {
     private var departures = 0
     private var waiters: [UUID: CheckedContinuation<Void, Never>] = [:]
 
-    public init(library: any SummaryLibrary, gate: HeavyWorkGate, device: SummaryDevice) {
-        self.init(library: library, gate: gate, device: device, model: AppleSummaryModel())
+    /// `models` has the files of the downloaded models. Without it they count as not set up.
+    public init(library: any SummaryLibrary, gate: HeavyWorkGate, models: (any ModelSetupService)? = nil, device: SummaryDevice) {
+        self.init(library: library, gate: gate, device: device) { writer in
+            switch writer {
+            case .apple: (AppleSummaryModel(), SummaryTuning())
+            case .downloaded(let id):
+                if let models, let profile = DownloadedModelProfile.all.first(where: { $0.id == id }) {
+                    (DownloadedSummaryModel(profile, files: models), .downloaded)
+                } else { nil }
+            }
+        }
     }
 
     init(
-        library: any SummaryLibrary, gate: HeavyWorkGate, device: SummaryDevice, model: any SummaryModel,
-        tuning: SummaryTuning = SummaryTuning(),
+        library: any SummaryLibrary, gate: HeavyWorkGate, device: SummaryDevice,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
-        now: @escaping @Sendable () -> Date = { Date() }
+        now: @escaping @Sendable () -> Date = { Date() },
+        writer: @escaping @Sendable (SummaryWriter) -> (model: any SummaryModel, tuning: SummaryTuning)?
     ) {
         self.library = library
         self.gate = gate
         self.device = device
-        self.model = model
-        self.tuning = tuning
         self.sleep = sleep
         self.now = now
+        self.writer = writer
     }
 
     // MARK: - SummaryService
 
     public func availability(for id: RecordingID, with writer: SummaryWriter) async -> SummaryAvailability {
-        guard writer == .apple else { return .needsSetup }
-        return await availability(of: try? await library.summarySource(for: id)).0
+        guard let (model, tuning) = self.writer(writer) else { return .needsSetup }
+        return await availability(of: try? await library.summarySource(for: id), model, tuning).0
     }
 
     /// With the language that the summary will be written in.
-    private func availability(of source: SummarySource?) async -> (SummaryAvailability, String?) {
-        let model = await model.availability()
-        guard model == .ready else { return (model, nil) }
-        guard let source, hasEnoughSpeech(source) else { return (.tooLittleSpeech, nil) }
+    private func availability(
+        of source: SummarySource?, _ model: any SummaryModel, _ tuning: SummaryTuning
+    ) async -> (SummaryAvailability, String?) {
+        let state = await model.availability()
+        guard state == .ready else { return (state, nil) }
+        guard let source, hasEnoughSpeech(source, least: tuning.leastSpeech) else { return (.tooLittleSpeech, nil) }
         guard let language = SpokenLanguage.of(source) else { return (.unsupportedLanguage(""), nil) }
-        return await self.model.supports(language: language) ? (.ready, language) : (.unsupportedLanguage(language), nil)
+        return await model.supports(language: language) ? (.ready, language) : (.unsupportedLanguage(language), nil)
     }
 
-    private func hasEnoughSpeech(_ source: SummarySource) -> Bool {
+    private func hasEnoughSpeech(_ source: SummarySource, least: Int) -> Bool {
         var count = 0
         for segment in source.segments {
             count += segment.text.count { $0.isLetter || $0.isNumber }
-            if count >= tuning.leastSpeech { return true }
+            if count >= least { return true }
         }
         return false
     }
@@ -89,7 +103,7 @@ public actor DeviceSummaries: SummaryService {
         guard jobs[id] == nil else { return }
         let token = UUID()
         let task = Task { await self.run(id, token) }
-        jobs[id] = Job(token: token, writer: writer, task: task)
+        jobs[id] = Job(token: token, writer: self.writer(writer), task: task)
         set(isRecording ? .waiting(.recording) : .preparing, id, token)
     }
 
@@ -114,7 +128,10 @@ public actor DeviceSummaries: SummaryService {
     public func setAppActive(_ active: Bool) {
         guard active != isActive else { return }
         isActive = active
-        if !active { departures += 1 }
+        if !active {
+            departures += 1
+            for job in jobs.values where job.writer?.model.stopsOffScreen == true { job.step?.cancel() }
+        }
         wake()
     }
 
@@ -141,7 +158,11 @@ public actor DeviceSummaries: SummaryService {
 
     private func run(_ id: RecordingID, _ token: UUID) async {
         var lease: HeavyWorkGate.Lease?
+        // Cancelled, and perhaps started again, before it began.
+        guard isCurrent(id, token) else { return }
+        let model = jobs[id]?.writer?.model
         let failure = await make(id, token, &lease)
+        await model?.close()
         if let lease { await gate.release(lease) }
         guard isCurrent(id, token) else { return }
         set(failure.map(SummaryJobState.failed) ?? .completed, id, token)
@@ -151,14 +172,14 @@ public actor DeviceSummaries: SummaryService {
 
     /// Returns why there is no summary. After a cancel the answer is not used.
     private func make(_ id: RecordingID, _ token: UUID, _ lease: inout HeavyWorkGate.Lease?) async -> SummaryFailure? {
-        guard jobs[id]?.writer == .apple else { return .unavailable(.needsSetup) }
+        guard let (model, tuning) = jobs[id]?.writer else { return .unavailable(.needsSetup) }
         var source: SummarySource
         do {
             guard let found = try await library.summarySource(for: id) else { return .unavailable(.tooLittleSpeech) }
             source = found
         } catch { return .storage(ErrorReason.text(error)) }
         var language: String
-        switch await begun(source) {
+        switch await begun(source, model, tuning) {
         case .success(let begun): language = begun
         case .failure(let reason): return reason
         }
@@ -172,6 +193,7 @@ public actor DeviceSummaries: SummaryService {
                 set(.waiting(isRecording ? .recording : .appNotActive), id, token)
                 if let held = lease {
                     lease = nil
+                    await model.close()
                     await gate.release(held)
                 }
                 await change(whileJob: id, token)
@@ -201,7 +223,7 @@ public actor DeviceSummaries: SummaryService {
                     if wasAsked { hasBegunAgain = true }
                     wasAsked = false
                     source = current
-                    switch await begun(source) {
+                    switch await begun(source, model, tuning) {
                     case .success(let begun): language = begun
                     case .failure(let reason): return reason
                     }
@@ -209,13 +231,21 @@ public actor DeviceSummaries: SummaryService {
                     continue
                 }
             } catch { return .storage(ErrorReason.text(error)) }
+            let isOpen = await model.isOpen
             guard isCurrent(id, token), !isRecording, isActive else { continue }
+            let departuresBefore = departures
+            guard isOpen else {
+                set(.preparing, id, token)
+                switch await step(id, token, { [work] () throws(SummaryWork.StepError) in try await Self.open(model); return work }) {
+                case .failed(let failure) where departures == departuresBefore: return failure
+                default: continue
+                }
+            }
             let progress = work.progress
             set(progress.map { .running(piece: $0.piece, of: $0.count) } ?? .preparing, id, token)
             // The first step only splits the transcript.
             if progress != nil { wasAsked = true }
-            let departuresBefore = departures
-            switch await step(work, id, token) {
+            switch await step(id, token, { [work] () throws(SummaryWork.StepError) in try await Self.step(work) }) {
             case .interrupted: continue
             case .done(let next):
                 // Off screen the system can stop the model with any error. Such a step does not count.
@@ -244,32 +274,49 @@ public actor DeviceSummaries: SummaryService {
     }
 
     /// The language to work in, or why there can be no summary of this text.
-    private func begun(_ source: SummarySource) async -> Begun {
-        let (availability, language) = await availability(of: source)
+    private func begun(_ source: SummarySource, _ model: any SummaryModel, _ tuning: SummaryTuning) async -> Begun {
+        let (availability, language) = await availability(of: source, model, tuning)
         return language.map(Begun.success) ?? .failure(.unavailable(availability))
     }
 
     private enum Begun { case success(String), failure(SummaryFailure) }
 
-    private func step(_ work: SummaryWork, _ id: RecordingID, _ token: UUID) async -> StepResult {
+    /// A call into the model, which a recording or a cancel can stop.
+    private func step(
+        _ id: RecordingID, _ token: UUID, _ body: @escaping @Sendable () async throws(SummaryWork.StepError) -> SummaryWork
+    ) async -> StepResult {
         let task = Task { () -> StepResult in
             // The app can have left between the last look and the start of this task.
             guard isActive else { return .interrupted }
-            var next = work
-            let began = ContinuousClock.now
-            do throws(SummaryWork.StepError) { _ = try await next.step() } catch {
+            do throws(SummaryWork.StepError) { return .done(try await body()) } catch {
                 switch error {
                 case .interrupted: return .interrupted
                 case .failed(let failure): return .failed(failure)
                 }
             }
-            next.spent((ContinuousClock.now - began) / .seconds(1))
-            return .done(next)
         }
         jobs[id]?.step = task
         let result = await task.value
         if isCurrent(id, token) { jobs[id]?.step = nil }
         return result
+    }
+
+    private static func step(_ work: SummaryWork) async throws(SummaryWork.StepError) -> SummaryWork {
+        var next = work
+        let began = ContinuousClock.now
+        _ = try await next.step()
+        next.spent((ContinuousClock.now - began) / .seconds(1))
+        return next
+    }
+
+    private static func open(_ model: any SummaryModel) async throws(SummaryWork.StepError) {
+        do throws(SummaryModelError) { try await model.open() } catch {
+            if Task.isCancelled { throw .interrupted }
+            switch error {
+            case .unavailable(let reason): throw .failed(.unavailable(reason))
+            default: throw .failed(.notLoaded)
+            }
+        }
     }
 
     // MARK: - Waiting
@@ -285,4 +332,9 @@ public actor DeviceSummaries: SummaryService {
         guard isCurrent(id, token), isRecording || !isActive else { return }
         await withCheckedContinuation { waiters[UUID()] = $0 }
     }
+}
+
+extension SummaryFailure {
+    /// The files are right and the model did not come into memory.
+    static let notLoaded = SummaryFailure.storage("The summary model couldn’t be loaded. Close other apps and try again.")
 }

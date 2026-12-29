@@ -37,15 +37,25 @@ enum SummaryModelError: Error, Hashable, Sendable {
     /// Too much was asked of the model in a short time, or the app was not on screen.
     case busy
     case unavailable(SummaryAvailability)
+    /// The files are right and the model did not come into memory.
+    case notLoaded
 }
 
-/// The model behind a summary. The real one is `AppleSummaryModel`; tests have a double.
+/// The model behind a summary: `AppleSummaryModel` or a `DownloadedSummaryModel`. Tests have a double.
 protocol SummaryModel: Sendable {
     /// For the user.
     var name: String { get }
     /// `ready`, or why the model cannot be used on this device at all.
     func availability() async -> SummaryAvailability
     func supports(language: String) async -> Bool
+    /// It cannot work while the app is off screen, not even to finish what it began.
+    var stopsOffScreen: Bool { get }
+    /// Whether it is in memory. The calls below need that.
+    var isOpen: Bool { get async }
+    /// Takes the model into memory. Only for who holds the `HeavyWorkGate`.
+    func open() async throws(SummaryModelError)
+    /// The memory is free when this returns. Does nothing when it is not open.
+    func close() async
     /// All the model can hold, with its instructions and its answer.
     func contextTokens() async -> Int
     /// What a piece costs besides its text.
@@ -54,4 +64,12 @@ protocol SummaryModel: Sendable {
     func summarize(piece: String, language: String, answerTokens: Int) async throws(SummaryModelError) -> PieceDraft
     /// One overview from those of the pieces, in their order.
     func overview(of overviews: [String], language: String, answerTokens: Int) async throws(SummaryModelError) -> String
+}
+
+/// The system keeps its own model and takes care of its memory.
+extension SummaryModel {
+    var stopsOffScreen: Bool { false }
+    var isOpen: Bool { get async { true } }
+    func open() async throws(SummaryModelError) {}
+    func close() async {}
 }

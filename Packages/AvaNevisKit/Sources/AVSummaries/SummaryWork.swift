@@ -173,6 +173,8 @@ struct SummaryWork: Sendable {
         switch error {
         case .unavailable(let reason):
             throw .failed(.unavailable(reason == .unsupportedLanguage("") ? .unsupportedLanguage(language) : reason))
+        case .notLoaded:
+            throw .failed(.notLoaded)
         case .busy:
             guard let pause = busyPauses.first else { throw .failed(.busy) }
             do { try await sleep(pause) } catch { throw .interrupted }
@@ -230,7 +232,7 @@ struct SummaryWork: Sendable {
                 now.merged.append(try await model.overview(of: group, language: language, answerTokens: tuning.overviewTokens))
             } catch {
                 switch error {
-                case .busy, .unavailable: throw error
+                case .busy, .unavailable, .notLoaded: throw error
                 case .tooLong, .refused, .unusable:
                     if Task.isCancelled { throw error }
                     unmerged += 1

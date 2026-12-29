@@ -24,6 +24,50 @@ actor StandInModel: SummaryModel {
     /// The next calls do not come back until they are let go or cancelled.
     func hold(_ held: Bool, after count: Int = 0) { free = held ? count : .max }
 
+    // MARK: In memory
+
+    /// As a downloaded model: it has to be opened, and stops off screen.
+    nonisolated let isDownloaded: Bool
+    nonisolated var stopsOffScreen: Bool { isDownloaded }
+    private var isLoaded = false
+    private(set) var opened = 0
+    private(set) var closed = 0
+    private var openError: SummaryModelError?
+    private var holdsOpening = false
+    private(set) var isOpening = false
+    /// Called while it is being closed.
+    private var closing: @Sendable () async -> Void = {}
+
+    init(isDownloaded: Bool = false) { self.isDownloaded = isDownloaded }
+
+    var isOpen: Bool { isLoaded || !isDownloaded }
+    func failToOpen(_ error: SummaryModelError?) { openError = error }
+    func holdOpening(_ held: Bool) { holdsOpening = held }
+    func whileClosing(_ body: @escaping @Sendable () async -> Void) { closing = body }
+    private var stopsNext = false
+    /// The next piece finds that the graphics chip stopped.
+    func stopOnce() { stopsNext = true }
+
+    func open() async throws(SummaryModelError) {
+        guard isDownloaded, !isLoaded else { return }
+        isOpening = true
+        defer { isOpening = false }
+        while holdsOpening {
+            if Task.isCancelled { throw .notLoaded }
+            try? await Task.sleep(for: .milliseconds(2))
+        }
+        if let openError { throw openError }
+        opened += 1
+        isLoaded = true
+    }
+
+    func close() async {
+        guard isLoaded else { return }
+        await closing()
+        isLoaded = false
+        closed += 1
+    }
+
     private var freeMerges = Int.max
     /// The same for the calls that bring overviews together.
     func holdMerges(_ held: Bool, after count: Int = 0) { freeMerges = held ? count : .max }
@@ -56,6 +100,11 @@ actor StandInModel: SummaryModel {
         pieces.append(piece)
         running += 1
         defer { running -= 1 }
+        if stopsNext {
+            stopsNext = false
+            await close()
+            throw .busy
+        }
         let call = pieces.count
         while call > free {
             if Task.isCancelled { throw .unusable }
@@ -74,6 +123,16 @@ actor StandInModel: SummaryModel {
             try? await Task.sleep(for: .milliseconds(2))
         }
         return try merged(overviews)
+    }
+}
+
+extension DeviceSummaries {
+    /// One model for every writer.
+    init(
+        library: any SummaryLibrary, gate: HeavyWorkGate, device: SummaryDevice, model: any SummaryModel,
+        tuning: SummaryTuning = SummaryTuning(), sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    ) {
+        self.init(library: library, gate: gate, device: device, sleep: sleep) { _ in (model, tuning) }
     }
 }
 

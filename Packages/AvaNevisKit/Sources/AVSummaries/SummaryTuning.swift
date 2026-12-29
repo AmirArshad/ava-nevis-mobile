@@ -25,4 +25,13 @@ struct SummaryTuning: Sendable {
     var quoteMatch = 0.6
     /// After the system stopped the model for a while.
     var busyPauses: [Duration] = [.seconds(5), .seconds(15), .seconds(30)]
+
+    /// For a model with room for 8,192 tokens. The room goes to the answers: in scripts that take many
+    /// tokens an answer could be cut off. The longest of 217 trial answers had 789, Persian among them.
+    static let downloaded = {
+        var tuning = SummaryTuning()
+        tuning.answerTokens = 2000
+        tuning.overviewTokens = 1200
+        return tuning
+    }()
 }
