@@ -371,6 +371,14 @@ struct ModelFiles: Sendable {
         try DurableFile.syncDirectory(models)
     }
 
+    /// What was downloaded for this revision and not installed. A set that was moved aside
+    /// for an update stays, also that of another revision.
+    func discardDownloaded(_ model: PinnedModel) throws {
+        for item in [stagedFiles(model), partialFolder(model), sourcesRecord(model)] where FileState.of(item).kind != .nothing {
+            try discard(item)
+        }
+    }
+
     func hasReplaced(_ model: PinnedModel) -> Bool { FileState.of(replacedFolder(model)).kind == .folder }
 
     /// Puts the variant that was installed before back in its place, if that is

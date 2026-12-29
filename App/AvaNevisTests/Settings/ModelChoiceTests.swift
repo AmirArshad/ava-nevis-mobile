@@ -223,6 +223,17 @@ private let nemotron = ModelCatalogue.speakersNemotron
         #expect(preferences.summaryWriter == .apple)
     }
 
+    /// The page then shows what the missing Community-1 needs, and it is an update all the same.
+    @Test func anUpdateOfNemotronWithoutCommunityChoosesNothing() async {
+        await store.set(.updateRequired, of: nemotron)
+        await store.set(staged: 5, of: nemotron)
+        let setup = await model(nemotron)
+        #expect(setup.state == .notInstalled)
+        #expect(setup.title(of: .continueDownload) == "Continue download")
+        await setup.perform(.continueDownload)
+        #expect(preferences.wantedSpeakerModel == nil && preferences.speakerModel == community)
+    }
+
     /// Asked on one page, cancelled on another before the first answer of the store.
     @Test func aCancelBeforeTheDownloadBeginsWins() async {
         let problems = script.dependencies.downloadProblems

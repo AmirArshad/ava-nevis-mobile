@@ -361,6 +361,8 @@ import Testing
         await (try rig.store(next)).performHousekeeping()
         #expect(rig.exists(rig.installFolder()))
         #expect(rig.exists(rig.stagingFolder().appendingPathComponent("replaced/installed.json")))
+        try await rig.store(next).discardPartial(Rig.id)
+        #expect(rig.exists(rig.stagingFolder().appendingPathComponent("replaced/installed.json")))
 
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: receipt)
         #expect(try await rig.store(next).state(of: Rig.id) == .updateRequired)

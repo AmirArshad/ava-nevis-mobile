@@ -299,9 +299,11 @@ final class ModelSetupModel {
 
     /// Whether the tap also makes this the chosen model. An update only repairs what is there.
     private func alsoChooses(_ action: ModelSetupPresentation.Action) -> Bool {
-        switch action {
+        // Its own state: that of the pair does not say that an older set is there.
+        if ownState == .updateRequired { return false }
+        return switch action {
         case .download: choosesWhenReady
-        case .continueDownload, .tryAgain: choosesWhenReady && !isChosen && state != .updateRequired
+        case .continueDownload, .tryAgain: choosesWhenReady && !isChosen
         case .update, .cancel, .checkFiles, .remove, .deletePartial, .tryRemovingAgain: false
         }
     }

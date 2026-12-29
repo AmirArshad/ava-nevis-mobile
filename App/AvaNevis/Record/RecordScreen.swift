@@ -249,15 +249,17 @@ private struct RecordContent: View {
 
     /// Optional, and never asked for.
     private var tagMenu: some View {
-        let label = TagWording.label(model.tag)
-        // The recording can end while the menu is open.
+        // The recording can end while the menu is open, and its choice is still about that one.
+        let tag = model.tag
+        let label = TagWording.label(tag)
+        let shown = label == nil ? nil : tag
         let session = model.tagSession
         return Menu("Recording tag", systemImage: label == nil ? "tag" : "tag.fill") {
             RecordingTagPicker(selection: Binding {
-                label == nil ? nil : model.tag
+                shown
             } set: { slug in
                 // Choosing "No tag" again must not remove a tag this app does not know.
-                guard slug != (label == nil ? nil : model.tag) else { return }
+                guard slug != shown else { return }
                 Task { await model.chooseTag(slug, for: session) }
             })
         }

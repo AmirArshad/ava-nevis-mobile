@@ -662,7 +662,7 @@ public actor PinnedModelStore: ModelSetupService {
         do {
             // An installed set that was moved aside for an update lies there too.
             try files.restoreReplaced(pinned)
-            try files.discard(files.stagingFolder(model))
+            try files.discardDownloaded(pinned)
         } catch {
             throw SetupFailure(error).error
         }

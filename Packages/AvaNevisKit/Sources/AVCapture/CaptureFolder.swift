@@ -262,7 +262,8 @@ final class CaptureWriter {
                 return
             }
             manifest.tag = before
-            if let known, onDisk == (try? known.data()) { written = known }
+            // Also when the file cannot be read now: at worst it has the tag that was wanted.
+            written = known
             throw error
         }
     }

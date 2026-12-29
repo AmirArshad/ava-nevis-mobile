@@ -52,7 +52,10 @@ private struct SummaryModelList: View {
         .task { await ModelChoices.adopt(preferences, models: services.models) }
         // Again after a visit to Settings.
         .task(id: scenePhase) {
-            appleProblem = await SummaryModels.appleProblem(services.summaryService)
+            isAppleKnown = false
+            let problem = await SummaryModels.appleProblem(services.summaryService)
+            guard !Task.isCancelled else { return }
+            appleProblem = problem
             isAppleKnown = true
         }
     }

@@ -118,6 +118,23 @@ import Testing
         #expect(bench.library.saved.first?.capture.tag == "call")
     }
 
+    /// The manifest cannot be read back either.
+    @Test func aTagThatCannotBeWrittenOrReadBackDoesNotEndTheRecording() async throws {
+        let bench = Bench()
+        let recorder = bench.recorder()
+        let id = try await recorder.start(RecordingOptions(tag: "lecture"))
+        await bench.record(recorder, seconds: 1.5)
+        let manifest = bench.folder(id).appendingPathComponent("manifest.json").path
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: manifest)
+        bench.disk.failManifests([ENOSPC])
+        guard case .notWritten = await recorder.setTag("call", for: id) else { Issue.record("not told"); return }
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: manifest)
+        bench.disk.failManifests([ENOSPC])
+        await bench.record(recorder, seconds: 2)
+        #expect(await recorder.status().phase == .recording)
+        #expect(await recorder.status().warnings.isEmpty)
+    }
+
     @Test func discardingAKeptCaptureIsTold() async throws {
         let bench = Bench()
         var id: CaptureSessionID!
