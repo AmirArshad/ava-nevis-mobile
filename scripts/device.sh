@@ -83,13 +83,15 @@ run_on_device() {
         exit 1
     fi
     stop_if_open "$1"
+    # As in build.sh: only the app of this build may be checked and installed.
+    app="$DERIVED_DATA/Build/Products/Release-iphoneos/AvaNevis.app"
+    rm -rf "$app"
     echo "device: building Release for the device"
     limited xcodebuild build -quiet \
         -project "$REPO_ROOT/AvaNevis.xcodeproj" -scheme AvaNevis -configuration Release \
         -destination "id=$1" -derivedDataPath "$DERIVED_DATA" \
         -packageAuthorizationProvider netrc -skipPackageUpdates -allowProvisioningUpdates \
         COMPILER_INDEX_STORE_ENABLE=NO
-    app="$DERIVED_DATA/Build/Products/Release-iphoneos/AvaNevis.app"
     "$REPO_ROOT/scripts/check-bundle.sh" "$app"
     # Again: the app may have been opened while the build ran.
     stop_if_open "$1"
@@ -104,9 +106,10 @@ run_on_device() {
 }
 
 run_on_simulator() {
+    app="$DERIVED_DATA/Build/Products/Release-iphonesimulator/AvaNevis.app"
+    rm -rf "$app"
     echo "device: building Release for the simulator ($SIMULATOR)"
     xcode build -configuration Release -destination "platform=iOS Simulator,name=$SIMULATOR" ONLY_ACTIVE_ARCH=YES
-    app="$DERIVED_DATA/Build/Products/Release-iphonesimulator/AvaNevis.app"
     "$REPO_ROOT/scripts/check-bundle.sh" "$app"
     xcrun simctl bootstatus "$SIMULATOR" -b >/dev/null
     xcrun simctl install "$SIMULATOR" "$app"
