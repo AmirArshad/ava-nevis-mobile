@@ -124,6 +124,9 @@ public struct PinnedModel: Hashable, Sendable {
     /// Always summed from the files, never typed by hand.
     public var totalSizeBytes: Int64 { files.reduce(0) { $0 + $1.sizeBytes } }
 
+    /// Core ML keeps a prepared copy of what it loads. A GGUF file is read where it lies.
+    var isCopiedAtLoad: Bool { !files.allSatisfy { $0.path.hasSuffix(".gguf") } }
+
     public var descriptor: ModelDescriptor {
         ModelDescriptor(
             id: id,

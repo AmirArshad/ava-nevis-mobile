@@ -59,6 +59,7 @@ import Testing
         #expect(transfer.append(Data([1, 2])) == .wrongSize)
         #expect(PinnedModelStore.neededBytes(total: .max, staged: 0) == .max)
         #expect(PinnedModelStore.neededBytes(total: 100, staged: 40) == 160 + PinnedModelStore.storageMargin)
+        #expect(PinnedModelStore.neededBytes(total: 100, staged: 40, isCopied: false) == 60 + PinnedModelStore.storageMargin)
     }
 
     @Test func filesWithTheSameContentsArriveSeparately() throws {

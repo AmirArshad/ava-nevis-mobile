@@ -115,7 +115,7 @@ public actor PinnedModelStore: ModelSetupService {
         return ModelSetupDetails(
             stagedBytes: staged,
             totalBytes: pinned.totalSizeBytes,
-            neededBytes: Self.neededBytes(total: pinned.totalSizeBytes, staged: staged),
+            neededBytes: Self.neededBytes(total: pinned.totalSizeBytes, staged: staged, isCopied: pinned.isCopiedAtLoad),
             installedRevision: (current ?? older)?.receipt.revision,
             updateAvailable: older != nil
         )
@@ -312,7 +312,7 @@ public actor PinnedModelStore: ModelSetupService {
         let total = model.totalSizeBytes
         try await recheckStaged(model)
         let staged = files.stagedBytes(model)
-        let needed = Self.neededBytes(total: total, staged: staged)
+        let needed = Self.neededBytes(total: total, staged: staged, isCopied: model.isCopiedAtLoad)
         if let free = environment.freeBytes(files.staging), free < needed {
             throw SetupFailure.storage(needed: needed, free: free)
         }
@@ -448,7 +448,7 @@ public actor PinnedModelStore: ModelSetupService {
             case .tooManyRedirects:
                 throw SetupFailure.download("the source sent the download from address to address without end")
             case .storageFull:
-                let needed = Self.neededBytes(total: total, staged: files.stagedBytes(model))
+                let needed = Self.neededBytes(total: total, staged: files.stagedBytes(model), isCopied: model.isCopiedAtLoad)
                 throw SetupFailure.storage(needed: needed, free: environment.freeBytes(files.staging) ?? 0)
             case .write:
                 throw SetupFailure.storageProblem
@@ -679,11 +679,11 @@ public actor PinnedModelStore: ModelSetupService {
 
     // MARK: Storage
 
-    /// What is left to download, the same size again as the installed set (Core
-    /// ML writes its own prepared copy at the first load), and a margin. An older
+    /// What is left to download, the same size again as the installed set where Core
+    /// ML writes its own prepared copy at the first load, and a margin. An older
     /// set is still on the device then, so its room does not count as free.
-    static func neededBytes(total: Int64, staged: Int64) -> Int64 {
-        [total, storageMargin].reduce(max(0, total - staged)) { sum, bytes in
+    static func neededBytes(total: Int64, staged: Int64, isCopied: Bool = true) -> Int64 {
+        [isCopied ? total : 0, storageMargin].reduce(max(0, total - staged)) { sum, bytes in
             let (result, overflow) = sum.addingReportingOverflow(bytes)
             return overflow ? .max : result
         }

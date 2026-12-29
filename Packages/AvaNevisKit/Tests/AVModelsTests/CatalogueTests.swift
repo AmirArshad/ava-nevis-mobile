@@ -77,6 +77,7 @@ import Testing
     func theLaterModelsArePinned(_ id: ModelID, _ bytes: Int64, _ files: Int, _ variant: String, _ credits: [String]) throws {
         let model = try #require(try ModelCatalogue.bundled()[id])
         #expect(model.totalSizeBytes == bytes && model.files.count == files && model.variant == variant)
+        #expect(model.isCopiedAtLoad == (id == ModelCatalogue.speakersNemotron))
         for credit in credits { #expect(model.attribution.contains(credit), "\(credit)") }
         #expect(DownloadPolicy.production.allows(try #require(URL(string: "https://huggingface.co\(model.original.urlPath(of: model.files[0]))"))))
     }
