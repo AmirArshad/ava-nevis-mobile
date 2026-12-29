@@ -48,6 +48,21 @@ private let request = TranscriptionRequest(engine: .appleSpeech, language: "en")
         #expect(try await library.recentlyDeleted().map(\.recording) == [expected])
     }
 
+    /// Files already on disk, and the desktop's, say "AvaNevis History" whatever the app calls
+    /// that page now. They are written out here, not made by `note`, so that a change of the
+    /// stored words fails.
+    @Test(arguments: [
+        (false, "Transcription pending", "Use Retry transcription in AvaNevis History to generate a transcript.", TranscriptMarkdown.Note.waiting),
+        (true, "Saved without a transcript", "You can transcribe it from AvaNevis History.", .audioOnly),
+    ])
+    func theStoredNotesKeepTheirWords(audioOnly: Bool, status: String, hint: String, kind: TranscriptMarkdown.Note) {
+        let stored = "# Recording Awaiting Transcription\n\n**File:** meeting_20261225_153000.opus\n"
+            + "**Date:** 2026-12-25 15:30:00\n**Duration:** 2:05\n**Status:** \(status)\n\n"
+            + "The recording was saved successfully, but a transcript is not available yet.\n\(hint)\n"
+        #expect(TranscriptMarkdown.note(in: stored) == kind)
+        #expect(Array(note(audioOnly).utf8) == Array(stored.utf8))
+    }
+
     /// The list looks only at the beginning of a file. A note with another one would be taken
     /// for a transcript.
     @Test func everyNoteBeginsAsNotesDo() {
