@@ -6,7 +6,7 @@ import SwiftUI
 @Observable
 final class TranscribeAgainModel {
     let recording: Recording
-    private(set) var pick: LanguagePick?
+    private var chosen: LanguagePick?
     private(set) var engines: [EngineDescriptor] = []
     /// With what was asked: the answer about another choice says nothing.
     private var answer: (request: TranscriptionRequest, availability: EngineAvailability)?
@@ -21,8 +21,11 @@ final class TranscribeAgainModel {
         self.preferences = preferences
     }
 
+    /// What is shown is what is asked for, also when the languages change meanwhile.
+    var pick: LanguagePick? { chosen.flatMap { preferences.languages.valid($0, preferences.table) } }
+
     var request: TranscriptionRequest? {
-        guard pick != nil, let pick = preferences.languages.valid(pick, preferences.table) else { return nil }
+        guard let pick else { return nil }
         // Asked for now: a choice of "no engine" for new recordings does not stand in the way.
         if let request = preferences.request(for: pick), request.engine != .unassigned { return request }
         return switch pick {
@@ -40,7 +43,7 @@ final class TranscribeAgainModel {
 
     func choose(_ pick: LanguagePick) {
         isChosen = true
-        self.pick = pick
+        chosen = pick
     }
 
     /// The language the recording was asked in or transcribed in, never the phone's. It never
@@ -51,7 +54,7 @@ final class TranscribeAgainModel {
         var had = recording.transcriptionRequest?.pick
         if had == nil { had = (try? await services.library.transcript(for: recording.id))?.pick }
         guard !isChosen else { return }
-        pick = preferences.languages.valid(had, preferences.table)
+        chosen = preferences.languages.valid(had, preferences.table)
     }
 
     /// Call for each new `request`, and when a download may have ended.

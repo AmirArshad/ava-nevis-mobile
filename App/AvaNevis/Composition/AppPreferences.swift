@@ -169,6 +169,12 @@ final class AppPreferences {
     /// - Parameter pick: chosen for this one recording.
     func request(for pick: LanguagePick?) -> TranscriptionRequest? { languages.request(for: pick, table: table) }
 
+    /// A request that had no engine when it was made, with the one its language has now.
+    func withEngine(_ request: TranscriptionRequest) -> TranscriptionRequest {
+        guard request.engine == .unassigned, let language = request.language else { return request }
+        return self.request(for: .language(language)) ?? request
+    }
+
     /// What a new recording asks for, when a transcript is wanted.
     var transcriptionRequest: TranscriptionRequest? { recordAudioOnly ? nil : request(for: nil) }
 }

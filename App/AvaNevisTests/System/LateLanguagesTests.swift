@@ -35,6 +35,19 @@ import Testing
         #expect(await late.request(for: sample("b", request: french)) == nil)
     }
 
+    @Test func aLateChoiceWithoutAnEngineGetsOneToo() async {
+        let session = CaptureSessionID()
+        let recording = sample("a")
+        await library.set(items: [recording])
+        await library.set(savedFrom: session, recording.id)
+        preferences.lateLanguages = [session.rawValue: TranscriptionRequest(engine: .unassigned, language: "ja")]
+        preferences.systemLanguages = ["ja-JP"]
+        let japanese = TranscriptionRequest(engine: .appleSpeech, language: "ja")
+        #expect(await late.request(for: recording) == japanese)
+        await late.took(japanese, for: recording.id)
+        #expect(preferences.lateLanguages.isEmpty)
+    }
+
     @Test func whoWantedNoEngineGetsNoneUntilTheLanguagesAreEdited() async {
         preferences.keep(engine: nil, language: "de")
         preferences.systemLanguages = []

@@ -201,6 +201,19 @@ import Testing
         #expect(await world.library.saves.map(\.language) == ["de"])
     }
 
+    /// Chosen during saving, then another one in Library: a hand-over must not bring the first back.
+    @Test func aLaterChangeEndsAnOutstandingChoice() async throws {
+        let world = try World(seconds: 10)
+        try await pending(world)
+        let queue = await world.launch { $0.available = .needsSetup }
+        try await queue.enqueue(World.id, request: english)
+        await world.outstanding.set(german)
+        let french = TranscriptionRequest(engine: english.engine, language: "fr")
+        #expect(try await queue.change(World.id, to: french))
+        #expect(try await queue.enqueuePending(World.id, request: english) == french)
+        #expect(try await world.library.recording(World.id)?.transcriptionRequest == french)
+    }
+
     /// What has begun goes on. The choice stays with the app, which says that it came too late.
     @Test func anOutstandingChoiceStopsNothingThatHasBegun() async throws {
         let world = try World()

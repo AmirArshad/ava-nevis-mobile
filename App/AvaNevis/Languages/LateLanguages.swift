@@ -7,18 +7,19 @@ struct LateLanguages: OutstandingRequests {
     let library: any RecordingLibrary
 
     func request(for recording: Recording) async -> TranscriptionRequest? {
-        if let (_, chosen) = await chosen(for: recording.id) { return chosen }
+        if let (_, chosen) = await chosen(for: recording.id) { return await preferences.withEngine(chosen) }
         // It had no engine when it was saved, and the languages or the system's list may have
         // changed since.
-        guard let stored = recording.transcriptionRequest, stored.engine == .unassigned, let language = stored.language,
-              let now = await preferences.request(for: .language(language)), now.engine != .unassigned else { return nil }
-        return now
+        guard let stored = recording.transcriptionRequest, stored.engine == .unassigned else { return nil }
+        let now = await preferences.withEngine(stored)
+        return now.engine == .unassigned ? nil : now
     }
 
     func took(_ request: TranscriptionRequest, for id: RecordingID) async {
         guard let (session, chosen) = await chosen(for: id) else { return }
-        // A later choice is still to be delivered.
-        guard chosen.engine == request.engine, chosen.language == request.language else { return }
+        // Another one is a later choice, still to be delivered. Without an engine it can have
+        // got one on the way.
+        guard chosen.language == request.language, chosen.engine == request.engine || chosen.engine == .unassigned else { return }
         await MainActor.run {
             if preferences.lateLanguages[session] == chosen { preferences.lateLanguages[session] = nil }
         }

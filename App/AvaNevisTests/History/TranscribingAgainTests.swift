@@ -162,6 +162,15 @@ private let audioOnly = sample("a", status: .failed(code: TranscriptionStatus.au
         #expect(model.request == TranscriptionRequest(engine: .parakeetV3, language: "fr"))
     }
 
+    @Test func whatItShowsIsWhatItAsksForWhenTheLanguagesChange() async {
+        let model = model(sample("a", status: .completed))
+        model.choose(.automatic)
+        #expect(model.pick == .automatic)
+        script.preferences.languages.add("fa")
+        #expect(model.pick == .language("de"))
+        #expect(model.request?.language == "de")
+    }
+
     @Test func aChoiceMadeWhileItLoadsStays() async {
         await library.set(transcript("old"), for: RecordingID("a"))
         await jobs.hold(nil)

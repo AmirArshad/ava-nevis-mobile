@@ -455,7 +455,7 @@ final class RecordModel {
     private func deliverLateLanguage(of session: CaptureSessionID) {
         lateLanguages[session]?.cancel()
         lateLanguages[session] = deliver(session) { [weak self, preferences, transcription = services.transcription] recording in
-            guard let request = preferences.lateLanguages[session.rawValue] else { return }
+            guard let request = preferences.lateLanguages[session.rawValue].map(preferences.withEngine) else { return }
             var problem: RecordWording.Message?
             do {
                 if try await !transcription.change(recording.id, to: request) {

@@ -89,7 +89,7 @@ public enum TranscriptionError: Error, Hashable, Sendable {
 public protocol OutstandingRequests: Sendable {
     /// `nil`: what is saved with the recording counts.
     func request(for recording: Recording) async -> TranscriptionRequest?
-    /// The recording has it now.
+    /// The recording has it now, or something that was chosen after it.
     func took(_ request: TranscriptionRequest, for id: RecordingID) async
 }
 

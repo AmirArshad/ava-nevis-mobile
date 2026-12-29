@@ -361,6 +361,10 @@ public actor TranscriptionQueue: TranscriptionService {
     public func change(_ id: RecordingID, to request: TranscriptionRequest) async throws(TranscriptionError) -> Bool {
         let turn = nextTurn()
         var request = request
+        // What was chosen before this and is not delivered yet. It is over once this is taken,
+        // or a later hand-over would bring it back.
+        var older: TranscriptionRequest?
+        if let outstanding, let recording = try? await library.recording(id) { older = await outstanding.request(for: recording) }
         if request.engine != .unassigned {
             switch await availability(of: request.engine, language: request.language) {
             case .ready, .needsSetup: break
@@ -377,6 +381,7 @@ public actor TranscriptionQueue: TranscriptionService {
         await restoreJobs()
         guard try await put(request, on: try await listed(id)) else { return false }
         takenTurns[id] = turn
+        if let older { await outstanding?.took(older, for: id) }
         return true
     }
 
