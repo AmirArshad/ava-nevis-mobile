@@ -327,7 +327,26 @@ enum SpokenLanguage {
     /// From the words, and from what the transcript says when the words do not tell.
     static func of(_ source: SummarySource) -> String? {
         let text = sample(source.segments.lazy.map(\.text), characters: 20_000)
-        return chosen(source.language, over: guess(text), letters: withoutRepeats(text).count(where: \.isLetter))
+        let found = guess(text)
+        // Without a letter that only one of them has, the system's guess among these is worth nothing.
+        if let chosen = source.language, let found, isArabicScript(chosen), isArabicScript(found.language), !hasOwnLetters(text, found.language) { return chosen }
+        return chosen(source.language, over: found, letters: withoutRepeats(text).count(where: \.isLetter))
+    }
+
+    private static func isArabicScript(_ language: String) -> Bool { ["ar", "fa", "ur"].contains { isSame($0, language) } }
+
+    /// Whether letters or words tell that it is this one of the three.
+    private static func hasOwnLetters(_ text: String, _ language: String) -> Bool {
+        let letters = text.count(where: \.isLetter)
+        let own = switch language {
+        case "fa": text.count { "پچژگ".contains($0) }
+        case "ur": text.count { "ٹڈڑںےہھ".contains($0) }
+        default:
+            text.count { "ةأإ".contains($0) }
+                // The article. Persian has "now", "of course" and "hello" with the same letters.
+                + text.split { !$0.isLetter }.count { $0.hasPrefix("ال") && $0.count > 3 && !["الان", "البته", "الآن"].contains(String($0)) } * 2
+        }
+        return own * 50 > letters
     }
 
     /// The words win over what the transcript says only when they are clear: a recording can have
@@ -396,11 +415,12 @@ enum SpokenLanguage {
         let found = recognizer.languageHypotheses(withMaximum: 3)
         guard let best = found.max(by: { $0.value < $1.value }) else { return nil }
         // The system knows no Persian and takes it for Arabic or for Urdu, with full confidence. The
-        // letters tell: hardly a sentence of Urdu does without one of these.
-        if best.key == .arabic || best.key == .urdu, text.count(where: { "پچژگکی".contains($0) }) > text.count(where: { "كيىة".contains($0) }) {
-            let urdu = text.count(where: { "ٹڈڑںےہھ".contains($0) })
-            let isUrdu = urdu * 50 > text.count(where: \.isLetter)
-            return (isUrdu ? "ur" : "fa", min(1, (found[.arabic] ?? 0) + (found[.urdu] ?? 0)))
+        // letters tell. Some keyboards write Persian with the Arabic forms of two of them.
+        if best.key == .arabic || best.key == .urdu {
+            if hasOwnLetters(text, "ur") { return ("ur", min(1, (found[.arabic] ?? 0) + (found[.urdu] ?? 0))) }
+            if text.count(where: { "پچژگکی".contains($0) }) > text.count(where: { "كيىة".contains($0) }) || hasOwnLetters(text, "fa") {
+                return ("fa", min(1, (found[.arabic] ?? 0) + (found[.urdu] ?? 0)))
+            }
         }
         return (best.key.rawValue, best.value)
     }

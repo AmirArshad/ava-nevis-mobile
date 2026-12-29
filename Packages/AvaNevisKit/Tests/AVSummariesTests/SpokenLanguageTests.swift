@@ -29,6 +29,20 @@ import Testing
 
     @Test(arguments: [nil, "ur", "fa", "en"]) func urduIsStillUrdu(_ transcript: String?) { #expect(language(Self.urdu, transcript: transcript) == "ur") }
 
+    /// The same with the letters of an Arabic keyboard.
+    @Test(arguments: [nil, "fa", "en", "ur"]) func persianFromAnArabicKeyboard(_ transcript: String?) {
+        let texts = Self.wedding.map { $0.replacingOccurrences(of: "ی", with: "ي").replacingOccurrences(of: "ک", with: "ك") }
+        #expect(language(texts, transcript: transcript) == "fa")
+    }
+
+    /// None of these has a letter that only Persian has. What was chosen counts.
+    @Test(arguments: ["سلام، من امروز نمي‌رسم. قرار رو بنداز براي فردا.", "باشه، من فردا مي‌رم. الان وقت ندارم.", "آقای نادری فردا می‌آید."])
+    func shortPersianWithoutItsOwnLetters(_ text: String) { #expect(language([text], transcript: "fa") == "fa") }
+
+    @Test(arguments: [nil, "ar", "fa", "ur", "en"]) func arabicIsStillArabic(_ transcript: String?) {
+        #expect(language(["سنلتقي غدا في المكتب ونتحدث عن الميزانية الجديدة.", "سأتصل بالشركة وأسأل عن السعر."], transcript: transcript) == "ar")
+    }
+
     @Test(arguments: [nil, "de", "nl", "fa", "en"]) func theWrongSettingDoesNotChangeEnglish(_ transcript: String?) {
         #expect(language(Self.english, transcript: transcript) == "en")
     }
