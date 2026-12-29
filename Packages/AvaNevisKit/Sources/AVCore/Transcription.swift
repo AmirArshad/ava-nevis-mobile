@@ -84,6 +84,15 @@ public enum TranscriptionError: Error, Hashable, Sendable {
     case replacementNeedsAnswer(TranscriptHandwork)
 }
 
+/// What the app knows about a recording's request before the library does: a language chosen
+/// while the recording was being saved, or an engine for one that had none.
+public protocol OutstandingRequests: Sendable {
+    /// `nil`: what is saved with the recording counts.
+    func request(for recording: Recording) async -> TranscriptionRequest?
+    /// The recording has it now.
+    func took(_ request: TranscriptionRequest, for id: RecordingID) async
+}
+
 public protocol TranscriptionService: Sendable {
     func engines() async -> [EngineDescriptor]
     func availability(of engine: EngineID, language: String?) async -> EngineAvailability
@@ -100,6 +109,13 @@ public protocol TranscriptionService: Sendable {
     /// would be replaced and `request.replacement` does not answer for it. No job,
     /// queued or resumed, ever replaces such a transcript without that answer.
     func enqueue(_ id: RecordingID, request: TranscriptionRequest) async throws(TranscriptionError)
+
+    /// For everything that hands a saved recording over by itself. Queues what the recording
+    /// asks for now, and leaves a job that is there, or a recording that is done, alone.
+    /// - Parameter request: what the caller believes. The recording's own counts when it differs.
+    /// - Returns: what was asked for in the end. Nothing was queued for `nil` and
+    ///   `EngineID.unassigned`.
+    func enqueuePending(_ id: RecordingID, request: TranscriptionRequest?) async throws(TranscriptionError) -> TranscriptionRequest?
 
     /// Asks something else for a recording whose transcription has not started, also after a
     /// relaunch and while it waits for a download. `false`: it has started or is done, and
@@ -135,6 +151,12 @@ public protocol TranscriptionService: Sendable {
 }
 
 public extension TranscriptionService {
+    /// For doubles without a queue of their own, as the next one.
+    func enqueuePending(_ id: RecordingID, request: TranscriptionRequest?) async throws(TranscriptionError) -> TranscriptionRequest? {
+        if let request, request.engine != .unassigned { try await enqueue(id, request: request) }
+        return request
+    }
+
     /// For doubles without a queue of their own.
     func change(_ id: RecordingID, to request: TranscriptionRequest) async throws(TranscriptionError) -> Bool {
         try await enqueue(id, request: request)

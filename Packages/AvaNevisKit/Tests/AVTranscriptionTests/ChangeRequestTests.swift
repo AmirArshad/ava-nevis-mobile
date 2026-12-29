@@ -122,4 +122,128 @@ import Testing
         #expect(await world.library.status(World.id) == .failed(code: TranscriptionStatus.audioOnlyCode, message: nil))
         #expect(world.jobFolders.isEmpty)
     }
+
+    // MARK: Which request is the newest
+
+    /// The hand-over read the old language before it was changed.
+    @Test(arguments: [false, true]) func aHandoverNeverReplacesALaterChoice(isRunning: Bool) async throws {
+        let world = try World(seconds: 10)
+        try await pending(world)
+        let queue = await world.launch { $0.available = .needsSetup }
+        await world.other.configure { $0.available = isRunning ? .ready : .needsSetup; $0.behaviours = [0: .hangIgnoringCancel] }
+        try await queue.enqueue(World.id, request: german)
+        if isRunning {
+            try await eventually("the window is being heard") { await world.other.hangingCalls == 1 }
+        } else {
+            try await queue.wait(for: .waiting(.needsModelSetup))
+        }
+        #expect(try await queue.enqueuePending(World.id, request: english) == german)
+        #expect(world.jobFolders.count == 1)
+        #expect(try await world.library.recording(World.id)?.transcriptionRequest == german)
+        await world.other.endHangs()
+    }
+
+    @Test func aHandoverQueuesWhatTheRecordingAsksForNow() async throws {
+        let world = try World(seconds: 10)
+        try await pending(world)
+        try await world.library.markTranscriptionPending(World.id, request: german)
+        let queue = await world.launch()
+        #expect(try await queue.enqueuePending(World.id, request: english) == german)
+        try await queue.wait(for: .completed)
+        #expect(await world.library.saves.map(\.language) == ["de"])
+        // Handed over by two at once: the second comes when all is done.
+        _ = try await queue.enqueuePending(World.id, request: english)
+        #expect(world.jobFolders.isEmpty)
+        #expect(await world.library.saves.count == 1)
+    }
+
+    @Test func aHandoverOfALanguageNobodyTakesStartsNothing() async throws {
+        let world = try World(seconds: 10)
+        try await pending(world)
+        let kept = TranscriptionRequest(engine: .unassigned, language: "xx")
+        try await world.library.markTranscriptionPending(World.id, request: kept)
+        let queue = await world.launch()
+        #expect(try await queue.enqueuePending(World.id, request: english) == kept)
+        #expect(world.jobFolders.isEmpty)
+    }
+
+    /// Chosen while the recording was being saved, and then the app ended.
+    @Test(arguments: ["resumed", "handed over", "had a job"]) func anOutstandingChoiceComesBeforeTheFirstStart(way: String) async throws {
+        let world = try World(seconds: 10)
+        try await pending(world)
+        try await world.library.markTranscriptionPending(World.id, request: english)
+        if way == "had a job" {
+            let first = await world.launch { $0.available = .needsSetup }
+            try await first.enqueue(World.id, request: english)
+        }
+        await world.outstanding.set(german)
+        let queue = await world.launch()
+        if way == "handed over" {
+            #expect(try await queue.enqueuePending(World.id, request: english) == german)
+        } else {
+            await queue.resumePending()
+        }
+        try await queue.wait(for: .completed)
+        #expect(await world.library.saves.map(\.language) == ["de"])
+        #expect(await world.engine.offsets.isEmpty)
+        #expect(await world.outstanding.taken == [german])
+    }
+
+    @Test func anOutstandingChoiceTakesTheJobThatWaits() async throws {
+        let world = try World(seconds: 10)
+        try await pending(world)
+        let queue = await world.launch { $0.available = .needsSetup }
+        try await queue.enqueue(World.id, request: english)
+        await world.outstanding.set(german)
+        #expect(try await queue.enqueuePending(World.id, request: english) == german)
+        try await queue.wait(for: .completed)
+        #expect(await world.library.saves.map(\.language) == ["de"])
+    }
+
+    /// What has begun goes on. The choice stays with the app, which says that it came too late.
+    @Test func anOutstandingChoiceStopsNothingThatHasBegun() async throws {
+        let world = try World()
+        try await pending(world)
+        let first = await world.launch { $0.behaviours = [1: .hangIgnoringCancel] }
+        try await first.enqueue(World.id, request: english)
+        try await eventually("the second window is being heard") { await world.engine.hangingCalls == 1 }
+        await world.outstanding.set(german)
+        let old = world.engine
+        let queue = await world.launch()
+        await queue.resumePending()
+        try await queue.wait(for: .completed)
+        #expect(await world.library.saves.map(\.language) == ["en"])
+        #expect(await world.outstanding.taken.isEmpty)
+        await old.endHangs()
+    }
+
+    /// The system can take long to say whether it has a language.
+    @Test func ofTwoChangesTheLaterOneStaysHoweverLongTheFirstTakes() async throws {
+        let world = try World(seconds: 10)
+        try await pending(world)
+        let queue = await world.launch { $0.available = .needsSetup }
+        try await queue.enqueue(World.id, request: TranscriptionRequest(engine: .parakeetV3))
+        await world.other.configure { $0.availabilityHangs = true }
+        let slow = Task { try await queue.change(World.id, to: german) }
+        try await eventually("the system is asked") { await world.other.hangingCalls == 1 }
+        #expect(try await queue.change(World.id, to: english))
+        await world.other.endHangs()
+        #expect(try await slow.value)
+        #expect(try await world.library.recording(World.id)?.transcriptionRequest == english)
+        #expect(world.jobFolders.count == 1)
+    }
+
+    @Test func aChangeThatWasCalledOffWritesNothing() async throws {
+        let world = try World(seconds: 10)
+        try await pending(world)
+        let queue = await world.launch { $0.available = .needsSetup }
+        try await queue.enqueue(World.id, request: english)
+        await world.other.configure { $0.availabilityHangs = true }
+        let slow = Task { try await queue.change(World.id, to: german) }
+        try await eventually("the system is asked") { await world.other.hangingCalls == 1 }
+        slow.cancel()
+        await world.other.endHangs()
+        await #expect(throws: TranscriptionError.cancelled) { _ = try await slow.value }
+        #expect(try await world.library.recording(World.id)?.transcriptionRequest == english)
+    }
 }

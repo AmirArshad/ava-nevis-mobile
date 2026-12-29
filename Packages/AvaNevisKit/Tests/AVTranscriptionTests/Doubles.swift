@@ -371,11 +371,25 @@ final class FakeTime: @unchecked Sendable {
     }
 }
 
+actor OutstandingDouble: OutstandingRequests {
+    private var requests: [RecordingID: TranscriptionRequest] = [:]
+    private(set) var taken: [TranscriptionRequest] = []
+
+    func set(_ request: TranscriptionRequest?, for id: RecordingID = World.id) { requests[id] = request }
+    func request(for recording: Recording) -> TranscriptionRequest? { requests[recording.id] }
+    func took(_ request: TranscriptionRequest, for id: RecordingID) {
+        taken.append(request)
+        if requests[id] == request { requests[id] = nil }
+    }
+}
+
 // MARK: - A whole set
 
 /// One simulated installation: disk, library and engines. `launch()` makes a new
 /// queue on it, as a new start of the app does.
 final class World: @unchecked Sendable {
+    /// What the app knows and the library does not yet.
+    let outstanding = OutstandingDouble()
     let root: URL
     let library: FakeLibrary
     let log = EventLog()
@@ -447,6 +461,7 @@ final class World: @unchecked Sendable {
             ],
             activityPolicy: policy,
             initiallyActive: active,
+            outstanding: outstanding,
             sleep: { [time] in try await time.sleep($0) },
             now: { Date(timeIntervalSince1970: 1_700_000_000.75) }
         )
