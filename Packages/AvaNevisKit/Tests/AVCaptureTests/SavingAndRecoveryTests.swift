@@ -92,6 +92,27 @@ import Testing
         #expect(bench.library.saved.first?.capture.tag == "music")
     }
 
+    /// So can the language, and one that is damaged itself takes nothing else with it.
+    @Test(arguments: [false, true]) func aLanguageIsReadFromADamagedManifest(isDamagedToo: Bool) async throws {
+        let bench = Bench()
+        let persian = TranscriptionRequest(engine: .tinyASR, language: "fa")
+        var id: CaptureSessionID!
+        do {
+            let recorder = bench.recorder()
+            id = try await recorder.start(RecordingOptions(transcription: TranscriptionRequest(engine: .parakeetV3), tag: "music"))
+            await bench.record(recorder, seconds: 2)
+            #expect(await recorder.setTranscription(persian, for: id) == .changed)
+        }
+        let url = bench.folder(id).appendingPathComponent("manifest.json")
+        var object = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        object["pieces"] = "?"
+        if isDamagedToo { object["transcription"] = ["language": 7] }
+        try JSONSerialization.data(withJSONObject: object).write(to: url)
+        _ = try await bench.recorder().recover(id)
+        #expect(bench.library.saved.first?.capture.transcription == (isDamagedToo ? nil : persian))
+        #expect(bench.library.saved.first?.capture.tag == "music")
+    }
+
     @Test func aTagIsSavedAndThenNoLongerTaken() async throws {
         let bench = Bench()
         let recorder = bench.recorder()

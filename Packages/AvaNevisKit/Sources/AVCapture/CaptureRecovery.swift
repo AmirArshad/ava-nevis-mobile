@@ -308,6 +308,7 @@ extension CaptureFolder {
             sessionID: id,
             startedAt: remains.startedAt ?? created ?? CaptureManifest.unknownStart,
             audioOnly: remains.audioOnly ?? false,
+            transcription: remains.transcription,
             tag: remains.tag
         )
         let counted = Dictionary(

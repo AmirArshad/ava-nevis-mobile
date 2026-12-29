@@ -142,8 +142,12 @@ enum ManifestReading {
         var startedAt: Date?
         var audioOnly: Bool?
         var tag: String?
+        var transcription: TranscriptionRequest?
         var recordingID: RecordingID?
     }
+
+    /// By itself, so that no other field stands in its way.
+    private struct Asked: Decodable { var transcription: TranscriptionRequest? }
 
     init(_ data: Data) {
         let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
@@ -165,6 +169,7 @@ enum ManifestReading {
             startedAt: (object?["startedAt"] as? Double).map(Date.init(timeIntervalSince1970:)),
             audioOnly: object?["audioOnly"] as? Bool,
             tag: object?["tag"] as? String,
+            transcription: (try? decoder.decode(Asked.self, from: data))?.transcription,
             recordingID: (object?["recordingID"] as? String).map(RecordingID.init(rawValue:))
         ))
     }
