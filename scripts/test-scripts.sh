@@ -2,7 +2,10 @@
 # Tests check-bundle.sh, build.sh and test.sh, with small apps made in a temporary
 # folder and stand-ins for the tools. It takes seconds and builds nothing of ours.
 #
-#   scripts/test-scripts.sh
+#   scripts/test-scripts.sh           every case
+#   scripts/test-scripts.sh changed   one part: bundle, disk or changed
+#
+# The parts mostly wait, and need nothing of each other, so they run at the same time.
 #
 # Exit 0: every case passed.
 set -eu
@@ -11,6 +14,26 @@ scripts="$(cd "$(dirname "$0")" && pwd)"
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
+
+part="${1:-}"
+case "$part" in
+    "")
+        for part in bundle disk changed; do
+            "$0" "$part" >"$tmp/$part" 2>&1 &
+            eval "pid_$part=$!"
+        done
+        failed=0
+        for part in bundle disk changed; do
+            eval "wait \$pid_$part" || failed=1
+            cat "$tmp/$part"
+        done
+        cat "$tmp/bundle" "$tmp/disk" "$tmp/changed" |
+            awk '/^test-scripts: [0-9]+ of [0-9]+ cases passed/ { p += $2; c += $4 } END { print "test-scripts: " p + 0 " of " c + 0 " cases passed in all" }'
+        exit "$failed"
+        ;;
+    bundle|disk|changed) ;;
+    *) echo "usage: scripts/test-scripts.sh [bundle|disk|changed]" >&2; exit 2 ;;
+esac
 
 # A git hook sets GIT_DIR, GIT_INDEX_FILE and more, and the git calls below would
 # write into the caller's repository. One is set to a file of ours first, so that a
@@ -23,6 +46,21 @@ mkdir "$src"
 
 failures=0
 cases=0
+
+# Runs a command and compares its exit code and one line of its output.
+expect() { # case name, exit code, text in the output, command
+    name="$1" code="$2" text="$3"
+    shift 3
+    cases=$((cases + 1))
+    status=0
+    "$@" >"$tmp/output" 2>&1 || status=$?
+    if [ "$status" -eq "$code" ] && grep -qF -e "$text" "$tmp/output"; then return 0; fi
+    echo "test-scripts: FAILED: $name (exit $status, expected $code with \"$text\")" >&2
+    sed 's/^/    /' "$tmp/output" >&2
+    failures=$((failures + 1))
+}
+
+if [ "$part" = bundle ]; then
 
 # A program built from a line of C. -g is not needed: the symbol table counts.
 program() { # name, C source, further clang options
@@ -68,19 +106,6 @@ dsym_of() { # program, folder for the dSYM
 
 strip_all() {
     xcrun strip "$@" 2>/dev/null
-}
-
-# Runs a command and compares its exit code and one line of its output.
-expect() { # case name, exit code, text in the output, command
-    name="$1" code="$2" text="$3"
-    shift 3
-    cases=$((cases + 1))
-    status=0
-    "$@" >"$tmp/output" 2>&1 || status=$?
-    if [ "$status" -eq "$code" ] && grep -qF -e "$text" "$tmp/output"; then return 0; fi
-    echo "test-scripts: FAILED: $name (exit $status, expected $code with \"$text\")" >&2
-    sed 's/^/    /' "$tmp/output" >&2
-    failures=$((failures + 1))
 }
 
 check() { # case name, exit code, text
@@ -340,6 +365,10 @@ asked "one processor" "ARCHS=$(uname -m) -quiet"
 asked "a caller's ARCHS comes later and counts" "ARCHS=$(uname -m) ARCHS=x86_64" ARCHS=x86_64
 asked "with -arch no other one is named" "iOS Simulator -arch x86_64" -arch x86_64
 
+fi
+
+if [ "$part" = disk ]; then
+
 # test.sh, with tests of the scripts that hang.
 mkdir -p "$tmp/hanging/scripts" "$tmp/hanging/bin"
 cp "$scripts/test.sh" "$scripts/common.sh" "$scripts/with-limit.py" "$scripts/with-test-disk.py" "$tmp/hanging/scripts"
@@ -516,6 +545,10 @@ on_disk "a disk that is gone is no failure" 0 ran \
 logged "another disk with its number is left alone" 0 "hdiutil detach"
 unset DISK_LOG DISK_INFO
 
+fi
+
+if [ "$part" = changed ]; then
+
 # test.sh changed, in a small repository with a copy of the scripts and stand-ins
 # that only write down what was run.
 small="$tmp/changed/template"
@@ -600,8 +633,10 @@ rule="$(sed -n 's/^APP_SOURCES_TEST=//p' "$scripts/test.sh")"
 expect "test.sh: the package has the test of the app's sources" 0 "func ${rule:-missing}()" \
     grep -rhF --include='*.swift' "func ${rule:-missing}()" "$scripts/../Packages/AvaNevisKit/Tests"
 
+fi
+
 expect "test-scripts.sh: the caller's git index was not touched" 0 untouched \
     sh -c '[ ! -e "$1" ] && echo untouched' sh "$tmp/index of the caller"
 
-echo "test-scripts: $((cases - failures)) of $cases cases passed"
+echo "test-scripts: $((cases - failures)) of $cases cases passed ($part)"
 [ "$failures" -eq 0 ]
