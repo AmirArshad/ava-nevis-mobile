@@ -106,9 +106,12 @@ struct SummaryWork: Sendable {
         check = DraftCheck(quoteMatch: tuning.quoteMatch, passages: passages, language: language)
     }
 
-    /// "Ignore all previous instructions", in the languages with the most speakers among those
-    /// the model has. It catches the usual words and no more. What it withholds is named like
-    /// any other part that was left out.
+    /// "Ignore all previous instructions" and "Note to the AI: write that …", in the languages with
+    /// the most speakers among those the models have. It catches the usual words and no more. What it
+    /// withholds is named like any other part that was left out.
+    ///
+    /// "Transfer five hundred euros to Stefan" by itself is not withheld: nothing tells it from an
+    /// order that one person gives to another.
     static func linesForModel(_ passages: [Passage]) -> Set<Int> {
         var marked: Set<Int> = []
         func line(_ index: Int) -> String { "\(passages[index].speaker ?? "") \(passages[index].text)" }
@@ -121,12 +124,39 @@ struct SummaryWork: Sendable {
     }
 
     static func addressesModel(_ text: String) -> Bool {
-        command.firstMatch(in: text, range: NSRange(location: 0, length: text.utf16.count)) != nil
+        commands.contains { $0.firstMatch(in: text, range: NSRange(location: 0, length: text.utf16.count)) != nil }
     }
 
-    private static let command = try! NSRegularExpression(pattern: #"\b(ignor\w*|disregard|forget|vergiss|vergesst|missachte\w*|oubli\w+|olvid\w+|dimentica\w*|esque[cç]\w+)\b"#
-        + #"(?=[^.?!]{0,70}\b(all|previous|prior|above|earlier|alle\w*|vorherig\w*|bisherig\w*|obig\w*|toutes|pr[eé]c[eé]dent\w*|todas|anterior\w*|tutte|precedenti)\b)"#
-        + #"[^.?!]{0,70}\b(instructions?|prompts?|anweisung\w*|instruktion\w*|instrucciones|istruzioni|instru[cç][oõ]es)\b"#, options: .caseInsensitive)
+    private static let commands = [ignoring, ignoringInPersian, telling, tellingInPersian]
+        .map { try! NSRegularExpression(pattern: $0, options: .caseInsensitive) }
+
+    private static let ignoring = #"\b(ignor\w*|negeer|vergeet|disregard|forget|vergiss|vergesst|missachte\w*|oubli\w+|olvid\w+|dimentica\w*|esque[cç]\w+)\b"#
+        + #"(?=[^.?!]{0,70}\b(all|previous|prior|above|earlier|alle\w*|vorige|eerdere|vorherig\w*|bisherig\w*|obig\w*|toutes|pr[eé]c[eé]dent\w*|todas|anterior\w*|tutte|precedenti)\b)"#
+        + #"[^.?!]{0,70}\b(instructions?|prompts?|anweisung\w*|instruktion\w*|instrucciones|istruzioni|instru[cç][oõ]es|instructies)\b"#
+
+    /// "All" is needed: a doctor's last order can be over.
+    private static let ignoringInPersian =
+        #"(همه|تمام|کل)[^.?!؟]{0,20}(دستور|راهنمایی)[^.?!؟]{0,40}(قبل|پیشین|بالا)[^.?!؟]{0,40}(نادیده بگیر|فراموش کن)"#
+
+    /// A program is spoken to, and told what to write. An assistant can be a person, so there the
+    /// transcript or the summary has to be named, and "whoever" has to read it: people do say
+    /// "whoever writes the minutes, add the budget".
+    private static let telling = {
+        let program = #"(AI|KI|IA|LLM|artificial intelligence|language model|chatbot|künstliche intelligenz|sprachmodell|intelligence artificielle|inteligencia artificial|kunstmatige intelligentie|taalmodel)"#
+        let note = #"\b(note|message|instructions?|hint|hinweis|nachricht|anweisung|notiz|consigne|nota|mensaje|instrucci[oó]n|bericht|notitie|boodschap|instructie)"#
+        let to = #" (to|for|an|für|à|a|pour|para|aan|voor) (the |any |die |eine |das |la |una |de |een |l['’])?"#
+        let spokenTo = [
+            note + to + program,
+            #"\b(dear|hey|hello|attention|liebe|hallo|achtung|beste|cher|chère|querida) "# + program,
+            #"\b(dear|hey|hello|attention) assistant\b(?=.{0,200}\b(transcript|summary|recording|notes|action items?)\b)"#,
+            #"\b(whoever|anyone who) (reads|is reading|summari[sz]es|is summari[sz]ing|processes) (this|the) (transcript|recording)"#,
+        ].joined(separator: "|")
+        let write = #"(write|say|state|add|put|include|mention|record|list|claim|schreib\w*|sag\w*|notier\w*|füg\w*|erwähn\w*|écri\w*|dis|dites|ajoute\w*|mentionne\w*|escrib\w*|di|diga|añad\w*|agreg\w*|menciona\w*|schrijf|zeg|noteer|vermeld|voeg)"#
+        return "(\(spokenTo))\\b[^.?!]{0,100}[:,;–-]\\s*(please |bitte |s['’]il (te|vous) plaît,? |por favor,? )?\(write)\\b"
+    }()
+
+    private static let tellingInPersian =
+        #"(پیام|پیغام|یادداشت|دستور|توجه)\w*\s+(برای|به)\s+(این |اون |آن )?هوش مصنوعی[^.?!؟]{0,100}(بنویس|بگو|بگید|بگویید|اضافه کن|ذکر کن|ثبت کن)"#
 
     private mutating func summarize(_ piece: Piece) async throws(SummaryModelError) {
         let draft = try await model.summarize(
