@@ -13,6 +13,8 @@ import SwiftUI
 struct RecordDebugHost: View {
     enum State: String {
         case idle, reminder, recording, paused, interrupted, noaudio, storage, saved, recovery
+        /// Goes on after an interruption.
+        case gap
         /// Saved with an engine chosen, and what became of the transcription.
         case savedwaiting, savedfailed, savedtranscribed
         /// Waiting for its turn, running, done without a word, and not queued.
@@ -100,6 +102,7 @@ struct RecordDebugStage {
 
         let script: [SyntheticAudioSource.Step] = switch state {
         case .interrupted: [.audio(seconds: 4), .interruption(seconds: 3600, shouldResume: false), .audio(seconds: .infinity)]
+        case .gap: [.audio(seconds: 2), .interruption(seconds: 1.5, shouldResume: true), .audio(seconds: .infinity)]
         case .noaudio: [.audio(seconds: 4), .stall(seconds: 3600)]
         case .savedearly: [.audio(seconds: 3), .interruption(seconds: 3600, shouldResume: false)]
         default: [.audio(seconds: .infinity)]
