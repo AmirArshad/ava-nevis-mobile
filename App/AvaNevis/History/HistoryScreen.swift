@@ -226,7 +226,7 @@ private struct HistoryListContent: View {
         }
         .contentButton(.quiet)
         .font(.subheadline)
-        .accessibilityLabel("Clear \(model.tagFilter.label) filter")
+        .accessibilityLabel("Clear filter, \(model.tagFilter.label)")
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
     }

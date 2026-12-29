@@ -30,7 +30,8 @@ struct InfoCard<Actions: View>: View {
                     Text(title).accessibilityAddTraits(.isHeader)
                 }
                 .font(AvaTheme.heading)
-                Text(purpose).foregroundStyle(AvaTheme.secondary)
+                // Empty when the title says it all.
+                if !purpose.isEmpty { Text(purpose).foregroundStyle(AvaTheme.secondary) }
             }
             actions()
         }
@@ -56,15 +57,16 @@ struct ConsentCard<Facts: View>: View {
     var body: some View {
         InfoCard(title: model.name, purpose: model.purpose) {
             if let status { ProgressRow(state: status) }
-            if let source = model.source {
-                SourceLine(source: source)
-            }
             if let bytes = model.downloadSize {
                 Text("Download size: \(bytes, format: .byteCount(style: .file))").font(.headline)
             } else if model.kind == .systemAsset {
                 Text("Apple doesn’t report the download size. Once installed, the system updates this pack automatically.")
             } else {
                 StatusLine(text: "Download unavailable until the size is known.", tone: .warning)
+            }
+            // Below the size: two long addresses would push it off the first screen.
+            if let source = model.source {
+                SourceLine(source: source)
             }
             facts()
             if model.downloadSize != nil || model.kind == .systemAsset {

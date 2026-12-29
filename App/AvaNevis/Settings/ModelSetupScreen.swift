@@ -227,12 +227,13 @@ private struct DownloadFacts: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: AvaTheme.gap) {
-            if let bytes = facts.downloadBytes {
-                fact("Exact size", ModelSetupPresentation.exactBytes(bytes))
-            }
+            // They belong to the source, which stands right above.
             fact("Revision", facts.revision)
             // The revision of a mirror would stand here, below the one it copies.
             fact("Licence", facts.license)
+            if let bytes = facts.downloadBytes {
+                fact("Exact size", ModelSetupPresentation.exactBytes(bytes))
+            }
             if let details { fact("Free space needed", ModelSetupPresentation.bytes(details.neededBytes)) }
             fact("Free space available", freeBytes.map(ModelSetupPresentation.bytes) ?? String(localized: "Not reported by the system"))
             Text("Stays on this \(deviceName) and is used only here.")
@@ -258,11 +259,11 @@ private struct ChoiceUse: View {
     var body: some View {
         if model.isChosen {
             StatusLine(
-                text: model.writesSummaries ? String(localized: "Chosen for summaries") : String(localized: "Chosen for speakers"),
+                text: model.writesSummaries ? String(localized: "Chosen for summaries") : String(localized: "Chosen to find speakers"),
                 tone: .success
             )
         } else {
-            Button(model.writesSummaries ? "Use for summaries" : "Use for speakers") {
+            Button(model.writesSummaries ? "Use for summaries" : "Use to find speakers") {
                 if model.writesSummaries {
                     ModelChoices.choose(.downloaded(model.model), preferences)
                 } else {

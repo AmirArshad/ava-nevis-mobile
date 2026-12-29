@@ -103,9 +103,11 @@ private struct SummaryStatus: View {
         if let job = model.job, model.isWorking {
             work(job)
         } else if let failure = model.failure {
+            let reason = SummaryWording.failure(failure, writer: model.asked)
+            // A refusal says by itself that there is no summary, and the way on has to clear the player.
             InfoCard(
-                title: String(localized: "Couldn’t make a summary"),
-                purpose: SummaryWording.failure(failure, writer: model.asked), tone: .error
+                title: failure == .refused ? reason : String(localized: "Couldn’t make a summary"),
+                purpose: failure == .refused ? "" : reason, tone: .error
             ) {
                 offered(model.offer(after: failure, asked: model.asked))
             }
@@ -127,9 +129,9 @@ private struct SummaryStatus: View {
             }
             tryAgain
         case .settings:
-            Button("Summary model settings") { model.isSettingUp = true }
+            Button("Choose summary model") { model.isSettingUp = true }
                 .contentButton(.secondary, maxWidth: .infinity)
-                .accessibilityHint("Opens summary model settings in AvaNevis")
+                .accessibilityHint("Opens summary model choices in AvaNevis")
         case .models(let ids):
             if let only = ids.first, ids.count == 1 {
                 Button("Summarise with \(SummaryModels.name(.downloaded(only)))") { model.askToMake(with: .downloaded(only)) }
@@ -141,9 +143,13 @@ private struct SummaryStatus: View {
                         Button(SummaryModels.name(.downloaded(id))) { model.askToMake(with: .downloaded(id)) }
                     }
                 } label: {
-                    Text("Summarise with…").frame(maxWidth: .infinity, minHeight: AvaTheme.target)
+                    HStack(spacing: AvaTheme.gap) {
+                        Text("Summarise with…")
+                        Image(systemName: "chevron.down").font(.caption).accessibilityHidden(true)
+                    }
+                    .contentLinkLabel(maxWidth: .infinity)
                 }
-                .foregroundStyle(AvaTheme.accent)
+                .contentLink()
                 .accessibilityHint("Uses the model you pick for this summary only")
             }
         }
