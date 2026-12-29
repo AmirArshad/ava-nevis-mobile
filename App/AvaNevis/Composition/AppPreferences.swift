@@ -22,6 +22,8 @@ final class AppPreferences {
         static let speakersAutomatic = "findSpeakersAutomatically"
         static let speakerModel = "speakerModel"
         static let summaryWriter = "summaryWriter"
+        static let wantedSpeakerModel = "wantedSpeakerModel"
+        static let wantedSummaryModel = "wantedSummaryModel"
     }
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -68,6 +70,15 @@ final class AppPreferences {
     /// The model that writes summaries.
     var summaryWriter: SummaryWriter { didSet { defaults.set(summaryWriter.stored, forKey: Key.summaryWriter) } }
 
+    /// "Download and use" was tapped and the download is not done yet. Kept, so that the
+    /// choice is made also when the app was closed meanwhile.
+    var wantedSpeakerModel: ModelID? { didSet { defaults.set(wantedSpeakerModel?.rawValue, forKey: Key.wantedSpeakerModel) } }
+    var wantedSummaryModel: ModelID? { didSet { defaults.set(wantedSummaryModel?.rawValue, forKey: Key.wantedSummaryModel) } }
+
+    /// Who was asked for the latest summary of a recording, and whether only this once.
+    /// The page says why it failed, also after it was left and opened again.
+    @ObservationIgnored var askedSummaries: [RecordingID: (writer: SummaryWriter, isOnce: Bool)] = [:]
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         firstLaunchDone = defaults.bool(forKey: Key.firstLaunchDone)
@@ -82,6 +93,8 @@ final class AppPreferences {
         findsSpeakersAutomatically = defaults.object(forKey: Key.speakersAutomatic) as? Bool ?? true
         speakerModel = defaults.string(forKey: Key.speakerModel).map(ModelID.init(rawValue:)) ?? ModelCatalogue.speakers
         summaryWriter = SummaryWriter(stored: defaults.string(forKey: Key.summaryWriter))
+        wantedSpeakerModel = defaults.string(forKey: Key.wantedSpeakerModel).map(ModelID.init(rawValue:))
+        wantedSummaryModel = defaults.string(forKey: Key.wantedSummaryModel).map(ModelID.init(rawValue:))
     }
 
     /// Tells `service` about the switch, now and whenever it changes, until the task is cancelled.

@@ -85,7 +85,7 @@ struct ModelSetupPresentation: Hashable {
     ///   - findsSpeakers: the model finds speakers and does not write words down.
     ///   - updateProblem: Why the last update failed. The state does not
     ///     say it: after a failed update it is `updateRequired` again.
-    init(state: ModelSetupState, details: ModelProgressDetails?, deviceName: String, findsSpeakers: Bool = false, updateProblem: String? = nil) {
+    init(state: ModelSetupState, details: ModelProgressDetails?, deviceName: String, findsSpeakers: Bool = false, writesSummaries: Bool = false, updateProblem: String? = nil) {
         let staged = details?.stagedBytes ?? 0
         let keptNote = String(localized: "Cancelling keeps downloaded files.")
         let openNote = String(localized: "Downloads only while AvaNevis is open. You can continue later.")
@@ -133,7 +133,9 @@ struct ModelSetupPresentation: Hashable {
             title = String(localized: "Update required")
             problem = updateProblem
             notes = [
-                findsSpeakers
+                writesSummaries
+                    ? String(localized: "The installed model can no longer be used. Update to make summaries.")
+                    : findsSpeakers
                     ? String(localized: "The installed speaker models can no longer be used. Update to find speakers.")
                     : String(localized: "The installed files have a fault that can garble words and are no longer used. Update before transcribing."),
                 String(localized: "Current files stay on this \(deviceName) until the update is verified."),
@@ -191,10 +193,13 @@ struct ModelSetupPresentation: Hashable {
 @Observable
 final class ModelDownloadProblems {
     fileprivate(set) var errors: [ModelID: ModelSetupError] = [:]
+    /// How often a download of a model was cancelled. A download of two stops on it.
+    fileprivate var cancels: [ModelID: Int] = [:]
 }
 
 /// Setup of the downloadable model. A download starts in `perform` and nowhere
-/// else, so only from a tap.
+/// else, so only from a tap. A model that needs another one is set up with it: one
+/// consent with the real sum, one tap.
 @MainActor
 @Observable
 final class ModelSetupModel {
@@ -209,6 +214,13 @@ final class ModelSetupModel {
     private let problems: ModelDownloadProblems
     /// Whether a job is using this model right now.
     private let isInUse: @MainActor () async -> Bool
+    /// The model this one cannot work without.
+    private let dependency: ModelID?
+    /// Whether the system's summary model can be chosen in place of this one.
+    @ObservationIgnored var isAppleAvailable: @MainActor () async -> Bool = { true }
+    private(set) var removal = ModelRemoval()
+    @ObservationIgnored private var ownState: ModelSetupState?
+    @ObservationIgnored private var dependencyState: ModelSetupState?
 
     /// `nil` until the first answer.
     private(set) var state: ModelSetupState?
@@ -239,6 +251,7 @@ final class ModelSetupModel {
         self.deviceName = deviceName
         self.problems = problems
         self.isInUse = isInUse
+        dependency = SpeakerModels.needed(for: model).count > 1 ? SpeakerModels.needed(for: model).first : nil
     }
 
     convenience init(
@@ -249,19 +262,42 @@ final class ModelSetupModel {
             preferences: preferences, deviceName: SettingsDependencies.deviceName,
             problems: dependencies.downloadProblems,
             isInUse: {
-                model == Self.speakers ? await Self.isFindingSpeakers(services: services) : await Self.isTranscribing(.parakeetV3, services: services)
+                if SpeakerModels.all.contains(model) { return await Self.isFindingSpeakers(services: services) }
+                if ModelCatalogue.summaryModels.contains(model) { return await Self.isSummarising(services: services) }
+                return await Self.isTranscribing(.parakeetV3, services: services)
             }
         )
+        isAppleAvailable = { await SummaryModels.isAppleAvailable(services.summaryService) }
     }
 
-    var findsSpeakers: Bool { model == Self.speakers }
+    var findsSpeakers: Bool { SpeakerModels.all.contains(model) }
+    var writesSummaries: Bool { ModelCatalogue.summaryModels.contains(model) }
+
+    /// Setting one of these up chooses it. Not when Community-1 is only fetched for
+    /// Nemotron 3, which is chosen and stays so.
+    var choosesWhenReady: Bool {
+        writesSummaries || findsSpeakers && !(model == Self.speakers && preferences.speakerModel == ModelCatalogue.speakersNemotron)
+    }
+
+    var isChosen: Bool {
+        writesSummaries ? preferences.summaryWriter == .downloaded(model) : findsSpeakers && preferences.speakerModel == model
+    }
+
+    /// The words of the button that starts the first download.
+    var downloadTitle: String? {
+        guard choosesWhenReady else { return nil }
+        if dependency != nil, dependencyState?.isUsable != true, ownState?.isUsable != true {
+            return String(localized: "Download both and use Nemotron 3")
+        }
+        return String(localized: "Download and use")
+    }
 
     var gate: DownloadGate { DownloadGate(facts: facts, details: details, freeBytes: freeBytes) }
 
     var presentation: ModelSetupPresentation? {
         state.map {
             ModelSetupPresentation(
-                state: $0, details: details, deviceName: deviceName, findsSpeakers: findsSpeakers,
+                state: $0, details: details, deviceName: deviceName, findsSpeakers: findsSpeakers, writesSummaries: writesSummaries,
                 updateProblem: ModelSetupPresentation.problem(for: problems.errors[model])
             )
         }
@@ -270,6 +306,17 @@ final class ModelSetupModel {
     /// What removing deletes. The size of an older set is not known here, so no
     /// size is claimed for it.
     var removalMessage: String {
+        [baseRemovalMessage, removal.note].compactMap(\.self).joined(separator: " ")
+    }
+
+    private var baseRemovalMessage: String {
+        if writesSummaries {
+            let size = facts?.downloadBytes.map(ModelSetupPresentation.bytes) ?? ""
+            return String(localized: "Deletes the model (\(size)) from this \(deviceName). Recordings, transcripts and summaries stay. To use it again, download it again.")
+        }
+        if model == ModelCatalogue.speakersNemotron {
+            return String(localized: "Deletes Nemotron 3 from this \(deviceName). Community-1, speaker labels and names stay.")
+        }
         if findsSpeakers {
             let size = facts?.downloadBytes.map(ModelSetupPresentation.bytes) ?? ""
             return String(localized: "Deletes the speaker models (\(size)) from this \(deviceName). Existing speaker labels and names stay. Download them again to find speakers.")
@@ -283,28 +330,128 @@ final class ModelSetupModel {
 
     /// Follows the model until the task is cancelled. Never starts anything.
     func observe() async {
-        // The stream starts with the current state. Its first value reads the facts
-        // again, also when the page is opened again.
-        var isFirst = true
-        for await next in await setup.stateStream(of: model) {
-            // Read before the state is shown, so a kept part is known when
-            // "not installed" appears.
-            if isFirst || state?.isSameKind(as: next) != true { await refresh() }
-            isFirst = false
-            state = next
+        // Community-1 follows Nemotron 3 too: it cannot be removed while that one is there.
+        let other = dependency ?? (model == Self.speakers ? ModelCatalogue.speakersNemotron : nil)
+        await withTaskGroup(of: Void.self) { group in
+            if let other {
+                group.addTask {
+                    for await next in await self.setup.stateStream(of: other) { await self.follow(next, ofOther: true) }
+                }
+            }
+            group.addTask {
+                // The stream starts with the current state. Its first value reads the facts
+                // again, also when the page is opened again.
+                for await next in await self.setup.stateStream(of: self.model) { await self.follow(next, ofOther: false) }
+            }
+        }
+    }
+
+    private func follow(_ next: ModelSetupState, ofOther: Bool) async {
+        if ofOther, dependency == nil {
+            await refresh()
+            return
+        }
+        let previous = ofOther ? dependencyState : ownState
+        if ofOther { dependencyState = next } else { ownState = next }
+        // Read before the state is shown, so a kept part is known when
+        // "not installed" appears.
+        if previous?.isSameKind(as: next) != true { await refresh() }
+        state = combined
+        if next.isUsable { await ModelChoices.adopt(preferences, models: setup) }
+    }
+
+    /// Reads both states, for a page that does not follow them.
+    func load() async {
+        ownState = await setup.state(of: model)
+        if let dependency { dependencyState = await setup.state(of: dependency) }
+        await refresh()
+        state = combined
+    }
+
+    /// One state for the pair: what the one in the way is doing.
+    private var combined: ModelSetupState? {
+        guard let ownState else { return nil }
+        guard dependency != nil else { return ownState }
+        guard let dependencyState else { return nil }
+        if dependencyState.isUsable { return ownState }
+        switch dependencyState {
+        case .waiting, .downloading, .verifying, .removing, .failed: return dependencyState
+        case .notInstalled, .updateRequired, .ready, .preparing:
+            return ownState.isUsable || ownState == .updateRequired ? .notInstalled : ownState
         }
     }
 
     /// Reads the facts again, for example after the user made room.
     func refresh() async {
         await reading.ask {
-            (await detailsProvider.facts(for: model, deviceName: deviceName),
-             await detailsProvider.progressDetails(of: model),
-             await storage.freeBytes())
+            var facts = await detailsProvider.facts(for: model, deviceName: deviceName)
+            var details = await detailsProvider.progressDetails(of: model)
+            if let dependency {
+                let other = await setup.state(of: dependency)
+                if !other.isUsable {
+                    facts = Self.sum(
+                        facts, await detailsProvider.facts(for: dependency, deviceName: deviceName),
+                        ownIsThere: await setup.state(of: model).isUsable
+                    )
+                    details = Self.sum(
+                        details, await detailsProvider.progressDetails(of: dependency),
+                        ownIsThere: await setup.state(of: model).isUsable
+                    )
+                }
+            }
+            return (facts, details, await storage.freeBytes(), await removalNow())
         } use: {
-            (facts, details, freeBytes) = $0
+            (facts, details, freeBytes, removal) = $0
             hasLoaded = true
         }
+    }
+
+    /// What must be read before downloading both, or only the missing other one.
+    private static func sum(_ own: ModelFacts?, _ other: ModelFacts?, ownIsThere: Bool) -> ModelFacts? {
+        guard var own, let other, let first = other.downloadBytes, let second = own.downloadBytes else { return nil }
+        let one = SpeakerModels.name(ModelCatalogue.speakers)
+        if ownIsThere {
+            own.downloadBytes = first
+            own.purpose = String(localized: "Needs \(one). Downloads \(ModelSetupPresentation.bytes(first)) more.")
+            (own.source, own.revision, own.license, own.attribution) = (other.source, other.revision, other.license, other.attribution)
+            return own
+        }
+        own.downloadBytes = first + second
+        own.purpose += "\n" + String(localized: "Downloads \(one) (\(ModelSetupPresentation.bytes(first))) and Nemotron 3 (\(ModelSetupPresentation.bytes(second))).")
+        own.source = own.source + "\n" + other.source
+        own.revision = own.revision + ", " + other.revision
+        own.license = own.license + ", " + other.license
+        own.attribution = own.attribution + "\n" + other.attribution
+        return own
+    }
+
+    private static func sum(_ own: ModelProgressDetails?, _ other: ModelProgressDetails?, ownIsThere: Bool) -> ModelProgressDetails? {
+        guard var own, let other else { return nil }
+        if ownIsThere { return other }
+        own.stagedBytes += other.stagedBytes
+        own.totalBytes += other.totalBytes
+        own.neededBytes += other.neededBytes
+        return own
+    }
+
+    private func removalNow() async -> ModelRemoval {
+        var hasOther = false
+        var nemotron: ModelSetupState?
+        if writesSummaries {
+            hasOther = await isAppleAvailable()
+            for other in ModelCatalogue.summaryModels where other != model {
+                if await setup.state(of: other).isUsable { hasOther = true }
+            }
+        } else if model == ModelCatalogue.speakersNemotron {
+            hasOther = await setup.state(of: Self.speakers).isUsable
+        } else if model == Self.speakers {
+            nemotron = preferences.wantedSpeakerModel == ModelCatalogue.speakersNemotron
+                ? .verifying : await setup.state(of: ModelCatalogue.speakersNemotron)
+        }
+        return .of(
+            model, isChosen: isChosen, hasOtherChoice: hasOther, nemotron: nemotron,
+            isNemotronChosen: preferences.speakerModel == ModelCatalogue.speakersNemotron
+        )
     }
 
     /// - Parameter willDownload: called when the checks have let a download through,
@@ -316,14 +463,15 @@ final class ModelSetupModel {
             await refresh()
             guard gate == .allowed else { return }
             willDownload()
+            // An update repairs what is there and chooses nothing.
+            if action != .update, choosesWhenReady { want(model) }
             await install()
         case .cancel:
-            await setup.cancel(model)
+            unwant()
+            await cancelDownloads()
         case .checkFiles:
             if await isInUse() {
-                notice = findsSpeakers
-                    ? String(localized: "Finding speakers now. Wait until it finishes to check the models.")
-                    : String(localized: "Model is transcribing. Wait until it finishes to check it.")
+                notice = busyNotice(checking: true)
                 return
             }
             do {
@@ -332,18 +480,62 @@ final class ModelSetupModel {
                 }
             } catch { report(error) }
         case .remove, .deletePartial, .tryRemovingAgain:
-            if action != .deletePartial, await isInUse() {
-                notice = findsSpeakers
-                    ? String(localized: "Finding speakers now. Wait until it finishes to remove the models.")
-                    : String(localized: "Model is transcribing. Wait until it finishes to remove it.")
-                return
+            if action != .deletePartial {
+                if await isInUse() {
+                    notice = busyNotice(checking: false)
+                    return
+                }
+                removal = await removalNow()
+                if let blocked = removal.blocked {
+                    notice = blocked
+                    return
+                }
             }
+            unwant()
             do {
                 try await setup.remove(model)
+                if action != .deletePartial, removal.resetsChoice {
+                    if writesSummaries { ModelChoices.choose(.apple, preferences) } else { ModelChoices.chooseSpeakers(Self.speakers, preferences) }
+                }
                 // Setting them up again is a new start, with the switch on.
-                if findsSpeakers, action != .deletePartial { preferences.findsSpeakersAutomatically = true }
+                if model == Self.speakers, action != .deletePartial { preferences.findsSpeakersAutomatically = true }
             } catch { report(error) }
             await refresh()
+        }
+    }
+
+    private func busyNotice(checking: Bool) -> String {
+        if findsSpeakers {
+            return checking
+                ? String(localized: "Finding speakers now. Wait until it finishes to check the models.")
+                : String(localized: "Finding speakers now. Wait until it finishes to remove the models.")
+        }
+        if writesSummaries {
+            return checking
+                ? String(localized: "Making a summary now. Wait until it finishes to check the model.")
+                : String(localized: "Making a summary now. Wait until it finishes to remove the model.")
+        }
+        return checking
+            ? String(localized: "Model is transcribing. Wait until it finishes to check it.")
+            : String(localized: "Model is transcribing. Wait until it finishes to remove it.")
+    }
+
+    private func want(_ id: ModelID) {
+        if writesSummaries { preferences.wantedSummaryModel = id } else { preferences.wantedSpeakerModel = id }
+    }
+
+    /// Only the wish for this one: another download keeps its own.
+    private func unwant() {
+        if preferences.wantedSummaryModel == model { preferences.wantedSummaryModel = nil }
+        if let wanted = preferences.wantedSpeakerModel, SpeakerModels.needed(for: wanted).contains(model) {
+            preferences.wantedSpeakerModel = nil
+        }
+    }
+
+    private func cancelDownloads() async {
+        for id in [dependency, model].compactMap(\.self) {
+            problems.cancels[id, default: 0] += 1
+            await setup.cancel(id)
         }
     }
 
@@ -358,8 +550,12 @@ final class ModelSetupModel {
         }
         guard !restarting else { return }
         restarting = true
-        await setup.cancel(model)
-        let current = await setup.state(of: model)
+        await cancelDownloads()
+        var current = await setup.state(of: model)
+        if let dependency {
+            let other = await setup.state(of: dependency)
+            if !other.isUsable { current = other }
+        }
         restarting = false
         // It may have finished, or failed, in the meantime.
         guard current == .notInstalled || current == .updateRequired else { return }
@@ -368,15 +564,39 @@ final class ModelSetupModel {
 
     private func install() async {
         await detailsProvider.setMobileDataAllowed(preferences.allowCellularModelDownloads)
-        problems.errors[model] = nil
-        do {
-            try await setup.install(model)
-        } catch {
-            // Cancelling is no failure, and it may already have been followed by
-            // a new start.
-            if ModelSetupPresentation.problem(for: error) != nil { problems.errors[model] = error }
-            report(error)
+        let ids = [dependency, model].compactMap(\.self)
+        let cancels = ids.map { problems.cancels[$0, default: 0] }
+        for id in ids { problems.errors[id] = nil }
+        for id in ids {
+            let isLast = id == model
+            var current = await setup.state(of: id)
+            if !isLast, current.isUsable { continue }
+            // Already on its way from its own page: wait for it, and go on only if it arrived.
+            if !isLast, current.isBusy {
+                for await next in await setup.stateStream(of: id) where !next.isBusy || next.isUsable {
+                    current = next
+                    break
+                }
+                guard current.isUsable else { break }
+                continue
+            }
+            do {
+                try await setup.install(id)
+            } catch {
+                // Cancelling is no failure, and it may already have been followed by
+                // a new start.
+                if ModelSetupPresentation.problem(for: error) != nil {
+                    problems.errors[model] = error
+                    unwant()
+                }
+                report(error)
+                return
+            }
+            current = await setup.state(of: id)
+            if case .failed = current { unwant() }
+            guard current.isUsable, cancels == ids.map({ problems.cancels[$0, default: 0] }) else { return }
         }
+        await ModelChoices.adopt(preferences, models: setup)
     }
 
     /// Failures of a download are shown with the state. Only the rest is said here.
@@ -393,6 +613,17 @@ final class ModelSetupModel {
         for recording in recordings {
             switch await services.speakerService.jobState(for: recording.id) {
             case .preparing, .running: return true
+            default: continue
+            }
+        }
+        return false
+    }
+
+    static func isSummarising(services: AppServices) async -> Bool {
+        guard let recordings = try? await services.library.recordings() else { return false }
+        for recording in recordings {
+            switch await services.summaryService.jobState(for: recording.id) {
+            case .preparing, .running, .saving: return true
             default: continue
             }
         }

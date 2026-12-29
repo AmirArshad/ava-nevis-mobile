@@ -24,8 +24,32 @@ actor ScriptedModelStore: ModelSetupService, ModelSetupDetailsProviding {
     private(set) var checkCalls = 0
     private(set) var mobileDataAllowed: Bool?
     private let broadcaster = Broadcaster<ModelSetupState>()
+    /// With `separate`, each model has its own state.
+    private var separate: [ModelID: ModelSetupState]?
+    private var broadcasters: [ModelID: Broadcaster<ModelSetupState>] = [:]
+    private(set) var installed: [ModelID] = []
 
-    init(_ state: ModelSetupState = .notInstalled, staged: Int64 = 0) {
+    /// Without `separate`, one state for Parakeet and Community-1. The others are not set up.
+    private func isShared(_ model: ModelID) -> Bool {
+        separate == nil && (model == ModelCatalogue.parakeetV3 || model == ModelCatalogue.speakers)
+    }
+
+    private func broadcaster(of model: ModelID) -> Broadcaster<ModelSetupState> {
+        if isShared(model) { return broadcaster }
+        if let found = broadcasters[model] { return found }
+        let made = Broadcaster<ModelSetupState>()
+        broadcasters[model] = made
+        return made
+    }
+
+    func set(_ state: ModelSetupState, of model: ModelID) {
+        if isShared(model) { return set(state) }
+        separate = (separate ?? [:]).merging([model: state]) { $1 }
+        broadcaster(of: model).send(state)
+    }
+
+    init(_ state: ModelSetupState = .notInstalled, staged: Int64 = 0, separate: [ModelID: ModelSetupState]? = nil) {
+        self.separate = separate
         current = state
         idle = state == .updateRequired ? .updateRequired : .notInstalled
         // The real catalogue's facts: reading it needs no connection.
@@ -51,19 +75,26 @@ actor ScriptedModelStore: ModelSetupService, ModelSetupDetailsProviding {
     func set(_ state: ModelSetupState) { current = state; broadcaster.send(state) }
 
     func models() -> [ModelDescriptor] { (try? ModelCatalogue.bundled())?.models.map(\.descriptor) ?? [] }
-    func state(of model: ModelID) -> ModelSetupState { current }
-    func stateStream(of model: ModelID) -> AsyncStream<ModelSetupState> { broadcaster.stream(initial: current) }
+    func state(of model: ModelID) -> ModelSetupState {
+        isShared(model) ? current : separate?[model] ?? .notInstalled
+    }
+    func stateStream(of model: ModelID) -> AsyncStream<ModelSetupState> { broadcaster(of: model).stream(initial: state(of: model)) }
     func install(_ model: ModelID) async throws(ModelSetupError) {
         installCalls += 1
-        for state in installScript { set(state) }
+        installed.append(model)
+        for state in installScript { set(state, of: model) }
         if let installError { throw installError }
     }
-    func cancel(_ model: ModelID) { cancelCalls += 1; set(idle) }
+    func cancel(_ model: ModelID) {
+        cancelCalls += 1
+        if !isShared(model), state(of: model).isUsable { return }
+        set(idle, of: model)
+    }
     func remove(_ model: ModelID) async throws(ModelSetupError) {
         removeCalls += 1
         if let removeError { throw removeError }
         details?.stagedBytes = 0
-        set(.notInstalled)
+        set(.notInstalled, of: model)
     }
     func installedLocation(of model: ModelID) -> URL? { nil }
 
