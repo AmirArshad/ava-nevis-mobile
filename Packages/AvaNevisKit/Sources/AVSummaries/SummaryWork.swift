@@ -294,9 +294,28 @@ struct SummaryWork: Sendable {
 enum SpokenLanguage {
     /// From the words, and from what the transcript says when the words do not tell.
     static func of(_ source: SummarySource) -> String? {
-        let found = guess(sample(source.segments.lazy.map(\.text), characters: 20_000))
-        if let found, found.confidence > 0.65 { return found.language }
-        return source.language ?? found?.language
+        let text = sample(source.segments.lazy.map(\.text), characters: 20_000)
+        return chosen(source.language, over: guess(text), letters: withoutRepeats(text).count(where: \.isLetter))
+    }
+
+    /// The words win over what the transcript says only when they are clear: a recording can have
+    /// been transcribed with the wrong setting, but a guess from a few words, or between two close
+    /// languages, is worth less than what the person chose.
+    static func chosen(_ transcript: String?, over found: (language: String, confidence: Double)?, letters: Int) -> String? {
+        guard let transcript, let found else { return transcript ?? found?.language }
+        if isSame(transcript, found.language) { return found.language }
+        let isClear = areClose(transcript, found.language)
+            ? letters >= 1000 && found.confidence > 0.95
+            : found.confidence > (letters >= 200 ? 0.65 : 0.9)
+        return isClear ? found.language : transcript
+    }
+
+    /// Languages that are taken for each other. Persian and Urdu are not among them: `guess` tells
+    /// those by their letters.
+    private static let close = [["da", "no", "sv"], ["hr", "sr", "bs", "sl"], ["cs", "sk"], ["id", "ms"], ["es", "gl", "ca"], ["pt", "gl"], ["bg", "mk"], ["hi", "mr", "ne"]]
+
+    private static func areClose(_ one: String, _ other: String) -> Bool {
+        close.contains { group in group.contains { isSame($0, one) } && group.contains { isSame($0, other) } }
     }
 
     /// The first characters of the texts with spaces between them, without putting together
@@ -342,10 +361,14 @@ enum SpokenLanguage {
     static func guess(_ text: String) -> (language: String, confidence: Double)? {
         let recognizer = NLLanguageRecognizer()
         recognizer.processString(withoutRepeats(text))
-        guard let best = recognizer.languageHypotheses(withMaximum: 1).first else { return nil }
-        // The system takes Persian for Arabic with full confidence. The letters tell.
-        if best.key == .arabic, text.count(where: { "پچژگکی".contains($0) }) > text.count(where: { "كيىة".contains($0) }) {
-            return ("fa", best.value)
+        let found = recognizer.languageHypotheses(withMaximum: 3)
+        guard let best = found.max(by: { $0.value < $1.value }) else { return nil }
+        // The system knows no Persian and takes it for Arabic or for Urdu, with full confidence. The
+        // letters tell: hardly a sentence of Urdu does without one of these.
+        if best.key == .arabic || best.key == .urdu, text.count(where: { "پچژگکی".contains($0) }) > text.count(where: { "كيىة".contains($0) }) {
+            let urdu = text.count(where: { "ٹڈڑںےہھ".contains($0) })
+            let isUrdu = urdu * 50 > text.count(where: \.isLetter)
+            return (isUrdu ? "ur" : "fa", min(1, (found[.arabic] ?? 0) + (found[.urdu] ?? 0)))
         }
         return (best.key.rawValue, best.value)
     }
