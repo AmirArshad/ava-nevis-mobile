@@ -25,4 +25,4 @@ It opens no connection: the package has no RPC backend, and nothing here loads a
 
 1. Change `VERSION`, `SIZE` and `SHA256` in `scripts/llama.sh`, and the table above.
 2. Compare the licence texts with `LICENSE`, `licenses` and `vendor` of the new source.
-3. Run `scripts/test.sh host LlamaKit`, `scripts/build.sh` and the trial with the real models (`RealSummaryModelTrial`).
+3. Run `scripts/test.sh host AVSummariesTests`, `scripts/build.sh` and the trial with the real models (`RealSummaryModelTrial` in `AVSummariesTests`).

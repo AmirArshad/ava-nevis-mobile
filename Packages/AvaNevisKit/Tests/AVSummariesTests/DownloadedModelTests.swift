@@ -3,7 +3,6 @@ import AVModels
 @testable import AVSummaries
 import Foundation
 import LlamaKit
-import LlamaKitNotices
 import Testing
 
 /// The files of a model that is set up, or not.
@@ -164,7 +163,10 @@ private actor StandInEngine: LanguageEngine {
     }
 
     @Test func theLicences() throws {
-        for library in LlamaKitNotices.libraries { #expect(try LlamaKitNotices.text(for: library).count > 100, "\(library)") }
+        let notices = try SummaryLibraryNotice.all()
+        #expect(notices.first?.name == "llama.cpp")
+        #expect(notices.first?.text.contains("MIT License") == true)
+        for notice in notices { #expect(notice.text.count > 100, "\(notice.name)") }
     }
 }
 
