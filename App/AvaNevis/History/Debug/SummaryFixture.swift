@@ -1,5 +1,6 @@
 #if DEBUG
 import AVCore
+import AVModels
 import Foundation
 
 /// Summaries for looking at every state of their page. All of it is made up.
@@ -11,6 +12,21 @@ actor SummaryFixture: SummaryLibrary, SummaryService {
         case summarypreparing, summaryrunning, summarybusy, summaryrecording, summarypaused, summarysaving, summaryfailed
         case summaryold, summarydesktop, summaryboth, summaryunread, summaryfa
         case summarydelete, summarybeside, summaryagain
+        /// Apple's model declined: one or two downloaded models ready.
+        case summaryrefused, summaryrefusedtwo
+        /// A downloaded model is chosen: ready, or gone.
+        case summarydownloaded, summarymissing
+
+        var ready: [ModelID] {
+            switch self {
+            case .summaryrefused, .summarydownloaded: [ModelCatalogue.summaryGemma]
+            case .summaryrefusedtwo: ModelCatalogue.summaryModels
+            default: []
+            }
+        }
+        var writer: SummaryWriter {
+            self == .summarydownloaded || self == .summarymissing ? .downloaded(ModelCatalogue.summaryGemma) : .apple
+        }
     }
 
     private let state: State
@@ -50,7 +66,7 @@ actor SummaryFixture: SummaryLibrary, SummaryService {
         case .summaryrecording: .waiting(.recording)
         case .summarypaused: .waiting(.appNotActive)
         case .summarysaving: .saving
-        case .summaryfailed: .failed(.refused)
+        case .summaryfailed, .summaryrefused, .summaryrefusedtwo: .failed(.refused)
         default: nil
         }
     }
@@ -82,6 +98,7 @@ actor SummaryFixture: SummaryLibrary, SummaryService {
         case .summarygetting: .notReady
         case .summarypersian, .summaryfa: .unsupportedLanguage("fa")
         case .summarylittle: .tooLittleSpeech
+        case .summarymissing: .needsSetup
         default: .ready
         }
     }

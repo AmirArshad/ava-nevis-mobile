@@ -1,5 +1,6 @@
 #if DEBUG
 import AVCore
+import AVModels
 import SwiftUI
 
 /// Shows one scripted screen. Launch with `-SettingsPreview <page>`; the root
@@ -14,6 +15,12 @@ struct SettingsDebugHost: View {
         case consent, storage, waiting, downloading, verifying, preparing, failed, partial, ready, update, updatepartial
         /// The models that find speakers.
         case speakers, speakersready
+        /// The second speaker model: alone, with Community-1 already there, chosen.
+        case nemotron, nemotronmore, nemotronchosen
+        /// The chooser of the summary model: nothing set up, one ready and chosen, too little memory.
+        case summarymodels, summarymodelsready, summarymodelslow
+        /// The setup of one summary model: to agree to, downloading, chosen.
+        case summaryconsent, summarydownload, summarychosen
         case speech, speechlanguage, speechprogress, speechready
         case firstlaunch, firstbackup, firstchoice
         case lock, lockrecording
@@ -69,7 +76,11 @@ struct SettingsDebugHost: View {
                     finished = true
                 }
             }
-        case .speakers, .speakersready: NavigationStack { SpeakerSetupScreen() }
+        case .speakers, .speakersready, .nemotronchosen: NavigationStack { SpeakerSetupScreen() }
+        case .nemotron, .nemotronmore: NavigationStack { ModelChoicePage(model: ModelCatalogue.speakersNemotron) }
+        case .summarymodels, .summarymodelsready: NavigationStack { SummaryModelScreen(fit: .fits) }
+        case .summarymodelslow: NavigationStack { SummaryModelScreen(fit: .tooLittleMemory) }
+        case .summaryconsent, .summarydownload, .summarychosen: NavigationStack { ModelChoicePage(model: ModelCatalogue.summaryGemma) }
         case .lock, .lockrecording: SettingsScreen().appLock()
         case .lockreturn:
             SettingsScreen()
@@ -105,7 +116,20 @@ struct SettingsDebugHost: View {
                 $0.transcriptionEngine = .parakeetV3
                 $0.transcriptionLanguage = "fa"
             }
-        case .consent, .speakers: return SettingsScript()
+        case .consent, .speakers, .nemotron, .summarymodels, .summarymodelslow, .summaryconsent: return SettingsScript()
+        case .nemotronmore: return SettingsScript(models: ScriptedModelStore(separate: [ModelCatalogue.speakers: .ready]))
+        case .nemotronchosen:
+            return SettingsScript(models: ScriptedModelStore(separate: [
+                ModelCatalogue.speakers: .ready, ModelCatalogue.speakersNemotron: .ready,
+            ])) { $0.speakerModel = ModelCatalogue.speakersNemotron }
+        case .summarydownload:
+            return SettingsScript(models: ScriptedModelStore(separate: [
+                ModelCatalogue.summaryGemma: .downloading(receivedBytes: 1_800_000_000, totalBytes: 4_590_807_392, fraction: 0.39),
+            ]))
+        case .summarymodelsready, .summarychosen:
+            return SettingsScript(models: ScriptedModelStore(separate: [ModelCatalogue.summaryGemma: .ready])) {
+                $0.summaryWriter = .downloaded(ModelCatalogue.summaryGemma)
+            }
         case .storage: return SettingsScript(storage: ScriptedStorage(free: 640_000_000))
         case .waiting: return SettingsScript(models: ScriptedModelStore(.waiting(.waitingForWiFi)))
         case .downloading:

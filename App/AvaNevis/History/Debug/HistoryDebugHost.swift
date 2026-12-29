@@ -68,7 +68,15 @@ struct HistoryDebugHost: View {
     private let summary = UserDefaults.standard.string(forKey: "HistoryPreview").flatMap(SummaryFixture.State.init)
     private let speakers = UserDefaults.standard.string(forKey: "HistoryPreview").flatMap(SpeakerFixture.State.init)
     /// The setup of the speaker models, opened from a transcript.
-    @State private var script = SettingsScript()
+    @State private var script = HistoryDebugHost.makeScript()
+
+    private static func makeScript() -> SettingsScript {
+        let summary = UserDefaults.standard.string(forKey: "HistoryPreview").flatMap(SummaryFixture.State.init)
+        let ready = (summary?.ready ?? []).map { ($0, ModelSetupState.ready) }
+        return SettingsScript(models: summary == nil ? ScriptedModelStore() : ScriptedModelStore(separate: Dictionary(uniqueKeysWithValues: ready))) {
+            $0.summaryWriter = summary?.writer ?? .apple
+        }
+    }
 
     var body: some View {
         Group {
@@ -85,8 +93,8 @@ struct HistoryDebugHost: View {
                 .environment(fixture.services)
                 .environment(fixture.attention)
                 .environment(host)
-                .environment(speakers == nil ? nil : script.dependencies)
-                .environment(speakers == nil ? nil : script.preferences)
+                .environment(speakers == nil && summary == nil ? nil : script.dependencies)
+                .environment(speakers == nil && summary == nil ? nil : script.preferences)
             } else if let problem {
                 Text(verbatim: problem)
             } else {
@@ -103,7 +111,7 @@ struct HistoryDebugHost: View {
                     kept: page.kept, listFails: page == .attentionfailed, exportHangs: page == .attentionexport,
                     handmade: page.isHandmade,
                     tags: page == .tagged || page == .taggeddetail,
-                    summary: summary, speakers: speakers, models: speakers == nil ? nil : script.models
+                    summary: summary, speakers: speakers, models: speakers == nil && summary == nil ? nil : script.models
                 )
             } catch { problem = "\(error)" }
             await Self.scroll(by: UserDefaults.standard.double(forKey: "HistoryScroll"))

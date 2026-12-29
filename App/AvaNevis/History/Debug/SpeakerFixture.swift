@@ -16,6 +16,8 @@ actor SpeakerFixture: SpeakerService {
         case speakersname, speakersnamed, speakersnamelong
         /// A longer one. With `-HistoryScroll 900` it is being read when its speakers are found.
         case speakersarrive
+        /// As many as the second model can tell apart.
+        case speakerslimit
 
         var isSetUp: Bool { ![.speakersoffer, .speakersnew].contains(self) }
     }
@@ -50,6 +52,7 @@ actor SpeakerFixture: SpeakerService {
         switch state {
         case .speakers5: 5
         case .speakers9: 9
+        case .speakerslimit: 8
         case .speakersone, .speakersdetails: 1
         case .speakersnone: 0
         default: 2
@@ -61,8 +64,9 @@ actor SpeakerFixture: SpeakerService {
         try await library.saveTranscript(Transcript(segments: Self.segments(state), language: state == .speakersfa ? "fa" : "en", duration: 62, engineRun: run), for: id)
         switch state {
         case .speakers, .speakers5, .speakers9, .speakersfa, .speakersdesktop, .speakersone, .speakersnone, .speakersdetails,
-             .speakersagain, .speakersagainrunning, .speakersremove, .speakersname, .speakersnamed, .speakersnamelong:
-            try await save(voices, for: id, model: state == .speakersdesktop ? "speakrs-community1-vbx" : SpeakerEngineName.model)
+             .speakersagain, .speakersagainrunning, .speakersremove, .speakersname, .speakersnamed, .speakersnamelong, .speakerslimit:
+            try await save(voices, for: id, model: state == .speakersdesktop ? "speakrs-community1-vbx"
+                : state == .speakerslimit ? "fluidaudio-nemotron-3-diarization" : SpeakerEngineName.model)
         default: return
         }
         let names: [String] = switch state {
