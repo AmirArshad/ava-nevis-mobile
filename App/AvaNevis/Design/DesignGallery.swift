@@ -11,7 +11,8 @@ struct DesignGallery: View {
         var title: String {
             switch self {
             case .noAudio: "No audio arriving"
-            case .empty: "Empty history"
+            case .history: "Library"
+            case .empty: "Empty library"
             case .reminder: "Recording reminder"
             case .models: "Model choices"
             default: rawValue.capitalized

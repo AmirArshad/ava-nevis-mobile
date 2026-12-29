@@ -71,7 +71,7 @@ enum AttentionWording {
         case .libraryUnavailable:
             entry = AttentionEntry(
                 title: String(localized: "Recording may already be saved"), facts: "",
-                reason: String(localized: "Library unreadable, so this isn’t offered as unsaved and can’t be deleted yet."),
+                reason: String(localized: "The library is unreadable, so this isn’t offered as unsaved and can’t be deleted yet."),
                 place: capture.canExportRawAudio ? nil : place(capture.location, device: device)
             )
         }

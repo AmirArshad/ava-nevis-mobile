@@ -1374,9 +1374,6 @@
     "Library" : {
 
     },
-    "Library unreadable, so this isn’t offered as unsaved and can’t be deleted yet." : {
-
-    },
     "Licence" : {
 
     },
@@ -2633,6 +2630,9 @@
 
     },
     "The library file is damaged. A copy was kept. %@" : {
+
+    },
+    "The library is unreadable, so this isn’t offered as unsaved and can’t be deleted yet." : {
 
     },
     "The list below may be out of date. Try again in a moment." : {
