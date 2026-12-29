@@ -9,7 +9,7 @@ import Testing
     }
 
     private func temporaryFile() -> URL {
-        FileManager.default.temporaryDirectory.appendingPathComponent("AVModelsTests-\(UUID().uuidString)")
+        scratchFolder.appendingPathComponent("AVModelsTests-\(UUID().uuidString)")
     }
 
     @Test func aRedirectAfterTheAttemptEndedChangesNothing() throws {

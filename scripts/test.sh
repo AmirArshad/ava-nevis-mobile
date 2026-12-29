@@ -16,6 +16,8 @@
 # AVANEVIS_DERIVED_DATA  where build products go (default: build/DerivedData)
 # AVANEVIS_TIME_LIMIT    seconds before a build or test command that hangs is
 #                        stopped, exit code 124 (default: 1800)
+# AVANEVIS_TEST_DISK     0: the package tests use the normal disk, not a RAM disk
+#                        (scripts/with-test-disk.py)
 #
 # Neither run proves anything about real audio, models, memory or background
 # behaviour. Those need a device.
@@ -25,11 +27,17 @@ set -eu
 mode="${1:-all}"
 [ $# -gt 0 ] && shift
 
+# Runs a command of the package's tests with their folders on a RAM disk, within
+# the time limit.
+package_tests() {
+    limited python3 "$REPO_ROOT/scripts/with-test-disk.py" "$@"
+}
+
 run_host() {
     if [ $# -gt 0 ]; then
-        limited swift test --package-path "$PACKAGE_DIR" --disable-keychain --disable-index-store --filter "$1"
+        package_tests swift test --package-path "$PACKAGE_DIR" --disable-keychain --disable-index-store --filter "$1"
     else
-        limited swift test --package-path "$PACKAGE_DIR" --disable-keychain --disable-index-store
+        package_tests swift test --package-path "$PACKAGE_DIR" --disable-keychain --disable-index-store
     fi
 }
 
@@ -85,7 +93,7 @@ run_sim_half() {
     # The package's tests, on iOS this time. All of them: leaving out the targets
     # without code for iOS only would save a few seconds of about four minutes.
     # No subshell around it: with-limit.py stops the run when this script is stopped.
-    limited sh -c 'cd "$1" && shift && exec "$@"' sh "$PACKAGE_DIR" xcodebuild test -quiet \
+    package_tests sh -c 'cd "$1" && shift && exec "$@"' sh "$PACKAGE_DIR" xcodebuild test -quiet \
         -scheme AvaNevisKit-Package \
         -destination "platform=iOS Simulator,name=$SIMULATOR" \
         -derivedDataPath "$DERIVED_DATA-package" \

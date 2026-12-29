@@ -403,7 +403,7 @@ private final class WatchedDisk: @unchecked Sendable {
 
     private func copied(_ body: (CaptureFolder) throws -> Void) {
         guard let place else { return }
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("review-\(UUID().uuidString)")
+        let root = scratchFolder.appendingPathComponent("review-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
         do {
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

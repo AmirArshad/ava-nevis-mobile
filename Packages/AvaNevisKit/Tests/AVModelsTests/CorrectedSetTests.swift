@@ -8,7 +8,7 @@ import Testing
 @Suite(.timeLimit(.minutes(1))) struct PinnedHashTests {
     /// The lock file still records a blob ID. It must not decide anything.
     @Test func onlyTheSHA256Decides() async throws {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("AVModelsTests-\(UUID().uuidString)")
+        let url = scratchFolder.appendingPathComponent("AVModelsTests-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: url) }
         let files = ModelFiles(directories: AppDirectories(root: url, exports: url))
         // Longer than one reading step.

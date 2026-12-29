@@ -40,6 +40,11 @@ extension FileRecordingLibrary {
     func deleteAllRecentlyDeleted() throws { try deletePermanently(recentlyDeleted().map(\.id)) }
 }
 
+/// Where the tests make their folders: scripts/test.sh names a folder on a RAM disk
+/// in `AVANEVIS_TEST_FOLDER`, as they mostly wait for a real disk.
+let scratchFolder = ProcessInfo.processInfo.environment["AVANEVIS_TEST_FOLDER"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+    ?? FileManager.default.temporaryDirectory
+
 /// A clock that stands still until a test moves it.
 final class TestTime: @unchecked Sendable {
     private let lock = NSLock()
@@ -61,7 +66,7 @@ final class TestLibrary: Sendable {
     static let clock = Date(timeIntervalSince1970: 1_798_209_000)
 
     init() throws {
-        base = FileManager.default.temporaryDirectory.appendingPathComponent("AVLibraryTests-\(UUID().uuidString)")
+        base = scratchFolder.appendingPathComponent("AVLibraryTests-\(UUID().uuidString)")
         directories = AppDirectories(root: base.appendingPathComponent("AvaNevis"), exports: base.appendingPathComponent("Exports"))
         try FileManager.default.createDirectory(at: directories.recordings, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: directories.captures, withIntermediateDirectories: true)

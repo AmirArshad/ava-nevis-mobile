@@ -311,12 +311,138 @@ build elsewhere 0 "$ok" OBJROOT=/x ARCHS=arm64 -arch arm64 -destination-timeout 
 
 # test.sh, with tests of the scripts that hang.
 mkdir -p "$tmp/hanging/scripts" "$tmp/hanging/bin"
-cp "$scripts/test.sh" "$scripts/common.sh" "$scripts/with-limit.py" "$tmp/hanging/scripts"
+cp "$scripts/test.sh" "$scripts/common.sh" "$scripts/with-limit.py" "$scripts/with-test-disk.py" "$tmp/hanging/scripts"
 printf '#!/bin/sh\nsleep 20\n' >"$tmp/hanging/scripts/test-scripts.sh"
 printf '#!/bin/sh\nexit 0\n' >"$tmp/hanging/bin/swift"
 chmod +x "$tmp/hanging/scripts/test-scripts.sh" "$tmp/hanging/bin/swift"
 expect "test.sh stops tests of the scripts that hang" 124 "" env PATH="$tmp/hanging/bin:$PATH" \
     AVANEVIS_TIME_LIMIT=1 "$tmp/hanging/scripts/test.sh" host
+
+# with-test-disk.py, with stand-ins for the disk tools: no disk is made. They write
+# down every call, and `hdiutil info` and `diskutil info` answer from files.
+mkdir -p "$tmp/disk/bin"
+cat >"$tmp/disk/bin/hdiutil" <<'EOF'
+#!/bin/sh
+echo "hdiutil $*" >>"$DISK_LOG"
+case "$1" in
+    attach) [ "${ATTACH_FAILS:-}" != 1 ] || { echo "hdiutil: attach failed" >&2; exit 1; }; echo "/dev/disk90   " ;;
+    detach) [ "${DETACH_FAILS:-}" != 1 ] || { echo "hdiutil: resource busy" >&2; exit 16; } ;;
+    info) cat "$DISK_INFO/images" 2>/dev/null || echo '<plist version="1.0"><dict><key>images</key><array/></dict></plist>' ;;
+esac
+EOF
+cat >"$tmp/disk/bin/diskutil" <<'EOF'
+#!/bin/sh
+echo "diskutil $*" >>"$DISK_LOG"
+[ "$1" = info ] || exit 0
+cat "$DISK_INFO/${3##*/}" 2>/dev/null || exit 1
+EOF
+printf '#!/bin/sh\necho "newfs_apfs $*" >>"$DISK_LOG"\n' >"$tmp/disk/bin/newfs_apfs"
+chmod +x "$tmp/disk/bin/hdiutil" "$tmp/disk/bin/diskutil" "$tmp/disk/bin/newfs_apfs"
+export DISK_LOG="$tmp/disk/log" DISK_INFO="$tmp/disk/info"
+# Whatever the caller has set must not count here.
+unset AVANEVIS_TEST_DISK ATTACH_FAILS DETACH_FAILS
+
+new_run() {
+    rm -rf "$DISK_INFO" "$tmp/disk/tmp"
+    mkdir "$DISK_INFO" "$tmp/disk/tmp"
+    : >"$DISK_LOG"
+}
+
+with_stand_ins() { # command
+    env PATH="$tmp/disk/bin:$PATH" TMPDIR="$tmp/disk/tmp" "$@"
+}
+
+on_disk() { # case name, exit code, text, command for with-test-disk.py
+    name="$1" code="$2" text="$3"
+    shift 3
+    new_run
+    expect "with-test-disk.py: $name" "$code" "$text" with_stand_ins "$scripts/with-test-disk.py" "$@"
+}
+
+# What the disk tools were asked: the number of lines of their log with a text.
+logged() { # case name, number, text
+    cases=$((cases + 1))
+    number="$(grep -c -e "$3" "$DISK_LOG" || true)"
+    [ "$number" -ne "$2" ] || return 0
+    echo "test-scripts: FAILED: with-test-disk.py: $1 ($number lines with \"$3\", expected $2)" >&2
+    sed 's/^/    /' "$DISK_LOG" >&2
+    failures=$((failures + 1))
+}
+folder_gone() { # case name
+    expect "with-test-disk.py: $1" 0 gone sh -c '[ -z "$(ls -A "$1")" ] && echo gone' sh "$tmp/disk/tmp"
+}
+
+on_disk "the command finds the folder, also in the simulator" 0 "same avanevis-test-" \
+    sh -c '[ -d "$AVANEVIS_TEST_FOLDER" ] && [ "$AVANEVIS_TEST_FOLDER" = "$TEST_RUNNER_AVANEVIS_TEST_FOLDER" ] && echo "same ${AVANEVIS_TEST_FOLDER##*/}"'
+logged "the disk is mounted out of sight" 1 "diskutil mount nobrowse -mountPoint"
+logged "the disk is removed after success" 1 "hdiutil detach /dev/disk90"
+folder_gone "no folder is left after success"
+
+on_disk "the exit code is passed on" 7 ran sh -c 'echo ran; exit 7'
+logged "the disk is removed after a failure" 1 "hdiutil detach /dev/disk90"
+folder_gone "no folder is left after a failure"
+
+on_disk "stopped by TERM" 143 ran sh -c 'echo ran; kill -TERM $PPID; exec sleep 20'
+logged "the disk is removed after TERM" 1 "hdiutil detach /dev/disk90"
+
+on_disk "a command that ignores TERM is ended" 143 ran sh -c 'trap "" TERM; echo ran; kill -TERM $PPID; exec sleep 20'
+logged "the disk is removed from under it" 1 "hdiutil detach /dev/disk90"
+
+# Inside with-limit.py, as test.sh runs it.
+new_run
+expect "with-test-disk.py: the time limit" 124 "stopped after 2 seconds" \
+    with_stand_ins "$scripts/with-limit.py" 2 "$scripts/with-test-disk.py" sleep 30
+logged "the disk is removed after the time limit" 1 "hdiutil detach /dev/disk90"
+folder_gone "no folder is left after the time limit"
+
+export ATTACH_FAILS=1
+on_disk "without a disk the command runs all the same" 0 "folder: none" sh -c 'echo "folder: ${AVANEVIS_TEST_FOLDER:-none}"'
+on_disk "a disk that cannot be made is said" 3 "no RAM disk, the tests run on the normal disk" sh -c 'exit 3'
+unset ATTACH_FAILS
+
+export AVANEVIS_TEST_DISK=0
+on_disk "switched off" 0 "folder: none" sh -c 'echo "folder: ${AVANEVIS_TEST_FOLDER:-none}"'
+logged "switched off, no disk tool is called" 0 " "
+unset AVANEVIS_TEST_DISK
+
+export DETACH_FAILS=1
+on_disk "a disk that stays is reported and the exit code kept" 5 "is still there" sh -c 'exit 5'
+logged "removing it was forced in the end" 1 "hdiutil detach /dev/disk90 -force"
+unset DETACH_FAILS
+
+# Disks that are there at the start. Of five, only one is ours and left over.
+image() { # image path, devices
+    printf '<dict><key>image-path</key><string>%s</string><key>system-entities</key><array>' "$1"
+    shift
+    for device in "$@"; do printf '<dict><key>dev-entry</key><string>/dev/%s</string></dict>' "$device"; done
+    printf '</array></dict>'
+}
+volume() { # device, volume name, physical disk
+    printf '<plist version="1.0"><dict><key>VolumeName</key><string>%s</string><key>APFSPhysicalStores</key><array><dict><key>APFSPhysicalStore</key><string>%s</string></dict></array></dict></plist>' \
+        "$2" "$3" >"$DISK_INFO/$1"
+}
+new_run
+{
+    printf '<plist version="1.0"><dict><key>images</key><array>'
+    image ram://100 disk20 disk21s1
+    image ram://100 disk30 disk31s1
+    image ram://100 disk40 disk41s1
+    image /some/file.dmg disk50 disk51s1
+    image ram://100 disk60 disk61s1
+    printf '</array></dict></plist>'
+} >"$DISK_INFO/images"
+# No process has this number.
+volume disk21s1 avanevis-test-99999999-0a1b disk20
+# The process of this one runs.
+volume disk31s1 "avanevis-test-$$-0a1b" disk30
+volume disk41s1 Untitled disk40
+volume disk51s1 avanevis-test-99999999-0a1b disk50
+# Its disk is not a part of the image.
+volume disk61s1 avanevis-test-99999999-0a1b disk0
+expect "with-test-disk.py: a disk left over is looked for" 0 ran with_stand_ins "$scripts/with-test-disk.py" echo ran
+logged "the disk of a run that is gone is removed" 1 "hdiutil detach /dev/disk20$"
+logged "and no other but this run's own" 2 "hdiutil detach"
+unset DISK_LOG DISK_INFO
 
 echo "test-scripts: $((cases - failures)) of $cases cases passed"
 [ "$failures" -eq 0 ]

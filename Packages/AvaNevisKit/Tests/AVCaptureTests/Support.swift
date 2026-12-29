@@ -361,6 +361,11 @@ final class Launches: @unchecked Sendable {
     }
 }
 
+/// Where the tests make their folders: scripts/test.sh names a folder on a RAM disk
+/// in `AVANEVIS_TEST_FOLDER`, as they mostly wait for a real disk.
+let scratchFolder = ProcessInfo.processInfo.environment["AVANEVIS_TEST_FOLDER"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+    ?? FileManager.default.temporaryDirectory
+
 /// One set of folders and doubles; several recorders can live on it in turn.
 final class Bench: Sendable {
     let root: URL
@@ -374,7 +379,7 @@ final class Bench: Sendable {
 
     init(source: SyntheticAudioSource = SyntheticAudioSource()) {
         self.source = source
-        root = FileManager.default.temporaryDirectory.appendingPathComponent("capture-tests-\(UUID().uuidString)")
+        root = scratchFolder.appendingPathComponent("capture-tests-\(UUID().uuidString)")
     }
 
     deinit { try? FileManager.default.removeItem(at: root) }

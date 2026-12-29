@@ -19,7 +19,7 @@ private final class RealBench: Sendable {
     let launches = Launches()
 
     init(copyOf other: URL? = nil) throws {
-        root = FileManager.default.temporaryDirectory.appendingPathComponent("real-pipeline-\(UUID().uuidString)")
+        root = scratchFolder.appendingPathComponent("real-pipeline-\(UUID().uuidString)")
         if let other {
             try FileManager.default.copyItem(at: other, to: root)
         } else {

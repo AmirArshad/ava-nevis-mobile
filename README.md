@@ -54,6 +54,8 @@ scripts/test.sh         # all tests: on the Mac, then in the simulator
 scripts/test.sh host    # package tests on the Mac only (fast)
 ```
 
+The package tests keep their files on a RAM disk, which is removed afterwards (`AVANEVIS_TEST_DISK=0` switches it off).
+
 The scripts use the full Xcode even when `xcode-select` points elsewhere, and they never ask the keychain for credentials, so they can run unattended.
 
 ### Run on an iPhone or iPad

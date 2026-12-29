@@ -4,6 +4,11 @@ import CryptoKit
 import Foundation
 import Testing
 
+/// Where the tests make their folders: scripts/test.sh names a folder on a RAM disk
+/// in `AVANEVIS_TEST_FOLDER`, as they mostly wait for a real disk.
+let scratchFolder = ProcessInfo.processInfo.environment["AVANEVIS_TEST_FOLDER"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+    ?? FileManager.default.temporaryDirectory
+
 struct SimulatedCrash: Error {}
 
 /// A temporary app container, a loopback server and a small pinned model on it.
@@ -22,7 +27,7 @@ final class Rig: Sendable {
     let hasArrived: @Sendable (Int) -> Bool
 
     init() async throws {
-        root = FileManager.default.temporaryDirectory.appendingPathComponent("AVModelsTests-\(UUID().uuidString)")
+        root = scratchFolder.appendingPathComponent("AVModelsTests-\(UUID().uuidString)")
         directories = AppDirectories(root: root.appendingPathComponent("app"), exports: root.appendingPathComponent("exports"))
         let partials = directories.modelStaging.appendingPathComponent("test-model")
         hasArrived = { count in
