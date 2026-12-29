@@ -73,10 +73,11 @@ let package = Package(
         .testTarget(name: "AVSharedFilesTests", dependencies: ["AVSharedFiles", "AVCore"]),
 
         // Summaries of transcripts with the system's on-device model or a downloaded one.
-        .target(name: "AVSummaries", dependencies: ["AVCore", .product(name: "LlamaKit", package: "LlamaKit")]),
+        .target(name: "AVSummaries", dependencies: [
+            "AVCore", .product(name: "LlamaKit", package: "LlamaKit"), .product(name: "LlamaKitNotices", package: "LlamaKit"),
+        ]),
         .testTarget(name: "AVSummariesTests", dependencies: [
-            "AVSummaries", "AVLibrary", "AVModels", "AVCore",
-            .product(name: "LlamaKit", package: "LlamaKit"), .product(name: "LlamaKitNotices", package: "LlamaKit"),
+            "AVSummaries", "AVLibrary", "AVModels", "AVCore", .product(name: "LlamaKit", package: "LlamaKit"),
         ]),
 
         // Who speaks when, found on the device.
