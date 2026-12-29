@@ -317,8 +317,27 @@ actor TranscriptionDouble: TranscriptionService {
         availabilities = Dictionary(uniqueKeysWithValues: engines.map { ($0.0.id, $0.1) })
     }
 
-    func engines() -> [EngineDescriptor] { descriptors }
-    func availability(of engine: EngineID, language: String?) -> EngineAvailability { availabilities[engine] ?? .ready }
+    private var heldQuestions: Set<EngineID?> = []
+    private var questions: [EngineID?: CheckedContinuation<Void, Never>] = [:]
+    /// The next question about this engine, `nil`: about which there are, is answered only
+    /// after `answer(_:)`.
+    func hold(_ engine: EngineID?) { heldQuestions.insert(engine) }
+    func isAsked(_ engine: EngineID?) -> Bool { questions[engine] != nil }
+    func answer(_ engine: EngineID?) { questions.removeValue(forKey: engine)?.resume() }
+    private func wait(_ engine: EngineID?) async {
+        guard heldQuestions.remove(engine) != nil else { return }
+        await withCheckedContinuation { questions[engine] = $0 }
+    }
+    func set(_ availability: EngineAvailability, of engine: EngineID) { availabilities[engine] = availability }
+
+    func engines() async -> [EngineDescriptor] {
+        await wait(nil)
+        return descriptors
+    }
+    func availability(of engine: EngineID, language: String?) async -> EngineAvailability {
+        await wait(engine)
+        return availabilities[engine] ?? .ready
+    }
     func enqueue(_ id: RecordingID, request: TranscriptionRequest) throws(TranscriptionError) {
         calls.append("enqueue \(id) \(request.engine)")
         requests.append(request)

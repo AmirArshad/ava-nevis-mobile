@@ -25,6 +25,27 @@ import Testing
         #expect(await queue.enqueued.isEmpty)
     }
 
+    /// Chosen while the recording was being saved, or in Library since.
+    @Test(arguments: [nil, TranscriptionRequest(engine: .unassigned, language: "ja"), TranscriptionRequest(engine: .parakeetV3, language: "de")])
+    func whatTheQueueKnowsToBeNewerCounts(saved: TranscriptionRequest?) async {
+        let french = TranscriptionRequest(engine: .parakeetV3, language: "fr")
+        await queue.set(newest: french)
+        #expect(await run(sample("a", request: saved)) == .queued(engine: "Parakeet v3", state: .waiting(.queued)))
+        #expect(await queue.requests == [french])
+        await queue.set(newest: TranscriptionRequest(engine: .unassigned, language: "zu"))
+        #expect(await run(sample("a", request: saved)) == .noEngine)
+        #expect(await queue.requests.count == 1)
+    }
+
+    @Test func thePlanBlamesNoLanguageThatMayBeTaken() async {
+        let handoff = TranscriptionHandoff(library: LibraryDouble(), transcription: queue)
+        let japanese = TranscriptionRequest(engine: .unassigned, language: "ja")
+        #expect(await handoff.plan(for: japanese, table: EngineTable(apple: nil)) == .checkingLanguage)
+        #expect(await handoff.plan(for: japanese, table: EngineTable(apple: [])) == .unsupportedLanguage("ja"))
+        // Somebody wanted no engine.
+        #expect(await handoff.plan(for: TranscriptionRequest(engine: .unassigned, language: "de"), table: EngineTable(apple: [])) == .noLanguage)
+    }
+
     @Test func theOptionsHelpWhenTheRecordingCannotBeRead() async {
         #expect(await run(nil, options: RecordingOptions(audioOnly: true)) == .audioOnly)
         #expect(await run(nil, options: RecordingOptions()) == .noEngine)

@@ -100,6 +100,50 @@ import Testing
         #expect(await eventually { await service.heard == [false, true] })
     }
 
+    /// An empty answer can be a passing failure, and would send English and Japanese elsewhere.
+    @Test func theLastKnownLanguagesOfTheSystemStay() async {
+        let suite = "PreferencesTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func apple(_ languages: [String]) -> EngineDescriptor {
+            EngineDescriptor(id: .appleSpeech, name: "Apple Speech", summary: "", languages: languages, requiredModel: nil)
+        }
+        let queue = TranscriptionDouble()
+        let preferences = AppPreferences(defaults: defaults)
+        preferences.languages.add("ja")
+        #expect(preferences.systemLanguages == nil)
+        await queue.set(engines: [(apple([]), .needsSetup)])
+        await preferences.readSystemLanguages(queue)
+        #expect(preferences.systemLanguages == nil && !preferences.table.isUnsupported("ja"))
+
+        await queue.set(engines: [(apple(["ja-JP"]), .needsSetup)])
+        await preferences.readSystemLanguages(queue)
+        #expect(preferences.transcriptionRequest == TranscriptionRequest(engine: .appleSpeech, language: "ja"))
+        await queue.set(engines: [(apple([]), .needsSetup)])
+        await preferences.readSystemLanguages(queue)
+        #expect(preferences.systemLanguages == ["ja-JP"])
+        #expect(AppPreferences(defaults: defaults).systemLanguages == ["ja-JP"])
+
+        await queue.set(engines: [(apple([]), .unsupportedDevice(reason: "Too old."))])
+        await preferences.readSystemLanguages(queue)
+        #expect(preferences.systemLanguages == [] && preferences.table.isUnsupported("ja"))
+    }
+
+    @Test func recordingsThatWaitAreLookedAtAgainWhenLanguagesChange() async {
+        let suite = "PreferencesTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = AppPreferences(defaults: defaults)
+        let queue = TranscriptionDouble()
+        let following = Task { await preferences.followLanguages(queue) }
+        defer { following.cancel() }
+        #expect(await eventually { await queue.resumes == 1 })
+        preferences.systemLanguages = ["ja-JP"]
+        #expect(await eventually { await queue.resumes == 2 })
+        preferences.languages.add("ja")
+        #expect(await eventually { await queue.resumes == 3 })
+    }
+
     /// Another key after an update would turn the lock off without a word.
     @Test func theStoredNamesStayTheSame() {
         withDefaults { defaults, suite in

@@ -36,10 +36,10 @@ enum ImportWording {
     /// What is missing for a transcript, before a file is chosen. `nil` when nothing is.
     static func setup(_ plan: AfterStopPlan, device: String) -> ImportDisplay.Note? {
         switch plan {
-        case .transcribe, .audioOnly:
+        case .transcribe, .audioOnly, .checkingLanguage:
             nil
         case .noLanguage:
-            .init(text: String(localized: "Choose your language in Settings to transcribe."), tone: .neutral, leadsToSettings: true)
+            .init(text: String(localized: "Choose a language to transcribe."), tone: .neutral, leadsToSettings: true)
         case .needsDownload:
             .init(text: waitsForDownload, tone: .neutral, symbol: "arrow.down.circle", leadsToSettings: true)
         case .unsupportedLanguage(let language):
@@ -53,10 +53,10 @@ enum ImportWording {
     static func choice(_ plan: AfterStopPlan, device: String) -> ImportDisplay.Note? {
         switch plan {
         case .noLanguage:
-            .init(text: String(localized: "The recording waits until you choose a language."), tone: .neutral)
+            .init(text: String(localized: "Transcription waits until you choose a language."), tone: .neutral)
         case .unsupportedDevice(let reason):
             .init(text: String(localized: "\(reason) There will be no transcript."), tone: .warning)
-        case .transcribe, .audioOnly, .needsDownload, .unsupportedLanguage:
+        case .transcribe, .audioOnly, .needsDownload, .checkingLanguage, .unsupportedLanguage:
             setup(plan, device: device).map { ImportDisplay.Note(text: $0.text, tone: $0.tone, symbol: $0.symbol) }
         }
     }

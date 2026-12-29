@@ -49,8 +49,8 @@ final class AppPreferences {
     /// The languages the person speaks. Which engine takes each is `table`'s business.
     var languages: LanguageSettings { didSet { save(languages, as: Key.languageSettings) } }
 
-    /// What the system offers Apple Speech here, as last asked.
-    var systemLanguages: [String] { didSet { defaults.set(systemLanguages, forKey: Key.systemLanguages) } }
+    /// What the system offers Apple Speech here, as last known. `nil`: it has never said.
+    var systemLanguages: [String]? { didSet { defaults.set(systemLanguages, forKey: Key.systemLanguages) } }
 
     /// Languages whose pack from Apple the person agreed to, so that it can be removed
     /// after the language is gone from the list.
@@ -108,7 +108,7 @@ final class AppPreferences {
         wantedSpeakerModel = defaults.string(forKey: Key.wantedSpeakerModel).map(ModelID.init(rawValue:))
         wantedSummaryModel = defaults.string(forKey: Key.wantedSummaryModel).map(ModelID.init(rawValue:))
         lateTags = defaults.dictionary(forKey: Key.lateTags) as? [String: String] ?? [:]
-        systemLanguages = defaults.stringArray(forKey: Key.systemLanguages) ?? []
+        systemLanguages = defaults.stringArray(forKey: Key.systemLanguages)
         speechPackLanguages = defaults.stringArray(forKey: Key.speechPacks) ?? []
         lateLanguages = Self.read(Key.lateLanguages, from: defaults) ?? [:]
         if let stored: LanguageSettings = Self.read(Key.languageSettings, from: defaults) {
@@ -144,11 +144,21 @@ final class AppPreferences {
 
     var table: EngineTable { EngineTable(apple: systemLanguages, preferred: languages.preferred) }
 
-    /// Call before the table is used for the first time and when a screen about languages
-    /// appears.
+    /// Call when a screen about languages appears. The last known list stays when the system
+    /// names no language: that can pass, and only a device without Apple Speech has none.
     func readSystemLanguages(_ transcription: any TranscriptionService) async {
-        let found = await transcription.engines().first { $0.id == .appleSpeech }?.languages ?? []
+        let engine = await transcription.engines().first { $0.id == .appleSpeech }
+        let found = engine?.languages ?? []
+        if engine != nil, found.isEmpty {
+            guard case .unsupportedDevice = await transcription.availability(of: .appleSpeech, language: nil) else { return }
+        }
         if systemLanguages != found { systemLanguages = found }
+    }
+
+    /// Recordings that wait for a language or for the system's list are looked at again
+    /// whenever one of them changes, until the task is cancelled.
+    func followLanguages(_ transcription: any TranscriptionService) async {
+        for await _ in Observations({ (self.languages, self.systemLanguages) }) { await transcription.resumePending() }
     }
 
     /// What a new recording starts on. `nil` without a chosen language.

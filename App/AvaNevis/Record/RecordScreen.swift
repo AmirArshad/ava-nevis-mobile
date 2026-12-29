@@ -79,7 +79,7 @@ private struct RecordContent: View {
     private struct Choices: Equatable {
         var audioOnly: Bool
         var request: TranscriptionRequest?
-        var systemLanguages: [String]
+        var systemLanguages: [String]?
     }
 
     var body: some View {
@@ -220,8 +220,7 @@ private struct RecordContent: View {
     /// In a tall wide window the controls stay near what they control. On a phone they are
     /// near the thumb, clearly above the tab bar.
     private var bottomSpace: CGFloat {
-        if isLarge { return AvaTheme.gap }
-        return AvaTheme.inset * 2 + (width == .regular ? freeHeight * 0.4 : 0)
+        AvaTheme.inset * 2 + (width == .regular ? freeHeight * 0.4 : 0)
     }
 
     /// The status, close to the timer, and above it what the last recording came to.
@@ -364,7 +363,8 @@ private struct RecordContent: View {
                 Label("Storage left is unknown", systemImage: "internaldrive")
                     .foregroundStyle(AvaTheme.secondary)
             }
-            if isLanguageCrowded {
+            // Without a choice the sentence below asks for one.
+            if isLanguageCrowded, model.languagePick != nil {
                 // The menu in the bar says it to VoiceOver.
                 Label("Language · \(LanguageNames.name(model.languagePick))", systemImage: "globe")
                     .foregroundStyle(AvaTheme.secondary)

@@ -167,7 +167,7 @@ final class RecordModel {
     /// The language of the open recording, or what was chosen for the next one.
     var languagePick: LanguagePick? {
         switch display.controls {
-        case .start, .starting: chosenPick ?? preferences.startPick
+        case .start, .starting: preferences.languages.valid(chosenPick, preferences.table)
         case .session, .finishing: shownStatus.transcription?.pick
         }
     }
@@ -277,7 +277,7 @@ final class RecordModel {
         guard !preferences.recordAudioOnly else { return plan = .audioOnly }
         await preferences.readSystemLanguages(services.transcription)
         let request = preferences.request(for: chosenPick)
-        let found = await handoff.plan(for: request)
+        let found = await handoff.plan(for: request, table: preferences.table)
         // The user may have changed the choice meanwhile.
         guard preferences.request(for: chosenPick) == request else { return }
         plan = found
@@ -436,7 +436,6 @@ final class RecordModel {
             }
             return
         }
-        await preferences.readSystemLanguages(services.transcription)
         guard let request = preferences.request(for: pick) else { return }
         switch await recorder.setTranscription(request, for: session) {
         case .changed:
@@ -559,7 +558,8 @@ final class RecordModel {
         _ = await waveformBegin.value
         let audioOnly = audioOnlyOverride ?? preferences.recordAudioOnly
         audioOnlyOverride = nil
-        await preferences.readSystemLanguages(services.transcription)
+        // With what is known of the languages now: a start waits for no answer about them, and
+        // the queue gives an engine to a language that had none yet.
         let options = RecordingOptions(
             // Audio only keeps the language too, for when it is transcribed after all.
             audioOnly: audioOnly, transcription: preferences.request(for: chosenPick), tag: chosenTag

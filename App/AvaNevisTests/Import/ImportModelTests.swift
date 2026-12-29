@@ -434,6 +434,20 @@ import Testing
         #expect(bench.model.choice.pick == .language("fr"))
     }
 
+    @Test func automaticIsNotKeptForLanguagesItCannotTellApart() {
+        let bench = ImportBench(engine: nil)
+        defer { bench.removeDefaults() }
+        bench.preferences.systemLanguages = []
+        bench.preferences.languages.add("de")
+        let choice = ImportChoice(settings: bench.preferences)
+        choice.choose(.automatic)
+        #expect(choice.pick == .automatic)
+        bench.preferences.languages.add("fa")
+        #expect(choice.pick == .language("de"))
+        #expect(LanguageChoices.picks(bench.preferences, selection: .automatic) == [.language("de"), .language("fa")])
+        #expect(LanguageChoices.picks(bench.preferences, selection: .language("ja")).last == .language("ja"))
+    }
+
     // MARK: Launch and the background
 
     @Test func whatALaunchFindsUnfinishedIsSaidUntilDismissed() async {

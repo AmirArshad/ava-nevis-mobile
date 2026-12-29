@@ -154,6 +154,16 @@ import os
         #expect(await bench.recorder.startOptions.last == RecordingOptions(audioOnly: true, transcription: .init(engine: .parakeetV3)))
     }
 
+    /// Also when the system does not answer about its languages at all.
+    @Test(.timeLimit(.minutes(1))) func aStartWaitsForNoAnswerAboutLanguages() async {
+        let bench = RecordBench()
+        bench.preferences.languages.add("ja")
+        await bench.queue.fallSilent()
+        await bench.model.startTapped()
+        #expect(await bench.recorder.startOptions == [RecordingOptions(transcription: .init(engine: .unassigned, language: "ja"))])
+        await bench.queue.speak()
+    }
+
     @Test func thePlanSaysWhatHappensAfterStop() async {
         let bench = RecordBench()
         await bench.follow()

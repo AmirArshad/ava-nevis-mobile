@@ -139,6 +139,8 @@ enum AfterStopPlan: Equatable, Sendable {
     case noLanguage
     case transcribe
     case needsDownload
+    /// The system has not said yet whether it takes the language.
+    case checkingLanguage
     /// Nobody here takes the language, or the engine kept for it does not.
     case unsupportedLanguage(String)
     case unsupportedDevice(reason: String)
@@ -148,11 +150,13 @@ enum AfterStopPlan: Equatable, Sendable {
         case .audioOnly:
             String(localized: "Saves audio on this \(device), without transcribing.")
         case .noLanguage:
-            String(localized: "Saves on this \(device). Choose your language in Settings to transcribe.")
+            String(localized: "Saves on this \(device). Choose a language to transcribe.")
         case .transcribe:
             String(localized: "Transcribes on this \(device).")
         case .needsDownload:
             String(localized: "Saves now. Transcription waits for a download.")
+        case .checkingLanguage:
+            String(localized: "Saves now. Checking your language.")
         case .unsupportedLanguage(let language):
             String(localized: "Saves now. \(LanguageNames.waits(language, device: device))")
         case .unsupportedDevice(let reason):

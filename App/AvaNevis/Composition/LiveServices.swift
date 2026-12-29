@@ -82,6 +82,7 @@ final class LiveServices {
             library: library,
             makeSource: Self.makeAudioSource
         )
+        let preferences = AppPreferences()
         let transcription = TranscriptionQueue(
             library: library,
             decoder: decoder,
@@ -89,7 +90,8 @@ final class LiveServices {
             speechAssets: speechAssets,
             gate: gate,
             directories: directories,
-            parakeetEncoder: parakeetEncoder
+            parakeetEncoder: parakeetEncoder,
+            outstanding: LateLanguages(preferences: preferences, library: library)
         )
         let sharedFolder: SharedFileFolder? = (Bundle.main.object(forInfoDictionaryKey: "AvaNevisAppGroup") as? String)
             .flatMap { SharedFileFolder(appGroup: $0) }
@@ -128,7 +130,6 @@ final class LiveServices {
         memoryWarnings = MemoryWarnings(handlers: [transcription, library])
         needsAttention = NeedsAttentionModel(services: services)
 
-        let preferences = AppPreferences()
         let launchSequence = LaunchSequence()
         let appLock = AppLockController(preferences: preferences)
         let startRequests = RecordingStartRequests(access: {
@@ -261,7 +262,16 @@ final class LiveServices {
                 ShareModel.removeLeftoversInBackground(in: ShareModel.defaultRoot, launchedAt: self.launchedAt)
                 await self.models.performHousekeeping()
             },
-            resumeTranscriptions: { await self.transcription.resumePending() }
+            resumeTranscriptions: {
+                // Nobody waits for the system's answer: what depends on it starts once it is there.
+                Task { [preferences = self.preferences, transcription = self.transcription] in
+                    await preferences.readSystemLanguages(transcription)
+                }
+                Task { [preferences = self.preferences, transcription = self.transcription] in
+                    await preferences.followLanguages(transcription)
+                }
+                await self.transcription.resumePending()
+            }
         ))
     }
 

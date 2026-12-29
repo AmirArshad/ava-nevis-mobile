@@ -141,7 +141,7 @@ final class ImportModel {
     func replan() async {
         await preferences.readSystemLanguages(services.transcription)
         let request = choice.request
-        let found = await TranscriptionHandoff(library: services.library, transcription: services.transcription).plan(for: request)
+        let found = await TranscriptionHandoff(library: services.library, transcription: services.transcription).plan(for: request, table: preferences.table)
         // The user may have changed the choice meanwhile.
         if choice.request == request { plan = found }
     }

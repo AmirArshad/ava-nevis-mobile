@@ -1,7 +1,7 @@
 import AVCore
 
-/// Hands a saved recording to the transcription queue, with the engine the user
-/// chose when it was recorded. Nothing is ever queued with another engine.
+/// Hands a saved recording to the transcription queue, which knows what was last asked for
+/// it. Nothing is ever queued with another engine.
 struct TranscriptionHandoff: Sendable {
     let library: any RecordingLibrary
     let transcription: any TranscriptionService
@@ -25,15 +25,17 @@ struct TranscriptionHandoff: Sendable {
             return .notQueued(String(localized: "Could not read the saved recording. Try again in Library."))
         }
         if audioOnly { return .audioOnly }
-        guard let request, request.engine != .unassigned else { return .noEngine }
-
-        let name = await engineName(request.engine)
+        let queued: TranscriptionRequest?
         do {
-            try await transcription.enqueue(id, request: request)
+            // Also without an engine: a language may have been chosen since.
+            queued = try await transcription.enqueuePending(id, request: request)
         } catch {
-            return Self.outcome(of: error, engine: name)
+            var engine = request?.engine ?? .unassigned
+            if case .engineUnavailable(let refused, _) = error { engine = refused }
+            return Self.outcome(of: error, engine: await engineName(engine))
         }
-        return .queued(engine: name, state: await transcription.jobState(for: id) ?? .waiting(.queued))
+        guard let queued, queued.engine != .unassigned else { return .noEngine }
+        return .queued(engine: await engineName(queued.engine), state: await transcription.jobState(for: id) ?? .waiting(.queued))
     }
 
     /// Queues the recording and shows what becomes of it: first the answer of the queue, then
@@ -73,10 +75,13 @@ struct TranscriptionHandoff: Sendable {
     }
 
     /// What will happen to a recording that is saved with this request.
-    func plan(for request: TranscriptionRequest?) async -> AfterStopPlan {
+    func plan(for request: TranscriptionRequest?, table: EngineTable) async -> AfterStopPlan {
         guard let request else { return .noLanguage }
         if request.engine == .unassigned {
-            return request.language.map(AfterStopPlan.unsupportedLanguage) ?? .noLanguage
+            guard let language = request.language else { return .noLanguage }
+            if table.apple == nil { return .checkingLanguage }
+            // Otherwise somebody wanted no engine, and the language is not to blame.
+            return table.isUnsupported(language) ? .unsupportedLanguage(language) : .noLanguage
         }
         return switch await transcription.availability(of: request.engine, language: request.language) {
         case .ready: .transcribe

@@ -208,9 +208,28 @@ actor RecordingQueue: TranscriptionService {
     func set(_ state: TranscriptionJobState) { self.state = state }
     func fail(_ error: TranscriptionError) { self.error = error }
     func set(_ availability: EngineAvailability) { available = availability }
+    /// What the queue knows to be the newest request, when it is not the one it is given.
+    private var newest: TranscriptionRequest?
+    func set(newest: TranscriptionRequest?) { self.newest = newest }
+    func enqueuePending(_ id: RecordingID, request: TranscriptionRequest?) async throws(TranscriptionError) -> TranscriptionRequest? {
+        let request = newest ?? request
+        if let request, request.engine != .unassigned { try await enqueue(id, request: request) }
+        return request
+    }
 
-    func engines() -> [EngineDescriptor] {
-        [EngineDescriptor(id: .parakeetV3, name: "Parakeet v3", summary: "", languages: [], requiredModel: nil)]
+    private var isSilent = false
+    private var asking: [CheckedContinuation<Void, Never>] = []
+    /// Questions about the engines get no answer until `speak()`.
+    func fallSilent() { isSilent = true }
+    func speak() {
+        isSilent = false
+        asking.forEach { $0.resume() }
+        asking = []
+    }
+
+    func engines() async -> [EngineDescriptor] {
+        if isSilent { await withCheckedContinuation { asking.append($0) } }
+        return [EngineDescriptor(id: .parakeetV3, name: "Parakeet v3", summary: "", languages: [], requiredModel: nil)]
     }
     func availability(of engine: EngineID, language: String?) -> EngineAvailability { available }
     func enqueue(_ id: RecordingID, request: TranscriptionRequest) async throws(TranscriptionError) {

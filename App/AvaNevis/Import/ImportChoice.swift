@@ -14,7 +14,7 @@ final class ImportChoice {
     init(settings: AppPreferences) { self.settings = settings }
 
     /// `nil` while no language is chosen anywhere.
-    var pick: LanguagePick? { own ?? settings.startPick }
+    var pick: LanguagePick? { settings.languages.valid(own, settings.table) }
 
     func choose(_ pick: LanguagePick) { own = pick }
 
