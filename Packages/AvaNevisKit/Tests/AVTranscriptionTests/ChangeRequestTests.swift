@@ -53,6 +53,7 @@ import Testing
         try await eventually("the window is being heard") { await world.engine.hangingCalls == 1 }
 
         #expect(try await queue.change(World.id, to: german) == false)
+        #expect(try await queue.change(World.id, to: english), "it runs with just this")
         #expect(try await world.library.recording(World.id)?.transcriptionRequest == english)
         await world.engine.endHangs()
         try await queue.wait(for: .completed)

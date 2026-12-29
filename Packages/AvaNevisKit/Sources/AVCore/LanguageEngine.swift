@@ -92,6 +92,14 @@ public struct EngineTable: Hashable, Sendable {
     /// For certain: not while the system has not said what it offers.
     public func isUnsupported(_ language: String) -> Bool { apple != nil && engine(for: language) == nil }
 
+    /// Whether another preferred engine would take one of these.
+    public func dependsOnPreference(_ languages: [String]) -> Bool {
+        guard apple != nil else { return false }
+        var other = self
+        other.preferred = preferred == .appleSpeech ? .parakeetV3 : .appleSpeech
+        return languages.contains { engine(for: $0) != other.engine(for: $0) }
+    }
+
     public func request(for language: String) -> TranscriptionRequest {
         TranscriptionRequest(engine: engine(for: language) ?? .unassigned, language: language)
     }

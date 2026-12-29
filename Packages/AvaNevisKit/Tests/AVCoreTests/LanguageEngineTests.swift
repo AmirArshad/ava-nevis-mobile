@@ -56,6 +56,17 @@ private func table(_ preferred: EngineID = .parakeetV3, apple list: [String]? = 
         #expect(table().start([], usual: nil) == nil)
     }
 
+    /// The page offers the preferred engine only then.
+    @Test func thePreferenceMattersOnlyWhereItChangesAnEngine() {
+        let table = EngineTable(apple: ["de-DE", "ja-JP"])
+        #expect(table.dependsOnPreference(["fa", "de"]))
+        #expect(EngineTable(apple: ["de-DE"], preferred: .appleSpeech).dependsOnPreference(["de"]))
+        #expect(!table.dependsOnPreference([]))
+        // Persian, Japanese, and French where Apple does not have it.
+        #expect(!table.dependsOnPreference(["fa", "ja", "fr"]))
+        #expect(!EngineTable(apple: nil).dependsOnPreference(["de"]))
+    }
+
     @Test func eachDownloadIsListedOnce() {
         let found = table().downloads(for: ["en", "cs", "fr", "sk", "fa", "ja", "xx"])
         #expect(found.map(\.asset) == [

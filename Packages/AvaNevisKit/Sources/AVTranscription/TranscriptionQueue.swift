@@ -396,7 +396,10 @@ public actor TranscriptionQueue: TranscriptionService {
         }
         guard recording.transcription == .pending else { return false }
         let existing = jobs.first { $0.recordingID == id }
-        if let existing, hasStarted(existing) { return false }
+        if let existing, hasStarted(existing) {
+            // With just this, when the same choice came another way first.
+            return existing.request.engine == request.engine && existing.request.language == request.language
+        }
         // The answer about an old transcript goes with the recording, whatever the language.
         request.replacement = (existing?.request ?? recording.transcriptionRequest)?.replacement
         if request.engine == .unassigned {

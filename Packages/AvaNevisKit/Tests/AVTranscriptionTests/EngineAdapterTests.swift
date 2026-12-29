@@ -464,6 +464,7 @@ import Testing
 
         func set(fails: Bool = false, hangs: Bool = false) { (self.fails, self.hangs) = (fails, hangs) }
         func supportedLocales() -> [Locale] { [Locale(identifier: "en_US"), Locale(identifier: "de_DE")] }
+        func reservedLocales() -> [Locale] { [Locale(identifier: "en_US")] }
         func supportedLocale(for language: String?) async -> Locale? {
             await wait(.locale)
             return supportedLocales().first { $0.language.languageCode == Locale(identifier: language ?? "en").language.languageCode }
@@ -730,6 +731,11 @@ import Testing
         let inventory = FakeInventory(reserved: [Self.german], install: .fails)
         await #expect(throws: URLError.self) { try await SystemSpeechAssets(inventory: inventory).install(Self.german) { _ in } }
         #expect(await inventory.reserved == [Self.german])
+    }
+
+    /// So that a pack from before the languages could be chosen can still be removed.
+    @Test func theClaimedLanguagesCanBeAskedFor() async {
+        #expect(await AppleSpeechAssets(system: FakeSystem()).reservedLanguages() == ["en-US"])
     }
 
     @Test func descriptorInventsNoSize() async throws {

@@ -11,6 +11,8 @@ enum SpeechAssetStatus: Sendable { case unsupported, notInstalled, downloading, 
 protocol SpeechAssetSystem: Sendable {
     var isAvailable: Bool { get }
     func supportedLocales() async -> [Locale]
+    /// The languages this app has a claim on.
+    func reservedLocales() async -> [Locale]
     func supportedLocale(for language: String?) async -> Locale?
     func status(of locale: Locale) async -> SpeechAssetStatus
     /// Downloads and installs. The only call here that opens a connection.
@@ -45,6 +47,12 @@ public actor AppleSpeechAssets {
     /// The languages the system offers on this device, as BCP 47 codes.
     public func supportedLanguages() async -> [String] {
         await system.supportedLocales().map { $0.identifier(.bcp47) }.sorted()
+    }
+
+    /// The languages whose pack this app has claimed, also in an earlier version, as BCP 47
+    /// codes.
+    public func reservedLanguages() async -> [String] {
+        await system.reservedLocales().map { $0.identifier(.bcp47) }.sorted()
     }
 
     /// For the consent screen. `nil` when the system does not have the language.
@@ -239,6 +247,8 @@ struct SystemSpeechAssets: SpeechAssetSystem {
     var isAvailable: Bool { SpeechTranscriber.isAvailable }
 
     func supportedLocales() async -> [Locale] { await SpeechTranscriber.supportedLocales }
+
+    func reservedLocales() async -> [Locale] { await inventory.reservedLocales() }
 
     func supportedLocale(for language: String?) async -> Locale? {
         let locale = language.map { Locale(identifier: $0) } ?? .current
