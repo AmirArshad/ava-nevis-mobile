@@ -114,6 +114,9 @@ run_sim_half() {
     fi
     # The package's tests, on iOS this time. All of them: leaving out the targets
     # without code for iOS only would save a few seconds of about four minutes.
+    # Xcode does not copy a new resource of a module into a test bundle that is there from
+    # an earlier run. Only the bundles are put together again, nothing is compiled for it.
+    rm -rf "$DERIVED_DATA-package/Build/Products/Debug-iphonesimulator/"*.xctest
     # No subshell around it: with-limit.py stops the run when this script is stopped.
     package_tests sh -c 'cd "$1" && shift && exec "$@"' sh "$PACKAGE_DIR" xcodebuild test -quiet \
         -scheme AvaNevisKit-Package \
