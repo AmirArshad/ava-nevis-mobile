@@ -148,6 +148,15 @@ import Testing
         #expect(await gate.holder == nil)
     }
 
+    /// The choice changes to one that is not set up while the transcript is looked at.
+    @Test func aChoiceMadeMeanwhileCountsForWhatStartsByItself() async {
+        await second.set(ready: false)
+        await library.meanwhile { [service] in await service.setModel(DownloadedEngine.nemotron) }
+        await service.transcriptWasSaved(for: id)
+        #expect(await service.jobState(for: id) == nil)
+        #expect(await engine.asked.isEmpty)
+    }
+
     // MARK: By itself
 
     @Test func startsByItselfOnlyWhenSetUpAndOnlyOnce() async {
@@ -321,6 +330,11 @@ import Testing
         #expect(NemotronRuntime.most(2, of: turns).map(\.voice) == [4, 2])
         #expect(NemotronRuntime.most(9, of: turns) == turns)
         #expect(NemotronRuntime.most(nil, of: turns) == turns)
+    }
+
+    @Test func noTurnGoesPastTheEndOfTheRecording() {
+        let turns = [SpeakerTurn(start: 0, end: 1.01, voice: 0), SpeakerTurn(start: 1, end: 1.01, voice: 1)]
+        #expect(NemotronRuntime.within(1, turns) == [SpeakerTurn(start: 0, end: 1, voice: 0)])
     }
 
     @Test func damagedParametersAreRefused() {

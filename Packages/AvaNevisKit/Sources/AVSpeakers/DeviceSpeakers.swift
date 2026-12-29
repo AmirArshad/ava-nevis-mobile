@@ -58,16 +58,23 @@ public actor DeviceSpeakers: SpeakerService {
 
     // MARK: - SpeakerService
 
-    public func availability() async -> SpeakerAvailability { await engines[chosen]?.isReady() == true ? .ready : .needsSetup }
+    public func availability() async -> SpeakerAvailability {
+        while true {
+            let asked = chosen
+            let isReady = await engines[asked]?.isReady() == true
+            // Another one can have been chosen meanwhile, and this is no answer about that.
+            if asked == chosen { return isReady ? .ready : .needsSetup }
+        }
+    }
 
     public func start(_ id: RecordingID, _ request: SpeakerRequest) { start(id, request, with: engines[chosen], isAutomatic: false) }
 
     public func transcriptWasSaved(for id: RecordingID) async {
         // A failure of an earlier transcript says nothing about this one.
         if jobs[id] == nil, states[id] != nil { clear(id) }
-        guard let engine = engines[chosen], jobs[id] == nil, await engine.isReady(),
-              let speakers = try? await library.speakers(for: id), speakers.speakers.isEmpty, speakers.result == nil, !speakers.lines.isEmpty,
-              startsByItself
+        guard jobs[id] == nil, let speakers = try? await library.speakers(for: id), speakers.speakers.isEmpty, speakers.result == nil, !speakers.lines.isEmpty,
+              // Last, so that the choice cannot change between this answer and the start.
+              await availability() == .ready, startsByItself, let engine = engines[chosen]
         else { return }
         start(id, SpeakerRequest(), with: engine, isAutomatic: true)
     }

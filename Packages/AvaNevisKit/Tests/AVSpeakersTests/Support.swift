@@ -64,8 +64,13 @@ actor StandInLibrary: SpeakerLibrary {
     func refuse(_ error: (any Error)?) { refusal = error }
     func refuseSource(_ error: (any Error)?) { sourceError = error }
 
-    func speakers(for id: RecordingID) -> RecordingSpeakers? {
-        RecordingSpeakers(speakers: [], lines: [nil], hash: hash, handwork: TranscriptHandwork(speakerNames: [], textEdited: false, stamp: hash), result: result)
+    /// Something that happens while it looks.
+    private var meanwhile: (@Sendable () async -> Void)?
+    func meanwhile(_ work: @escaping @Sendable () async -> Void) { meanwhile = work }
+
+    func speakers(for id: RecordingID) async -> RecordingSpeakers? {
+        await meanwhile?()
+        return RecordingSpeakers(speakers: [], lines: [nil], hash: hash, handwork: TranscriptHandwork(speakerNames: [], textEdited: false, stamp: hash), result: result)
     }
 
     func speakerSource(for id: RecordingID) throws -> SpeakerSource? {

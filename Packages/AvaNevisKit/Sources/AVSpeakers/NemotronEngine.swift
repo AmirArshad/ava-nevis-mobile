@@ -95,9 +95,15 @@ struct NemotronRuntime: LoadedSpeakerModel {
         }
         try Task.checkCancellation()
         keep(try diarizer.finishStream())
-        return Nemotron3Diarizer.segments(probabilities: chances, frameCount: frames).map {
+        let turns = Nemotron3Diarizer.segments(probabilities: chances, frameCount: frames).map {
             SpeakerTurn(start: Double($0.startSeconds), end: Double($0.endSeconds), voice: $0.speakerIndex)
         }
+        return Self.within(Double(audio.sampleCount) / Double(SpeechAudioReader.sampleRate), turns)
+    }
+
+    /// Its last frame can reach a hundredth of a second past the recording.
+    static func within(_ duration: TimeInterval, _ turns: [SpeakerTurn]) -> [SpeakerTurn] {
+        turns.filter { $0.start < duration }.map { SpeakerTurn(start: $0.start, end: min($0.end, duration), voice: $0.voice) }
     }
 
     /// The model cannot be told how many there are. When it hears more, those who speak least
