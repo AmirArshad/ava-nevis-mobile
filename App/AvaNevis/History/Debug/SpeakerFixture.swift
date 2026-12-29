@@ -66,7 +66,7 @@ actor SpeakerFixture: SpeakerService {
         case .speakers, .speakers5, .speakers9, .speakersfa, .speakersdesktop, .speakersone, .speakersnone, .speakersdetails,
              .speakersagain, .speakersagainrunning, .speakersremove, .speakersname, .speakersnamed, .speakersnamelong, .speakerslimit:
             try await save(voices, for: id, model: state == .speakersdesktop ? "speakrs-community1-vbx"
-                : state == .speakerslimit ? "fluidaudio-nemotron-3-diarization" : SpeakerEngineName.model)
+                : state == .speakerslimit ? SpeakerEngineName.nemotron : SpeakerEngineName.model)
         default: return
         }
         let names: [String] = switch state {

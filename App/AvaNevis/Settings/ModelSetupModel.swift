@@ -219,6 +219,8 @@ final class ModelSetupModel {
     /// Whether the system's summary model can be chosen in place of this one.
     @ObservationIgnored var isAppleAvailable: @MainActor () async -> Bool = { true }
     private(set) var removal = ModelRemoval()
+    /// Whose first state has come since the page was opened: this model's, the other one's.
+    @ObservationIgnored private var heardFrom: Set<Bool> = []
     @ObservationIgnored private var ownState: ModelSetupState?
     @ObservationIgnored private var dependencyState: ModelSetupState?
 
@@ -330,6 +332,7 @@ final class ModelSetupModel {
 
     /// Follows the model until the task is cancelled. Never starts anything.
     func observe() async {
+        heardFrom = []
         // Community-1 follows Nemotron 3 too: it cannot be removed while that one is there.
         let other = dependency ?? (model == Self.speakers ? ModelCatalogue.speakersNemotron : nil)
         await withTaskGroup(of: Void.self) { group in
@@ -355,7 +358,7 @@ final class ModelSetupModel {
         if ofOther { dependencyState = next } else { ownState = next }
         // Read before the state is shown, so a kept part is known when
         // "not installed" appears.
-        if previous?.isSameKind(as: next) != true { await refresh() }
+        if heardFrom.insert(ofOther).inserted || previous?.isSameKind(as: next) != true { await refresh() }
         state = combined
         if next.isUsable { await ModelChoices.adopt(preferences, models: setup) }
     }

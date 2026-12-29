@@ -58,7 +58,7 @@ private let gemma = ModelCatalogue.summaryGemma
     }
 
     @Test func saysSoOnlyWhereTheLimitWasReached() {
-        let nemotron = "fluidaudio-nemotron-3-diarization"
+        let nemotron = SpeakerEngineName.nemotron
         #expect(SpeakerWording.limitNote(result(nemotron, 8))?.contains("8") == true)
         #expect(SpeakerWording.limitNote(result(nemotron, 7)) == nil)
         #expect(SpeakerWording.limitNote(result(SpeakerEngineName.model, 9)) == nil)
