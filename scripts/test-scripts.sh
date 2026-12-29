@@ -659,6 +659,7 @@ cat >"$tmp/bin/curl" <<'EOF'
 #!/bin/sh
 echo "$*" >>"$CURL_LOG"
 while [ "$1" != --output ]; do shift; done
+[ -z "${SLOW:-}" ] || { : >"$SLOW"; exec sleep 20; }
 cp "$SERVED" "$2"
 EOF
 chmod +x "$tmp/bin/curl"
@@ -686,9 +687,20 @@ expect "llama.sh says nothing when all is there" 0 "0 bytes" sh -c 'echo "$("$1"
 echo '// changed' >>"$repo/Packages/LlamaKit/Simulator/stub.c"
 expect "llama.sh builds again for another stand-in" 0 "unpacking" run_llama
 rm -rf "$folder"
-expect "llama.sh twice at the same time" 0 "both" sh -c '"$1" & one=$!; "$1" && wait $one && echo both' sh "$repo/scripts/llama.sh"
+expect "llama.sh twice at the same time works once" 0 "both, 1 unpacked" sh -c '"$1" >"$2" & one=$!; "$1" >>"$2" && wait $one && echo "both, $(grep -c unpacking "$2") unpacked"' sh "$repo/scripts/llama.sh" "$tmp/twice"
 expect "llama.sh twice leaves one result" 0 "llama.xcframework made-from.txt." sh -c 'echo "$(ls -A "$1" | tr "\n" " " | sed "s/ $//")."' sh "$folder"
 expect "llama.sh twice does not nest" 0 "whole" sh -c '[ ! -e "$1/llama.xcframework/llama.xcframework" ] && [ -f "$1/llama.xcframework/Info.plist" ] && echo whole' sh "$folder"
+# Killed in the middle, with its lock and its folder left behind.
+rm -rf "$folder"
+mv "$zip" "$tmp/kept.zip"
+SLOW="$tmp/slow" run_llama >/dev/null 2>&1 &
+while [ ! -e "$tmp/slow" ]; do sleep 0.05; done
+pkill -KILL -f "$repo/scripts/llama.sh"
+mv "$tmp/kept.zip" "$zip"
+expect "llama.sh goes on after a run that was killed" 0 "unpacking" python3 "$scripts/with-limit.py" 10 "$repo/scripts/llama.sh"
+expect "llama.sh clears what a killed run left" 0 "llama.xcframework made-from.txt." sh -c 'echo "$(ls -A "$1" | tr "\n" " " | sed "s/ $//")."' sh "$folder"
+expect "llama.sh does not take a half made result for a whole one" 1 "llama:" sh -c 'rm "$1/made-from.txt"; echo x >"$2"; "$3"' sh "$folder" "$zip" "$repo/scripts/llama.sh"
+: >"$CURL_LOG"
 expect "llama.sh does not download what is in build" 0 "0 downloads" sh -c 'echo "$(wc -l <"$1" | tr -d " ") downloads"' sh "$CURL_LOG"
 
 fi

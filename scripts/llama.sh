@@ -28,15 +28,27 @@ folder="$root/Packages/LlamaKit/Frameworks"
 made="$folder/made-from.txt"
 
 wanted="$SHA256 $(shasum -a 256 <"$stub") $(shasum -a 256 <"$0")"
-if [ -d "$folder/llama.xcframework" ] && [ "$(cat "$made" 2>/dev/null)" = "$wanted" ]; then exit 0; fi
+is_there() { [ -d "$folder/llama.xcframework" ] && [ "$(cat "$made" 2>/dev/null)" = "$wanted" ]; }
+if is_there; then exit 0; fi
 
 is_right() { # file
     [ "$(stat -f %z "$1")" = "$SIZE" ] && [ "$(shasum -a 256 <"$1" | cut -d ' ' -f 1)" = "$SHA256" ]
 }
 
 mkdir -p "$root/build" "$folder"
-# Beside the final place, so that a move is one step. Two runs at the same time each
-# have their own.
+# One run at a time: a second one would take away what a build already uses. The system
+# drops the lock when this script ends, however it ends. The file stays.
+exec 9>"$root/build/llama.lock"
+if ! python3 -c 'import fcntl, signal; signal.alarm(1200); fcntl.flock(9, fcntl.LOCK_EX)'; then
+    echo "llama: another run of this script does not end" >&2
+    exit 1
+fi
+# The run before this one may have done it.
+if is_there; then exit 0; fi
+
+# What a killed run left.
+rm -rf "$folder"/.new.*
+# Beside the final place, so that a move is one step.
 tmp="$(mktemp -d "$folder/.new.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 trap 'exit 1' HUP INT TERM
@@ -45,7 +57,7 @@ if [ ! -f "$zip" ]; then
     echo "llama: downloading llama.cpp $VERSION (80 MB)"
     curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
         --max-time 900 --max-filesize "$SIZE" --output "$tmp/$name" \
-        "https://github.com/ggml-org/llama.cpp/releases/download/$VERSION/$name"
+        "https://github.com/ggml-org/llama.cpp/releases/download/$VERSION/$name" 9>&-
     if ! is_right "$tmp/$name"; then
         echo "llama: the download is not the package this script knows (size or SHA-256). Nothing was unpacked." >&2
         exit 1
@@ -85,8 +97,5 @@ plutil -insert AvailableLibraries -json '{
 
 rm -f "$made"
 rm -rf "$folder/llama.xcframework"
-# mv would put it into the folder of another run that was faster; this fails then.
-if ! python3 -c 'import os, sys; os.rename(*sys.argv[1:])' "$new" "$folder/llama.xcframework" 2>/dev/null; then
-    [ -d "$folder/llama.xcframework" ] || { echo "llama: could not put the parts into $folder" >&2; exit 1; }
-fi
+mv "$new" "$folder/llama.xcframework"
 echo "$wanted" >"$made"
