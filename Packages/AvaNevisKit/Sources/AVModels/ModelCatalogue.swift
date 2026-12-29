@@ -150,9 +150,6 @@ public struct PinnedModel: Hashable, Sendable {
     /// What is downloaded. Always summed from the files, never typed by hand.
     public var totalSizeBytes: Int64 { files.reduce(0) { $0 + $1.download.sizeBytes } }
 
-    /// The room for files that are unpacked beside what was downloaded.
-    var unpackedBytes: Int64 { files.reduce(0) { $0 + ($1.packed == nil ? 0 : $1.sizeBytes) } }
-
     /// Core ML keeps a prepared copy of what it loads. The files of the other libraries are
     /// read where they lie.
     var isCopiedAtLoad: Bool { !files.allSatisfy { [".gguf", ".tzf", ".onnx"].contains(where: $0.path.hasSuffix) } }

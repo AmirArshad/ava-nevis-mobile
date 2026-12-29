@@ -94,6 +94,57 @@ import zlib
         #expect(rig.server.requests.filter { $0.path == Rig.address("models/\(Self.big).gz") }.count == 1)
     }
 
+    /// What was unpacked and kept needs no room a second time. A download alone still does.
+    @Test func onlyWhatIsStillToBeUnpackedNeedsRoom() async throws {
+        let rig = try await Rig()
+        let model = try publish(on: rig)
+        await #expect(throws: ModelSetupError.self) { try await rig.store(model, crashAt: .staged(Self.big)).install(Rig.id) }
+        let rest = model.files[1].packed!.sizeBytes + model.files[1].sizeBytes + PinnedModelStore.storageMargin
+        #expect(await (try rig.store(model)).details(of: Rig.id)?.neededBytes == rest)
+        let tight = try rig.store(model, freeBytes: rest)
+        try await tight.install(Rig.id)
+        try await rig.expectInstalled(tight, model, contents: contents)
+
+        let other = try await Rig()
+        let packed = try publish(on: other), file = packed.files[0]
+        let files = ModelFiles(directories: other.directories)
+        try files.createFolder(files.partialFolder(packed))
+        try Self.gzip(contents[0].data).write(to: files.partial(file, of: packed))
+        #expect(await (try other.store(packed)).details(of: Rig.id)?.neededBytes
+            == packed.files.reduce(0) { $0 + $1.sizeBytes } + packed.files[1].packed!.sizeBytes + PinnedModelStore.storageMargin)
+    }
+
+    /// Stopped while it unpacks: the verified download stays, and nothing half made beside it.
+    @Test func aStoppedUnpackingLeavesOnlyTheDownload() async throws {
+        let rig = try await Rig()
+        let model = try publish(on: rig), file = model.files[0]
+        let files = ModelFiles(directories: rig.directories)
+        try files.createFolder(files.partialFolder(model))
+        try Self.gzip(contents[0].data).write(to: files.partial(file, of: model))
+        let work = Task {
+            while !Task.isCancelled { await Task.yield() }
+            return try await files.unpackChecked(file, of: model)
+        }
+        work.cancel()
+        await #expect(throws: CancellationError.self) { _ = try await work.value }
+        #expect(files.contents(files.partialFolder(model)).map(\.lastPathComponent) == [files.partial(file, of: model).lastPathComponent])
+        #expect(try await files.unpackChecked(file, of: model))
+    }
+
+    /// The app was ended while it unpacked, so nothing could tidy up.
+    @Test func theNextLaunchClearsWhatAnEndedUnpackingLeft() async throws {
+        let rig = try await Rig()
+        let model = try publish(on: rig), file = model.files[0]
+        let files = ModelFiles(directories: rig.directories)
+        try files.createFolder(files.partialFolder(model))
+        try Self.gzip(contents[0].data).write(to: files.partial(file, of: model))
+        try Data(count: 1000).write(to: files.unpacked(file, of: model))
+        let store = try rig.store(model)
+        await store.performHousekeeping()
+        #expect(!FileManager.default.fileExists(atPath: files.unpacked(file, of: model).path))
+        #expect(await store.details(of: Rig.id)?.stagedBytes == file.packed!.sizeBytes)
+    }
+
     /// The download is the pinned one, and what is in it is not.
     @Test(arguments: ["other", "longer", "shorter", "no gzip", "cut off"])
     func aDownloadWithSomethingElseInItIsRefused(kind: String) async throws {
@@ -144,7 +195,8 @@ import zlib
         #expect(models.count == 38 && Set(models.map(\.name)).count == 38)
         for model in models {
             #expect(model.repository == "TelegramMessenger/TinyASR" && model.revision == "0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239")
-            #expect(model.files.count == 2 && model.files[1].path == "silero_vad.onnx")
+            // The engine opens exactly these two.
+            #expect(model.files.map(\.path) == [TinyASRLanguage("x", model: String(model.id.rawValue.dropFirst(8))).modelFile, TinyASRLanguage.voiceFile])
             #expect(model.files.allSatisfy { $0.packed != nil } && !model.isCopiedAtLoad)
             #expect((30_000_000..<43_000_000).contains(model.totalSizeBytes), "\(model.id)")
             #expect(model.attribution.contains("Silero Team") && model.attribution.contains("Apache License 2.0"))
@@ -160,7 +212,7 @@ import zlib
     /// What the app offers has to be in the model it names.
     @Test func everyOfferedLanguageIsInItsModel() throws {
         let catalogue = try ModelCatalogue.bundled()
-        #expect(TinyASRLanguage.offered.contains { $0.language == "fa" })
+        #expect(Set(TinyASRLanguage.offered.map(\.language)).count == TinyASRLanguage.offered.count)
         for offered in TinyASRLanguage.offered {
             #expect(catalogue[offered.model]?.languages?.contains(offered.code) == true, "\(offered.language)")
         }

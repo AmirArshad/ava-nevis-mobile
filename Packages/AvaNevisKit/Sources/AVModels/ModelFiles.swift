@@ -288,10 +288,11 @@ struct ModelFiles: Sendable {
         partial(file, of: model).appendingPathExtension("unpacked")
     }
 
-    /// Writes the file that is packed in a verified download in `partial`. `false` when it is no whole gzip file or holds more than the pinned size: nothing that
-    /// arrived decides how much is written. Whether it is the right file is for `check`.
+    /// Writes the file that is packed in a verified download in `partial`. `false` when it is
+    /// no whole gzip file or holds more than the pinned size: nothing that arrived decides how
+    /// much is written.
     @concurrent
-    func unpack(_ file: PinnedFile, of model: PinnedModel) async throws -> Bool {
+    private func unpack(_ file: PinnedFile, of model: PinnedModel) async throws -> Bool {
         let source = partial(file, of: model), target = unpacked(file, of: model)
         try requireInside(target)
         try discard(target)
@@ -334,6 +335,36 @@ struct ModelFiles: Sendable {
         guard status == Z_STREAM_END, written == file.sizeBytes else { return false }
         try output.synchronize()
         return true
+    }
+
+    /// `false` when the verified download does not hold the pinned file. Whatever goes wrong,
+    /// also when it is stopped, nothing half made stays beside the download.
+    func unpackChecked(_ file: PinnedFile, of model: PinnedModel) async throws -> Bool {
+        let target = unpacked(file, of: model)
+        do {
+            guard try await unpack(file, of: model) else {
+                try discard(target)
+                return false
+            }
+            switch try await check(file, at: target) {
+            case .good: return true
+            case .wrong, .missing:
+                try discard(target)
+                return false
+            case .unreadable: throw SetupFailure.storageProblem
+            }
+        } catch {
+            try? discard(target)
+            throw error
+        }
+    }
+
+    /// The room that the files still to be unpacked take beside their downloads.
+    func bytesToUnpack(_ model: PinnedModel) -> Int64 {
+        model.files.reduce(0) { sum, file in
+            let isDone = FileState.of(stagedFiles(model).appendingPathComponent(file.path)).size == file.sizeBytes
+            return sum + (file.packed == nil || isDone ? 0 : file.sizeBytes)
+        }
     }
 
     /// Moves a verified file from `partial` into the staged set.

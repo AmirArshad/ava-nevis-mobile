@@ -127,7 +127,7 @@ public actor PinnedModelStore: ModelSetupService {
         return ModelSetupDetails(
             stagedBytes: staged,
             totalBytes: pinned.totalSizeBytes,
-            neededBytes: Self.neededBytes(for: pinned, staged: staged),
+            neededBytes: neededBytes(for: pinned, staged: staged),
             installedRevision: (current ?? older)?.receipt.revision,
             updateAvailable: older != nil
         )
@@ -338,7 +338,7 @@ public actor PinnedModelStore: ModelSetupService {
         let total = model.totalSizeBytes
         try await recheckStaged(model)
         let staged = files.stagedBytes(model)
-        let needed = Self.neededBytes(for: model, staged: staged)
+        let needed = neededBytes(for: model, staged: staged)
         if let free = environment.freeBytes(files.staging), free < needed {
             throw SetupFailure.storage(needed: needed, free: free)
         }
@@ -390,13 +390,9 @@ public actor PinnedModelStore: ModelSetupService {
             let partial = files.partial(file, of: model)
             switch try await files.check(file.download, at: partial) {
             case .good:
-                if file.packed != nil {
-                    let isUnpacked = try await files.unpack(file, of: model)
-                    guard isUnpacked, try await files.check(file, at: files.unpacked(file, of: model)) == .good else {
-                        try files.discard(files.unpacked(file, of: model))
-                        try files.discard(partial)
-                        throw SetupFailure.verification(file.path)
-                    }
+                if file.packed != nil, try await !files.unpackChecked(file, of: model) {
+                    try files.discard(partial)
+                    throw SetupFailure.verification(file.path)
                 }
                 try files.keep(file, of: model)
             case .wrong, .missing:
@@ -509,7 +505,7 @@ public actor PinnedModelStore: ModelSetupService {
             case .tooManyRedirects:
                 throw SetupFailure.download("the source sent the download from address to address without end")
             case .storageFull:
-                let needed = Self.neededBytes(for: model, staged: files.stagedBytes(model))
+                let needed = neededBytes(for: model, staged: files.stagedBytes(model))
                 throw SetupFailure.storage(needed: needed, free: environment.freeBytes(files.staging) ?? 0)
             case .write:
                 throw SetupFailure.storageProblem
@@ -749,6 +745,7 @@ public actor PinnedModelStore: ModelSetupService {
             }
         }
         for model in catalogue.models {
+            for file in model.files where file.packed != nil { try? files.discard(files.unpacked(file, of: model)) }
             if await settle(model) { continue }
             for folder in files.contents(files.modelFolder(model.id))
             where folder.lastPathComponent != model.revision && files.installedSet(in: folder, of: model) == nil {
@@ -760,8 +757,8 @@ public actor PinnedModelStore: ModelSetupService {
 
     // MARK: Storage
 
-    static func neededBytes(for model: PinnedModel, staged: Int64) -> Int64 {
-        neededBytes(total: model.totalSizeBytes, staged: staged, isCopied: model.isCopiedAtLoad, unpacked: model.unpackedBytes)
+    private func neededBytes(for model: PinnedModel, staged: Int64) -> Int64 {
+        Self.neededBytes(total: model.totalSizeBytes, staged: staged, isCopied: model.isCopiedAtLoad, unpacked: files.bytesToUnpack(model))
     }
 
     /// What is left to download, the same size again as the installed set where Core
