@@ -103,14 +103,54 @@ private struct SummaryStatus: View {
         if let job = model.job, model.isWorking {
             work(job)
         } else if let failure = model.failure {
-            InfoCard(title: String(localized: "Couldn’t make a summary"), purpose: SummaryWording.failure(failure), tone: .error) {
-                Button("Try again", systemImage: "arrow.clockwise") { model.make() }.contentButton(.secondary)
+            InfoCard(
+                title: String(localized: "Couldn’t make a summary"),
+                purpose: SummaryWording.failure(failure, writer: model.asked), tone: .error
+            ) {
+                offered(model.offer(after: failure, asked: model.asked))
             }
         } else if let problem = model.problem {
             StatusLine(text: problem, tone: .error)
-        } else if model.shown == nil, let availability = model.availability {
+        } else if let availability = model.availability,
+                  // Also beside a summary that is there: the chosen model is gone.
+                  model.shown == nil || availability == .needsSetup {
             offer(availability)
         }
+    }
+
+    @ViewBuilder private func offered(_ offer: RecordingSummaryModel.Offer) -> some View {
+        switch offer {
+        case .retry: tryAgain
+        case .memory:
+            if let explanation = SummaryModels.explanation(model.fit) {
+                Text(verbatim: explanation).foregroundStyle(AvaTheme.secondary)
+            }
+            tryAgain
+        case .settings:
+            Button("Summary model settings") { model.isSettingUp = true }
+                .contentButton(.secondary, maxWidth: .infinity)
+                .accessibilityHint("Opens summary model settings in AvaNevis")
+        case .models(let ids):
+            if let only = ids.first, ids.count == 1 {
+                Button("Summarise with \(SummaryModels.name(.downloaded(only)))") { model.askToMake(with: .downloaded(only)) }
+                    .contentButton(.secondary, maxWidth: .infinity)
+                    .accessibilityHint("Uses this model for this summary only")
+            } else {
+                Menu {
+                    ForEach(ids, id: \.self) { id in
+                        Button(SummaryModels.name(.downloaded(id))) { model.askToMake(with: .downloaded(id)) }
+                    }
+                } label: {
+                    Text("Summarise with…").frame(maxWidth: .infinity, minHeight: AvaTheme.target)
+                }
+                .foregroundStyle(AvaTheme.accent)
+                .accessibilityHint("Uses the model you pick for this summary only")
+            }
+        }
+    }
+
+    private var tryAgain: some View {
+        Button("Try again", systemImage: "arrow.clockwise") { model.tryAgain() }.contentButton(.secondary)
     }
 
     private func work(_ job: SummaryJobState) -> some View {
@@ -149,14 +189,15 @@ private struct SummaryStatus: View {
 
     @ViewBuilder private func offer(_ availability: SummaryAvailability) -> some View {
         VStack(alignment: .leading, spacing: AvaTheme.groupGap) {
-            if let reason = SummaryWording.unavailable(availability) {
+            if let reason = SummaryWording.unavailable(availability, writer: model.writer) {
                 StatusLine(text: reason)
                 if availability == .turnedOff { SettingsButton() }
+                if availability == .needsSetup || availability == .tooLittleMemory { offered(.settings) }
             } else {
                 Button("Make a summary", systemImage: "text.alignleft") { model.askToMake() }
                     .contentButton(.primary, maxWidth: .infinity)
                 VStack(alignment: .leading, spacing: AvaTheme.small) {
-                    Text("Uses Apple Intelligence on this \(HistoryText.device).")
+                    Text("Uses \(SummaryModels.name(model.writer)) on this \(HistoryText.device).")
                     Text(verbatim: SummaryWording.disclaimer)
                 }
                 .font(.subheadline)

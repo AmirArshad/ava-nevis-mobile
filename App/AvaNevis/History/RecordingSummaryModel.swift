@@ -1,4 +1,5 @@
 import AVCore
+import AVModels
 import Foundation
 import SwiftUI
 
@@ -16,7 +17,25 @@ final class RecordingSummaryModel {
         case problem(title: String, message: String)
     }
 
+    /// What the card of a failed summary offers.
+    enum Offer: Hashable {
+        case retry
+        /// Apple's model declined: these can make this one summary.
+        case models([ModelID])
+        case settings
+        /// No downloaded model runs here.
+        case memory
+    }
+
     let id: RecordingID
+    let fit: SummaryModelFit
+    /// Set by the page. It holds who writes summaries.
+    var preferences: AppPreferences?
+    /// The downloaded models that can write one now.
+    private(set) var readyModels: [ModelID] = []
+    var isSettingUp = false
+    /// Who was tapped for a summary that is still being asked about.
+    @ObservationIgnored private var pending: SummaryWriter?
     /// The current one first.
     private(set) var summaries: [RecordingSummary] = []
     /// Why saved summaries cannot be read.
@@ -35,21 +54,47 @@ final class RecordingSummaryModel {
     @ObservationIgnored private let library: any RecordingLibrary
     @ObservationIgnored private let store: any SummaryLibrary
     @ObservationIgnored private let service: any SummaryService
+    @ObservationIgnored private let models: any ModelSetupService
     @ObservationIgnored private let speak: (String) -> Void
     /// Nothing is said while the app is locked.
     @ObservationIgnored var isLocked: () -> Bool = { false }
 
-    init(id: RecordingID, services: AppServices,
+    init(id: RecordingID, services: AppServices, fit: SummaryModelFit = .thisDevice,
          announce: @escaping (String) -> Void = { AccessibilityNotification.Announcement($0).post() }) {
         self.id = id
         library = services.library
         store = services.summaries
         service = services.summaryService
+        models = services.models
+        self.fit = fit
         speak = announce
     }
 
     private func announce(_ text: String) {
         if !isLocked() { speak(text) }
+    }
+
+    /// Who the setting says writes summaries.
+    var writer: SummaryWriter { preferences?.summaryWriter ?? .apple }
+
+    /// Who was asked for the latest one: what its failure is about.
+    var asked: SummaryWriter { preferences?.askedSummaries[id]?.writer ?? writer }
+
+    func offer(after failure: SummaryFailure, asked: SummaryWriter) -> Offer {
+        switch failure {
+        case .refused where asked == .apple:
+            fit != .fits ? .memory : readyModels.isEmpty ? .settings : .models(readyModels)
+        case .unavailable(.needsSetup), .unavailable(.tooLittleMemory): .settings
+        default: .retry
+        }
+    }
+
+    func refreshModels() async {
+        var found: [ModelID] = []
+        for model in ModelCatalogue.summaryModels where fit == .fits {
+            if await models.state(of: model).isUsable { found.append(model) }
+        }
+        if readyModels != found { readyModels = found }
     }
 
     /// The one on screen.
@@ -74,6 +119,9 @@ final class RecordingSummaryModel {
         let changes = await library.changes().dropFirst()
         let updates = await service.jobUpdates()
         job = await service.jobState(for: id)
+        var setups: [AsyncStream<ModelSetupState>] = []
+        for model in ModelCatalogue.summaryModels { setups.append(await models.stateStream(of: model)) }
+        await refreshModels()
         await load()
         await refreshAvailability()
         await withTaskGroup(of: Void.self) { group in
@@ -84,6 +132,14 @@ final class RecordingSummaryModel {
                         await self.load()
                         await self.refreshAvailability()
                     default: break
+                    }
+                }
+            }
+            for setup in setups {
+                group.addTask {
+                    for await state in setup where !state.isBusy {
+                        await self.refreshModels()
+                        await self.refreshAvailability()
                     }
                 }
             }
@@ -106,8 +162,21 @@ final class RecordingSummaryModel {
 
     /// Also when the app comes back: the person may have been in Settings.
     func refreshAvailability() async {
-        let found = await service.availability(for: id, with: .apple)
+        let writer = writer
+        let found = await service.availability(for: id, with: writer)
+        // The choice changed meanwhile; its own question follows.
+        guard writer == self.writer else { return }
         if availability != found { availability = found }
+        // What was missing is there now.
+        if found == .ready, failure == .unavailable(.needsSetup) { job = nil }
+    }
+
+    /// Whenever the page appears or the choice changes.
+    func follow(_ preferences: AppPreferences?) async {
+        self.preferences = preferences
+        if let preferences { await ModelChoices.adopt(preferences, models: models) }
+        await refreshModels()
+        await refreshAvailability()
     }
 
     private func apply(_ state: SummaryJobState?) async {
@@ -120,7 +189,7 @@ final class RecordingSummaryModel {
             announce(String(localized: "Summary ready"))
         case .failed(let failure):
             job = state
-            announce(String(localized: "Couldn’t make a summary") + ". " + SummaryWording.failure(failure))
+            announce(String(localized: "Couldn’t make a summary") + ". " + SummaryWording.failure(failure, writer: asked))
             await refreshAvailability()
         case .waiting(let reason) where before != state:
             job = state
@@ -137,13 +206,26 @@ final class RecordingSummaryModel {
     // MARK: - Making
 
     /// Asks first when there is a summary already.
-    func askToMake() {
+    /// - Parameter once: a model for this summary only. The setting stays.
+    func askToMake(with once: SummaryWriter? = nil) {
+        pending = once
         guard let shown else { return make() }
         question = summaries.contains { !$0.isFromDesktop } ? .makeAgain : shown.isFromDesktop ? .makeBeside : .makeAgain
     }
 
     func make() {
-        Task { await service.start(id, with: .apple) }
+        let once = pending
+        pending = nil
+        let writer = once ?? writer
+        // Asking again while one is made changes nothing.
+        if !isWorking { preferences?.askedSummaries[id] = (writer, once != nil) }
+        Task { await service.start(id, with: writer) }
+    }
+
+    /// The same model again where it was chosen for one summary only.
+    func tryAgain() {
+        pending = preferences?.askedSummaries[id].flatMap { $0.isOnce ? $0.writer : nil }
+        make()
     }
 
     func cancel() {
@@ -189,6 +271,7 @@ extension View {
 }
 
 private struct SummaryQuestions: ViewModifier {
+    @Environment(AppPreferences.self) private var preferences: AppPreferences?
     private struct SharedFile: Identifiable {
         let url: URL
         var id: URL { url }
@@ -206,6 +289,13 @@ private struct SummaryQuestions: ViewModifier {
             }
             .sheet(item: Binding { model.shared.map(SharedFile.init) } set: { if $0 == nil { model.shared = nil } }) { file in
                 SystemShareSheet(url: file.url) { model.shared = nil }.presentationDetents([.medium, .large])
+            }
+            .task(id: preferences?.summaryWriter) { await model.follow(preferences) }
+            .sheet(isPresented: $model.isSettingUp, onDismiss: { Task { await model.follow(preferences) } }) {
+                NavigationStack {
+                    SummaryModelScreen(fit: model.fit)
+                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { model.isSettingUp = false } } }
+                }
             }
             .sensoryFeedback(.warning, trigger: deletions)
             .sensoryFeedback(.success, trigger: model.copies)

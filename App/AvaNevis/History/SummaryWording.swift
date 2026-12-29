@@ -30,27 +30,33 @@ enum SummaryWording {
         code.isEmpty ? String(localized: "this language") : Locale.current.localizedString(forIdentifier: code) ?? code
     }
 
+    static func unavailable(_ availability: SummaryAvailability) -> String? { unavailable(availability, writer: .apple) }
+    static func failure(_ failure: SummaryFailure) -> String { Self.failure(failure, writer: .apple) }
+
     /// Why no summary can be made. `nil` when one can.
-    static func unavailable(_ availability: SummaryAvailability) -> String? {
-        switch availability {
+    /// - Parameter writer: who was asked.
+    static func unavailable(_ availability: SummaryAvailability, writer: SummaryWriter) -> String? {
+        let name = SummaryModels.name(writer)
+        return switch availability {
         case .ready: nil
         case .deviceNotEligible: String(localized: "This \(HistoryText.device) can’t run Apple Intelligence.")
         case .turnedOff: String(localized: "Turn on Apple Intelligence in Settings to make a summary.")
         case .notReady: String(localized: "Apple Intelligence is still getting ready. Try again later.")
-        case .needsSetup: String(localized: "Set up the summary model in Settings first.")
-        case .tooLittleMemory: String(localized: "This \(HistoryText.device) doesn’t have enough memory for this summary model.")
-        case .unsupportedLanguage(let code): String(localized: "Apple Intelligence can’t summarise \(language(code)) on this \(HistoryText.device).")
+        case .needsSetup: String(localized: "\(name) isn’t set up.")
+        case .tooLittleMemory: String(localized: "This \(HistoryText.device) doesn’t have enough memory for \(name).")
+        case .unsupportedLanguage(let code): String(localized: "\(name) can’t summarise \(language(code)) on this \(HistoryText.device).")
         case .tooLittleSpeech: String(localized: "There isn’t enough speech to summarise.")
         }
     }
 
-    static func failure(_ failure: SummaryFailure) -> String {
-        switch failure {
-        case .unavailable(let availability): unavailable(availability) ?? String(localized: "Try again.")
-        case .refused: String(localized: "Apple Intelligence declined to summarise this recording.")
-        case .busy: String(localized: "Apple Intelligence is busy. Try again later.")
+    static func failure(_ failure: SummaryFailure, writer: SummaryWriter) -> String {
+        let name = SummaryModels.name(writer)
+        return switch failure {
+        case .unavailable(let availability): unavailable(availability, writer: writer) ?? String(localized: "Try again.")
+        case .refused: String(localized: "\(name) declined to summarise this recording.")
+        case .busy: String(localized: "\(name) is busy. Try again later.")
         case .transcriptChanged: String(localized: "The transcript changed while the summary was being made.")
-        case .unusable: String(localized: "Apple Intelligence didn’t return a usable summary.")
+        case .unusable: String(localized: "\(name) didn’t return a usable summary.")
         case .storage(let reason): reason
         }
     }
