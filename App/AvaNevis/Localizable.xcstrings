@@ -496,18 +496,6 @@
     "Apple doesn’t report the download size. Once installed, the system updates this pack automatically." : {
 
     },
-    "Apple Intelligence can’t summarise %@ on this %@." : {
-
-    },
-    "Apple Intelligence declined to summarise this recording." : {
-
-    },
-    "Apple Intelligence didn’t return a usable summary." : {
-
-    },
-    "Apple Intelligence is busy. Try again later." : {
-
-    },
     "Apple Intelligence is still getting ready. Try again later." : {
 
     },
@@ -727,9 +715,6 @@
 
     },
     "Continue download" : {
-
-    },
-    "Continues only when you tap Continue download." : {
 
     },
     "Continues when AvaNevis is open." : {
@@ -2408,9 +2393,6 @@
     "Speaker actions" : {
 
     },
-    "Speaker models" : {
-
-    },
     "Speaker models aren’t installed." : {
 
     },
@@ -3038,9 +3020,6 @@
     "Use mobile data" : {
 
     },
-    "Uses Apple Intelligence on this %@." : {
-
-    },
     "Version" : {
 
     },
@@ -3145,6 +3124,195 @@
 
     },
     "Your transcript hasn’t changed." : {
+
+    },
+    "This model can tell up to %lld speakers apart. Some voices may share a label." : {
+
+    },
+    "Summary model" : {
+
+    },
+    "Better for Persian" : {
+
+    },
+    "No download" : {
+
+    },
+    "This %@ doesn’t have enough memory to run downloaded summary models." : {
+
+    },
+    "Couldn’t check this %@’s memory, so downloaded summary models aren’t offered." : {
+
+    },
+    "Nemotron 3 (trial)" : {
+
+    },
+    "Up to 8 speakers" : {
+
+    },
+    "%@ including Community-1" : {
+
+    },
+    "%@ more" : {
+
+    },
+    "Choose another summary model before removing this one." : {
+
+    },
+    "Summaries go back to Apple Intelligence." : {
+
+    },
+    "Choose Community-1 before removing Nemotron 3." : {
+
+    },
+    "Finding speakers goes back to Community-1." : {
+
+    },
+    "Nemotron 3 needs Community-1. Remove Nemotron 3 first." : {
+
+    },
+    "Nemotron 3 is chosen and needs Community-1. Choose Community-1 first." : {
+
+    },
+    "The tag was not saved" : {
+
+    },
+    "Download and use" : {
+
+    },
+    "Continue and use" : {
+
+    },
+    "Try again and use" : {
+
+    },
+    "Continues only when you tap %@." : {
+
+    },
+    "The installed model can no longer be used. Update to make summaries." : {
+
+    },
+    "Download both and use Nemotron 3" : {
+
+    },
+    "Deletes the model (%@) from this %@. Recordings, transcripts and summaries stay. To use it again, download it again." : {
+
+    },
+    "Deletes Nemotron 3 (%@) from this %@. Community-1, speaker labels and names stay." : {
+
+    },
+    "Deletes Nemotron 3 from this %@. Community-1, speaker labels and names stay." : {
+
+    },
+    "Needs %@. Downloads %@ (%@)." : {
+
+    },
+    "Downloads %@ (%@) and Nemotron 3 (%@)." : {
+
+    },
+    "Making a summary now. Wait until it finishes to check the model." : {
+
+    },
+    "Making a summary now. Wait until it finishes to remove the model." : {
+
+    },
+    "The partial download could not be deleted. Try again." : {
+
+    },
+    "The tag was not changed" : {
+
+    },
+    "%@ The recording is not affected." : {
+
+    },
+    "Chosen" : {
+
+    },
+    "Chosen, not set up" : {
+
+    },
+    "Not set up" : {
+
+    },
+    "Tag" : {
+
+    },
+    "Recording tag, %@" : {
+
+    },
+    "Choose summary model" : {
+
+    },
+    "Opens summary model choices in AvaNevis" : {
+
+    },
+    "Summarise with %@" : {
+
+    },
+    "Uses this model for this summary only" : {
+
+    },
+    "Uses the model you pick for this summary only" : {
+
+    },
+    "Summarise with…" : {
+
+    },
+    "Uses %@ on this %@." : {
+
+    },
+    "%@ isn’t set up." : {
+
+    },
+    "This %@ doesn’t have enough memory for %@." : {
+
+    },
+    "%@ can’t summarise %@ on this %@." : {
+
+    },
+    "%@ declined to summarise this recording." : {
+
+    },
+    "%@ is busy. Try again later." : {
+
+    },
+    "%@ didn’t return a usable summary." : {
+
+    },
+    "%@ couldn’t be loaded. Close other apps and try again." : {
+
+    },
+    "Recording tag" : {
+
+    },
+    "No tag" : {
+
+    },
+    "All tags" : {
+
+    },
+    "Clear filter, %@" : {
+
+    },
+    "Filter by tag" : {
+
+    },
+    "No matching recordings" : {
+
+    },
+    "Makes summaries on this %@." : {
+
+    },
+    "Chosen for summaries" : {
+
+    },
+    "Chosen to find speakers" : {
+
+    },
+    "Use for summaries" : {
+
+    },
+    "Use to find speakers" : {
 
     }
   },
