@@ -19,6 +19,12 @@ struct SettingsScreen: View {
                 speakers: ModelSetupModel(
                     model: ModelSetupModel.speakers, services: services, dependencies: dependencies, preferences: preferences
                 ),
+                nemotron: ModelSetupModel(
+                    model: ModelCatalogue.speakersNemotron, services: services, dependencies: dependencies, preferences: preferences
+                ),
+                summaries: ModelCatalogue.summaryModels.map {
+                    ModelSetupModel(model: $0, services: services, dependencies: dependencies, preferences: preferences)
+                },
                 speech: SpeechLanguageModel(speech: dependencies.speech, deviceName: device),
                 backup: BackupChoiceModel(backup: dependencies.backup, preferences: preferences),
                 exports: ExportsModel(storage: dependencies.storage),
@@ -79,6 +85,8 @@ private struct SettingsForm: View {
     @State var engines: EngineChoiceModel
     @State var parakeet: ModelSetupModel
     @State var speakers: ModelSetupModel
+    @State var nemotron: ModelSetupModel
+    @State var summaries: [ModelSetupModel]
     @State var speech: SpeechLanguageModel
     @State var backup: BackupChoiceModel
     @State var exports: ExportsModel
@@ -108,12 +116,18 @@ private struct SettingsForm: View {
         .task(id: [preferences.transcriptionEngine?.rawValue, preferences.transcriptionLanguage]) { await engines.load() }
         .task { await parakeet.observe() }
         .task { await speakers.observe() }
+        .task { await nemotron.observe() }
+        .task { await summaries[0].observe() }
+        .task { await summaries[1].observe() }
         .task(id: preferences.transcriptionLanguage) { await speech.observe(preferences.transcriptionLanguage) }
         .onChange(of: exportsProblem || exports.problem != nil) { _, failed in
             if failed { showsExports = true }
         }
         .onChange(of: ModelNews(parakeet.state, engine: engines.availability[.parakeetV3])) { refresh(from: $0, to: $1) }
         .onChange(of: ModelNews(speakers.state)) { refresh(from: $0, to: $1) }
+        .onChange(of: ModelNews(nemotron.state)) { refresh(from: $0, to: $1) }
+        .onChange(of: ModelNews(summaries[0].state)) { refresh(from: $0, to: $1) }
+        .onChange(of: ModelNews(summaries[1].state)) { refresh(from: $0, to: $1) }
         .onChange(of: ModelNews(speech.state, engine: engines.availability[.appleSpeech])) { refresh(from: $0, to: $1) }
         .task {
             do { try await dependencies.storage.prepareExports() } catch { exportsProblem = true }
@@ -157,9 +171,37 @@ private struct SettingsForm: View {
         Section {
             NavigationLink { ModelSetupScreen(engine: .appleSpeech) } label: { speechRow }
             NavigationLink { ModelSetupScreen(engine: .parakeetV3) } label: { downloadRow(String(localized: "Parakeet v3"), parakeet) }
-            NavigationLink { SpeakerSetupScreen() } label: { downloadRow(String(localized: "Find speakers"), speakers) }
+            NavigationLink { SpeakerSetupScreen() } label: {
+                chosenRow(
+                    String(localized: "Find speakers"), preferences.speakerModel == ModelCatalogue.speakersNemotron ? nemotron : speakers,
+                    name: SpeakerModels.name(preferences.speakerModel)
+                )
+            }
+            NavigationLink { SummaryModelScreen() } label: { summaryRow }
         } header: { Text("Models").foregroundStyle(AvaTheme.secondary) } footer: {
             Text("Nothing is downloaded until you agree to it.").foregroundStyle(AvaTheme.secondary)
+        }
+    }
+
+    @ViewBuilder private var summaryRow: some View {
+        let writer = preferences.summaryWriter
+        if let chosen = summaries.first(where: { $0.model == writer.downloadedModel }) {
+            chosenRow(String(localized: "Summary model"), chosen, name: SummaryModels.name(writer))
+        } else {
+            ModelRow(name: String(localized: "Summary model")) {
+                Text(verbatim: SummaryModels.name(writer)).foregroundStyle(AvaTheme.secondary)
+            }
+        }
+    }
+
+    /// The chosen model by name once it can be used, and until then what is missing.
+    @ViewBuilder private func chosenRow(_ title: String, _ model: ModelSetupModel, name: String) -> some View {
+        if model.state?.isUsable == true {
+            ModelRow(name: title) { Text(verbatim: name).foregroundStyle(AvaTheme.secondary) }
+        } else if model.state == .notInstalled, model.presentation?.title == nil {
+            statusRow(title, String(localized: "Not set up"), symbol: "arrow.down.circle")
+        } else {
+            downloadRow(title, model)
         }
     }
 
@@ -369,58 +411,5 @@ struct AppLockSetting: View {
                 .font(.footnote).foregroundStyle(AvaTheme.secondary)
         }
         if let message = lock.message { StatusLine(text: message, tone: .warning) }
-    }
-}
-
-/// A model and its state on one line where both fit, and below each other otherwise.
-private struct ModelRow<Status: View>: View {
-    let name: String
-    var isTall = false
-    @ViewBuilder let status: () -> Status
-    @Environment(\.dynamicTypeSize) private var typeSize
-
-    var body: some View {
-        Group {
-            if isTall || typeSize.isAccessibilitySize {
-                stacked
-            } else {
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .firstTextBaseline, spacing: AvaTheme.gap) {
-                        Text(name)
-                        Spacer(minLength: AvaTheme.gap)
-                        status()
-                    }
-                    // A long name wraps, and the status keeps its column.
-                    HStack(spacing: AvaTheme.gap) {
-                        Text(name)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(idealWidth: 150, maxWidth: .infinity, alignment: .leading)
-                        status().fixedSize(horizontal: true, vertical: false)
-                    }
-                    stacked
-                }
-            }
-        }
-        .foregroundStyle(AvaTheme.ink)
-        .font(.body)
-        .accessibilityElement(children: .combine)
-    }
-
-    private var stacked: some View {
-        VStack(alignment: .leading, spacing: AvaTheme.small) {
-            Text(name)
-            status()
-        }
-    }
-}
-
-extension ModelRow where Status == ModelStatus {
-    init(name: String, state: ModelSetupState) {
-        // A bar needs the width, and a failure is a sentence.
-        let isTall = switch state {
-        case .downloading, .failed: true
-        default: false
-        }
-        self.init(name: name, isTall: isTall) { ModelStatus(state: state) }
     }
 }

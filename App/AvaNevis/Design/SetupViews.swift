@@ -144,3 +144,73 @@ struct ModelStatus: View {
         .font(AvaTheme.metadata)
     }
 }
+
+/// A model and its state on one line where both fit, and below each other otherwise.
+struct ModelRow<Status: View>: View {
+    let name: String
+    /// Below the name: a size, what it is good at.
+    var detail: String?
+    var isTall = false
+    @ViewBuilder let status: () -> Status
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        Group {
+            if isTall || typeSize.isAccessibilitySize {
+                stacked
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: AvaTheme.gap) {
+                        title
+                        Spacer(minLength: AvaTheme.gap)
+                        status()
+                    }
+                    // A long name wraps, and the status keeps its column.
+                    HStack(spacing: AvaTheme.gap) {
+                        title
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(idealWidth: 150, maxWidth: .infinity, alignment: .leading)
+                        status().fixedSize(horizontal: true, vertical: false)
+                    }
+                    stacked
+                }
+            }
+        }
+        .foregroundStyle(AvaTheme.ink)
+        .font(.body)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var stacked: some View {
+        VStack(alignment: .leading, spacing: AvaTheme.small) {
+            title
+            status()
+        }
+    }
+
+    private var title: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(name)
+            if let detail {
+                Text(verbatim: detail).font(.footnote).foregroundStyle(AvaTheme.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+extension ModelRow where Status == ModelStatus {
+    init(name: String, state: ModelSetupState) {
+        self.init(name: name, isTall: state.needsWidth) { ModelStatus(state: state) }
+    }
+}
+
+extension ModelSetupState {
+    /// A bar needs the width, and a failure is a sentence.
+    var needsWidth: Bool {
+        switch self {
+        case .downloading, .failed: true
+        default: false
+        }
+    }
+}

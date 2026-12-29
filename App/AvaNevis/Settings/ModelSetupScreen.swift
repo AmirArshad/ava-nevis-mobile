@@ -48,33 +48,6 @@ struct ParakeetSetupScreen: View {
     }
 }
 
-/// The models that find speakers. In Settings, and in a sheet from a transcript.
-struct SpeakerSetupScreen: View {
-    @Environment(AppServices.self) private var services
-    @Environment(SettingsDependencies.self) private var dependencies: SettingsDependencies?
-    @Environment(AppPreferences.self) private var preferences: AppPreferences?
-    @State private var isReady = false
-
-    var body: some View {
-        SetupPage {
-            if let dependencies, let preferences {
-                if !isReady {
-                    Text("Once set up, speakers are found on this \(SettingsDependencies.deviceName) after each new transcription.")
-                        .foregroundStyle(AvaTheme.secondary)
-                }
-                DownloadSetup(model: ModelSetupModel(
-                    model: ModelSetupModel.speakers, services: services, dependencies: dependencies, preferences: preferences
-                ))
-            }
-        }
-        .navigationTitle("Find speakers")
-        .navigationBarTitleDisplayMode(.inline)
-        .task {
-            for await state in await services.models.stateStream(of: ModelSetupModel.speakers) { isReady = state.isUsable }
-        }
-    }
-}
-
 /// The cards for every state of a downloadable model.
 struct DownloadSetup: View {
     @State private var model: ModelSetupModel
@@ -100,8 +73,14 @@ struct DownloadSetup: View {
                 let isUsable = model.state?.isUsable == true
                 if isUsable || !maintenance.isEmpty {
                     VStack(alignment: .leading, spacing: AvaTheme.groupGap) {
-                        if isUsable { if model.findsSpeakers { speakerSwitch } else { EngineUse(engine: .parakeetV3) } }
-                        buttons(maintenance)
+                        if isUsable {
+                            if model.findsSpeakers || model.writesSummaries { ChoiceUse(model: model) } else { EngineUse(engine: .parakeetV3) }
+                        }
+                        if let blocked = model.removal.blocked, maintenance.contains(where: { $0.isDestructive && $0 != .deletePartial }) {
+                            Text(verbatim: blocked).font(.footnote).foregroundStyle(AvaTheme.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        buttons(maintenance.filter { $0 == .deletePartial || !$0.isDestructive || model.removal.blocked == nil })
                     }
                 }
             } else {
@@ -109,6 +88,9 @@ struct DownloadSetup: View {
             }
         }
         .task { await model.observe() }
+        // What may be removed follows the choice.
+        .onChange(of: preferences.speakerModel) { Task { await model.refresh() } }
+        .onChange(of: preferences.summaryWriter) { Task { await model.refresh() } }
         .onChange(of: scenePhase) {
             // The user may have made room in the meantime.
             if scenePhase == .active { Task { await model.refresh() } }
@@ -123,12 +105,20 @@ struct DownloadSetup: View {
         }
     }
 
-    private var name: String { model.facts?.name ?? (model.findsSpeakers ? String(localized: "Speaker models") : "Parakeet v3") }
+    private var name: String {
+        if model.findsSpeakers { return SpeakerModels.name(model.model) }
+        if model.writesSummaries { return SummaryModels.name(.downloaded(model.model)) }
+        return model.facts?.name ?? "Parakeet v3"
+    }
+
+    private var purpose: String? {
+        model.writesSummaries ? String(localized: "Makes summaries on this \(model.deviceName).") : model.facts?.purpose
+    }
 
     private func stateCard(_ presentation: ModelSetupPresentation) -> some View {
         InfoCard(
             title: presentation.title ?? name,
-            purpose: (presentation.title == nil ? model.facts?.purpose : presentation.notes.first) ?? ""
+            purpose: (presentation.title == nil ? purpose : presentation.notes.first) ?? ""
         ) {
             if let row = presentation.row { ProgressRow(state: row) }
             if let problem = presentation.problem { StatusLine(text: problem, tone: .error) }
@@ -152,7 +142,8 @@ struct DownloadSetup: View {
     @ViewBuilder private func consentCard(_ presentation: ModelSetupPresentation) -> some View {
         if let facts = model.facts, let action = presentation.actions.first(where: \.startsDownload) {
             ConsentCard(
-                model: descriptor(facts), buttonTitle: action.title, isEnabled: model.gate == .allowed,
+                model: descriptor(facts), buttonTitle: (action == .download ? model.downloadTitle : nil) ?? action.title,
+                isEnabled: model.gate == .allowed,
                 download: { run(action) }
             ) {
                 DownloadFacts(facts: facts, details: model.details, freeBytes: model.freeBytes, deviceName: model.deviceName)
@@ -179,16 +170,6 @@ struct DownloadSetup: View {
         }
     }
 
-    private var speakerSwitch: some View {
-        @Bindable var preferences = preferences
-        return VStack(alignment: .leading, spacing: AvaTheme.small) {
-            Toggle("Find speakers automatically", isOn: $preferences.findsSpeakersAutomatically).tint(AvaTheme.deep)
-            Text("After each new transcription. When off, you can still find them in any recording.")
-                .font(.footnote).foregroundStyle(AvaTheme.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
     @ViewBuilder private var mobileDataToggle: some View {
         VStack(alignment: .leading, spacing: AvaTheme.small) {
             Toggle("Use mobile data", isOn: Binding {
@@ -206,7 +187,7 @@ struct DownloadSetup: View {
 
     private func descriptor(_ facts: ModelFacts) -> ModelDescriptor {
         ModelDescriptor(
-            id: model.model, name: facts.name, purpose: facts.purpose, kind: .pinnedDownload,
+            id: model.model, name: name, purpose: model.writesSummaries ? purpose ?? facts.purpose : facts.purpose, kind: .pinnedDownload,
             downloadSize: facts.downloadBytes, source: facts.source,
             revision: facts.revision, license: facts.license, attribution: facts.attribution
         )
@@ -266,6 +247,30 @@ private struct DownloadFacts: View {
             VStack(alignment: .leading, spacing: 0) { Text(label); Text(value).foregroundStyle(AvaTheme.ink) }
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// For an installed summary or speaker model: says whether it is the chosen one, and offers it.
+private struct ChoiceUse: View {
+    let model: ModelSetupModel
+    @Environment(AppPreferences.self) private var preferences
+
+    var body: some View {
+        if model.isChosen {
+            StatusLine(
+                text: model.writesSummaries ? String(localized: "Chosen for summaries") : String(localized: "Chosen for speakers"),
+                tone: .success
+            )
+        } else {
+            Button(model.writesSummaries ? "Use for summaries" : "Use for speakers") {
+                if model.writesSummaries {
+                    ModelChoices.choose(.downloaded(model.model), preferences)
+                } else {
+                    ModelChoices.chooseSpeakers(model.model, preferences)
+                }
+            }
+            .contentButton(.secondary, maxWidth: .infinity)
+        }
     }
 }
 
