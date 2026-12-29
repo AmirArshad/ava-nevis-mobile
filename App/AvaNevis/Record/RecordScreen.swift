@@ -90,14 +90,13 @@ private struct RecordContent: View {
                     RecordingTimer(seconds: model.shownStatus.capturedDuration, expanded: width == .regular && !isLarge)
                 }
                 RecordWaveform(model: model, state: display.waveform, isSeen: canSeeWaveform).frame(height: waveformHeight)
-                facts
+                VStack(spacing: AvaTheme.gap) {
+                    facts(marks: display.controls == .session && display.waveform != .interrupted)
+                    if display.controls == .session, display.waveform != .interrupted { gapNote }
+                }
                 // In the free room, where they move nothing. The largest text has the way to go
                 // on above the timer.
-                if display.waveform == .interrupted {
-                    if !isLarge { retry }
-                } else if display.controls == .session {
-                    markConfirmation
-                }
+                if display.waveform == .interrupted, !isLarge { retry }
                 if display.controls == .start { idleChoices }
             }
             .multilineTextAlignment(.center)
@@ -257,33 +256,24 @@ private struct RecordContent: View {
         }
     }
 
-    /// Keeps its place, so that nothing moves when a moment is marked. The largest
-    /// text sizes need the room more.
-    @ViewBuilder private var markConfirmation: some View {
-        if !isLarge || model.markedPosition != nil || model.lastGap != nil {
-            ZStack {
-                if let position = model.markedPosition {
-                    Label("Marked at \(formatTranscriptTimestamp(position))", systemImage: "bookmark.fill")
-                        .foregroundStyle(AvaTheme.accent)
-                        .transition(.opacity)
-                } else if let gap = model.lastGap {
-                    Label(
-                        "Gap of \(RecordWording.length(gap.duration)) marked at \(formatTranscriptTimestamp(gap.position))",
-                        systemImage: "scissors"
-                    )
-                    .foregroundStyle(AvaTheme.secondary)
-                } else {
-                    Text(verbatim: " ").accessibilityHidden(true)
-                }
-            }
+    /// Under the facts, in the room of a marked moment. It can be long, so it has a line of its own.
+    @ViewBuilder private var gapNote: some View {
+        if model.markedPosition == nil, let gap = model.lastGap {
+            Label(
+                "Gap of \(RecordWording.length(gap.duration)) marked at \(formatTranscriptTimestamp(gap.position))",
+                systemImage: "scissors"
+            )
+            .foregroundStyle(AvaTheme.secondary)
+            .multilineTextAlignment(.leading)
+            .labelStyle(FactLabelStyle())
             .font(AvaTheme.metadata)
-            .animation(isLarge || reduceMotion ? nil : .easeOut(duration: 0.2),
-                       value: model.markedPosition)
         }
     }
 
-    private var facts: some View {
-        VStack(spacing: AvaTheme.gap) {
+    /// The microphone, the storage and a marked moment: one block on the axis of the timer,
+    /// with the symbols and the words each in one column.
+    private func facts(marks: Bool) -> some View {
+        VStack(alignment: .leading, spacing: AvaTheme.gap) {
             // The system says which it is once the microphone is open.
             if let input = model.inputName {
                 Label(input, systemImage: "mic")
@@ -299,11 +289,26 @@ private struct RecordContent: View {
                 Label("Storage left is unknown", systemImage: "internaldrive")
                     .foregroundStyle(AvaTheme.secondary)
             }
+            if marks { markConfirmation }
         }
         .multilineTextAlignment(.leading)
-        .labelStyle(RowLabelStyle())
+        .labelStyle(FactLabelStyle())
         .font(AvaTheme.metadata)
         .frame(maxWidth: textWidth)
+    }
+
+    /// Keeps its place, and adds nothing to the width of the facts, so that nothing moves when
+    /// a moment is marked. The largest text sizes need the room more.
+    @ViewBuilder private var markConfirmation: some View {
+        if let position = model.markedPosition {
+            Label("Marked at \(formatTranscriptTimestamp(position))", systemImage: "bookmark.fill")
+                .foregroundStyle(AvaTheme.accent)
+                .fixedSize(horizontal: !isLarge, vertical: false)
+                .frame(width: isLarge ? nil : 0, alignment: .leading)
+                .transition(isLarge || reduceMotion ? .identity : .opacity.animation(.easeOut(duration: 0.2)))
+        } else if !isLarge, model.lastGap == nil {
+            Text(verbatim: " ").accessibilityHidden(true)
+        }
     }
 
     /// Of centred lines, which are hard to read when long.
@@ -426,5 +431,17 @@ struct SettingsButton: View {
         }
         .contentButton(.primary, minSize: minSize)
         .accessibilityHint("Opens the AvaNevis page in Settings")
+    }
+}
+
+/// A symbol close before its words, in a column as wide for every symbol.
+private struct FactLabelStyle: LabelStyle {
+    @ScaledMetric(relativeTo: .subheadline) private var column = AvaTheme.iconColumn
+
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: AvaTheme.small) {
+            configuration.icon.frame(minWidth: column)
+            configuration.title
+        }
     }
 }
