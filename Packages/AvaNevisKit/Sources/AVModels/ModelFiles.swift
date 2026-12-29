@@ -368,7 +368,9 @@ struct ModelFiles: Sendable {
     }
 
     /// Moves a verified file from `partial` into the staged set.
+    /// When that fails, what was unpacked goes and the verified download stays for the next try.
     func keep(_ file: PinnedFile, of model: PinnedModel) throws {
+        defer { if file.packed != nil { try? discard(unpacked(file, of: model)) } }
         let target = stagedFiles(model).appendingPathComponent(file.path)
         try requireInside(target)
         try createFolder(target.deletingLastPathComponent())

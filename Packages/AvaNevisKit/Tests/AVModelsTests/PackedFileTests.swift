@@ -131,6 +131,20 @@ import zlib
         #expect(try await files.unpackChecked(file, of: model))
     }
 
+    /// Unpacked and checked, and then it cannot be moved to its place.
+    @Test func anUnpackedFileThatCannotBeKeptLeavesOnlyTheDownload() async throws {
+        let rig = try await Rig()
+        let model = try publish(on: rig), file = model.files[0]
+        let files = ModelFiles(directories: rig.directories)
+        try files.createFolder(files.partialFolder(model))
+        try Self.gzip(contents[0].data).write(to: files.partial(file, of: model))
+        #expect(try await files.unpackChecked(file, of: model))
+        // A file where the folder of the staged set should be.
+        try Data("x".utf8).write(to: files.stagedFiles(model))
+        #expect(throws: (any Error).self) { try files.keep(file, of: model) }
+        #expect(files.contents(files.partialFolder(model)).map(\.lastPathComponent) == [files.partial(file, of: model).lastPathComponent])
+    }
+
     /// The app was ended while it unpacked, so nothing could tidy up.
     @Test func theNextLaunchClearsWhatAnEndedUnpackingLeft() async throws {
         let rig = try await Rig()
