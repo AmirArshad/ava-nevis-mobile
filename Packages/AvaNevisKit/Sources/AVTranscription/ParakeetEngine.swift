@@ -162,11 +162,7 @@ protocol LoadedParakeet: Sendable {
 actor ParakeetEngine: TranscriptionEngine {
     static let model = ModelID(rawValue: "parakeet-tdt-0.6b-v3-coreml")
     static let pinnedRevision = "7dd20fe6b1797d35f5e3307e8b1732d9a178edfe"
-    /// The desktop's list (`PARAKEET_SUPPORTED_LANGUAGES`).
-    static let languages: Set<String> = [
-        "bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de", "el", "hu",
-        "it", "lv", "lt", "mt", "pl", "pt", "ro", "sk", "sl", "es", "sv", "ru", "uk",
-    ]
+    static let languages = EngineTable.parakeetLanguages
 
     nonisolated let id = EngineID.parakeetV3
     nonisolated let label = "Parakeet v3"
