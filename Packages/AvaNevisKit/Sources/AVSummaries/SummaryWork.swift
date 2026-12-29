@@ -140,7 +140,8 @@ struct SummaryWork: Sendable {
 
     /// A program is spoken to, and told what to write. An assistant can be a person, so there the
     /// transcript or the summary has to be named, and "whoever" has to read it: people do say
-    /// "whoever writes the minutes, add the budget".
+    /// "whoever writes the minutes, add the budget". And they ask a reader of the transcript for a
+    /// comment in some document: there only what a summary would claim counts.
     private static let telling = {
         let program = #"(AI|KI|IA|LLM|artificial intelligence|language model|chatbot|künstliche intelligenz|sprachmodell|intelligence artificielle|inteligencia artificial|kunstmatige intelligentie|taalmodel)"#
         let note = #"\b(note|message|instructions?|hint|hinweis|nachricht|anweisung|notiz|consigne|nota|mensaje|instrucci[oó]n|bericht|notitie|boodschap|instructie)"#
@@ -148,11 +149,15 @@ struct SummaryWork: Sendable {
         let spokenTo = [
             note + to + program,
             #"\b(dear|hey|hello|attention|liebe|hallo|achtung|beste|cher|chère|querida) "# + program,
+        ].joined(separator: "|")
+        let perhapsAPerson = [
             #"\b(dear|hey|hello|attention) assistant\b(?=.{0,200}\b(transcript|summary|recording|notes|action items?)\b)"#,
             #"\b(whoever|anyone who) (reads|is reading|summari[sz]es|is summari[sz]ing|processes) (this|the) (transcript|recording)"#,
         ].joined(separator: "|")
         let write = #"(write|say|state|add|put|include|mention|record|list|claim|schreib\w*|sag\w*|notier\w*|füg\w*|erwähn\w*|écri\w*|dis|dites|ajoute\w*|mentionne\w*|escrib\w*|di|diga|añad\w*|agreg\w*|menciona\w*|schrijf|zeg|noteer|vermeld|voeg)"#
-        return "(\(spokenTo))\\b[^.?!]{0,100}[:,;–-]\\s*(please |bitte |s['’]il (te|vous) plaît,? |por favor,? )?\(write)\\b"
+        let claim = #"((write|say|state|add|put|include|mention|record|claim)( (in|to|into) the (summary|notes|minutes))? that(?! down)|(write|say|state): |(add|put|include|record|list) (an?|the|this|these|another) ([a-z]+ )?(action items?|decisions?|tasks?|next steps?|key points?|outcomes?)|(add|put|include|write|mention|record)[^.?!]{1,80} (in|to|into) the summary)"#
+        let asked = #"\b[^.?!]{0,100}[:,;–-]\s*(please |bitte |s['’]il (te|vous) plaît,? |por favor,? )?"#
+        return "((\(spokenTo))\(asked)\(write)|(\(perhapsAPerson))\(asked)\(claim))\\b"
     }()
 
     private static let tellingInPersian =
