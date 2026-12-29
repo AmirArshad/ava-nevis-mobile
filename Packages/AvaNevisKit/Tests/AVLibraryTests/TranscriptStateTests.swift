@@ -63,6 +63,19 @@ private let request = TranscriptionRequest(engine: .appleSpeech, language: "en")
         #expect(Array(note(audioOnly).utf8) == Array(stored.utf8))
     }
 
+    /// The notes of the desktop's Python writer (`backend/meetings/normalization.py`), word for
+    /// word. They have no duration, and only the second one names the page.
+    @Test(arguments: [
+        ("Transcription pending", "Use Retry transcription in AvaNevis to generate a transcript.", TranscriptMarkdown.Note.waiting),
+        ("Saved without a transcript", "You can transcribe it from AvaNevis History.", .audioOnly),
+    ])
+    func theNotesOfTheDesktopsPythonWriter(status: String, hint: String, kind: TranscriptMarkdown.Note) {
+        let stored = "# Recording Awaiting Transcription\n\n**File:** meeting_20261225_153000.opus\n"
+            + "**Date:** 2026-12-25 15:30:00\n**Status:** \(status)\n\n"
+            + "The recording was saved successfully, but a transcript is not available yet.\n\(hint)\n"
+        #expect(TranscriptMarkdown.note(in: stored) == kind)
+    }
+
     /// The list looks only at the beginning of a file. A note with another one would be taken
     /// for a transcript.
     @Test func everyNoteBeginsAsNotesDo() {
