@@ -5,10 +5,13 @@ import SwiftUI
 @MainActor
 @Observable
 final class FirstLaunchModel {
-    enum Step: Hashable { case backup, transcription }
+    enum Step: Hashable { case backup, languages }
 
     /// The steps after the first one, in the order they were opened.
     var path: [Step]
+    /// The languages on the last step. Nothing is kept before "Done" or a download.
+    var draft = LanguageSettings()
+    private var hasProposed = false
     private let preferences: AppPreferences
     private let onFinished: @MainActor () -> Void
 
@@ -22,10 +25,25 @@ final class FirstLaunchModel {
     /// left out when it was answered before.
     func next() {
         switch path.last {
-        case nil: path.append(preferences.includeRecordingsInDeviceBackup == nil ? .backup : .transcription)
-        case .backup: path.append(.transcription)
-        case .transcription: finish()
+        case nil: path.append(preferences.includeRecordingsInDeviceBackup == nil ? .backup : .languages)
+        case .backup: path.append(.languages)
+        case .languages: finish()
         }
+    }
+
+    /// The phone's languages, the first of them the usual one. Once: what is taken away
+    /// stays away.
+    func propose(_ preferred: [String] = Locale.preferredLanguages) {
+        guard !hasProposed else { return }
+        hasProposed = true
+        draft = preferences.languages
+        guard draft.languages.isEmpty, draft.kept == nil else { return }
+        for language in LanguageNames.ofPhone(preferred, table: preferences.table) { draft.add(language) }
+    }
+
+    /// Keeps the languages on the screen.
+    func keepLanguages() {
+        if hasProposed, draft != preferences.languages { preferences.languages = draft }
     }
 
     /// Finishes from any step. What was not answered stays open in Settings.
@@ -37,7 +55,7 @@ final class FirstLaunchModel {
 }
 
 /// Three short steps on first launch: what AvaNevis is, the backup question and
-/// the choice of how to transcribe. Every step can be skipped.
+/// the languages the person speaks. Every step can be skipped.
 struct FirstLaunchFlow: View {
     private let start: [FirstLaunchModel.Step]
     private let onFinished: @MainActor () -> Void
@@ -68,7 +86,7 @@ private struct FirstLaunchSteps: View {
                 .navigationDestination(for: FirstLaunchModel.Step.self) { step in
                     switch step {
                     case .backup: BackupStep(model: model, backup: backup)
-                    case .transcription: TranscriptionStep(model: model)
+                    case .languages: LanguagesStep(model: model)
                     }
                 }
         }
@@ -176,40 +194,74 @@ private struct BackupStep: View {
     }
 }
 
-private struct TranscriptionStep: View {
-    let model: FirstLaunchModel
+/// The languages the person speaks and what they need. Nothing is downloaded here without a
+/// tap on that download's own consent.
+private struct LanguagesStep: View {
+    @Bindable var model: FirstLaunchModel
     @Environment(AppServices.self) private var services
     @Environment(SettingsDependencies.self) private var dependencies
     @Environment(AppPreferences.self) private var preferences
+    @State private var assets = AssetStates()
+    @State private var setUp: Download?
 
-    var body: some View {
-        let device = SettingsDependencies.deviceName
-        SetupPage {
-            Text("Choose how recordings become text. Both ways run on this \(device).")
-                .foregroundStyle(AvaTheme.secondary)
-            chosenLine
-            SpeechSetup(model: SpeechLanguageModel(speech: dependencies.speech, deviceName: device)) {
-                preferences.transcriptionEngine = .appleSpeech
-            }
-            Hairline()
-            DownloadSetup(model: ModelSetupModel(services: services, dependencies: dependencies, preferences: preferences)) {
-                preferences.transcriptionEngine = .parakeetV3
-            }
-        }
-        .navigationTitle("Transcription")
-        .centredTitleWhenWide()
-        // One button for both, so nobody has to find the way past the downloads.
-        .stepButton(
-            preferences.transcriptionEngine == nil ? "Decide later and record now" : "Done",
-            isMain: preferences.transcriptionEngine != nil
-        ) { model.finish() }
+    private struct Download: Identifiable {
+        var asset: SpeechAsset
+        var languages: [String]
+        var id: SpeechAsset { asset }
     }
 
-    @ViewBuilder private var chosenLine: some View {
-        switch preferences.transcriptionEngine {
-        case .appleSpeech?: StatusLine(text: String(localized: "Apple Speech is chosen for new recordings."), tone: .success)
-        case .parakeetV3?: StatusLine(text: String(localized: "Parakeet v3 is chosen for new recordings."), tone: .success)
-        default: StatusLine(text: String(localized: "Recordings are saved and wait until you choose one."), symbol: "clock")
+    private var needed: [(asset: SpeechAsset, languages: [String])] {
+        LanguageDownloads.needed(model.draft, table: preferences.table)
+    }
+
+    var body: some View {
+        let table = preferences.table
+        let device = SettingsDependencies.deviceName
+        Form {
+            Group {
+                Section {
+                } footer: {
+                    Text("Which languages do you speak? Transcription runs on this \(device).")
+                        .font(.body).foregroundStyle(AvaTheme.secondary)
+                }
+                LanguageSections(settings: $model.draft, table: table)
+                if !needed.isEmpty {
+                    Section {
+                        ForEach(needed, id: \.asset) { download in
+                            Button {
+                                model.keepLanguages()
+                                setUp = Download(asset: download.asset, languages: download.languages)
+                            } label: {
+                                AssetRow(asset: download.asset, languages: download.languages, assets: assets)
+                            }
+                        }
+                    } header: {
+                        Text("Downloads").foregroundStyle(AvaTheme.secondary)
+                    } footer: {
+                        Text("Nothing is downloaded until you agree to it.").foregroundStyle(AvaTheme.secondary)
+                    }
+                }
+            }
+            .listRowBackground(AvaTheme.surface)
+        }
+        .settingsForm()
+        .navigationTitle("Languages")
+        .centredTitleWhenWide()
+        .task {
+            await preferences.readSystemLanguages(services.transcription)
+            model.propose()
+        }
+        .task(id: needed.map(\.asset)) { await assets.follow(needed.map(\.asset), services: services, speech: dependencies.speech) }
+        .sheet(item: $setUp) { download in
+            NavigationStack {
+                SpeechAssetScreen(asset: download.asset, languages: download.languages)
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { setUp = nil } } }
+            }
+        }
+        .skipButton(model)
+        .stepButton("Done") {
+            model.keepLanguages()
+            model.finish()
         }
     }
 }
