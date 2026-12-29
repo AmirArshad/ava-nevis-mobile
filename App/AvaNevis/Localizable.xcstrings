@@ -968,9 +968,6 @@
     "Details" : {
 
     },
-    "Details may be wrong. Check the recording." : {
-
-    },
     "Detect automatically" : {
 
     },
@@ -996,6 +993,9 @@
 
     },
     "Discarding recording" : {
+
+    },
+    "Disclaimer: Details may be wrong. Check the recording." : {
 
     },
     "Dismiss" : {
@@ -2996,6 +2996,9 @@
     "Turn on the app lock" : {
 
     },
+    "Uncertain speaker" : {
+
+    },
     "Unfinished or damaged files are never used." : {
 
     },
@@ -3035,7 +3038,7 @@
     "Use mobile data" : {
 
     },
-    "Uses Apple Intelligence on this %@. %@" : {
+    "Uses Apple Intelligence on this %@." : {
 
     },
     "Version" : {

@@ -205,9 +205,13 @@ private struct SpeakersStrip: View {
     }
 
     @ViewBuilder private func name(_ speaker: RecordingSpeaker) -> some View {
-        let text = Text(verbatim: speaker.name ?? speaker.label).foregroundStyle(color(speaker.label))
-            .multilineTextAlignment(.leading)
-            .fixedSize(horizontal: false, vertical: true)
+        let text = HStack(alignment: .firstTextBaseline, spacing: 6) {
+            SpeakerDot()
+            Text(verbatim: speaker.name ?? speaker.label)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .foregroundStyle(color(speaker.label))
         if speaker.canBeNamed {
             // A short name starts at the edge too, and not in the middle of its target.
             Button { model.askName(speaker.label) } label: {

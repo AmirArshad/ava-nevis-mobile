@@ -44,6 +44,7 @@ struct TranscriptReader<Header: View>: View {
                                 TranscriptLine(segment: segment, isRightToLeft: isRightToLeft,
                                                state: LineCursor.state(ofLine: index, at: player.cursor),
                                                speakerColor: timeline.color(of: timeline.voices[index]),
+                                               isUncertain: segment.speaker == nil && !timeline.speakers.isEmpty,
                                                rename: timeline.voices[index].flatMap(rename)) { jump(to: segment.start) }
                                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .scrollView) } action: { place.frames[index] = $0 }
                                     .onDisappear { place.frames[index] = nil }
@@ -213,9 +214,8 @@ final class ReadingPlace {
 extension ReadingTimeline {
     /// By the order they first speak. The name is always shown beside the colour.
     func color(of voice: String?) -> Color {
-        let colors = [AvaTheme.companion, AvaTheme.success, AvaTheme.strong]
-        guard let voice, let place = speakers.firstIndex(of: voice) else { return colors[0] }
-        return colors[place % colors.count]
+        guard let voice, let place = speakers.firstIndex(of: voice) else { return AvaTheme.speakers[0] }
+        return AvaTheme.speakers[place % AvaTheme.speakers.count]
     }
 }
 

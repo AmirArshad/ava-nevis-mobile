@@ -87,7 +87,7 @@ There is no hosted continuous integration while the repository is private.
 
 Tests run on a Mac and in the simulator. They cover logic: saving and recovering a capture at every step, the library's file formats, downloads against a local test server, the transcription queue.
 
-They prove nothing about real audio, models, memory, heat or background behaviour. Those claims need a real iPhone or iPad. On an iPhone, sharing a file into the app, transcribing it and making a summary have worked. Long recordings, calls, finding speakers, memory, heat and battery have not been tested there yet.
+They prove nothing about real audio, models, memory, heat or background behaviour. Those claims need a real iPhone or iPad. On an iPhone, sharing a file into the app, transcribing it, making a summary and finding speakers have worked. How well speakers are told apart, long recordings, calls, memory, heat and battery have not been tested there yet.
 
 ## Roadmap
 
@@ -95,7 +95,7 @@ Before the first public release, which goes out together with private sync on th
 
 - Import an audio or video file, from Files, Photos or another app's share button, and transcribe it on the device. Of a video, only the sound is kept. Built.
 - Summaries made on the device with Apple's built-in model, started by the user. Built; long recordings are still to be tested on a real iPhone.
-- Finding speakers on the device, after its own model is set up. Built; the test on a real iPhone is open.
+- Finding speakers on the device, after its own model is set up. Built; a second pass that puts short turns right is still to be tested on a real iPhone.
 - Private sync, off until it is turned on.
 
 Later:

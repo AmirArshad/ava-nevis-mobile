@@ -18,6 +18,8 @@ enum AvaTheme {
     static let success = Color(.success)
     static let warning = Color(.warning)
     static let companion = Color(.companion)
+    /// In the order in which they first speak, as on the desktop.
+    static let speakers = [Color(.speaker1), Color(.speaker2), Color(.speaker3), Color(.speaker4), Color(.speaker5), Color(.speaker6)]
 
     /// Starting is the accent; red is only for a recording that runs. The light accent is
     /// too faint under the button's label.

@@ -189,7 +189,7 @@ private struct ReaderPreview: View {
                     }
                     TranscriptLine(segment: line, isRightToLeft: line.text.isRightToLeft,
                                    state: position < line.start ? .upcoming : position < line.end ? .active : .played,
-                                   speakerColor: line.speaker == "Maya" ? AvaTheme.companion : AvaTheme.success) {
+                                   speakerColor: line.speaker == "Maya" ? AvaTheme.speakers[0] : AvaTheme.speakers[1]) {
                         position = line.start
                     }
                 }

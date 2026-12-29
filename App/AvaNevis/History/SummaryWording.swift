@@ -4,7 +4,7 @@ import Foundation
 /// The words around a summary. None of them come from the summary itself.
 @MainActor
 enum SummaryWording {
-    static var warning: String { String(localized: "Details may be wrong. Check the recording.") }
+    static var disclaimer: String { String(localized: "Disclaimer: Details may be wrong. Check the recording.") }
 
     static func madeOn(_ summary: RecordingSummary, thisModel: String) -> String {
         guard let device = summary.device else { return String(localized: "Made on your computer") }

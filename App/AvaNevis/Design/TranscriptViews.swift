@@ -45,7 +45,10 @@ struct TranscriptLine: View {
     /// `segment.text.isRightToLeft`, found once and not each time the line is drawn.
     let isRightToLeft: Bool?
     let state: TimestampChip.State
-    var speakerColor: Color = AvaTheme.companion
+    var speakerColor: Color = AvaTheme.speakers[0]
+    /// Others have a speaker, and for this line nobody can be sure. Only said on screen: the
+    /// transcript and its exports leave it out, as the desktop does.
+    var isUncertain = false
     /// For a speaker who can be named.
     var rename: (() -> Void)?
     let seek: () -> Void
@@ -82,7 +85,11 @@ struct TranscriptLine: View {
     @ViewBuilder private var metadata: some View {
         TimestampChip(seconds: segment.start, state: state, seek: seek)
         if let speaker = segment.speaker {
-            let name = Text(verbatim: speaker).font(.subheadline.weight(.semibold)).foregroundStyle(speakerColor)
+            let name = HStack(alignment: .firstTextBaseline, spacing: 6) {
+                SpeakerDot()
+                Text(verbatim: speaker)
+            }
+            .font(.subheadline.weight(.semibold)).foregroundStyle(speakerColor)
             if let rename {
                 Button(action: rename) {
                     name.multilineTextAlignment(.leading)
@@ -93,9 +100,23 @@ struct TranscriptLine: View {
                 .accessibilityLabel("Speaker, \(speaker)")
                 .accessibilityHint("Renames this speaker")
             } else {
-                name.accessibilityLabel("Speaker, \(speaker)")
+                name.accessibilityElement(children: .ignore).accessibilityLabel("Speaker, \(speaker)")
             }
+        } else if isUncertain {
+            Text("Uncertain speaker").font(.subheadline).foregroundStyle(AvaTheme.secondary)
         }
+    }
+}
+
+/// Before a speaker's name, in its colour, as on the desktop: it tells a name from a time.
+struct SpeakerDot: View {
+    @ScaledMetric(relativeTo: .subheadline) private var size = 6.0
+
+    var body: some View {
+        Circle().frame(width: size, height: size)
+            // Centred on small letters, which stand on the baseline.
+            .alignmentGuide(.firstTextBaseline) { $0[.bottom] + size / 3 }
+            .accessibilityHidden(true)
     }
 }
 

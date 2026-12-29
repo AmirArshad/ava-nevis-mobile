@@ -248,6 +248,10 @@ private func speakers(_ names: [String?], lines: [String?], count: Int? = nil, m
         #expect(timeline.voices == ["Speaker 1", "Speaker 2", "Speaker 3"])
         #expect(timeline.speakers == ["Speaker 1", "Speaker 2", "Speaker 3"])
         #expect(timeline.color(of: "Speaker 1") != timeline.color(of: "Speaker 2"))
+        // The desktop's six colours, and from the seventh on again.
+        let seven = (1...7).map { TranscriptSegment(start: Double($0), end: Double($0) + 1, text: "x", speaker: "Speaker \($0)") }
+        let many = ReadingTimeline(segments: seven, gaps: [], markers: [], labels: seven.map(\.speaker))
+        #expect((1...7).map { many.color(of: "Speaker \($0)") } == AvaTheme.speakers + [AvaTheme.speakers[0]])
         // Labels of another transcript are no help.
         #expect(ReadingTimeline(segments: segments, gaps: [], markers: [], labels: ["Speaker 1"]).speakers == ["Robin", "Sara"])
     }

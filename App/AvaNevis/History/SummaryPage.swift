@@ -155,10 +155,13 @@ private struct SummaryStatus: View {
             } else {
                 Button("Make a summary", systemImage: "text.alignleft") { model.askToMake() }
                     .contentButton(.primary, maxWidth: .infinity)
-                Text("Uses Apple Intelligence on this \(HistoryText.device). \(SummaryWording.warning)")
-                    .font(.subheadline)
-                    .foregroundStyle(AvaTheme.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: AvaTheme.small) {
+                    Text("Uses Apple Intelligence on this \(HistoryText.device).")
+                    Text(verbatim: SummaryWording.disclaimer)
+                }
+                .font(.subheadline)
+                .foregroundStyle(AvaTheme.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -368,16 +371,15 @@ extension String {
     }
 }
 
-/// What to be careful about. It stays: it has no cross.
+/// What to be careful about. It stays: it has no cross. The disclaimer stands under every
+/// summary and is calm; only what is wrong with this one has the warning colour.
 private struct SummaryCautions: View {
     let summary: RecordingSummary
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: AvaTheme.gap) {
-            RowSymbol(name: StatusLine.Tone.warning.symbol).foregroundStyle(AvaTheme.warning)
-            VStack(alignment: .leading, spacing: AvaTheme.gap) {
-                Text(verbatim: SummaryWording.warning)
-                Group {
+        VStack(alignment: .leading, spacing: AvaTheme.gap) {
+            if summary.isOutdated || summary.languageIsUnsure || !summary.missing.isEmpty {
+                row(.warning) {
                     if summary.isOutdated { Text("The transcript has changed since this summary was made.") }
                     if summary.languageIsUnsure { Text("This summary may be in the wrong language.") }
                     if !summary.missing.isEmpty {
@@ -386,15 +388,22 @@ private struct SummaryCautions: View {
                     }
                 }
                 .fontWeight(.medium)
+                .background(AvaTheme.warningBannerFill, in: .rect(cornerRadius: AvaTheme.contentRadius))
+                .overlay { RoundedRectangle(cornerRadius: AvaTheme.contentRadius).strokeBorder(AvaTheme.warningBannerEdge, lineWidth: 1) }
             }
-            .foregroundStyle(AvaTheme.ink)
+            row(.neutral) { Text(verbatim: SummaryWording.disclaimer) }.noticeShell()
+        }
+    }
+
+    private func row(_ tone: StatusLine.Tone, @ViewBuilder _ words: () -> some View) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: AvaTheme.gap) {
+            RowSymbol(name: tone.symbol).foregroundStyle(tone.color)
+            VStack(alignment: .leading, spacing: AvaTheme.gap) { words() }.foregroundStyle(AvaTheme.ink)
         }
         .font(.subheadline)
         .fixedSize(horizontal: false, vertical: true)
         .padding(AvaTheme.groupGap)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(AvaTheme.warningBannerFill, in: .rect(cornerRadius: AvaTheme.contentRadius))
-        .overlay { RoundedRectangle(cornerRadius: AvaTheme.contentRadius).strokeBorder(AvaTheme.warningBannerEdge, lineWidth: 1) }
         .accessibilityElement(children: .combine)
     }
 }
