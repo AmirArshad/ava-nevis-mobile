@@ -69,7 +69,7 @@ import Testing
     private static func files() throws -> URL {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("tinyasr-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        for name in ["fa.tzf", "silero_vad.onnx"] { try Data("no model".utf8).write(to: folder.appendingPathComponent(name)) }
+        for name in ["fa.tzf", "uz.tzf", "silero_vad.onnx"] { try Data("no model".utf8).write(to: folder.appendingPathComponent(name)) }
         return folder
     }
 
@@ -85,8 +85,8 @@ import Testing
         #expect(await engine.availability(language: "uz") == .needsSetup)
         #expect(await engine.requiredModel(language: "fa_IR") == Self.persian)
         #expect(await engine.requiredModel(language: "uz-Cyrl-UZ") == Self.uzbek)
-        #expect(await engine.identity(language: "fa-IR") == EngineModelIdentity(model: "tinyasr-fa", revision: "rev of tinyasr-fa", variant: "fa"))
-        #expect(await engine.identity(language: "uz-Cyrl") == EngineModelIdentity(model: "tinyasr-uz", revision: "rev of tinyasr-uz", variant: "uz-Cyrl"))
+        #expect(await engine.identity(language: "fa-IR") == EngineModelIdentity(model: "tinyasr-fa", revision: "rev of tinyasr-fa", variant: "fa, beam 1"))
+        #expect(await engine.identity(language: "uz-Cyrl") == EngineModelIdentity(model: "tinyasr-uz", revision: "rev of tinyasr-uz", variant: "uz-Cyrl, beam 1"))
         #expect(await engine.loadKey(language: "fa") == engine.loadKey(language: "fa-IR"))
         #expect(await engine.loadKey(language: "uz-Latn") != engine.loadKey(language: "uz-Cyrl"))
         #expect(await engine.descriptor().languages == ["fa", "uz-Latn", "uz-Cyrl"])
@@ -124,7 +124,7 @@ import Testing
         await setup.set(.ready, Self.uzbek)
         let model = Model(["en", "uz-Latn", "uz-Cyrl"], [TinyASRWord(text: "салом", start: 0.1, end: 0.4)])
         let engine = TinyASREngine(setup: setup, offered: Self.offered) { file, voices in
-            #expect(file.lastPathComponent == "fa.tzf" && voices.lastPathComponent == "silero_vad.onnx")
+            #expect(file.lastPathComponent == "uz.tzf" && voices.lastPathComponent == "silero_vad.onnx")
             return model
         }
         #expect(try await engine.prepare(language: "uz-Cyrl") == EngineCompute(requested: "cpuOnly", actual: "cpuOnly"))
@@ -136,6 +136,23 @@ import Testing
         #expect(await setup.calls.last == "release tinyasr-uz")
         #expect(await setup.calls.count == 3)
         await #expect(throws: EngineFailure.self) { _ = try await engine.transcribe(AudioWindow(offset: 0, samples: [0])) }
+    }
+
+    /// The store has checked only the files it pinned. Others in the folder are never opened.
+    @Test func onlyThePinnedFilesAreOpened() async throws {
+        let folder = try Self.files()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let setup = Setup(folder)
+        await setup.set(.ready, Self.persian)
+        for index in 0..<20 { for end in ["tzf", "onnx"] { try Data("other".utf8).write(to: folder.appendingPathComponent("\(index).\(end)")) } }
+        let engine = TinyASREngine(setup: setup) { file, voices in
+            #expect(file.lastPathComponent == "fa.tzf" && voices.lastPathComponent == "silero_vad.onnx")
+            return Model(["fa"])
+        }
+        _ = try await engine.prepare(language: "fa")
+        await engine.unload()
+        try FileManager.default.removeItem(at: folder.appendingPathComponent("silero_vad.onnx"))
+        await #expect(throws: EngineFailure.loadFailed("Missing model file: silero_vad.onnx")) { _ = try await engine.prepare(language: "fa") }
     }
 
     @Test func aLoadThatFailsHoldsNothing() async throws {
@@ -158,12 +175,13 @@ import Testing
             TinyASRWord(text: "می\u{200C}خواهم", start: 0, end: 0.4), TinyASRWord(text: "کتاب\u{200C}ها،", start: 0.5, end: 0.8),
             TinyASRWord(text: "\n", start: 0.8, end: 0.8), TinyASRWord(text: "چی", start: 0.9, end: 1), TinyASRWord(text: "؟", start: 1, end: 1, isJoined: true),
             TinyASRWord(text: "ادامه...", start: 1.2, end: 1.5),
-        ])
+        ], endsRecording: false)
         #expect(pieces.map(\.text) == ["می\u{200C}خواهم", "کتاب\u{200C}ها،", "چی", "؟", "ادامه"])
         #expect(pieces.map(\.spaceBefore) == [true, true, true, false, true])
-        // In the middle it is what the library heard; alone at the end it is nothing.
-        let other = TinyASREngine.pieces(from: [TinyASRWord(text: "خب...", start: 0, end: 1), TinyASRWord(text: "...", start: 1, end: 2)])
-        #expect(other.map(\.text) == ["خب..."])
+        // In the middle it is what the library heard; alone at the edge of a window it is nothing.
+        let other = [TinyASRWord(text: "خب...", start: 0, end: 1), TinyASRWord(text: "...", start: 1, end: 2)]
+        #expect(TinyASREngine.pieces(from: other, endsRecording: false).map(\.text) == ["خب..."])
+        #expect(TinyASREngine.pieces(from: other, endsRecording: true).map(\.text) == ["خب...", "..."])
     }
 
     @Test func aPersianQuestionEndsItsLine() {
@@ -204,8 +222,8 @@ import Testing
         try await queue.wait(for: .completed, id)
 
         let transcript = try #require(await library.transcript(for: id))
-        #expect(transcript.segments.map(\.text) == ["می\u{200C}آیی؟", "کتاب\u{200C}ها اینجاست"])
-        #expect(transcript.wordTexts == ["می\u{200C}آیی؟", "کتاب\u{200C}ها", "اینجاست"])
+        #expect(transcript.segments.map(\.text) == ["می\u{200C}آیی؟", "کتاب\u{200C}ها اینجاست..."])
+        #expect(transcript.wordTexts == ["می\u{200C}آیی؟", "کتاب\u{200C}ها", "اینجاست..."])
         let run = transcript.engineRun
         #expect(run.engine == .tinyASR && run.engineLabel == "TinyASR" && run.model == "tinyasr-fa" && run.modelRevision == "rev of tinyasr-fa")
         #expect(run.requestedCompute == "cpuOnly" && run.actualCompute == "cpuOnly")

@@ -74,7 +74,7 @@ actor TinyASREngine: TranscriptionEngine {
     func identity(language: String?) async -> EngineModelIdentity {
         guard let entry = entry(language) else { return EngineModelIdentity(model: "unknown") }
         let pinned = await setup.models().first { $0.id == entry.model }
-        return EngineModelIdentity(model: entry.model.rawValue, revision: pinned?.revision, variant: entry.code)
+        return EngineModelIdentity(model: entry.model.rawValue, revision: pinned?.revision, variant: "\(entry.code), beam \(TinyASR.beam)")
     }
 
     /// With the language: `transcribe` is not told it, also when two share one model.
@@ -97,13 +97,14 @@ actor TinyASREngine: TranscriptionEngine {
     }
 
     private func load(_ entry: TinyASRLanguage, from folder: URL) async throws -> any LoadedTinyASR {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-        guard let file = names.first(where: { $0.hasSuffix(".tzf") }), let voices = names.first(where: { $0.hasSuffix(".onnx") }) else {
-            throw EngineFailure.loadFailed("A model file is missing.")
+        // By name: the store has checked only the files it pinned.
+        let files = [entry.modelFile, TinyASRLanguage.voiceFile].map(folder.appendingPathComponent)
+        if let missing = files.first(where: { !FileManager.default.fileExists(atPath: $0.path) }) {
+            throw EngineFailure.loadFailed("Missing model file: \(missing.lastPathComponent)")
         }
         try Task.checkCancellation()
         let model: any LoadedTinyASR
-        do { model = try await open(folder.appendingPathComponent(file), folder.appendingPathComponent(voices)) } catch let error as CancellationError {
+        do { model = try await open(files[0], files[1]) } catch let error as CancellationError {
             throw error
         } catch {
             throw EngineFailure.loadFailed(String(describing: error))
@@ -114,17 +115,17 @@ actor TinyASREngine: TranscriptionEngine {
 
     func transcribe(_ window: AudioWindow) async throws -> EngineOutput {
         guard let loaded else { throw EngineFailure.windowFailed("The model is not loaded.") }
-        return EngineOutput(pieces: Self.pieces(from: try await loaded.model.words(in: window.samples, language: loaded.code)))
+        return EngineOutput(pieces: Self.pieces(from: try await loaded.model.words(in: window.samples, language: loaded.code), endsRecording: window.endsRecording))
     }
 
     /// The words as they are, half-spaces and punctuation with them. A line break is no word.
-    static func pieces(from words: [TinyASRWord]) -> [TimedPiece] {
+    static func pieces(from words: [TinyASRWord], endsRecording: Bool) -> [TimedPiece] {
         var pieces = words.map {
             TimedPiece(start: $0.start, end: $0.end, text: $0.text.trimmingCharacters(in: .whitespacesAndNewlines), spaceBefore: !$0.isJoined)
         }
-        // The library marks a sentence that the end of the sound cut off. That end is only the
-        // edge of a window here, and the sentence goes on in the next one.
-        if let last = pieces.last, last.text.hasSuffix("...") { pieces[pieces.count - 1].text.removeLast(3) }
+        // The library marks a sentence that the end of the sound cut off. At the edge of a
+        // window the sentence goes on in the next one.
+        if !endsRecording, let last = pieces.last, last.text.hasSuffix("...") { pieces[pieces.count - 1].text.removeLast(3) }
         return pieces.filter { !$0.text.isEmpty }
     }
 

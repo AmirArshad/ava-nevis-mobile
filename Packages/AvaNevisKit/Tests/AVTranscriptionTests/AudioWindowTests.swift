@@ -6,6 +6,18 @@ import Testing
 @Suite struct AudioWindowTests {
     private let url = URL(fileURLWithPath: "/dev/null")
 
+    /// An engine may treat the end of what was said unlike the edge of a window.
+    @Test(arguments: [10.0, 30, 30.5, 70]) func onlyTheLastSoundIsTheEndOfTheRecording(seconds: Double) async throws {
+        let source = try AudioWindowSource(url: url, decoding: FakeDecoder(seconds: seconds, silences: [26.7...27.3]))
+        var position: Int64 = 0
+        while let window = try await source.window(from: position) {
+            let reachesEnd = abs(window.audio.offset + window.audio.duration - seconds) < 1e-6
+            #expect(window.audio.endsRecording == reachesEnd)
+            if window.end == Int64(seconds * 16_000) { #expect(window.audio.endsRecording) }
+            position = window.end
+        }
+    }
+
     private func sine(_ frequency: Double, rate: Int, count: Int) -> [Float] {
         (0..<count).map { Float(sin(2 * .pi * frequency * Double($0) / Double(rate))) }
     }

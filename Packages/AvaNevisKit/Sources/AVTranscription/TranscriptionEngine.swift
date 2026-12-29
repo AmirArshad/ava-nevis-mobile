@@ -29,6 +29,8 @@ struct AudioWindow: Hashable, Sendable {
     /// Where `samples` begins in the recording, in seconds.
     var offset: TimeInterval
     var samples: [Float]
+    /// Whether the recording ends with them. Otherwise the end is only the edge of a window.
+    var endsRecording = false
 
     var duration: TimeInterval { Double(samples.count) / Double(Self.sampleRate) }
 }

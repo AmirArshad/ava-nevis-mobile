@@ -49,6 +49,9 @@ public final class TinyASR: Sendable {
     }
 
     private static let sampleRate = 16_000
+    /// Greedy search. The library's default of 4 gets 0.4 to 0.6 % more of the words right, but it
+    /// lost whole sentences more often: in 13 of 1070 clips, against 5.
+    public static let beam: UInt32 = 1
     private let queue: DispatchQueue
     private let model: Model
     /// The languages of the model file, by its own codes.
@@ -79,7 +82,7 @@ public final class TinyASR: Sendable {
     public func words(in samples: [Float], language: String) async throws -> [TinyASRWord] {
         try await Self.run(on: queue) { [self] isCancelled in
             var reason = Reason()
-            guard let file = reason.fill({ tinyasr_file_new(model.pointer, language, 0, $0, $1) }) else {
+            guard let file = reason.fill({ tinyasr_file_new(model.pointer, language, Self.beam, $0, $1) }) else {
                 throw TinyASRError.refused(reason.text)
             }
             defer { tinyasr_file_free(file) }

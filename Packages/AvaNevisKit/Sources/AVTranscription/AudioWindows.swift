@@ -102,7 +102,7 @@ actor AudioWindowSource {
         return PlannedWindow(
             start: position,
             end: end,
-            audio: AudioWindow(offset: Double(first) / Double(WindowPlan.rate), samples: samples)
+            audio: AudioWindow(offset: Double(first) / Double(WindowPlan.rate), samples: samples, endsRecording: first + Int64(samples.count) >= sampleCount)
         )
     }
 
