@@ -31,6 +31,9 @@ public struct ModelDescriptor: Hashable, Identifiable, Codable, Sendable {
     public var license: String?
     /// The credit the licence asks for, shown in the notices screen.
     public var attribution: String?
+    /// For a model of certain languages: the codes its own file names, such as `fa` or
+    /// `uz-Cyrl`. `nil` for every other model.
+    public var languages: [String]?
 
     public init(
         id: ModelID,
@@ -42,7 +45,8 @@ public struct ModelDescriptor: Hashable, Identifiable, Codable, Sendable {
         revision: String?,
         variant: String? = nil,
         license: String?,
-        attribution: String?
+        attribution: String?,
+        languages: [String]? = nil
     ) {
         self.id = id
         self.name = name
@@ -54,6 +58,7 @@ public struct ModelDescriptor: Hashable, Identifiable, Codable, Sendable {
         self.variant = variant
         self.license = license
         self.attribution = attribution
+        self.languages = languages
     }
 }
 

@@ -190,7 +190,7 @@ private func makeChoice(_ script: SettingsScript, deviceLanguages: [String] = ["
     @Test @MainActor func everyNoticeIsInTheBuild() async throws {
         let entries = try LicenceEntry.all(models: await ScriptedModelStore().models())
         #expect(entries.map(\.name).prefix(4) == ["AvaNevis", "FluidAudio", "fastcluster", "VBx"])
-        #expect(entries.count == 22)
+        #expect(entries.count == 26)
         #expect(entries.first { $0.name == "Cascadia Mono" }?.text?.contains("SIL OPEN FONT LICENSE Version 1.1") == true)
         #expect(entries.first { $0.name == "Vazirmatn" }?.text?.contains("SIL OPEN FONT LICENSE Version 1.1") == true)
         #expect(entries.first { $0.name == "Parakeet v3" }?.credit?.contains("NVIDIA") == true)
@@ -199,8 +199,11 @@ private func makeChoice(_ script: SettingsScript, deviceLanguages: [String] = ["
         #expect(entries.first { $0.name == "Bonsai 2 9B" }?.credit?.contains("Prism ML") == true)
         #expect(entries.first { $0.name == "Gemma 4 E4B" }?.credit?.contains("Google") == true)
         #expect(entries.first { $0.name == "llama.cpp" }?.license == "MIT")
+        #expect(entries.first { $0.name == "TinyASR" }?.license == "Apache-2.0")
+        #expect(entries.first { $0.name == "TinyASR models" }?.credit?.contains("Silero Team") == true)
+        #expect(entries.first { $0.name == "Silero VAD" }?.license == "MIT")
         // The downloads carry no text of their own.
-        let downloads = ["Parakeet v3", "Speaker models", "Nemotron 3", "Bonsai 2 9B", "Gemma 4 E4B"]
+        let downloads = ["Parakeet v3", "Speaker models", "Nemotron 3", "Bonsai 2 9B", "Gemma 4 E4B", "TinyASR models"]
         for entry in entries where !downloads.contains(entry.name) && entry.license != "Public domain" { #expect((entry.text ?? "").count > 500, "\(entry.name)") }
     }
 }

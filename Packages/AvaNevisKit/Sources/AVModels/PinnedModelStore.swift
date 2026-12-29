@@ -127,7 +127,7 @@ public actor PinnedModelStore: ModelSetupService {
         return ModelSetupDetails(
             stagedBytes: staged,
             totalBytes: pinned.totalSizeBytes,
-            neededBytes: Self.neededBytes(total: pinned.totalSizeBytes, staged: staged, isCopied: pinned.isCopiedAtLoad),
+            neededBytes: Self.neededBytes(for: pinned, staged: staged),
             installedRevision: (current ?? older)?.receipt.revision,
             updateAvailable: older != nil
         )
@@ -338,7 +338,7 @@ public actor PinnedModelStore: ModelSetupService {
         let total = model.totalSizeBytes
         try await recheckStaged(model)
         let staged = files.stagedBytes(model)
-        let needed = Self.neededBytes(total: total, staged: staged, isCopied: model.isCopiedAtLoad)
+        let needed = Self.neededBytes(for: model, staged: staged)
         if let free = environment.freeBytes(files.staging), free < needed {
             throw SetupFailure.storage(needed: needed, free: free)
         }
@@ -388,8 +388,16 @@ public actor PinnedModelStore: ModelSetupService {
             try Task.checkCancellation()
             try await fetch(file, of: model, from: &sources, with: &connection)
             let partial = files.partial(file, of: model)
-            switch try await files.check(file, at: partial) {
+            switch try await files.check(file.download, at: partial) {
             case .good:
+                if file.packed != nil {
+                    let isUnpacked = try await files.unpack(file, of: model)
+                    guard isUnpacked, try await files.check(file, at: files.unpacked(file, of: model)) == .good else {
+                        try files.discard(files.unpacked(file, of: model))
+                        try files.discard(partial)
+                        throw SetupFailure.verification(file.path)
+                    }
+                }
                 try files.keep(file, of: model)
             case .wrong, .missing:
                 try files.discard(partial)
@@ -453,7 +461,8 @@ public actor PinnedModelStore: ModelSetupService {
     ) async throws {
         let partial = files.partial(file, of: model)
         let total = model.totalSizeBytes
-        let others = files.stagedBytes(model) - min(FileState.of(partial).size ?? 0, file.sizeBytes)
+        let size = file.download.sizeBytes
+        let others = files.stagedBytes(model) - min(FileState.of(partial).size ?? 0, size)
         let board = board
         let files = files
         let url = try address(of: file, at: source)
@@ -468,7 +477,7 @@ public actor PinnedModelStore: ModelSetupService {
             // A task of its own, so that the other setting can end it and not the download.
             let attempt = Task { [downloader = connection.downloader] () -> TransferFailure? in
                 do throws(TransferFailure) {
-                    try await downloader.fetch(url, into: partial, size: file.sizeBytes, onFirstBytes: { start in
+                    try await downloader.fetch(url, into: partial, size: size, onFirstBytes: { start in
                         do {
                             try files.note(source, for: file, of: model, from: start)
                             return nil
@@ -500,7 +509,7 @@ public actor PinnedModelStore: ModelSetupService {
             case .tooManyRedirects:
                 throw SetupFailure.download("the source sent the download from address to address without end")
             case .storageFull:
-                let needed = Self.neededBytes(total: total, staged: files.stagedBytes(model), isCopied: model.isCopiedAtLoad)
+                let needed = Self.neededBytes(for: model, staged: files.stagedBytes(model))
                 throw SetupFailure.storage(needed: needed, free: environment.freeBytes(files.staging) ?? 0)
             case .write:
                 throw SetupFailure.storageProblem
@@ -751,11 +760,15 @@ public actor PinnedModelStore: ModelSetupService {
 
     // MARK: Storage
 
+    static func neededBytes(for model: PinnedModel, staged: Int64) -> Int64 {
+        neededBytes(total: model.totalSizeBytes, staged: staged, isCopied: model.isCopiedAtLoad, unpacked: model.unpackedBytes)
+    }
+
     /// What is left to download, the same size again as the installed set where Core
     /// ML writes its own prepared copy at the first load, and a margin. An older
     /// set is still on the device then, so its room does not count as free.
-    static func neededBytes(total: Int64, staged: Int64, isCopied: Bool = true) -> Int64 {
-        [isCopied ? total : 0, storageMargin].reduce(max(0, total - staged)) { sum, bytes in
+    static func neededBytes(total: Int64, staged: Int64, isCopied: Bool = true, unpacked: Int64 = 0) -> Int64 {
+        [isCopied ? total : 0, unpacked, storageMargin].reduce(max(0, total - staged)) { sum, bytes in
             let (result, overflow) = sum.addingReportingOverflow(bytes)
             return overflow ? .max : result
         }

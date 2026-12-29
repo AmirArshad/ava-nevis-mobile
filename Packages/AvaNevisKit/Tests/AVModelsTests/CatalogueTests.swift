@@ -26,7 +26,7 @@ import Testing
     @Test func bundledCatalogueHasTheFilesTheEngineLoads() throws {
         let catalogue = try ModelCatalogue.bundled()
         let model = try #require(catalogue[ModelCatalogue.parakeetV3])
-        #expect(catalogue.models.map(\.id) == [
+        #expect(catalogue.models.filter { $0.languages == nil }.map(\.id) == [
             ModelCatalogue.parakeetV3, ModelCatalogue.speakers, ModelCatalogue.speakersNemotron, ModelCatalogue.summaryBonsai,
             ModelCatalogue.summaryGemma,
         ])

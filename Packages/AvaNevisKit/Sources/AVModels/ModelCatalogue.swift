@@ -2,19 +2,41 @@ import AVCore
 import CryptoKit
 import Foundation
 
-/// One file of a pinned model, exactly as it must arrive. Install receipts store
-/// this type, so a new field must be optional.
+/// One file of a pinned model, exactly as it must be when it is used. Install receipts
+/// store this type, so a new field must be optional.
 public struct PinnedFile: Hashable, Codable, Sendable {
+    /// What is downloaded in place of a file that its source only has compressed (gzip).
+    public struct Packed: Hashable, Codable, Sendable {
+        /// At the source.
+        public var path: String
+        public var sizeBytes: Int64
+        public var sha256: String
+
+        public init(path: String, sizeBytes: Int64, sha256: String) {
+            self.path = path
+            self.sizeBytes = sizeBytes
+            self.sha256 = sha256
+        }
+    }
+
     /// Relative to the model's folder, with `/` between components.
     public var path: String
     public var sizeBytes: Int64
     /// Lower-case hexadecimal.
     public var sha256: String
+    /// `nil`: the file arrives as it is.
+    public var packed: Packed?
 
-    public init(path: String, sizeBytes: Int64, sha256: String) {
+    public init(path: String, sizeBytes: Int64, sha256: String, packed: Packed? = nil) {
         self.path = path
         self.sizeBytes = sizeBytes
         self.sha256 = sha256
+        self.packed = packed
+    }
+
+    /// What arrives, under its name at the source.
+    var download: PinnedFile {
+        packed.map { PinnedFile(path: $0.path, sizeBytes: $0.sizeBytes, sha256: $0.sha256) } ?? self
     }
 }
 
@@ -43,7 +65,7 @@ public struct ModelSource: Hashable, Codable, Sendable {
 
     /// The path of a file's address: `/<repository>/resolve/<revision>/<path>`.
     func urlPath(of file: PinnedFile) -> String {
-        "/\(repository)/resolve/\(revision)/\(file.path)"
+        "/\(repository)/resolve/\(revision)/\(file.download.path)"
     }
 
     fileprivate func check() throws(ModelCatalogueError) {
@@ -71,6 +93,8 @@ public struct PinnedModel: Hashable, Sendable {
     /// Which variant of the model this is, for example `int8-v2`.
     public let variant: String
     public let files: [PinnedFile]
+    /// For a model of certain languages: the codes its own file names.
+    public let languages: [String]?
 
     public init(
         id: ModelID,
@@ -83,6 +107,7 @@ public struct PinnedModel: Hashable, Sendable {
         attribution: String,
         variant: String,
         files: [PinnedFile],
+        languages: [String]? = nil,
         mirror: ModelSource? = nil
     ) throws(ModelCatalogueError) {
         guard SafePath.isComponent(id.rawValue) else { throw .invalid("model ID") }
@@ -106,6 +131,7 @@ public struct PinnedModel: Hashable, Sendable {
         self.attribution = attribution
         self.variant = variant
         self.files = files
+        self.languages = languages
     }
 
     public var host: String { original.host }
@@ -121,11 +147,15 @@ public struct PinnedModel: Hashable, Sendable {
         return "\(mirror.name), or from \(original.name) if that is not available"
     }
 
-    /// Always summed from the files, never typed by hand.
-    public var totalSizeBytes: Int64 { files.reduce(0) { $0 + $1.sizeBytes } }
+    /// What is downloaded. Always summed from the files, never typed by hand.
+    public var totalSizeBytes: Int64 { files.reduce(0) { $0 + $1.download.sizeBytes } }
 
-    /// Core ML keeps a prepared copy of what it loads. A GGUF file is read where it lies.
-    var isCopiedAtLoad: Bool { !files.allSatisfy { $0.path.hasSuffix(".gguf") } }
+    /// The room for files that are unpacked beside what was downloaded.
+    var unpackedBytes: Int64 { files.reduce(0) { $0 + ($1.packed == nil ? 0 : $1.sizeBytes) } }
+
+    /// Core ML keeps a prepared copy of what it loads. The files of the other libraries are
+    /// read where they lie.
+    var isCopiedAtLoad: Bool { !files.allSatisfy { [".gguf", ".tzf", ".onnx"].contains(where: $0.path.hasSuffix) } }
 
     public var descriptor: ModelDescriptor {
         ModelDescriptor(
@@ -138,7 +168,8 @@ public struct PinnedModel: Hashable, Sendable {
             revision: revision,
             variant: variant,
             license: license,
-            attribution: attribution
+            attribution: attribution,
+            languages: languages
         )
     }
 
@@ -189,7 +220,7 @@ public struct ModelCatalogue: Sendable {
     public static func bundled() throws -> ModelCatalogue {
         try ModelCatalogue(models: manifestNames.map { name in
             try ModelManifest.decode(Data(contentsOf: manifestURL(name))).pinnedModel()
-        })
+        } + TinyASRManifest.decode(Data(contentsOf: manifestURL(TinyASRManifest.name))).pinnedModels())
     }
 
     static func manifestURL(_ name: String) throws(ModelCatalogueError) -> URL {
@@ -303,11 +334,15 @@ enum SafePath {
             guard isRelativePath(file.path), file.path.lowercased().split(separator: "/").first != receiptName[...] else {
                 throw .invalid("path \(file.path)")
             }
-            guard file.sizeBytes > 0 else { throw .invalid("size of \(file.path)") }
-            let (sum, overflow) = total.addingReportingOverflow(file.sizeBytes)
-            guard !overflow else { throw .invalid("total size") }
-            total = sum
-            guard isHex(file.sha256, count: 64) else { throw .invalid("hash of \(file.path)") }
+            guard isRelativePath(file.download.path) else { throw .invalid("path \(file.download.path)") }
+            // Both count: a packed file and what is in it are on disk at the same time.
+            for part in file.packed == nil ? [file] : [file, file.download] {
+                guard part.sizeBytes > 0 else { throw .invalid("size of \(part.path)") }
+                let (sum, overflow) = total.addingReportingOverflow(part.sizeBytes)
+                guard !overflow else { throw .invalid("total size") }
+                total = sum
+                guard isHex(part.sha256, count: 64) else { throw .invalid("hash of \(part.path)") }
+            }
             guard paths.insert(file.path.lowercased()).inserted else { throw .invalid("\(file.path) is listed twice") }
         }
         for path in paths {

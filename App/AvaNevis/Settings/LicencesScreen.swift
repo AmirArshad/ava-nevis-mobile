@@ -1,6 +1,7 @@
 import AVCore
 import AVEncoding
 import AVSummaries
+import AVTranscription
 import SwiftUI
 
 struct LicenceEntry: Hashable, Identifiable {
@@ -30,11 +31,18 @@ struct LicenceEntry: Hashable, Identifiable {
                 text: try bundled("licence-vbx")
             ),
         ]
-        entries += models.filter { $0.kind == .pinnedDownload }.map {
+        entries += models.filter { $0.kind == .pinnedDownload && $0.languages == nil }.map {
             LicenceEntry(name: $0.name, license: $0.license ?? String(localized: "Unknown"), credit: $0.attribution, text: nil)
+        }
+        // One model for each language, all with the same authors and licence.
+        if let model = models.first(where: { $0.languages != nil }) {
+            entries.append(LicenceEntry(name: "TinyASR models", license: model.license ?? String(localized: "Unknown"), credit: model.attribution, text: nil))
         }
         entries += try VendoredLibraryNotice.all().map {
             LicenceEntry(name: "\($0.name) \($0.version)", license: "BSD", credit: $0.sourceURL, text: $0.text)
+        }
+        entries += try SpeechLibraryNotice.all().map {
+            LicenceEntry(name: $0.name, license: $0.license, credit: $0.sourceURL, text: $0.text)
         }
         entries += try SummaryLibraryNotice.all().map {
             LicenceEntry(name: $0.name, license: $0.license, credit: $0.sourceURL, text: $0.text)

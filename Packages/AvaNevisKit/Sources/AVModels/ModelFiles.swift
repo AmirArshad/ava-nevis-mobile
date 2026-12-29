@@ -1,6 +1,7 @@
 import AVCore
 import CryptoKit
 import Foundation
+import zlib
 
 /// What is at a path, without following a link.
 struct FileState: Hashable {
@@ -100,7 +101,8 @@ struct ModelFiles: Sendable {
     /// From the path, because two files may have the same contents, and from the
     /// hash, because another variant may have other contents at the same path.
     private func partialName(_ file: PinnedFile) -> String {
-        SHA256.hash(data: Data("\(file.path)\n\(file.sha256)".utf8)).hexString
+        let file = file.download
+        return SHA256.hash(data: Data("\(file.path)\n\(file.sha256)".utf8)).hexString
     }
     private func replacedFolder(_ model: PinnedModel) -> URL { folder(stagingFolder(model), "replaced") }
 
@@ -163,13 +165,14 @@ struct ModelFiles: Sendable {
             .max { $0.receipt.installedAt < $1.receipt.installedAt }
     }
 
-    /// Bytes of the pinned set that are already here from an unfinished download.
+    /// Bytes of the download that are already here from an unfinished one.
     func stagedBytes(_ model: PinnedModel) -> Int64 {
         model.files.reduce(0) { sum, file in
+            let size = file.download.sizeBytes
             if FileState.of(stagedFiles(model).appendingPathComponent(file.path)).size == file.sizeBytes {
-                return sum + file.sizeBytes
+                return sum + size
             }
-            return sum + min(FileState.of(partial(file, of: model)).size ?? 0, file.sizeBytes)
+            return sum + min(FileState.of(partial(file, of: model)).size ?? 0, size)
         }
     }
 
@@ -279,13 +282,68 @@ struct ModelFiles: Sendable {
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     }
 
+    /// Where `unpack` puts a file. No name of a download, so one that was cut off never
+    /// counts as something that arrived.
+    func unpacked(_ file: PinnedFile, of model: PinnedModel) -> URL {
+        partial(file, of: model).appendingPathExtension("unpacked")
+    }
+
+    /// Writes the file that is packed in a verified download in `partial`. `false` when it is no whole gzip file or holds more than the pinned size: nothing that
+    /// arrived decides how much is written. Whether it is the right file is for `check`.
+    @concurrent
+    func unpack(_ file: PinnedFile, of model: PinnedModel) async throws -> Bool {
+        let source = partial(file, of: model), target = unpacked(file, of: model)
+        try requireInside(target)
+        try discard(target)
+        guard FileManager.default.createFile(atPath: target.path, contents: nil) else { throw CocoaError(.fileWriteUnknown) }
+        let input = try FileHandle(forReadingFrom: source), output = try FileHandle(forWritingTo: target)
+        defer {
+            try? input.close()
+            try? output.close()
+        }
+        var stream = z_stream()
+        // 15 bits is the largest window, and 16 more ask for a gzip header and its checksum.
+        guard inflateInit2_(&stream, 15 + 16, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK else { throw CocoaError(.fileWriteUnknown) }
+        defer { inflateEnd(&stream) }
+        var room = [UInt8](repeating: 0, count: 1 << 18)
+        var written: Int64 = 0
+        var status = Z_OK
+        while status != Z_STREAM_END {
+            try Task.checkCancellation()
+            guard var packed = try input.read(upToCount: 1 << 18), !packed.isEmpty else { break }
+            let count = packed.count
+            let isGood = try packed.withUnsafeMutableBytes { bytes in
+                stream.next_in = bytes.bindMemory(to: UInt8.self).baseAddress
+                stream.avail_in = UInt32(count)
+                repeat {
+                    let made = room.withUnsafeMutableBufferPointer { buffer in
+                        stream.next_out = buffer.baseAddress
+                        stream.avail_out = UInt32(buffer.count)
+                        status = inflate(&stream, Z_NO_FLUSH)
+                        return buffer.count - Int(stream.avail_out)
+                    }
+                    guard status == Z_OK || status == Z_STREAM_END || status == Z_BUF_ERROR else { return false }
+                    written += Int64(made)
+                    guard written <= file.sizeBytes else { return false }
+                    try output.write(contentsOf: room[..<made])
+                } while stream.avail_out == 0 && status != Z_STREAM_END
+                return true
+            }
+            guard isGood else { break }
+        }
+        guard status == Z_STREAM_END, written == file.sizeBytes else { return false }
+        try output.synchronize()
+        return true
+    }
+
     /// Moves a verified file from `partial` into the staged set.
     func keep(_ file: PinnedFile, of model: PinnedModel) throws {
         let target = stagedFiles(model).appendingPathComponent(file.path)
         try requireInside(target)
         try createFolder(target.deletingLastPathComponent())
-        try move(partial(file, of: model), to: target)
+        try move(file.packed == nil ? partial(file, of: model) : unpacked(file, of: model), to: target)
         try DurableFile.syncDirectory(target.deletingLastPathComponent())
+        if file.packed != nil { try discard(partial(file, of: model)) }
     }
 
     /// Deletes what is in the staged set and not in the manifest, such as files
