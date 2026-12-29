@@ -215,7 +215,14 @@ actor LibraryDouble: RecordingLibrary {
             byteCount: byteCountFailure == nil ? entries.reduce(0) { $0 + $1.byteCount } + extraBytes : nil
         )
     }
-    func setTag(_ tag: String?, for id: RecordingID) {}
+    var tagFailure: LibraryError?
+    func set(tagFailure: LibraryError?) { self.tagFailure = tagFailure }
+    func setTag(_ tag: String?, for id: RecordingID) throws {
+        calls.append("tag \(id) \(tag ?? "none")")
+        if let tagFailure { throw tagFailure }
+        if let index = items.firstIndex(where: { $0.id == id }) { items[index].tag = tag }
+        send(.updated(id))
+    }
     /// The file every recording plays from. None: the audio is missing.
     var audio: URL?
     func set(audio: URL) { self.audio = audio }

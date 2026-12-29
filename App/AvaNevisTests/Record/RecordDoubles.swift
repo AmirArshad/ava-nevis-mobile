@@ -77,6 +77,18 @@ actor ScriptedRecorder: Recorder {
         return events.stream()
     }
 
+    /// As the real recorder: only an open recording takes a tag, not one being saved.
+    private var takesTags = true
+    func refusesTags() { takesTags = false }
+
+    func setTag(_ tag: String?) -> Bool {
+        calls.append("tag \(tag ?? "none")")
+        guard takesTags, [.starting, .recording, .paused, .interrupted].contains(current.phase) else { return false }
+        current.tag = tag
+        set(current)
+        return true
+    }
+
     func start(_ options: RecordingOptions) async throws(RecorderError) -> CaptureSessionID {
         calls.append("start")
         startOptions.append(options)
@@ -89,7 +101,10 @@ actor ScriptedRecorder: Recorder {
             throw startError
         }
         let id = CaptureSessionID()
-        set(RecorderStatus(phase: .recording, sessionID: id, audioArriving: true, audioOnly: options.audioOnly))
+        takesTags = true
+        var recording = RecorderStatus(phase: .recording, sessionID: id, audioArriving: true, audioOnly: options.audioOnly)
+        recording.tag = options.tag
+        set(recording)
         return id
     }
 
@@ -123,6 +138,7 @@ actor ScriptedRecorder: Recorder {
 
     func stop() async throws(RecorderError) -> StoppedRecording {
         calls.append("stop")
+        takesTags = false
         if holdsStop { await withCheckedContinuation { held = $0 } }
         set(.idle)
         return try stopResult.get()

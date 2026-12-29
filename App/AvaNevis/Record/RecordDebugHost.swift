@@ -20,6 +20,8 @@ struct RecordDebugHost: View {
         /// Waiting for its turn, running, done without a word, and not queued.
         case savedqueued, savedtranscribing, savednospeech, savednotqueued
         case savedearly
+        /// A tag chosen before a recording, and one on a running recording.
+        case tagidle, tagged
         /// The save fails, and the audio can be recovered.
         case notsaved
 
@@ -144,6 +146,8 @@ struct RecordDebugStage {
     func play(_ state: RecordDebugHost.State) async {
         guard state != .idle, state != .recovery else { return }
         await model.activate()
+        if state == .tagidle || state == .tagged { await model.chooseTag("meeting") }
+        guard state != .tagidle else { return }
         await model.startTapped()
         guard state != .reminder else { return }
         try? await Task.sleep(for: .seconds(4))

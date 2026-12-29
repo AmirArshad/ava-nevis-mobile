@@ -60,6 +60,10 @@ final class RecordModel {
     private(set) var plan: AfterStopPlan
     private(set) var microphoneIsDenied = false
     private(set) var canAskForNotifications = false
+    /// Chosen for the next recording.
+    private var chosenTag: String?
+    /// Why a tag chosen while its recording was being saved is not on it.
+    private(set) var tagProblem: String?
 
     private var request: Request?
     @ObservationIgnored private var isMarking = false
@@ -88,6 +92,8 @@ final class RecordModel {
     @ObservationIgnored private(set) var levelsDrawn: Int?
     /// The latest call of `followLevels()`. An earlier one draws nothing more.
     @ObservationIgnored private var follower = 0
+    /// Tags that wait for their recording to be in the library.
+    @ObservationIgnored private var lateTags: [CaptureSessionID: Task<Void, Never>] = [:]
 
     private var recorder: any Recorder { services.recorder }
 
@@ -112,6 +118,7 @@ final class RecordModel {
         for task in subscriptions { task.cancel() }
         jobWatch?.cancel()
         markTimer?.cancel()
+        for task in lateTags.values { task.cancel() }
     }
 
     // MARK: - What is shown
@@ -144,6 +151,14 @@ final class RecordModel {
             )
         }
         return display
+    }
+
+    /// The recorder's while a recording is open, the choice for the next one before.
+    var tag: String? {
+        switch display.controls {
+        case .start, .starting: chosenTag
+        case .session, .finishing: shownStatus.tag
+        }
     }
 
     var inputName: String? {
@@ -305,6 +320,47 @@ final class RecordModel {
         }
     }
 
+    // MARK: - Tag
+
+    func chooseTag(_ slug: String?) async {
+        switch display.controls {
+        case .start:
+            chosenTag = slug
+        case .starting:
+            break
+        case .session, .finishing:
+            let session = lastSession.sessionID
+            if await recorder.setTag(slug) {
+                receive(await recorder.status())
+            } else if let session {
+                give(slug, toTheRecordingOf: session)
+            }
+        }
+    }
+
+    func dismissTagProblem() { tagProblem = nil }
+
+    /// The recorder is saving already, so the tag is not in what it saves. The library gets
+    /// it as soon as the recording is there, however the recording was stopped.
+    private func give(_ tag: String?, toTheRecordingOf session: CaptureSessionID) {
+        lateTags[session]?.cancel()
+        lateTags[session] = Task { [weak self, library = services.library] in
+            // The first change says to look now.
+            for await _ in await library.changes() {
+                guard !Task.isCancelled else { return }
+                guard let recording = try? await library.recording(savedFrom: session) else { continue }
+                do {
+                    try await library.setTag(tag, for: recording.id)
+                } catch {
+                    let reason = HistoryText.message(for: error)
+                    self?.tagProblem = reason
+                    self?.warn(String(localized: "The tag was not saved. \(reason)"))
+                }
+                return
+            }
+        }
+    }
+
     // MARK: - Start
 
     /// Reminder (once), then the microphone permission, then the recorder.
@@ -385,7 +441,9 @@ final class RecordModel {
         _ = await waveformBegin.value
         let audioOnly = audioOnlyOverride ?? preferences.recordAudioOnly
         audioOnlyOverride = nil
-        let options = RecordingOptions(audioOnly: audioOnly, transcription: audioOnly ? nil : preferences.transcriptionRequest)
+        let options = RecordingOptions(
+            audioOnly: audioOnly, transcription: audioOnly ? nil : preferences.transcriptionRequest, tag: chosenTag
+        )
         do {
             _ = try await recorder.start(options)
             self.options = options
@@ -394,6 +452,8 @@ final class RecordModel {
             if cancelRequested {
                 await discard()
             } else {
+                // The recording has it now. The next one starts without.
+                chosenTag = nil
                 pulse(.start)
             }
         } catch {
@@ -493,6 +553,7 @@ final class RecordModel {
         do {
             try await recorder.discard()
             options = nil
+            if let session = lastSession.sessionID { lateTags.removeValue(forKey: session)?.cancel() }
             announce(String(localized: "Recording discarded"))
         } catch {
             report(error, during: .discard)

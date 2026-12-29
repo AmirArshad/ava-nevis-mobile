@@ -121,6 +121,9 @@ private struct RecordContent: View {
         .toolbar {
             // Always there, so that the bar stays still: dimmed while nothing can be chosen.
             ToolbarItem(placement: .primaryAction) {
+                tagMenu.disabled(display.controls == .starting || display.controls == .finishing)
+            }
+            ToolbarItem(placement: .primaryAction) {
                 switch display.controls {
                 case .start, .starting: options.disabled(display.controls == .starting)
                 case .session, .finishing: more.disabled(display.controls == .finishing)
@@ -150,6 +153,15 @@ private struct RecordContent: View {
         }
         .sheet(isPresented: Binding(get: { model.startStep != nil }, set: { if !$0 { model.dismissStartSheet() } })) {
             RecordStartSheet(model: model)
+        }
+        .alert(
+            "The tag was not saved",
+            isPresented: Binding(get: { model.tagProblem != nil }, set: { if !$0 { model.dismissTagProblem() } }),
+            presenting: model.tagProblem
+        ) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { reason in
+            Text(verbatim: reason)
         }
         .sheet(isPresented: $isShowingRecovery, onDismiss: { Task { await model.recoveryClosed() } }) {
             RecoverySheet(model: RecoveryModel(attention: attention))
@@ -233,6 +245,21 @@ private struct RecordContent: View {
         if isLarge { return width == .regular ? 120 : 72 }
         // A short phone gives up some of the trace before the page has to scroll.
         return width == .regular ? 200 : min(Self.tallestTrace, max(64, height - heightWithoutTrace))
+    }
+
+    /// Optional, and never asked for.
+    private var tagMenu: some View {
+        let label = TagWording.label(model.tag)
+        return Menu("Recording tag", systemImage: label == nil ? "tag" : "tag.fill") {
+            RecordingTagPicker(selection: Binding {
+                label == nil ? nil : model.tag
+            } set: { slug in
+                // Choosing "No tag" again must not remove a tag this app does not know.
+                guard slug != (label == nil ? nil : model.tag) else { return }
+                Task { await model.chooseTag(slug) }
+            })
+        }
+        .accessibilityValue(label ?? String(localized: "No tag"))
     }
 
     /// What the next recording is made with. The sentence on the page says what is chosen.
