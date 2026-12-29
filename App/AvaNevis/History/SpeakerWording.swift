@@ -16,6 +16,16 @@ enum SpeakerWording {
         return source + " " + caution
     }
 
+    /// Stand-in until the speaker package says it: how many people the model of a stored
+    /// name can tell apart. `nil`: no limit.
+    static func limit(of model: String) -> Int? { model.contains("nemotron") ? 8 : nil }
+
+    /// Where as many were found as the model can tell apart.
+    static func limitNote(_ result: RecordingSpeakers.Result?) -> String? {
+        guard let result, let limit = limit(of: result.model), result.speakerCount >= limit else { return nil }
+        return String(localized: "This model can tell up to \(limit) speakers apart. Some voices may share a label.")
+    }
+
     static func found(_ count: Int) -> String {
         switch count {
         case 0: String(localized: "No speakers found")

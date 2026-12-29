@@ -73,17 +73,29 @@ final class RecordingSpeakersModel {
     func run() async {
         // Subscribed before the first read, so that nothing falls in between.
         let updates = await service.jobUpdates()
-        let setup = await models.stateStream(of: ModelCatalogue.speakers)
+        var setups: [AsyncStream<ModelSetupState>] = []
+        for model in SpeakerModels.all { setups.append(await models.stateStream(of: model)) }
         job = await service.jobState(for: id)
         await refreshAvailability()
         await withTaskGroup(of: Void.self) { group in
             group.addTask {
                 for await update in updates where update.recordingID == self.id { await self.apply(update.state) }
             }
-            group.addTask {
-                for await state in setup where !state.isBusy { await self.refreshAvailability() }
+            for setup in setups {
+                group.addTask {
+                    for await state in setup where !state.isBusy { await self.refreshAvailability() }
+                }
             }
         }
+    }
+
+    /// Whenever the page appears or another model is chosen.
+    func follow(_ preferences: AppPreferences?) async {
+        guard let preferences else { return }
+        await ModelChoices.adopt(preferences, models: models)
+        // Also told by the app, which may be later than this question.
+        await service.setModel(preferences.speakerModel)
+        await refreshAvailability()
     }
 
     private func refreshAvailability() async {
@@ -198,6 +210,7 @@ extension View {
 }
 
 private struct SpeakerQuestions: ViewModifier {
+    @Environment(AppPreferences.self) private var preferences: AppPreferences?
     @Bindable var model: RecordingSpeakersModel
     let player: PlayerModel
     @State private var deletions = 0
@@ -218,6 +231,7 @@ private struct SpeakerQuestions: ViewModifier {
                         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { model.isSettingUp = false } } }
                 }
             }
+            .task(id: preferences?.speakerModel) { await model.follow(preferences) }
             .sensoryFeedback(.warning, trigger: deletions)
     }
 

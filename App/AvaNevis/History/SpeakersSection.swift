@@ -112,6 +112,7 @@ private struct SpeakerOffer: View {
     let dismiss: () -> Void
     @State private var bytes: Int64?
     @Environment(AppServices.self) private var services
+    @Environment(AppPreferences.self) private var preferences: AppPreferences?
 
     var body: some View {
         Button(action: open) {
@@ -142,7 +143,19 @@ private struct SpeakerOffer: View {
                 .contentButton(.quietest)
                 .font(.footnote)
         }
-        .task { bytes = await services.models.models().first { $0.id == ModelSetupModel.speakers }?.downloadSize }
+        .task(id: preferences?.speakerModel) { bytes = await missing() }
+    }
+
+    /// What the chosen model still needs, together.
+    private func missing() async -> Int64? {
+        let listed = await services.models.models()
+        var sum: Int64 = 0
+        for id in SpeakerModels.needed(for: preferences?.speakerModel ?? ModelSetupModel.speakers) {
+            if await services.models.state(of: id).isUsable { continue }
+            guard let size = listed.first(where: { $0.id == id })?.downloadSize else { return nil }
+            sum += size
+        }
+        return sum > 0 ? sum : nil
     }
 
     private var detail: String {
@@ -198,9 +211,12 @@ private struct SpeakersStrip: View {
                         .contentButton(.quietest)
                 }
             }
-            Text(verbatim: SpeakerWording.source(found.result))
-                .font(AvaTheme.metadata).foregroundStyle(AvaTheme.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            Group {
+                Text(verbatim: SpeakerWording.source(found.result))
+                if let note = SpeakerWording.limitNote(found.result) { Text(verbatim: note) }
+            }
+            .font(AvaTheme.metadata).foregroundStyle(AvaTheme.secondary)
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 
