@@ -66,13 +66,9 @@ public actor Llama {
         loaded = try Loaded(file, contextTokens: contextTokens)
     }
 
-    /// The memory is free again when this returns.
-    public func unload() {
-        guard loaded != nil else { return }
-        loaded = nil
-        // Freed pages are otherwise kept for the next time, some hundred megabytes of them.
-        malloc_zone_pressure_relief(nil, 0)
-    }
+    /// The model is out of memory when this returns. The allocator and the graphics driver give the last
+    /// of their pages, some hundred megabytes, back within seconds.
+    public func unload() { loaded = nil }
 
     public func tokens(in text: String) throws -> Int {
         guard let loaded else { throw LlamaError.notLoaded }
