@@ -59,11 +59,12 @@ import Testing
         let recording = try #require(await library.recording(id))
         #expect(recording.audioOnly)
         #expect(recording.transcription == .failed(code: "AUDIO_ONLY_NOT_TRANSCRIBED", message: nil))
-        #expect(recording.transcriptionRequest == nil)
+        // The language stays with it, for when it is transcribed after all.
+        #expect(recording.transcriptionRequest == TranscriptionRequest(engine: .parakeetV3, language: "de"))
         let row = try files.rows()[0]
         #expect(row["transcriptionStatus"] == .string("failed"))
         #expect(row["transcriptionError"] == .string("AUDIO_ONLY_NOT_TRANSCRIBED"))
-        #expect(row["mobileTranscriptionRequest"] == nil && row["transcriptionRequest"] == nil)
+        #expect(row["mobileTranscriptionRequest"] != nil && row["transcriptionRequest"] == nil)
         #expect(TranscriptMarkdown.note(in: try files.text("meeting_\(id).md")) == .audioOnly)
     }
 

@@ -96,6 +96,10 @@ actor FakeLibrary: RecordingLibrary {
         if behaviour == .hangAfterSaving { await hangForever() }
     }
 
+    func keepTranscriptionRequest(_ request: TranscriptionRequest, for id: RecordingID) async throws {
+        records[id]?.transcriptionRequest = request
+    }
+
     func markTranscriptionPending(_ id: RecordingID, request: TranscriptionRequest) async throws {
         guard records[id] != nil else { throw LibraryError.notFound(id) }
         if refusesPending { throw LibraryError.writeFailed("full") }

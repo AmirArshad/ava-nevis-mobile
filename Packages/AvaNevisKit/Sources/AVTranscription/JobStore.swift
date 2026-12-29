@@ -131,6 +131,9 @@ struct JobStore: Sendable {
         try DurableFile.writeAtomically(JSONEncoder().encode(record), to: window(id, record.index))
     }
 
+    /// Whether a part of the recording has been transcribed already.
+    func hasWindows(_ id: UUID) -> Bool { FileManager.default.fileExists(atPath: window(id, 0).path) }
+
     private func clearCheckpoint(_ id: UUID) {
         let files = (try? FileManager.default.contentsOfDirectory(at: folder(id), includingPropertiesForKeys: nil)) ?? []
         for file in files where file.lastPathComponent.hasPrefix("window-") {

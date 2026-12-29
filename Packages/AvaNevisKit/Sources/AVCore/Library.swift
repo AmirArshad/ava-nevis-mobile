@@ -343,6 +343,9 @@ public protocol RecordingLibrary: FinishedCaptureSink {
     /// The current transcript cannot be removed with this. Sends `.updated`.
     func deleteTranscriptVersion(_ version: TranscriptVersionID, for id: RecordingID) async throws
 
+    /// Keeps what a recording without a transcript is to be asked for, and changes nothing else.
+    func keepTranscriptionRequest(_ request: TranscriptionRequest, for id: RecordingID) async throws
+
     /// Marks the recording `pending` with the engine asked for.
     func markTranscriptionPending(_ id: RecordingID, request: TranscriptionRequest) async throws
 
@@ -368,6 +371,8 @@ public protocol RecordingLibrary: FinishedCaptureSink {
 /// Stand-ins while the library and its doubles learn about older transcripts.
 /// `FileRecordingLibrary` implements every one of these itself.
 public extension RecordingLibrary {
+    func keepTranscriptionRequest(_ request: TranscriptionRequest, for id: RecordingID) async throws {}
+
     func recording(savedFrom sessionID: CaptureSessionID) async throws -> Recording? { nil }
 
     func recentlyDeletedSummary() async throws -> RecentlyDeletedSummary {

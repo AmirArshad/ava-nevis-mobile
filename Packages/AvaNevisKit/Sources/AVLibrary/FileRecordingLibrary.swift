@@ -737,6 +737,10 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
         try update(id) { RecordMapping.markPending(&$0, request: request) }
     }
 
+    public func keepTranscriptionRequest(_ request: TranscriptionRequest, for id: RecordingID) throws {
+        try update(id) { RecordMapping.keep(&$0, request: request) }
+    }
+
     public func markTranscriptionFailed(_ id: RecordingID, code: String, message: String?) throws {
         try update(id) { RecordMapping.markFailed(&$0, code: code, message: message) }
     }

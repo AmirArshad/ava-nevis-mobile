@@ -294,16 +294,16 @@ struct RecordMapping {
         id: String, title: String, date: Date, duration: TimeInterval, audioOnly: Bool, transcription: TranscriptionRequest?,
         audioPath: String, notePath: String
     ) -> JSONObject {
-        let request = audioOnly ? nil : transcription
         var row = newRow(
             id: id, title: title, date: date, duration: TextRules.seconds(duration),
             audioPath: audioPath, transcriptPath: notePath,
-            language: TranscriptMarkdown.primaryLanguage(request?.language) ?? "auto",
+            language: TranscriptMarkdown.primaryLanguage(audioOnly ? nil : transcription?.language) ?? "auto",
             model: "unknown",
             status: audioOnly ? "failed" : "pending",
             error: audioOnly ? TranscriptionStatus.audioOnlyCode : nil
         )
-        if let request { row[Key.request] = Self.object(request) }
+        // Also for audio only: the language stays with the recording for later.
+        if let transcription { row[Key.request] = Self.object(transcription) }
         return row
     }
 
@@ -369,6 +369,10 @@ struct RecordMapping {
         row["transcriptionError"] = .null
         row[Key.request] = object(request)
         row[Key.failure] = nil
+    }
+
+    static func keep(_ row: inout JSONObject, request: TranscriptionRequest) {
+        row[Key.request] = object(request)
     }
 
     static func markFailed(_ row: inout JSONObject, code: String, message: String?) {

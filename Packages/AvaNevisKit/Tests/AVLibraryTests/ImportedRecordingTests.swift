@@ -64,7 +64,7 @@ private let audioName = "meeting_20261225_153000.opus"
     @Test func audioOnly() async throws {
         let recording = try await files.open().commit(files.imported(audioOnly: true))
         #expect(recording.audioOnly)
-        #expect(recording.transcriptionRequest == nil)
+        #expect(recording.transcriptionRequest == TranscriptionRequest(engine: .parakeetV3, language: "de"))
         #expect(TranscriptMarkdown.note(in: try files.text("meeting_\(recording.id).md")) == .audioOnly)
     }
 

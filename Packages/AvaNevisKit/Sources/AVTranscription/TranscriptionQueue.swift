@@ -257,6 +257,11 @@ public actor TranscriptionQueue: TranscriptionService {
             wake()
             return
         }
+        try await replace(existing, of: id, with: request)
+    }
+
+    /// A new job for a recording, in place of `existing`. Needs the ledger lock.
+    private func replace(_ existing: JobRecord?, of id: RecordingID, with request: TranscriptionRequest) async throws(TranscriptionError) {
         let record = JobRecord(id: UUID(), recordingID: id, request: request, sequence: nextSequence())
         do { try store.create(record) } catch {
             store.remove(record.id)
@@ -272,6 +277,52 @@ public actor TranscriptionQueue: TranscriptionService {
         setState(.waiting(.queued), for: record)
         publishWaiting()
         wake()
+    }
+
+    public func change(_ id: RecordingID, to request: TranscriptionRequest) async throws(TranscriptionError) -> Bool {
+        var request = request
+        if request.engine != .unassigned {
+            switch await availability(of: request.engine, language: request.language) {
+            case .ready, .needsSetup: break
+            // Kept with the recording all the same, and never run.
+            case .unsupportedLanguage, .unsupportedDevice: request.engine = .unassigned
+            }
+        }
+
+        await lockLedger()
+        defer { unlockLedger() }
+        await restoreJobs()
+
+        let recording: Recording?
+        do { recording = try await library.recording(id) } catch { throw .audioUnreadable("The library could not be read.") }
+        guard let recording else { throw .audioUnreadable("The recording is not in the library.") }
+        if recording.audioOnly {
+            do { try await library.keepTranscriptionRequest(request, for: id) } catch { throw .engineFailed("The library could not be updated.") }
+            return true
+        }
+        guard recording.transcription == .pending else { return false }
+        let existing = jobs.first { $0.recordingID == id }
+        if let existing, hasStarted(existing) { return false }
+        // The answer about an old transcript goes with the recording, whatever the language.
+        request.replacement = (existing?.request ?? recording.transcriptionRequest)?.replacement
+        if request.engine == .unassigned {
+            // The job first: a crash in between leaves the old request, which is found again.
+            if let existing {
+                forget(existing)
+                states[id] = nil
+            }
+            do { try await library.markTranscriptionPending(id, request: request) } catch { throw .engineFailed("The library could not be updated.") }
+        } else if existing?.request != request {
+            try await replace(existing, of: id, with: request)
+        }
+        return true
+    }
+
+    private func hasStarted(_ job: JobRecord) -> Bool {
+        switch states[job.recordingID]?.state {
+        case .preparing?, .running?: true
+        default: store.hasWindows(job.id) || store.result(for: job.id) != nil
+        }
     }
 
     /// Gives a queued job another answer. The job file first, as for a new job: a crash
@@ -339,7 +390,7 @@ public actor TranscriptionQueue: TranscriptionService {
         let recordings = listed ?? []
         for recording in recordings.sorted(by: { $0.date < $1.date }) {
             guard recording.transcription == .pending, !recording.audioOnly,
-                  let request = recording.transcriptionRequest,
+                  let request = recording.transcriptionRequest, request.engine != .unassigned,
                   untold[recording.id] == nil,
                   !jobs.contains(where: { $0.recordingID == recording.id })
             else { continue }

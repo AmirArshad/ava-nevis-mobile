@@ -101,6 +101,11 @@ public protocol TranscriptionService: Sendable {
     /// queued or resumed, ever replaces such a transcript without that answer.
     func enqueue(_ id: RecordingID, request: TranscriptionRequest) async throws(TranscriptionError)
 
+    /// Asks something else for a recording whose transcription has not started, also after a
+    /// relaunch and while it waits for a download. `false`: it has started or is done, and
+    /// nothing was changed. A request for `EngineID.unassigned` is kept and never run.
+    func change(_ id: RecordingID, to request: TranscriptionRequest) async throws(TranscriptionError) -> Bool
+
     func cancel(_ id: RecordingID) async
 
     /// Drops the job of a recording that the library no longer lists. Nothing is
@@ -130,6 +135,12 @@ public protocol TranscriptionService: Sendable {
 }
 
 public extension TranscriptionService {
+    /// For doubles without a queue of their own.
+    func change(_ id: RecordingID, to request: TranscriptionRequest) async throws(TranscriptionError) -> Bool {
+        try await enqueue(id, request: request)
+        return true
+    }
+
     func failureDetail(for id: RecordingID) async -> String? { nil }
 
     func requiredModel(of engine: EngineID, language: String?) async -> ModelID? {
