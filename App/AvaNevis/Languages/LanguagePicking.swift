@@ -18,6 +18,10 @@ struct LanguageChoices: View {
             }
         }
         .pickerStyle(.inline)
+        // Parakeet is told no language.
+        if selection?.language != nil, preferences.request(for: selection)?.engine == .parakeetV3 {
+            Text("Parakeet detects the language. Your choice labels the recording.")
+        }
         Button("Other language…", systemImage: "globe", action: other)
     }
 
