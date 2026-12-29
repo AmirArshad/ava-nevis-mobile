@@ -66,7 +66,7 @@ struct ImportBench {
         let id = ScriptedImporter.sampleRecording.recordingID.rawValue
         library = LibraryDouble([sample(id, request: engine.map { TranscriptionRequest(engine: $0) })])
         preferences = AppPreferences(defaults: UserDefaults(suiteName: suite)!)
-        preferences.transcriptionEngine = engine
+        if let engine { preferences.keep(engine: engine) }
         let directories = AppDirectories.temporary()
         let services = AppServices(
             recorder: recorder, library: library, transcription: queue, models: UnusedModels(),

@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 
 @Suite struct ImportDisplayTests {
     private func display(
-        _ stage: ImportState.Stage, _ plan: AfterStopPlan? = .transcribe(engine: "P"), audioOnly: Bool = false,
+        _ stage: ImportState.Stage, _ plan: AfterStopPlan? = .transcribe, audioOnly: Bool = false,
         change: (inout ImportState) -> Void = { _ in }
     ) -> ImportDisplay {
         var state = ImportState(stage: stage, candidate: ScriptedImporter.sample())
@@ -18,34 +18,33 @@ import UniformTypeIdentifiers
         func title(_ plan: AfterStopPlan?, audioOnly: Bool = false) -> String? {
             display(.confirming, plan, audioOnly: audioOnly).start?.title
         }
-        #expect(title(.transcribe(engine: "P")) == "Import and transcribe")
-        #expect(title(.needsSetup(engine: "P")) == "Import and transcribe")
-        #expect(title(.noEngine) == "Import")
-        #expect(title(.unsupportedLanguage(engine: "P")) == "Import")
-        #expect(title(.unsupportedDevice(engine: "P", reason: "Too old.")) == "Import")
-        #expect(title(.transcribe(engine: "P"), audioOnly: true) == "Import audio only")
-        #expect(title(.noEngine, audioOnly: true) == "Import audio only")
+        #expect(title(.transcribe) == "Import and transcribe")
+        #expect(title(.needsDownload) == "Import")
+        #expect(title(.noLanguage) == "Import")
+        #expect(title(.unsupportedLanguage("zu")) == "Import")
+        #expect(title(.unsupportedDevice(reason: "Too old.")) == "Import")
+        #expect(title(.transcribe, audioOnly: true) == "Import audio only")
+        #expect(title(.noLanguage, audioOnly: true) == "Import audio only")
     }
 
-    @Test func aWarningStandsWithTheChoiceItIsAbout() {
-        #expect(display(.confirming, .needsSetup(engine: "P")).engineNote?.leadsToSettings == true)
-        #expect(display(.confirming, .needsSetup(engine: "P")).start?.isEnabled == true)
-        #expect(display(.confirming, .noEngine).engineNote != nil)
-        #expect(display(.confirming, .unsupportedDevice(engine: "P", reason: "Too old.")).engineNote?.text
-            == "P can’t be used. Too old. There will be no transcript.")
-        let language = display(.confirming, .unsupportedLanguage(engine: "P"))
-        #expect(language.engineNote == nil)
-        #expect(language.languageNote?.text == "P doesn’t support the chosen language. There will be no transcript.")
-        #expect(display(.confirming).engineNote == nil)
-        // Nothing about an engine that will not be used.
-        #expect(display(.confirming, .needsSetup(engine: "P"), audioOnly: true).engineNote == nil)
+    @Test func whatStandsBelowTheLanguageSaysWhatBecomesOfTheFile() {
+        #expect(display(.confirming, .needsDownload).languageNote?.text == "Transcription waits for a download.")
+        #expect(display(.confirming, .needsDownload).languageNote?.leadsToSettings == true)
+        #expect(display(.confirming, .needsDownload).start?.isEnabled == true)
+        #expect(display(.confirming, .noLanguage).languageNote != nil)
+        #expect(display(.confirming, .unsupportedDevice(reason: "Too old.")).languageNote?.text == "Too old. There will be no transcript.")
+        #expect(display(.confirming, .unsupportedLanguage("zu")).languageNote?.text
+            == "This iPhone can’t transcribe \(LanguageNames.name("zu")).")
+        #expect(display(.confirming).languageNote == nil)
+        // Nothing about a download that will not be used.
+        #expect(display(.confirming, .needsDownload, audioOnly: true).languageNote == nil)
     }
 
     @Test func aRecordingComesBeforeTheAdviceAboutSetup() {
-        #expect(display(.idle, .noEngine).idleNote?.leadsToSettings == true)
-        #expect(display(.idle, .noEngine).canChoose)
+        #expect(display(.idle, .noLanguage).idleNote?.leadsToSettings == true)
+        #expect(display(.idle, .noLanguage).canChoose)
         #expect(display(.idle).idleNote == nil)
-        let recording = display(.idle, .noEngine) { $0.recorderIsBusy = true }
+        let recording = display(.idle, .noLanguage) { $0.recorderIsBusy = true }
         #expect(recording.idleNote?.text == "Finish recording before importing")
         #expect(recording.showsSources && !recording.canChoose)
     }

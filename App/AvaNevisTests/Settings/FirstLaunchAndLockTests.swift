@@ -179,7 +179,7 @@ import Testing
         model.next()
         #expect(model.path == [.backup])
         model.next()
-        #expect(model.path == [.backup, .transcription])
+        #expect(model.path == [.backup, .languages])
         #expect(!script.preferences.firstLaunchDone)
         model.next()
         #expect(script.preferences.firstLaunchDone)
@@ -191,16 +191,16 @@ import Testing
         let script = SettingsScript { $0.includeRecordingsInDeviceBackup = false }
         let model = FirstLaunchModel(preferences: script.preferences) {}
         model.next()
-        #expect(model.path == [.transcription])
+        #expect(model.path == [.languages])
     }
 
-    @Test(arguments: [[], [.backup], [.backup, .transcription]] as [[FirstLaunchModel.Step]])
+    @Test(arguments: [[], [.backup], [.backup, .languages]] as [[FirstLaunchModel.Step]])
     func everyStepCanBeSkippedWithoutADownloadOrAChoice(path: [FirstLaunchModel.Step]) async {
         let script = SettingsScript()
         let model = FirstLaunchModel(preferences: script.preferences, path: path) {}
         model.finish()
         #expect(script.preferences.firstLaunchDone)
-        #expect(script.preferences.transcriptionEngine == nil)
+        #expect(script.preferences.languages == LanguageSettings())
         #expect(script.preferences.includeRecordingsInDeviceBackup == nil)
         #expect(await script.models.installCalls == 0)
         #expect(await script.speech.installCalls.isEmpty)

@@ -292,7 +292,7 @@ import Testing
         await bench.choose()
         #expect(await bench.importer.inspected.count == 1)
 
-        bench.model.choice.transcriptionLanguage = "fr"
+        bench.model.choice.choose(.language("fr"))
         await bench.model.replan()
         #expect(await bench.importer.inspected.count == 1)
 
@@ -397,20 +397,19 @@ import Testing
     @Test func theChoiceForAFileNeverChangesSettings() async {
         let bench = ImportBench()
         defer { bench.removeDefaults() }
-        bench.preferences.transcriptionLanguage = "de"
+        bench.preferences.keep(engine: .parakeetV3, language: "de")
+        let before = bench.preferences.languages
         await bench.choose()
         let choice = bench.model.choice
         #expect(choice.request == TranscriptionRequest(engine: .parakeetV3, language: "de"))
-        let engines = EngineChoiceModel(transcription: bench.queue, preferences: choice, deviceName: "iPhone")
-        await engines.chooseLanguage("fr")
+        choice.choose(.language("fr"))
         #expect(choice.request == TranscriptionRequest(engine: .parakeetV3, language: "fr"))
-        engines.chooseNone()
-        #expect(choice.request == nil)
         choice.audioOnly = true
         bench.model.start()
-        #expect(await eventually { await bench.importer.runs == [RecordingOptions(audioOnly: true)] })
-        #expect(bench.preferences.transcriptionEngine == .parakeetV3)
-        #expect(bench.preferences.transcriptionLanguage == "de")
+        // Audio only keeps the language for later.
+        let options = RecordingOptions(audioOnly: true, transcription: TranscriptionRequest(engine: .parakeetV3, language: "fr"))
+        #expect(await eventually { await bench.importer.runs == [options] })
+        #expect(bench.preferences.languages == before)
         #expect(!bench.preferences.recordAudioOnly)
 
         #expect(await eventually { bench.saved != nil })
@@ -419,19 +418,20 @@ import Testing
         #expect(!bench.model.choice.audioOnly)
     }
 
-    @Test func anEngineChosenInSettingsMeanwhileCounts() async {
+    @Test func aLanguageChosenInSettingsMeanwhileCounts() async {
         let bench = ImportBench(engine: nil)
         defer { bench.removeDefaults() }
         await bench.choose()
         await bench.model.refresh()
         #expect(bench.model.display.start?.title == "Import")
-        bench.preferences.transcriptionEngine = .parakeetV3
+        bench.preferences.languages.add("de")
         await bench.model.refresh()
         #expect(bench.model.display.start?.title == "Import and transcribe")
         // Until the file has a choice of its own.
-        bench.model.choice.transcriptionLanguage = "fr"
-        bench.preferences.transcriptionEngine = .appleSpeech
-        #expect(bench.model.choice.transcriptionEngine == .parakeetV3)
+        bench.model.choice.choose(.language("fr"))
+        bench.preferences.languages.add("el")
+        bench.preferences.languages.setUsual("el")
+        #expect(bench.model.choice.pick == .language("fr"))
     }
 
     // MARK: Launch and the background

@@ -102,27 +102,15 @@ import Testing
     }
 
     @Test func noScreenSaysThatAnOldSetIsReady() async {
-        let script = SettingsScript(models: ScriptedModelStore(.updateRequired)) { $0.transcriptionEngine = .parakeetV3 }
-        let choice = EngineChoiceModel(
-            transcription: script.services.transcription, preferences: script.preferences,
-            deviceName: "iPhone", deviceLanguages: ["en-GB"]
-        )
-        await choice.load()
-        #expect(choice.wording(for: .parakeetV3).text == "Needs a download first")
-        #expect(choice.wording(for: .parakeetV3).tone == .neutral)
-        #expect(choice.summary == "New recordings are saved and wait until Parakeet v3 is set up.")
-        #expect(await choice.choose(.parakeetV3) == .needsSetup)
-
+        let script = SettingsScript(models: ScriptedModelStore(.updateRequired))
         let bench = RecordBench(engine: .parakeetV3)
         await bench.queue.set(await script.services.transcription.availability(of: .parakeetV3, language: nil))
         await bench.model.refreshPlan()
-        #expect(bench.model.plan == .needsSetup(engine: "Parakeet v3"))
+        #expect(bench.model.plan == .needsDownload)
 
         let waiting = TranscriptionJobState.waiting(.needsModelSetup)
         #expect(TranscriptionOutcome.queued(engine: "Parakeet v3", state: waiting).text(device: "iPhone")
-            == "Waiting to be transcribed. Set up Parakeet v3 in Settings first.")
-        #expect(TranscriptState.needsSetup.note(hasTranscript: false)
-            == "Download or update the chosen engine’s model to start.")
+            == "Waiting for a download.")
     }
 }
 

@@ -18,7 +18,7 @@ import Testing
             #expect(!fresh.firstLaunchDone && !fresh.recordingReminderSeen && !fresh.recordAudioOnly)
             #expect(!fresh.appLockEnabled && !fresh.allowCellularModelDownloads)
             #expect(fresh.includeRecordingsInDeviceBackup == nil)
-            #expect(fresh.transcriptionEngine == nil && fresh.transcriptionLanguage == nil)
+            #expect(fresh.languages == LanguageSettings())
             #expect(fresh.transcriptionRequest == nil)
         }
     }
@@ -29,8 +29,8 @@ import Testing
             first.firstLaunchDone = true
             first.includeRecordingsInDeviceBackup = false
             first.recordingReminderSeen = true
-            first.transcriptionEngine = .parakeetV3
-            first.transcriptionLanguage = "fa"
+            first.languages.add("fa")
+            first.languages.setPreferred(.appleSpeech)
             first.recordAudioOnly = true
             first.appLockEnabled = true
             first.allowCellularModelDownloads = true
@@ -41,15 +41,26 @@ import Testing
             #expect(second.appLockEnabled && second.allowCellularModelDownloads)
             #expect(second.includeRecordingsInDeviceBackup == false)
             #expect(second.lateTags == ["session": "call", "other": ""])
-            #expect(second.transcriptionEngine == .parakeetV3)
-            #expect(second.transcriptionLanguage == "fa")
+            #expect(second.languages.languages == ["fa"] && second.languages.usual == "fa")
+            #expect(second.languages.preferred == .appleSpeech)
 
             second.includeRecordingsInDeviceBackup = nil
-            second.transcriptionEngine = nil
-            second.transcriptionLanguage = nil
+            second.languages.remove("fa")
             let third = AppPreferences(defaults: defaults)
             #expect(third.includeRecordingsInDeviceBackup == nil)
-            #expect(third.transcriptionEngine == nil && third.transcriptionLanguage == nil)
+            #expect(third.languages.languages.isEmpty && third.languages.usual == nil)
+        }
+    }
+
+    @Test func theEngineAndLanguageOfAnEarlierVersionGoOnAsTheyWere() {
+        withDefaults { defaults, _ in
+            defaults.set("parakeet-v3", forKey: "transcriptionEngine")
+            defaults.set("fa", forKey: "transcriptionLanguage")
+            defaults.set(true, forKey: "firstLaunchDone")
+            let first = AppPreferences(defaults: defaults)
+            #expect(first.languages.languages == ["fa"])
+            #expect(first.transcriptionRequest == TranscriptionRequest(engine: .parakeetV3, language: "fa"))
+            #expect(AppPreferences(defaults: defaults).languages == first.languages)
         }
     }
 

@@ -298,7 +298,7 @@ struct RecordBench {
         self.permission = permission
         preferences = AppPreferences(defaults: UserDefaults(suiteName: leftovers.suite)!)
         preferences.recordingReminderSeen = reminderSeen
-        preferences.transcriptionEngine = engine
+        if let engine { preferences.keep(engine: engine) }
         preferences.recordAudioOnly = audioOnly
         services = AppServices(
             recorder: other ?? recorder, library: library ?? FileRecordingLibrary(directories: directories),

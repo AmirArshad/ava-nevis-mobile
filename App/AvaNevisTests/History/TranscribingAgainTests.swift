@@ -38,14 +38,15 @@ private let audioOnly = sample("a", status: .failed(code: TranscriptionStatus.au
         #expect(await library.calls.isEmpty)
     }
 
-    /// The other way in: the user picks an engine first.
-    @Test func theQuestionComesAfterTheChoiceOfEngine() async {
+    /// The other way in: the user picks a language first.
+    @Test func theQuestionComesAfterTheChoiceOfLanguage() async {
         await library.set(named, for: failed.id)
-        await jobs.set(engines: [(EngineDescriptor(id: .parakeetV3, name: "P", summary: "", languages: [], requiredModel: nil), .ready)])
         let actions = actions()
-        await actions.startTranscription(sample("a"))
-        guard case .transcribe(let recording, let choices) = actions.question else { Issue.record("no engine choice"); return }
-        await actions.transcribe(recording, choices[0].request)
+        let recording = sample("a")
+        await actions.startTranscription(recording)
+        #expect(actions.sheet == .transcribeAgain(recording))
+        actions.choose(TranscriptionRequest(engine: .parakeetV3), for: recording)
+        await actions.sheetClosed()
         #expect(actions.question == .replace(recording, TranscriptionRequest(engine: .parakeetV3), named))
         #expect(await jobs.calls.isEmpty)
     }
@@ -291,14 +292,17 @@ private let audioOnly = sample("a", status: .failed(code: TranscriptionStatus.au
 
     private func show(_ actions: RecordingActions) throws -> Hosted { try Hosted(Color.clear.recordingActions(actions)) }
 
-    @Test func theQuestionFollowsTheChoiceOfEngineOnScreen() async throws {
+    @Test func theQuestionFollowsTheSheetOnScreen() async throws {
         await library.set(named, for: failed.id)
-        await jobs.set(engines: [(EngineDescriptor(id: .parakeetV3, name: "Parakeet", summary: "", languages: [], requiredModel: nil), .ready)])
+        let bench = RecordBench(library: library)
         let actions = RecordingActions(library: library, transcription: jobs)
-        let hosted = try show(actions)
-        await actions.startTranscription(sample("a", title: "Talk"))
-        #expect(await eventually { hosted.alert?.title == "Transcribe “Talk”?" })
-        try tap("Use Parakeet", in: #require(hosted.alert))
+        let hosted = try Hosted(
+            Color.clear.recordingActions(actions).environment(bench.services).environment(bench.preferences)
+        )
+        let recording = sample("a", title: "Talk")
+        await actions.startTranscription(recording)
+        #expect(await eventually { hosted.window.rootViewController?.presentedViewController != nil })
+        actions.choose(TranscriptionRequest(engine: .parakeetV3), for: recording)
         #expect(await eventually { hosted.alert?.title == "Transcribe “Talk” again?" })
         let alert = try #require(hosted.alert)
         #expect(alert.message == HistoryText.replacementMessage(named))
@@ -341,7 +345,7 @@ private let audioOnly = sample("a", status: .failed(code: TranscriptionStatus.au
         let actions = RecordingActions(library: library, transcription: jobs)
         let hosted = try Hosted(
             NavigationStack { RecordingDetail(id: failed.id) }.recordingActions(actions).appLock()
-                .environment(bench.services).environment(script.dependencies)
+                .environment(bench.services).environment(bench.preferences).environment(script.dependencies)
         )
         #expect(await eventually { hosted.cover != nil })
         await actions.startTranscription(failed)
@@ -363,7 +367,7 @@ private let audioOnly = sample("a", status: .failed(code: TranscriptionStatus.au
                     OlderTranscriptsSheet(recording: failed, opening: TranscriptVersionID("1")).olderTranscriptQuestions(model)
                 }
                 .appLock()
-                .environment(bench.services).environment(script.dependencies)
+                .environment(bench.services).environment(bench.preferences).environment(script.dependencies)
         )
         #expect(await eventually { hosted.cover != nil && hosted.window.rootViewController?.presentedViewController != nil })
         expectCovered(hosted)

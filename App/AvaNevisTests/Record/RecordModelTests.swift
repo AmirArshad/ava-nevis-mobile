@@ -158,13 +158,13 @@ import os
         let bench = RecordBench()
         await bench.follow()
         await bench.model.refreshPlan()
-        #expect(bench.model.plan == .noEngine)
-        bench.preferences.transcriptionEngine = .parakeetV3
+        #expect(bench.model.plan == .noLanguage)
+        bench.preferences.keep(engine: .parakeetV3)
         await bench.model.refreshPlan()
-        #expect(bench.model.plan == .transcribe(engine: "Parakeet v3"))
+        #expect(bench.model.plan == .transcribe)
         await bench.queue.set(.needsSetup)
         await bench.model.refreshPlan()
-        #expect(bench.model.plan == .needsSetup(engine: "Parakeet v3"))
+        #expect(bench.model.plan == .needsDownload)
         bench.preferences.recordAudioOnly = true
         await bench.model.refreshPlan()
         #expect(bench.model.plan == .audioOnly)

@@ -355,26 +355,20 @@ import Testing
         #expect(actions.question == nil)
     }
 
-    @Test func audioOnlyAsksFirstWithTheChosenEngineInFront() async {
+    @Test func audioOnlyAsksForTheLanguageFirst() async {
         let actions = actions()
-        await jobs.set(engines: [(engine(.appleSpeech, ["en-US"]), .unsupportedDevice(reason: "Too old")), (engine(.parakeetV3), .needsSetup)])
         let recording = sample("a", status: .failed(code: TranscriptionStatus.audioOnlyCode, message: nil), audioOnly: true)
         await actions.startTranscription(recording)
-        guard case .transcribe(_, let choices) = actions.question else { Issue.record("no question"); return }
-        #expect(choices.map(\.id) == [.parakeetV3])
-        #expect(choices[0].needsSetup)
+        #expect(actions.sheet == .transcribeAgain(recording))
         #expect(await jobs.calls.isEmpty)
+    }
 
-        await jobs.set(engines: [(engine(.appleSpeech), .ready), (engine(.parakeetV3), .ready)])
-        await actions.startTranscription(recording, preferred: TranscriptionRequest(engine: .parakeetV3, language: "de"))
-        guard case .transcribe(_, let both) = actions.question else { Issue.record("no question"); return }
-        #expect(both.map(\.id) == [.parakeetV3, .appleSpeech])
-        #expect(both[0].request.language == "de")
-
-        await jobs.set(engines: [(engine(.appleSpeech), .unsupportedDevice(reason: "Too old"))])
-        await actions.startTranscription(recording)
-        guard case .problem(_, let message) = actions.question else { Issue.record("no message"); return }
-        #expect(message.contains("Too old"))
+    @Test func leavingTheSheetQueuesNothing() async {
+        let actions = actions()
+        await actions.startTranscription(sample("a"))
+        actions.sheet = nil
+        await actions.sheetClosed()
+        #expect(await jobs.calls.isEmpty)
     }
 
     @Test func aRefusedTranscriptionLeavesAudioOnlyAsItWas() async {
@@ -384,12 +378,5 @@ import Testing
         await actions.transcribe(recording, TranscriptionRequest(engine: .parakeetV3))
         #expect(await library.calls == ["pending a parakeet-v3", "failed a \(TranscriptionStatus.audioOnlyCode)"])
         guard case .problem(_, "No space") = actions.question else { Issue.record("no message"); return }
-    }
-
-    @Test func languageIsTheUsersOrNone() {
-        let apple = engine(.appleSpeech, ["de-DE", "en-US"])
-        #expect(RecordingActions.language(for: apple, preferred: ["fa-IR", "en-GB"]) == "en-US")
-        #expect(RecordingActions.language(for: apple, preferred: ["fa-IR"]) == nil)
-        #expect(RecordingActions.language(for: engine(.parakeetV3), preferred: ["en-US"]) == nil)
     }
 }
