@@ -72,6 +72,17 @@ final class RecordingActions {
         }
     }
 
+    /// The page shows what the library holds, so a tag that is not saved stays as it was.
+    func setTag(_ tag: String?, for recording: Recording) async {
+        // Also keeps a tag of the desktop that this app does not know, and shows as none.
+        guard tag != recording.tag else { return }
+        do {
+            try await library.setTag(tag, for: recording.id)
+        } catch {
+            report(String(localized: "The tag was not saved"), error)
+        }
+    }
+
     /// Moves the recording to Recently Deleted.
     func delete(_ recording: Recording) async {
         do {

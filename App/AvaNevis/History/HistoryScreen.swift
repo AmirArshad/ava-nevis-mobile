@@ -100,6 +100,7 @@ private struct HistoryListContent: View {
 
     var body: some View {
         List(selection: listSelection) {
+            if model.tagFilter != .all { clearFilter }
             if model.search == .idle {
                 if !attention.isEmpty {
                     NeedsAttentionSection(
@@ -109,21 +110,19 @@ private struct HistoryListContent: View {
                         checkAgain: checkAgain
                     )
                 }
-                if placeholderIsRow {
-                    placeholder
-                        .frame(maxWidth: .infinity)
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                }
-                if !hasFailed { ForEach(model.rows) { row($0) } }
+                if placeholderIsRow { placeholderRow }
+                if !hasFailed { ForEach(model.shownRows) { row($0) } }
                 if showsDeleted { Section { recentlyDeleted } }
             } else if case .found(let groups) = model.search {
-                ForEach(groups) { group in
+                if placeholderIsRow { placeholderRow }
+                ForEach(model.shown(groups)) { group in
                     Section {
                         row(model.current(group))
                         ForEach(group.lines) { SearchLine(hit: $0) }
                     }
                 }
+            } else if placeholderIsRow {
+                placeholderRow
             }
         }
         .contentMargins(.top, AvaTheme.gap, for: .scrollContent)
@@ -132,10 +131,16 @@ private struct HistoryListContent: View {
         .overlay { if !placeholderIsRow { placeholder } }
         .brandedTitle("Library", spaceBelow: AvaTheme.gap, inline: isColumn)
         .searchable(text: $query, prompt: "Titles and transcripts")
+        .toolbar { ToolbarItem(placement: .primaryAction) { filterMenu } }
         .task { await model.run() }
         .task { await attention.load() }
         #if DEBUG
-        .onAppear { query = UserDefaults.standard.string(forKey: "HistoryQuery") ?? query }
+        .onAppear {
+            query = UserDefaults.standard.string(forKey: "HistoryQuery") ?? query
+            if let slug = UserDefaults.standard.string(forKey: "HistoryTag") {
+                model.tagFilter = slug == "none" ? .untagged : .tagged(slug)
+            }
+        }
         #endif
         .task(id: SearchKey(query: query, revision: query.isEmpty ? 0 : model.revision)) {
             // Typing goes on; only the last pause is worth a search.
@@ -177,10 +182,53 @@ private struct HistoryListContent: View {
     private var hasFailed: Bool { if case .failed = model.phase { true } else { false } }
 
     /// Beside other rows, what stands for the recordings is a part of the list and not on
-    /// top of it.
+    /// top of it. Also below the button that clears the filter, which must stay in reach.
     private var placeholderIsRow: Bool {
+        if model.tagFilter != .all {
+            return switch model.search {
+            case .idle: hasFailed || model.shownRows.isEmpty
+            case .found(let groups): model.shown(groups).isEmpty
+            case .searching, .failed: true
+            }
+        }
         guard model.search == .idle, hasFailed || model.rows.isEmpty else { return false }
         return !attention.isEmpty || showsDeleted
+    }
+
+    private var placeholderRow: some View {
+        placeholder
+            .frame(maxWidth: .infinity)
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+    }
+
+    private var filterMenu: some View {
+        @Bindable var model = model
+        return Menu(
+            "Filter by tag",
+            systemImage: model.tagFilter == .all ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill"
+        ) {
+            Picker("Filter by tag", selection: $model.tagFilter) {
+                ForEach(TagFilter.choices, id: \.self) { Text(verbatim: $0.label).tag($0) }
+            }
+            .pickerStyle(.inline)
+        }
+        .accessibilityValue(model.tagFilter.label)
+    }
+
+    /// Says what narrows the list, and takes it away. What was typed stays.
+    private var clearFilter: some View {
+        Button { model.tagFilter = .all } label: {
+            HStack(alignment: .firstTextBaseline, spacing: AvaTheme.gap) {
+                Text(verbatim: model.tagFilter.label)
+                Image(systemName: "xmark").accessibilityHidden(true)
+            }
+        }
+        .contentButton(.quiet)
+        .font(.subheadline)
+        .accessibilityLabel("Clear \(model.tagFilter.label) filter")
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
     }
 
     private var recentlyDeleted: some View {
@@ -206,6 +254,10 @@ private struct HistoryListContent: View {
         } description: {
             Text("Start in Record. Audio and transcripts appear here.").foregroundStyle(AvaTheme.secondary)
         }
+    }
+
+    private var noMatches: some View {
+        ContentUnavailableView("No matching recordings", systemImage: "line.3.horizontal.decrease.circle")
     }
 
     private func row(_ row: HistoryRow) -> some View {
@@ -240,6 +292,8 @@ private struct HistoryListContent: View {
             await attention.load()
         }
         case (.ready, .idle) where model.rows.isEmpty: noRecordings
+        case (.ready, .idle) where model.shownRows.isEmpty: noMatches
+        case (.ready, .found(let groups)) where model.tagFilter != .all && model.shown(groups).isEmpty: noMatches
         case (.ready, .found([])): ContentUnavailableView.search(text: query)
         case (.ready, .failed(let message)): failure(message) { await model.search(query) }
         case (.ready, _): EmptyView()

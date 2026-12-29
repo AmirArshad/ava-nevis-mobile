@@ -362,6 +362,13 @@ private struct DetailMenu: View {
 
     var body: some View {
         Button("Rename", systemImage: "pencil") { editing.wrappedValue = true }
+        Menu("Tag", systemImage: row.recording.tag == nil ? "tag" : "tag.fill") {
+            RecordingTagPicker(selection: Binding {
+                row.recording.tag
+            } set: { slug in
+                Task { await actions.setTag(slug, for: row.recording) }
+            })
+        }
         if speakers.page.transcript?.segments.isEmpty == false {
             Button("Copy transcript", systemImage: "doc.on.doc") { Task { await actions.copyTranscript(row.recording) } }
         }
@@ -428,7 +435,16 @@ private struct RecordingHeader: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(AvaTheme.accent)
-            if expanded { facts }
+            if expanded {
+                facts
+                if let tag = TagWording.label(recording.tag) {
+                    Label(tag, systemImage: "tag")
+                        .font(AvaTheme.metadata)
+                        .foregroundStyle(AvaTheme.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityLabel("Recording tag, \(tag)")
+                }
+            }
             if let reason = recording.endReason?.earlyEndText {
                 StatusLine(text: reason, tone: .warning)
                     .font(AvaTheme.metadata)

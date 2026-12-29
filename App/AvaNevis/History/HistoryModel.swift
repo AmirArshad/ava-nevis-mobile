@@ -62,6 +62,8 @@ final class HistoryModel {
 
     private(set) var phase = Phase.loading
     private(set) var search = SearchState.idle
+    /// Not kept: every launch shows everything.
+    var tagFilter = TagFilter.all
     /// Newest first, as the library gives them.
     private(set) var rows: [HistoryRow] = []
     /// Also of recordings that are not listed yet.
@@ -90,6 +92,14 @@ final class HistoryModel {
     init(library: any RecordingLibrary, transcription: any TranscriptionService) {
         self.library = library
         self.transcription = transcription
+    }
+
+    /// The recordings the tag filter lets through.
+    var shownRows: [HistoryRow] { rows.filter { tagFilter.matches($0.recording) } }
+
+    /// Likewise whole search results.
+    func shown(_ groups: [SearchGroup]) -> [SearchGroup] {
+        groups.filter { tagFilter.matches(current($0).recording) }
     }
 
     func contains(_ id: RecordingID) -> Bool { rows.contains { $0.id == id } }

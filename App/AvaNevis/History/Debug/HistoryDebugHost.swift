@@ -29,11 +29,14 @@ import SwiftUI
 /// encoder. Add `-HistoryAutoplay YES` to start playback (`detail`) and
 /// `-HistoryQuery <text>` to search (`list`). `-HistorySidebar YES` opens the iPad's sidebar.
 /// `-HistoryScroll <points>` scrolls the page down, for the largest text.
+/// For tags: `tagged` (the list, some recordings with a tag) and `taggeddetail` (a page with one).
+/// Add `-HistoryTag meeting`, `none` or another slug to filter the list (`music` matches nothing).
 struct HistoryDebugHost: View {
     enum Page: String {
         case list, detail, imported, rtl, empty, states, search, failed, audio, share, engine, rename, delete, transcribe
         case replace, replacemany, needsanswer, older, oldertext, olderdelete
         case deleted, deletednone, deletedunread, deletednow, deletedall, short, onlydeleted
+        case tagged, taggeddetail
         case attention, attentionend, attentionlast, attentionsingle, attentiondelete, attentionexport, attentionexported, attentionnotices
         case attentionreal, attentionshare, attentionfailed, attentionsheet, attentionentry, attentionremove, deletedentry, deletedremove
 
@@ -99,6 +102,7 @@ struct HistoryDebugHost: View {
                     unreadable: page == .deletedunread ? 1 : 0,
                     kept: page.kept, listFails: page == .attentionfailed, exportHangs: page == .attentionexport,
                     handmade: page.isHandmade,
+                    tags: page == .tagged || page == .taggeddetail,
                     summary: summary, speakers: speakers, models: speakers == nil ? nil : script.models
                 )
             } catch { problem = "\(error)" }
@@ -126,7 +130,8 @@ struct HistoryDebugHost: View {
 
     @ViewBuilder private func page(_ fixture: HistoryFixture) -> some View {
         switch page {
-        case .list, .empty, .states, .short, .onlydeleted: HistoryScreen()
+        case .list, .empty, .states, .short, .onlydeleted, .tagged: HistoryScreen()
+        case .taggeddetail: HistoryScreen(selection: fixture.garden.map { HistorySelection($0) })
         case .search: HistoryScreen(selection: fixture.garden.map { HistorySelection($0, at: 18) })
         case .detail: HistoryScreen(selection: fixture.garden.map { HistorySelection($0) })
         case .imported:
@@ -216,7 +221,7 @@ struct HistoryFixture {
 
     static func make(empty: Bool, short: Bool = false, deleted: [DeletedRecording] = [], unreadable: Int = 0,
                      kept: AttentionFixture.Kept = .nothing, listFails: Bool = false, exportHangs: Bool = false,
-                     handmade: Bool = false, summary: SummaryFixture.State? = nil, speakers: SpeakerFixture.State? = nil,
+                     handmade: Bool = false, tags: Bool = false, summary: SummaryFixture.State? = nil, speakers: SpeakerFixture.State? = nil,
                      models: (any ModelSetupService)? = nil) async throws -> HistoryFixture {
         let root = FileManager.default.temporaryDirectory.appending(path: "HistoryPreview", directoryHint: .isDirectory)
         // Written by an earlier run of this preview only.
@@ -295,6 +300,11 @@ struct HistoryFixture {
             TranscriptSegment(start: 22, end: 30, text: "پس از ناهار درباره‌ی بودجه و زمان‌بندی نسخه‌ی iPhone صحبت می‌کنیم و بعد تصمیم می‌گیریم."),
         ], language: "fa", duration: 30, engineRun: run), for: persian)
         fixture.persian = persian
+        if tags {
+            try await library.setTag("interview", for: garden)
+            try await library.setTag("meeting", for: persian)
+            fixture.gardenRecording = try await library.recording(garden)
+        }
         if kept != .nothing {
             if kept.isReal {
                 let spare = try await add("Spare", hoursAgo: 50)
