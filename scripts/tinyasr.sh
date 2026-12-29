@@ -94,7 +94,7 @@ for target in $TARGETS; do set -- "$@" --target "$target"; done
 (cd "$tmp/build" && env -u CARGO_ENCODED_RUSTFLAGS -u CARGO_TARGET_DIR -u CARGO_BUILD_TARGET \
     RUSTFLAGS="--remap-path-prefix=$tmp/build=tinyasr" \
     IPHONEOS_DEPLOYMENT_TARGET=26.0 MACOSX_DEPLOYMENT_TARGET=26.0 \
-    cargo build --quiet --offline --release --lib --features c-api "$@") 9>&-
+    cargo build --quiet --offline --release --lib --features c-api --target-dir "$tmp/build/target" "$@") 9>&-
 
 # In a folder with the module's name: Xcode puts the headers of all such libraries into
 # one folder, and a second module.modulemap there would be an error.

@@ -732,14 +732,17 @@ EOF
 cat >"$tmp/bin/cargo" <<'EOF'
 #!/bin/sh
 ls -A >"$CARGO_SAW"
+folder="${CARGO_BUILD_TARGET_DIR:-target}"
+previous=""
+for word; do [ "$previous" != --target-dir ] || folder="$word"; previous="$word"; done
 while [ $# -gt 0 ]; do
-    [ "$1" != --target ] || { mkdir -p "target/$2/release"; echo "$2" >"target/$2/release/libtinyasr.a"; }
+    [ "$1" != --target ] || { mkdir -p "$folder/$2/release"; echo "$2" >"$folder/$2/release/libtinyasr.a"; }
     shift
 done
 EOF
 cat >"$tmp/bin/xcodebuild" <<'EOF'
 #!/bin/sh
-while [ "$1" != -output ]; do [ "$1" != -library ] || cat "$2"; shift; done >"$XCODE_SAW"
+while [ "$1" != -output ]; do [ "$1" != -library ] || cat "$2" || exit 1; shift; done >"$XCODE_SAW"
 mkdir "$2" && echo made >"$2/Info.plist"
 EOF
 chmod +x "$tmp/bin/"*
@@ -774,6 +777,10 @@ expect "tinyasr.sh builds what it downloads" 0 "building" run_tinyasr
 expect "tinyasr.sh builds for the iPhone, the simulator and the Mac" 0 "aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin." \
     sh -c 'echo "$(tr "\n" " " <"$1" | sed "s/ $//")."' sh "$XCODE_SAW"
 only_the_result "tinyasr.sh leaves the result and nothing else"
+new_repo "other target folder"
+expect "tinyasr.sh finds what it built when cargo is set to another folder" 0 "building" \
+    env CARGO_BUILD_TARGET_DIR="$tmp/elsewhere" PATH="$tmp/bin:$PATH" "$repo/scripts/tinyasr.sh"
+only_the_result "tinyasr.sh leaves the result there too"
 expect "tinyasr.sh says nothing when all is there, and needs no Rust" 0 "0 bytes" \
     env PATH=/usr/bin:/bin CARGO_HOME=/nowhere sh -c 'echo "$("$1" 2>&1 | wc -c | tr -d " ") bytes"' sh "$repo/scripts/tinyasr.sh"
 
