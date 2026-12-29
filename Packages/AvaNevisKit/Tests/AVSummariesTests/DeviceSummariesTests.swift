@@ -329,6 +329,22 @@ import Testing
         #expect(await service(StandInLibrary(speech(9))).availability(for: id) == .ready)
     }
 
+    /// From a real recording: English, and its summary came out in Dutch.
+    @Test func wordsSaidAgainAndAgainDoNotChangeTheLanguage() {
+        func language(_ texts: [String]) -> String? {
+            SpokenLanguage.of(SummarySource(segments: texts.map { TranscriptSegment(start: 0, end: 5, text: $0) }, language: nil, hash: "1"))
+        }
+        #expect(language([
+            "One two three We are trying to test one two three Are we ready?",
+            "Once upon a time na na na na na",
+            "da da da da She went on the side, she opened her mouth, she sees another play, and she goes away.",
+        ]) == "en")
+        #expect(language(["Goedemorgen allemaal, we beginnen met de planning.", "Ja, ja, ja, precies.", "De winkel is morgen open."]) == "nl")
+        #expect(language(["Danas ćemo razgovarati o vrtu.", "Da, da, da, točno.", "Vidimo se opet sutra u deset."]) == "hr")
+        #expect(SpokenLanguage.withoutRepeats("Na, na na. NA! The end, the end — — of it") == "Na, The end, the end — — of it")
+        #expect(SpokenLanguage.withoutRepeats("") == "")
+    }
+
     // MARK: Taking turns
 
     @Test func neverBesideATranscription() async throws {

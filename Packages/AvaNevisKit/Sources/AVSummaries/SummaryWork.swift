@@ -325,9 +325,23 @@ enum SpokenLanguage {
         return String(sample.prefix(characters))
     }
 
+    /// A word said several times in a row, once. "Na na na" and "da da da" in an English
+    /// recording were taken for Dutch with 93% confidence.
+    static func withoutRepeats(_ text: String) -> String {
+        var words: [Substring] = []
+        var last = ""
+        for word in text.split(whereSeparator: \.isWhitespace) {
+            let plain = word.lowercased().trimmingCharacters(in: .punctuationCharacters)
+            if !plain.isEmpty, plain == last { continue }
+            words.append(word)
+            last = plain
+        }
+        return words.joined(separator: " ")
+    }
+
     static func guess(_ text: String) -> (language: String, confidence: Double)? {
         let recognizer = NLLanguageRecognizer()
-        recognizer.processString(text)
+        recognizer.processString(withoutRepeats(text))
         guard let best = recognizer.languageHypotheses(withMaximum: 1).first else { return nil }
         // The system takes Persian for Arabic with full confidence. The letters tell.
         if best.key == .arabic, text.count(where: { "پچژگکی".contains($0) }) > text.count(where: { "كيىة".contains($0) }) {
