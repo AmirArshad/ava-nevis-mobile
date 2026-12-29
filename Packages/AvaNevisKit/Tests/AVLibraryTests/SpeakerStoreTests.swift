@@ -37,6 +37,14 @@ private let phone = SummaryDevice(model: "iPhone18,2", name: "iPhone", osVersion
         try #require(await library.transcript(for: id ?? self.id)).segments.map { "\($0.speaker ?? "-"): \($0.text)" }
     }
 
+    @Test func thePhrasesAreTheSameAfterTheLinesWereSplit() async throws {
+        let (_, library) = try await made()
+        let before = try #require(await library.speakerSource(for: id)).phrases
+        #expect(before.first == 0..<2.95 && before.count == 2)
+        try await library.saveSpeakers(found(library), for: id, replacing: nil)
+        #expect(try await library.speakerSource(for: id)?.phrases == before)
+    }
+
     // MARK: Saving
 
     @Test func labelsAreSavedAndReadAgain() async throws {
@@ -284,7 +292,8 @@ private let phone = SummaryDevice(model: "iPhone18,2", name: "iPhone", osVersion
         let name = try files.file("transcriptPath")
         try files.write(files.text(name) + "\n**[00:12 - 00:14]** **Unknown:**\nWho was that?\n", to: name)
         let library = files.open()
-        #expect(try await library.speakerSource(for: desktopID) != nil)
+        // The desktop's timings have no time for each word.
+        #expect(try #require(await library.speakerSource(for: desktopID)).phrases.isEmpty)
         try await library.removeSpeakers(from: desktopID, stamp: #require(await library.speakers(for: desktopID)).handwork.stamp)
         #expect(try await lines(library, desktopID).last == "-: Who was that?")
         #expect(try await library.speakers(for: desktopID)?.speakers.isEmpty == true)

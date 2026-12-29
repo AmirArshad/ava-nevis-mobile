@@ -14,6 +14,18 @@ import Testing
 
     private func turn(_ start: Double, _ end: Double, _ voice: Int) -> SpeakerTurn { SpeakerTurn(start: start, end: end, voice: voice) }
 
+    @Test func phrasesEndAtAPauseAndWithTheLineAndAreNotLong() {
+        func phrases(_ words: [(Double, Double)]) -> [Range<Double>] {
+            SpeakerLabelling.phrases(SpeakerLabelling.line(TranscriptSegment(
+                start: 0, end: 60, text: words.map { _ in "a" }.joined(separator: " "), words: words.map { WordTiming(start: $0.0, end: $0.1, text: "a") }
+            )))
+        }
+        #expect(phrases([(0, 0.4), (0.5, 1), (1.3, 2)]) == [0..<1, 1.3..<2])
+        let seconds: [(Double, Double)] = (0..<8).map { (Double($0), Double($0 + 1)) }
+        #expect(phrases(seconds) == [0..<6, 6..<8])
+        #expect(SpeakerLabelling.phrases(SpeakerLabelling.line(TranscriptSegment(start: 0, end: 3, text: "No times."))).isEmpty)
+    }
+
     private func label(_ segments: [TranscriptSegment], _ turns: [SpeakerTurn]) -> SpeakerLabelling.Labelled {
         SpeakerLabelling.label(segments.map { SpeakerLabelling.line($0) }, with: turns)
     }

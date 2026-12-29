@@ -190,7 +190,7 @@ public actor DeviceSpeakers: SpeakerService {
 
             let began = ContinuousClock.now
             let turns: [SpeakerTurn]
-            do { turns = try await step(source.audio, request.speakers, id, token) } catch {
+            do { turns = try await step(source, request.speakers, id, token) } catch {
                 if error is CancellationError { continue }
                 if error as? SpeakerEngineError == .notInstalled { return .needsSetup }
                 return .engine(ErrorReason.text(error))
@@ -222,10 +222,10 @@ public actor DeviceSpeakers: SpeakerService {
         return nil
     }
 
-    private func step(_ audio: URL, _ speakers: Int?, _ id: RecordingID, _ token: UUID) async throws -> [SpeakerTurn] {
+    private func step(_ source: SpeakerSource, _ speakers: Int?, _ id: RecordingID, _ token: UUID) async throws -> [SpeakerTurn] {
         let engine = engine
         let (fractions, sender) = AsyncStream.makeStream(of: Double.self, bufferingPolicy: .bufferingNewest(1))
-        let task = Task { try await engine.turns(in: audio, speakers: speakers) { sender.yield($0) } }
+        let task = Task { try await engine.turns(in: source.audio, speakers: speakers, phrases: source.phrases) { sender.yield($0) } }
         jobs[id]?.step = task
         let following = Task { for await fraction in fractions { self.progress(fraction, id, token) } }
         defer {

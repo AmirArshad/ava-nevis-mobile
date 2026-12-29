@@ -24,6 +24,7 @@ import Testing
         let found = try #require(await library.saved.first)
         #expect(found.turns.count == 2 && found.sourceHash == "sha256:1" && found.facts.requestedSpeakers == 3 && found.facts.modelRevision == "rev")
         #expect(await engine.asked == [3])
+        #expect(await engine.phrases == [[1..<2]])
         #expect(await gate.holder == nil)
         var seen: [SpeakerJobState?] = []
         while seen.last != .completed { seen.append(await updates.next()?.state) }

@@ -67,10 +67,14 @@ public struct SpeakerSource: Hashable, Sendable {
     public var audio: URL
     /// The desktop's hash of the transcript.
     public var hash: String
+    /// Where something is said without a pause, in order. Empty when the transcript does not
+    /// know the times of its words.
+    public var phrases: [Range<TimeInterval>]
 
-    public init(audio: URL, hash: String) {
+    public init(audio: URL, hash: String, phrases: [Range<TimeInterval>] = []) {
         self.audio = audio
         self.hash = hash
+        self.phrases = phrases
     }
 }
 

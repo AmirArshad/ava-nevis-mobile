@@ -12,6 +12,7 @@ actor StandInEngine: SpeakerEngine {
     private var failure: (any Error)?
     private var answer = [SpeakerTurn(start: 0, end: 5, voice: 0), SpeakerTurn(start: 5, end: 9, voice: 1)]
     private(set) var asked: [Int?] = []
+    private(set) var phrases: [[Range<TimeInterval>]] = []
     private(set) var running = 0
 
     func set(ready: Bool) { self.ready = ready }
@@ -27,8 +28,11 @@ actor StandInEngine: SpeakerEngine {
     func revision() -> String { "rev" }
     func isReady() -> Bool { ready }
 
-    func turns(in audio: URL, speakers: Int?, progress: @escaping @Sendable (Double) -> Void) async throws -> [SpeakerTurn] {
+    func turns(
+        in audio: URL, speakers: Int?, phrases: [Range<TimeInterval>], progress: @escaping @Sendable (Double) -> Void
+    ) async throws -> [SpeakerTurn] {
         asked.append(speakers)
+        self.phrases.append(phrases)
         running += 1
         defer { running -= 1 }
         progress(0.42)
@@ -64,7 +68,7 @@ actor StandInLibrary: SpeakerLibrary {
 
     func speakerSource(for id: RecordingID) throws -> SpeakerSource? {
         if let sourceError { throw sourceError }
-        return SpeakerSource(audio: URL(filePath: "/nowhere"), hash: hash)
+        return SpeakerSource(audio: URL(filePath: "/nowhere"), hash: hash, phrases: [1..<2])
     }
 
     func saveSpeakers(_ found: FoundSpeakers, for id: RecordingID, replacing answer: ReplacementAnswer?) throws {

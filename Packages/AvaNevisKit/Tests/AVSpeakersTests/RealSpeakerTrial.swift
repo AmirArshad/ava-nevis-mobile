@@ -11,7 +11,8 @@ import Testing
 ///     AVANEVIS_SPEAKER_AUDIO=<folder> scripts/test.sh host RealSpeakerTrial
 ///
 /// The folder holds `<name>.wav` and `<name>.ref.json` with `turns` and `words`, each with
-/// `start`, `end`, `speaker` (and `text`). Never use a real recording. The first run downloads the pinned
+/// `start`, `end`, `speaker` (and `text`). Never use a private
+/// recording; public research meetings (AMI) are fine. The first run downloads the pinned
 /// models through the app's own store into `<folder>/app`; the results are written beside the audio.
 @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["AVANEVIS_SPEAKER_AUDIO"] != nil))
 struct RealSpeakerTrial {

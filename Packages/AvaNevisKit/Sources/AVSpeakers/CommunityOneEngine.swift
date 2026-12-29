@@ -15,8 +15,8 @@ import Foundation
 /// - `OfflineDiarizerModels.load`, `OfflineDiarizerManager.prepareModels` and every
 ///   `process` or `prepare` of a manager without models end there.
 /// - `OfflineDiarizerModels.init` only keeps what it is given; `initialize(models:)` only keeps
-///   that. With models, `prepare(audioSource:)` and `cluster(_:)` do not mention `ModelHub`,
-///   `URLSession` or `removeItem`.
+///   that. With models, `prepare(audioSource:)`, `cluster(_:)` and `embedSpans(audioSource:spans:)`
+///   do not come to `ModelHub`, `URLSession` or `removeItem`.
 ///
 /// So the models are opened here, from the folder the app has verified, and a manager is never
 /// used before it has them. `ModelHub.offlineMode` is on as well: should a later version go
@@ -82,25 +82,33 @@ struct SpeakerRuntime: LoadedSpeakerModel {
         return configuration
     }
 
-    func turns(in audio: SpeechSamples, speakers: Int?, progress: @escaping @Sendable (Double) -> Void) async throws -> [SpeakerTurn] {
+    func turns(
+        in audio: SpeechSamples, speakers: Int?, phrases: [Range<TimeInterval>], progress: @escaping @Sendable (Double) -> Void
+    ) async throws -> [SpeakerTurn] {
         let configuration = Self.configuration(speakers: speakers)
         let steps = max(1, (audio.sampleCount + configuration.samplesPerStep - 1) / configuration.samplesPerStep)
         // Every window is read twice, once for each of the two models that run side by side.
         // Grouping the voices afterwards is short.
-        audio.expect(2 * steps * configuration.samplesPerWindow) { progress($0 * 0.95) }
+        let phrases = PhraseVoices.usable(phrases, duration: Double(audio.sampleCount) / Double(SpeechAudioReader.sampleRate))
+        let said = phrases.reduce(0) { $0 + $1.upperBound - $1.lowerBound } * Double(SpeechAudioReader.sampleRate)
+        audio.expect(2 * steps * configuration.samplesPerWindow + Int(said)) { progress($0 * 0.95) }
         let manager = OfflineDiarizerManager(config: configuration)
         manager.initialize(models: models)
         do {
             let prepared = try await manager.prepare(audioSource: audio)
             try Task.checkCancellation()
-            // What a voice sounds like is in `prepared` and in the segments. It ends here: only
-            // times and numbers go on.
+            // What a voice sounds like is in `prepared`, the segments and `sounds`. It ends here:
+            // only times and numbers go on.
             var voices: [String: Int] = [:]
-            return try manager.cluster(prepared).segments.map { segment in
+            let turns = try manager.cluster(prepared).segments.map { segment in
                 let voice = voices[segment.speakerId] ?? voices.count
                 voices[segment.speakerId] = voice
                 return SpeakerTurn(start: Double(segment.startTimeSeconds), end: Double(segment.endTimeSeconds), voice: voice)
             }
+            guard voices.count > 1, !phrases.isEmpty else { return turns }
+            let sounds = try await manager.embedSpans(audioSource: audio, spans: phrases)
+            try Task.checkCancellation()
+            return PhraseVoices.corrected(turns, phrases: phrases, sounds: sounds)
         } catch OfflineDiarizationError.noSpeechDetected {
             return []
         } catch is OfflineDiarizationError {
@@ -113,7 +121,9 @@ struct SpeakerRuntime: LoadedSpeakerModel {
 /// The models in memory. Tests put their own in their place.
 protocol LoadedSpeakerModel: Sendable {
     /// Nothing of it runs any more when it returns, also after a cancellation.
-    func turns(in audio: SpeechSamples, speakers: Int?, progress: @escaping @Sendable (Double) -> Void) async throws -> [SpeakerTurn]
+    func turns(
+        in audio: SpeechSamples, speakers: Int?, phrases: [Range<TimeInterval>], progress: @escaping @Sendable (Double) -> Void
+    ) async throws -> [SpeakerTurn]
 }
 
 struct CommunityOneEngine: SpeakerEngine {
@@ -130,7 +140,9 @@ struct CommunityOneEngine: SpeakerEngine {
     func revision() async -> String { await setup.models().first { $0.id == Self.modelID }?.revision ?? "" }
     func isReady() async -> Bool { await setup.state(of: Self.modelID).isUsable }
 
-    func turns(in audio: URL, speakers: Int?, progress: @escaping @Sendable (Double) -> Void) async throws -> [SpeakerTurn] {
+    func turns(
+        in audio: URL, speakers: Int?, phrases: [Range<TimeInterval>], progress: @escaping @Sendable (Double) -> Void
+    ) async throws -> [SpeakerTurn] {
         let samples = try SpeechSamples(decoder.openReader(for: audio))
         defer { samples.close() }
         guard samples.sampleCount > 0 else { return [] }
@@ -139,21 +151,22 @@ struct CommunityOneEngine: SpeakerEngine {
             throw SpeakerEngineError.notInstalled
         }
         let result: Result<[SpeakerTurn], any Error>
-        do { result = .success(try await find(in: samples, with: files, speakers, progress)) } catch { result = .failure(error) }
+        do { result = .success(try await find(in: samples, with: files, speakers, phrases, progress)) } catch { result = .failure(error) }
         // The models have left memory with `find`, however it ended.
         await setup.release(files)
         return try result.get()
     }
 
     private func find(
-        in samples: SpeechSamples, with files: ModelReservation, _ speakers: Int?, _ progress: @escaping @Sendable (Double) -> Void
+        in samples: SpeechSamples, with files: ModelReservation, _ speakers: Int?, _ phrases: [Range<TimeInterval>],
+        _ progress: @escaping @Sendable (Double) -> Void
     ) async throws -> [SpeakerTurn] {
         try Task.checkCancellation()
         let runtime = try await load(from: files.folder)
         await setup.finishedLoading(files)
         try Task.checkCancellation()
         do {
-            return try await runtime.turns(in: samples, speakers: speakers, progress: progress)
+            return try await runtime.turns(in: samples, speakers: speakers, phrases: phrases, progress: progress)
         } catch {
             // Whatever it says once it was told to stop.
             try Task.checkCancellation()

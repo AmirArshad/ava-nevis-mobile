@@ -52,7 +52,22 @@ extension FileRecordingLibrary: SpeakerLibrary {
         guard let markdown = transcriptText(row) else { return nil }
         try checkIsStaying(row)
         guard canBeLabelled(row, markdown: markdown) else { throw SpeakerSaveError.notLabelable }
-        return SpeakerSource(audio: try audioURL(for: id), hash: TextRules.transcriptHash(markdown))
+        return SpeakerSource(audio: try audioURL(for: id), hash: TextRules.transcriptHash(markdown), phrases: phrases(row, markdown))
+    }
+
+    /// Only from timings made here: only those have a time for every word.
+    private func phrases(_ row: JSONObject, _ markdown: String) -> [Range<TimeInterval>] {
+        guard let sidecar = try? Self.captions(captionsData(row), for: markdown), let whole = Self.wholeLines(sidecar) else { return [] }
+        return whole.flatMap { SpeakerLabelling.phrases($0) }
+    }
+
+    /// The lines as they were before an earlier run split them.
+    private static func wholeLines(_ sidecar: CaptionSidecar) -> [SpeakerLabelling.Line]? {
+        sidecar.segments.map { segments in
+            SpeakerLabelling.joined(segments.enumerated().map {
+                SpeakerLabelling.Piece(segment: $1, continues: sidecar.splits[$0] != nil, spaced: sidecar.splits[$0] ?? true)
+            }).map { SpeakerLabelling.line($0) }
+        }
     }
 
     /// A transcript that is about to be replaced stays as the user answered about it.
@@ -87,12 +102,9 @@ extension FileRecordingLibrary: SpeakerLibrary {
 
         let labelled: SpeakerLabelling.Labelled
         var captions: Data?
-        if var sidecar, let segments = sidecar.segments, letters(segments) == letters(lines) {
-            // Made here. The lines are what they were before an earlier run split them.
-            let whole = SpeakerLabelling.joined(segments.enumerated().map {
-                SpeakerLabelling.Piece(segment: $1, continues: sidecar.splits[$0] != nil, spaced: sidecar.splits[$0] ?? true)
-            })
-            labelled = SpeakerLabelling.label(whole.map { SpeakerLabelling.line($0) }, with: turns)
+        if var sidecar, let segments = sidecar.segments, letters(segments) == letters(lines), let whole = Self.wholeLines(sidecar) {
+            // Made here.
+            labelled = SpeakerLabelling.label(whole, with: turns)
             if let unchanged = unchanged(labelled) { return unchanged }
             let pieces = labelled.pieces.map(\.segment)
             sidecar.segments = pieces

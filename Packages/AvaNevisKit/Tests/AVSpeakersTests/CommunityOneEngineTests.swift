@@ -43,7 +43,9 @@ import Testing
     private actor StubbornModel: LoadedSpeakerModel {
         private(set) var hasBegun = false
         private var hung: UnsafeContinuation<Void, Never>?
-        func turns(in audio: SpeechSamples, speakers: Int?, progress: @escaping @Sendable (Double) -> Void) async throws -> [SpeakerTurn] {
+        func turns(
+            in audio: SpeechSamples, speakers: Int?, phrases: [Range<TimeInterval>], progress: @escaping @Sendable (Double) -> Void
+        ) async throws -> [SpeakerTurn] {
             await withUnsafeContinuation {
                 hung = $0
                 hasBegun = true
@@ -66,7 +68,7 @@ import Testing
     }
 
     private func turns(_ setup: FakeSetup) async throws {
-        _ = try await CommunityOneEngine(setup: setup, decoder: Decoder()).turns(in: URL(filePath: "/nowhere"), speakers: nil) { _ in }
+        _ = try await CommunityOneEngine(setup: setup, decoder: Decoder()).turns(in: URL(filePath: "/nowhere"), speakers: nil, phrases: []) { _ in }
     }
 
     @Test func modelsBeingLoadedAreStillReady() async {
@@ -93,7 +95,7 @@ import Testing
     @Test(arguments: [false, true]) func theFilesAreHeldUntilTheSearchHasReallyEnded(isCancelled: Bool) async throws {
         let setup = FakeSetup(folder: URL(filePath: "/nowhere")), model = StubbornModel()
         let engine = CommunityOneEngine(setup: setup, decoder: Decoder()) { _ in model }
-        let search = Task { try await engine.turns(in: URL(filePath: "/nowhere"), speakers: nil) { _ in } }
+        let search = Task { try await engine.turns(in: URL(filePath: "/nowhere"), speakers: nil, phrases: []) { _ in } }
         while await !model.hasBegun { await Task.yield() }
         if isCancelled { search.cancel() }
         for _ in 0..<100 { await Task.yield() }
@@ -111,7 +113,7 @@ import Testing
             Issue.record("It was loaded")
             return StubbornModel()
         }
-        let search = Task { try await engine.turns(in: URL(filePath: "/nowhere"), speakers: nil) { _ in } }
+        let search = Task { try await engine.turns(in: URL(filePath: "/nowhere"), speakers: nil, phrases: []) { _ in } }
         while await setup.calls.isEmpty { await Task.yield() }
         search.cancel()
         await setup.hold(false)

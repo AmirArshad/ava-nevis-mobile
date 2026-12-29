@@ -94,6 +94,27 @@ enum SpeakerLabelling {
     /// The text without white space.
     static func letters(_ text: String) -> [Unicode.Scalar] { text.unicodeScalars.filter { !TextRules.isSpace($0) } }
 
+    // MARK: Phrases
+
+    /// A longer silence between two words ends a phrase.
+    static let pause: TimeInterval = 0.25
+    /// Longer ones are cut: more than one can speak in them.
+    static let longestPhrase: TimeInterval = 6
+
+    /// Where the words of a line are said without a pause. None without times for words.
+    static func phrases(_ line: Line) -> [Range<TimeInterval>] {
+        guard line.partsAreWords else { return [] }
+        var result: [Range<TimeInterval>] = []
+        for part in line.parts {
+            if let last = result.last, part.start - last.upperBound < pause, part.end - last.lowerBound <= longestPhrase {
+                result[result.count - 1] = last.lowerBound..<max(last.upperBound, part.end)
+            } else {
+                result.append(part.start..<part.end)
+            }
+        }
+        return result
+    }
+
     // MARK: Who said it
 
     /// The turns, ready to be asked about one time after another.
