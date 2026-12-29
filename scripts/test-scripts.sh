@@ -1,9 +1,9 @@
 #!/bin/sh
-# Tests check-bundle.sh, build.sh and test.sh, with small apps made in a temporary
+# Tests check-bundle.sh, build.sh, test.sh and llama.sh, with small apps made in a temporary
 # folder and stand-ins for the tools. It takes seconds and builds nothing of ours.
 #
 #   scripts/test-scripts.sh           every case
-#   scripts/test-scripts.sh changed   one part: bundle, disk or changed
+#   scripts/test-scripts.sh changed   one part: bundle, disk, changed or llama
 #
 # The parts mostly wait, and need nothing of each other, so they run at the same time.
 #
@@ -18,21 +18,21 @@ trap 'rm -rf "$tmp"' EXIT
 part="${1:-}"
 case "$part" in
     "")
-        for part in bundle disk changed; do
+        for part in bundle disk changed llama; do
             "$0" "$part" >"$tmp/$part" 2>&1 &
             eval "pid_$part=$!"
         done
         failed=0
-        for part in bundle disk changed; do
+        for part in bundle disk changed llama; do
             eval "wait \$pid_$part" || failed=1
             cat "$tmp/$part"
         done
-        cat "$tmp/bundle" "$tmp/disk" "$tmp/changed" |
+        cat "$tmp/bundle" "$tmp/disk" "$tmp/changed" "$tmp/llama" |
             awk '/^test-scripts: [0-9]+ of [0-9]+ cases passed/ { p += $2; c += $4 } END { print "test-scripts: " p + 0 " of " c + 0 " cases passed in all" }'
         exit "$failed"
         ;;
-    bundle|disk|changed) ;;
-    *) echo "usage: scripts/test-scripts.sh [bundle|disk|changed]" >&2; exit 2 ;;
+    bundle|disk|changed|llama) ;;
+    *) echo "usage: scripts/test-scripts.sh [bundle|disk|changed|llama]" >&2; exit 2 ;;
 esac
 
 # A git hook sets GIT_DIR, GIT_INDEX_FILE and more, and the git calls below would
@@ -603,7 +603,7 @@ changed "package tests" "host package" 'echo x >>Packages/AvaNevisKit/Tests/AVCo
 changed "package code" "host app package" 'echo x >>Packages/AvaNevisKit/Sources/Code.swift'
 changed "a rename out of the package" "host app package" 'quiet_git mv Packages/AvaNevisKit/Sources/Code.swift docs/Code.swift'
 changed "another script" "scripts" 'echo "#" >>scripts/device.sh'
-for name in test.sh common.sh with-limit.py with-test-disk.py; do
+for name in test.sh common.sh llama.sh with-limit.py with-test-disk.py; do
     changed "$name" "$everything" "echo '#' >>scripts/$name"
 done
 changed "documentation" "" 'echo x >>docs/note.md && echo x >>README.md && echo x >>.agents/skill && echo x >NEW.md'
@@ -632,6 +632,64 @@ expect "test.sh changed: the test of the app's sources is missing" 1 "no package
 rule="$(sed -n 's/^APP_SOURCES_TEST=//p' "$scripts/test.sh")"
 expect "test.sh: the package has the test of the app's sources" 0 "func ${rule:-missing}()" \
     grep -rhF --include='*.swift' "func ${rule:-missing}()" "$scripts/../Packages/AvaNevisKit/Tests"
+
+fi
+
+if [ "$part" = llama ]; then
+
+# llama.sh in a small repository, with a small package of the same form and that
+# package's size and SHA-256 in place of the real ones.
+repo="$tmp/llama repo"
+mkdir -p "$repo/scripts" "$repo/build" "$repo/Packages/LlamaKit/Simulator" "$tmp/bin"
+official="$tmp/official/build-apple/llama.xcframework"
+mkdir -p "$official/ios-arm64/llama.framework/Headers"
+echo 'int shown(void);' >"$official/ios-arm64/llama.framework/Headers/llama.h"
+echo "the program for the iPhone" >"$official/ios-arm64/llama.framework/llama"
+echo '<plist version="1.0"><dict><key>DTPlatformName</key><string>iphoneos</string></dict></plist>' >"$official/ios-arm64/llama.framework/Info.plist"
+echo '<plist version="1.0"><dict><key>AvailableLibraries</key><array/></dict></plist>' >"$official/Info.plist"
+printf '#include <llama.h>\nint shown(void) { return 1; }\n' >"$repo/Packages/LlamaKit/Simulator/stub.c"
+(cd "$tmp/official" && zip -q -r "$tmp/small.zip" build-apple)
+sed -e "s/^SIZE=.*/SIZE=$(stat -f %z "$tmp/small.zip")/" \
+    -e "s/^SHA256=.*/SHA256=$(shasum -a 256 <"$tmp/small.zip" | cut -d ' ' -f 1)/" "$scripts/llama.sh" >"$repo/scripts/llama.sh"
+chmod +x "$repo/scripts/llama.sh"
+zip="$repo/build/$(sed -n 's/^VERSION=//p' "$scripts/llama.sh" | sed 's/.*/llama-&-xcframework.zip/')"
+folder="$repo/Packages/LlamaKit/Frameworks"
+# Stands for the network: gives the file named in $SERVED.
+cat >"$tmp/bin/curl" <<'EOF'
+#!/bin/sh
+echo "$*" >>"$CURL_LOG"
+while [ "$1" != --output ]; do shift; done
+cp "$SERVED" "$2"
+EOF
+chmod +x "$tmp/bin/curl"
+export CURL_LOG="$tmp/curl.log" SERVED="$tmp/small.zip"
+: >"$CURL_LOG"
+run_llama() { env PATH="$tmp/bin:$PATH" "$repo/scripts/llama.sh"; }
+
+# Same size, one byte different.
+python3 -c 'import sys; d = bytearray(open(sys.argv[1], "rb").read()); d[40] ^= 1; open(sys.argv[2], "wb").write(d)' "$tmp/small.zip" "$tmp/changed.zip"
+cp "$tmp/changed.zip" "$zip"
+expect "llama.sh refuses a changed package" 1 "Nothing was unpacked" run_llama
+expect "llama.sh leaves nothing of a changed package" 0 "0 left" sh -c 'echo "$(ls -A "$1" | wc -l | tr -d " ") left"' sh "$folder"
+rm "$zip"
+SERVED="$tmp/changed.zip"
+expect "llama.sh refuses a changed download" 1 "Nothing was unpacked" run_llama
+expect "llama.sh does not keep a changed download" 0 gone sh -c '[ ! -e "$1" ] && echo gone' sh "$zip"
+SERVED="$tmp/small.zip"
+expect "llama.sh downloads the package" 0 "downloading" run_llama
+expect "llama.sh: the iPhone's part is the official one" 0 "same" sh -c 'cmp "$1" "$2" && echo same' sh "$official/ios-arm64/llama.framework/llama" "$folder/llama.xcframework/ios-arm64/llama.framework/llama"
+simulator="$folder/llama.xcframework/ios-arm64_x86_64-simulator/llama.framework"
+expect "llama.sh: the simulator's part is for the simulator" 0 "platform 7" sh -c 'xcrun otool -l "$1" | sed "s/  */ /g"' sh "$simulator/llama"
+expect "llama.sh: Xcode finds the simulator's part" 0 '"simulator"' plutil -p "$folder/llama.xcframework/Info.plist"
+: >"$CURL_LOG"
+expect "llama.sh says nothing when all is there" 0 "0 bytes" sh -c 'echo "$("$1" 2>&1 | wc -c | tr -d " ") bytes"' sh "$repo/scripts/llama.sh"
+echo '// changed' >>"$repo/Packages/LlamaKit/Simulator/stub.c"
+expect "llama.sh builds again for another stand-in" 0 "unpacking" run_llama
+rm -rf "$folder"
+expect "llama.sh twice at the same time" 0 "both" sh -c '"$1" & one=$!; "$1" && wait $one && echo both' sh "$repo/scripts/llama.sh"
+expect "llama.sh twice leaves one result" 0 "llama.xcframework made-from.txt." sh -c 'echo "$(ls -A "$1" | tr "\n" " " | sed "s/ $//")."' sh "$folder"
+expect "llama.sh twice does not nest" 0 "whole" sh -c '[ ! -e "$1/llama.xcframework/llama.xcframework" ] && [ -f "$1/llama.xcframework/Info.plist" ] && echo whole' sh "$folder"
+expect "llama.sh does not download what is in build" 0 "0 downloads" sh -c 'echo "$(wc -l <"$1" | tr -d " ") downloads"' sh "$CURL_LOG"
 
 fi
 

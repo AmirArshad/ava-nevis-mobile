@@ -17,3 +17,6 @@ App/Config/Local.xcconfig
 *.onnx
 
 .DS_Store
+
+# llama.cpp, put there by scripts/llama.sh
+Packages/LlamaKit/Frameworks/

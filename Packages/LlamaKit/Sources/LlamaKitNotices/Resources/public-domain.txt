@@ -1,0 +1,5 @@
+These parts of llama.cpp are in the public domain and ask for no notice. They are named here so that the list is whole.
+
+SHA-1 in C, by Steve Reid
+SHA-256, by Igor Pavlov
+subprocess.h, by Neil Henning

@@ -1,0 +1,291 @@
+import Foundation
+import llama
+import Synchronization
+
+/// A part of what the model reads.
+public enum LlamaPart: Hashable, Sendable {
+    /// A mark of the model's own chat form, such as the beginning of a turn.
+    case mark(String)
+    /// Never becomes a mark, whatever stands in it.
+    case text(String)
+}
+
+/// How the next word is chosen.
+public struct LlamaSampling: Hashable, Sendable {
+    public var temperature: Float
+    public var topP: Float
+    public var topK: Int32
+    public var seed: UInt32
+
+    public init(temperature: Float, topP: Float, topK: Int32, seed: UInt32 = 1) {
+        self.temperature = temperature
+        self.topP = topP
+        self.topK = topK
+        self.seed = seed
+    }
+}
+
+public struct LlamaAnswer: Hashable, Sendable {
+    public var text: String
+    /// The model came to an end by itself, before the limit.
+    public var isWhole: Bool
+
+    public init(text: String, isWhole: Bool) {
+        self.text = text
+        self.isWhole = isWhole
+    }
+}
+
+public enum LlamaError: Error, Hashable, Sendable {
+    /// The file is no model for this library, or there is not enough memory for it.
+    case notLoaded
+    /// The text and the room for the answer do not fit.
+    case tooLong
+    /// The library or the graphics chip stopped, for example because the app left the screen.
+    case stopped
+    case badGrammar
+}
+
+/// One model from a GGUF file and one text at a time.
+///
+/// All of it runs on a queue of its own: a call blocks its thread for as long as the model works.
+/// Every call ends soon after its task is cancelled, with `CancellationError`.
+public actor Llama {
+    private let queue = DispatchSerialQueue(label: "LlamaKit", qos: .userInitiated)
+    public nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+
+    private var loaded: Loaded?
+
+    public init() {}
+
+    public var isLoaded: Bool { loaded != nil }
+
+    public func load(_ file: URL, contextTokens: Int) throws {
+        try Task.checkCancellation()
+        loaded = nil
+        loaded = try Loaded(file, contextTokens: contextTokens)
+    }
+
+    /// The memory is free again when this returns.
+    public func unload() { loaded = nil }
+
+    public func tokens(in text: String) throws -> Int {
+        guard let loaded else { throw LlamaError.notLoaded }
+        return loaded.tokens([.text(text)]).count
+    }
+
+    /// `grammar` is in llama.cpp's own form (GBNF) and begins at `root`.
+    public func answer(to parts: [LlamaPart], grammar: String, sampling: LlamaSampling, limit: Int) throws -> LlamaAnswer {
+        guard let loaded else { throw LlamaError.notLoaded }
+        return try loaded.answer(to: loaded.tokens(parts), grammar: grammar, sampling: sampling, limit: limit)
+    }
+}
+
+/// Counts what the library reports as an error. Its words are never kept or printed: they could
+/// hold what somebody said.
+private final class Reports: Sendable {
+    static let errors = Reports()
+    private let count = Mutex(0)
+
+    var total: Int { count.withLock { $0 } }
+
+    static func listen() {
+        _ = once
+    }
+
+    private static let once: Void = {
+        llama_log_set({ level, _, _ in
+            if level == GGML_LOG_LEVEL_ERROR { Reports.errors.count.withLock { $0 += 1 } }
+        }, nil)
+        llama_backend_init()
+    }()
+}
+
+/// What the library holds in memory for a model. Gone with this object.
+private final class Loaded {
+    private let model: OpaquePointer
+    private let context: OpaquePointer
+    private let vocabulary: OpaquePointer
+    private let batch: OpaquePointer
+    private let contextTokens: Int
+    /// The most tokens that are read in one go.
+    private static let largestBatch = 512
+    /// How many are read next. One go cannot be interrupted, so it has to be short on every
+    /// device: a phone reads some hundred tokens a second, a Mac thousands.
+    private var batchTokens = 32
+    private static let longestBatch = Duration.milliseconds(400)
+
+    init(_ file: URL, contextTokens: Int) throws {
+        Reports.listen()
+        var parameters = llama_model_default_params()
+        // All layers on the graphics chip. The file is mapped, not copied.
+        parameters.n_gpu_layers = -1
+        parameters.load_mode = LLAMA_LOAD_MODE_MMAP
+        // Called on this thread, so it sees the task it works for.
+        parameters.progress_callback = { _, _ in !Task.isCancelled }
+        guard let model = llama_model_load_from_file(file.path(percentEncoded: false), parameters) else {
+            try Task.checkCancellation()
+            throw LlamaError.notLoaded
+        }
+        guard !Task.isCancelled else {
+            llama_model_free(model)
+            throw CancellationError()
+        }
+        var options = llama_context_default_params()
+        options.n_ctx = UInt32(contextTokens)
+        options.n_batch = UInt32(Self.largestBatch)
+        options.n_ubatch = UInt32(Self.largestBatch)
+        options.n_seq_max = 1
+        options.no_perf = true
+        // As llama.cpp's own server: Gemma only looks back 512 tokens in most layers.
+        options.swa_full = false
+        guard let context = llama_init_from_model(model, options) else {
+            llama_model_free(model)
+            throw LlamaError.notLoaded
+        }
+        guard let vocabulary = llama_model_get_vocab(model), let batch = llama_batch_ext_init(context) else {
+            llama_free(context)
+            llama_model_free(model)
+            throw LlamaError.notLoaded
+        }
+        self.model = model
+        self.context = context
+        self.vocabulary = vocabulary
+        self.batch = batch
+        self.contextTokens = contextTokens
+    }
+
+    deinit {
+        llama_synchronize(context)
+        llama_batch_ext_free(batch)
+        llama_free(context)
+        llama_model_free(model)
+    }
+
+    // MARK: Reading
+
+    func tokens(_ parts: [LlamaPart]) -> [llama_token] {
+        parts.flatMap { part in
+            switch part {
+            case .mark(let text): tokens(text, areMarks: true)
+            case .text(let text): tokens(text, areMarks: false)
+            }
+        }
+    }
+
+    private func tokens(_ text: String, areMarks: Bool) -> [llama_token] {
+        var text = text
+        return text.withUTF8 { bytes in
+            guard let start = bytes.baseAddress, !bytes.isEmpty else { return [] }
+            return start.withMemoryRebound(to: CChar.self, capacity: bytes.count) { start in
+                var tokens = [llama_token](repeating: 0, count: bytes.count + 8)
+                var found = llama_tokenize(vocabulary, start, Int32(bytes.count), &tokens, Int32(tokens.count), false, areMarks)
+                if found < 0, found > -10_000_000 {
+                    // It says how many it needs.
+                    tokens = [llama_token](repeating: 0, count: Int(-found))
+                    found = llama_tokenize(vocabulary, start, Int32(bytes.count), &tokens, Int32(tokens.count), false, areMarks)
+                }
+                return Array(tokens.prefix(Int(max(0, found))))
+            }
+        }
+    }
+
+    /// Waits for the graphics chip: work that was only handed over could not be interrupted.
+    private func process(_ tokens: ArraySlice<llama_token>, at start: Int, needsChoice: Bool) throws {
+        let errorsBefore = Reports.errors.total
+        llama_batch_ext_clear(batch)
+        var position = llama_pos(start)
+        for (offset, token) in tokens.enumerated() {
+            let index = llama_batch_ext_add_token(batch, 0, token)
+            guard index >= 0, llama_batch_ext_set_pos(batch, index, &position) else { throw LlamaError.stopped }
+            if needsChoice, offset == tokens.count - 1 { _ = llama_batch_ext_set_output_logits(batch, index, true) }
+            position += 1
+        }
+        guard llama_process(context, LLAMA_PROCESS_TYPE_DECODE, batch) == 0 else { throw LlamaError.stopped }
+        llama_synchronize(context)
+        // When iOS stops the graphics chip, only the log says so at first, and the next word would
+        // be chosen from whatever is in memory.
+        guard Reports.errors.total == errorsBefore else { throw LlamaError.stopped }
+    }
+
+    // MARK: Answering
+
+    func answer(to prompt: [llama_token], grammar text: String, sampling: LlamaSampling, limit: Int) throws -> LlamaAnswer {
+        try Task.checkCancellation()
+        guard !prompt.isEmpty, limit > 0, prompt.count + limit <= contextTokens else { throw LlamaError.tooLong }
+
+        guard let chain = llama_sampler_chain_init(llama_sampler_chain_default_params()) else { throw LlamaError.stopped }
+        defer { llama_sampler_free(chain) }
+        llama_sampler_chain_add(chain, llama_sampler_init_top_k(sampling.topK))
+        llama_sampler_chain_add(chain, llama_sampler_init_top_p(sampling.topP, 1))
+        llama_sampler_chain_add(chain, llama_sampler_init_temp(sampling.temperature))
+        llama_sampler_chain_add(chain, llama_sampler_init_dist(sampling.seed))
+        guard let grammar = llama_sampler_init_grammar(vocabulary, text, "root") else { throw LlamaError.badGrammar }
+        defer { llama_sampler_free(grammar) }
+
+        // Nothing of the last text is left.
+        llama_memory_clear(llama_get_memory(context), true)
+        var position = 0
+        while position < prompt.count {
+            try Task.checkCancellation()
+            let end = min(position + batchTokens, prompt.count)
+            let began = ContinuousClock.now
+            try process(prompt[position..<end], at: position, needsChoice: end == prompt.count)
+            let took = ContinuousClock.now - began
+            if end - position == batchTokens {
+                if took * 2 < Self.longestBatch { batchTokens = min(batchTokens * 2, Self.largestBatch) }
+                if took > Self.longestBatch { batchTokens = max(batchTokens / 2, 16) }
+            }
+            position = end
+        }
+
+        var bytes: [UInt8] = []
+        var piece = [CChar](repeating: 0, count: 256)
+        for _ in 0..<limit {
+            try Task.checkCancellation()
+            let token = try choose(chain, grammar)
+            llama_sampler_accept(chain, token)
+            llama_sampler_accept(grammar, token)
+            if llama_vocab_is_eog(vocabulary, token) { return LlamaAnswer(text: String(decoding: bytes, as: UTF8.self), isWhole: true) }
+            let length = llama_token_to_piece(vocabulary, token, &piece, Int32(piece.count), 0, false)
+            if length > 0 { bytes += piece.prefix(Int(length)).map(UInt8.init(bitPattern:)) }
+            try process([token], at: position, needsChoice: true)
+            position += 1
+        }
+        return LlamaAnswer(text: String(decoding: bytes, as: UTF8.self), isWhole: false)
+    }
+
+    /// As in llama.cpp's own tools: the choice is made first and the grammar looks at one token.
+    /// Only when it says no does it go through all of them, which takes much longer.
+    private func choose(_ chain: UnsafeMutablePointer<llama_sampler>, _ grammar: UnsafeMutablePointer<llama_sampler>) throws -> llama_token {
+        guard let logits = llama_get_logits_ith(context, -1) else { throw LlamaError.stopped }
+        let size = Int(llama_vocab_n_tokens(vocabulary))
+        return try withUnsafeTemporaryAllocation(of: llama_token_data.self, capacity: size) { all in
+            func fill() -> llama_token_data_array {
+                for id in 0..<size { all.initializeElement(at: id, to: llama_token_data(id: llama_token(id), logit: logits[id], p: 0)) }
+                return llama_token_data_array(data: all.baseAddress, size: size, selected: -1, sorted: false)
+            }
+            func selected(_ candidates: llama_token_data_array) throws -> llama_token_data {
+                guard candidates.selected >= 0, candidates.selected < candidates.size, let data = candidates.data else { throw LlamaError.stopped }
+                return data[Int(candidates.selected)]
+            }
+            var candidates = fill()
+            llama_sampler_apply(chain, &candidates)
+            let token = try selected(candidates).id
+            var one = llama_token_data(id: token, logit: 1, p: 0)
+            let isAllowed = withUnsafeMutablePointer(to: &one) { pointer in
+                var single = llama_token_data_array(data: pointer, size: 1, selected: -1, sorted: false)
+                llama_sampler_apply(grammar, &single)
+                return pointer.pointee.logit != -.infinity
+            }
+            if isAllowed { return token }
+            candidates = fill()
+            llama_sampler_apply(grammar, &candidates)
+            llama_sampler_apply(chain, &candidates)
+            let next = try selected(candidates)
+            // The library ends the app when a grammar is given a token that it does not allow.
+            guard next.logit != -.infinity else { throw LlamaError.stopped }
+            return next.id
+        }
+    }
+}
