@@ -10,6 +10,7 @@ import Foundation
 public actor DeviceSummaries: SummaryService {
     private struct Job {
         var token: UUID
+        var writer: SummaryWriter
         var task: Task<Void, Never>
         /// The call into the model.
         var step: Task<StepResult, Never>?
@@ -61,8 +62,9 @@ public actor DeviceSummaries: SummaryService {
 
     // MARK: - SummaryService
 
-    public func availability(for id: RecordingID) async -> SummaryAvailability {
-        await availability(of: try? await library.summarySource(for: id)).0
+    public func availability(for id: RecordingID, with writer: SummaryWriter) async -> SummaryAvailability {
+        guard writer == .apple else { return .needsSetup }
+        return await availability(of: try? await library.summarySource(for: id)).0
     }
 
     /// With the language that the summary will be written in.
@@ -83,11 +85,11 @@ public actor DeviceSummaries: SummaryService {
         return false
     }
 
-    public func start(_ id: RecordingID) {
+    public func start(_ id: RecordingID, with writer: SummaryWriter) {
         guard jobs[id] == nil else { return }
         let token = UUID()
         let task = Task { await self.run(id, token) }
-        jobs[id] = Job(token: token, task: task)
+        jobs[id] = Job(token: token, writer: writer, task: task)
         set(isRecording ? .waiting(.recording) : .preparing, id, token)
     }
 
@@ -149,6 +151,7 @@ public actor DeviceSummaries: SummaryService {
 
     /// Returns why there is no summary. After a cancel the answer is not used.
     private func make(_ id: RecordingID, _ token: UUID, _ lease: inout HeavyWorkGate.Lease?) async -> SummaryFailure? {
+        guard jobs[id]?.writer == .apple else { return .unavailable(.needsSetup) }
         var source: SummarySource
         do {
             guard let found = try await library.summarySource(for: id) else { return .unavailable(.tooLittleSpeech) }

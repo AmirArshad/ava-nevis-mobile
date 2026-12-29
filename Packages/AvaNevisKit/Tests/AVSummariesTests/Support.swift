@@ -128,3 +128,9 @@ func eventually(_ what: Comment, _ condition: () async -> Bool) async {
     }
     Issue.record(what)
 }
+
+extension SummaryService {
+    /// Most tests are about any writer.
+    func start(_ id: RecordingID) async { await start(id, with: .apple) }
+    func availability(for id: RecordingID) async -> SummaryAvailability { await availability(for: id, with: .apple) }
+}

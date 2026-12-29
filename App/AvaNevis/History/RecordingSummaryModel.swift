@@ -106,7 +106,7 @@ final class RecordingSummaryModel {
 
     /// Also when the app comes back: the person may have been in Settings.
     func refreshAvailability() async {
-        let found = await service.availability(for: id)
+        let found = await service.availability(for: id, with: .apple)
         if availability != found { availability = found }
     }
 
@@ -143,7 +143,7 @@ final class RecordingSummaryModel {
     }
 
     func make() {
-        Task { await service.start(id) }
+        Task { await service.start(id, with: .apple) }
     }
 
     func cancel() {

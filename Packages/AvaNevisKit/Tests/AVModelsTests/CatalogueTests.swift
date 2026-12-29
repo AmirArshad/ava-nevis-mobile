@@ -26,7 +26,10 @@ import Testing
     @Test func bundledCatalogueHasTheFilesTheEngineLoads() throws {
         let catalogue = try ModelCatalogue.bundled()
         let model = try #require(catalogue[ModelCatalogue.parakeetV3])
-        #expect(catalogue.models.map(\.id) == [ModelCatalogue.parakeetV3, ModelCatalogue.speakers])
+        #expect(catalogue.models.map(\.id) == [
+            ModelCatalogue.parakeetV3, ModelCatalogue.speakers, ModelCatalogue.speakersNemotron, ModelCatalogue.summaryBonsai,
+            ModelCatalogue.summaryGemma,
+        ])
         #expect(model.repository == "FluidInference/parakeet-tdt-0.6b-v3-coreml")
         #expect(model.revision == "7dd20fe6b1797d35f5e3307e8b1732d9a178edfe")
         #expect(Set(model.files.map { $0.path.components(separatedBy: "/")[0] }) == [
@@ -63,6 +66,18 @@ import Testing
         for name in ["pyannote", "WeSpeaker", "BUT Speech@FIT", "Fluid Inference", "Modified", "creativecommons.org/licenses/by/4.0"] {
             #expect(model.attribution.contains(name), "\(name)")
         }
+        #expect(DownloadPolicy.production.allows(try #require(URL(string: "https://huggingface.co\(model.original.urlPath(of: model.files[0]))"))))
+    }
+
+    @Test(arguments: [
+        (ModelCatalogue.speakersNemotron, 102_096_652, 6, "s32-split-w8a8", ["NVIDIA", "Fluid Inference", "openmdw.ai/license/1-1"]),
+        (ModelCatalogue.summaryBonsai, 2_556_640_128, 1, "Q2_0", ["Prism ML", "Alibaba Cloud", "Apache"]),
+        (ModelCatalogue.summaryGemma, 4_590_807_392, 1, "Q4_0", ["Google", "ggml-org", "Apache"]),
+    ] as [(ModelID, Int64, Int, String, [String])])
+    func theLaterModelsArePinned(_ id: ModelID, _ bytes: Int64, _ files: Int, _ variant: String, _ credits: [String]) throws {
+        let model = try #require(try ModelCatalogue.bundled()[id])
+        #expect(model.totalSizeBytes == bytes && model.files.count == files && model.variant == variant)
+        for credit in credits { #expect(model.attribution.contains(credit), "\(credit)") }
         #expect(DownloadPolicy.production.allows(try #require(URL(string: "https://huggingface.co\(model.original.urlPath(of: model.files[0]))"))))
     }
 

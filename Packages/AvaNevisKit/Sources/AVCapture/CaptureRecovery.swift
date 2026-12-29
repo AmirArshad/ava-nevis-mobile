@@ -307,7 +307,8 @@ extension CaptureFolder {
         var manifest = CaptureManifest(
             sessionID: id,
             startedAt: remains.startedAt ?? created ?? CaptureManifest.unknownStart,
-            audioOnly: remains.audioOnly ?? false
+            audioOnly: remains.audioOnly ?? false,
+            tag: remains.tag
         )
         let counted = Dictionary(
             names.compactMap(CaptureManifest.Piece.counted(byNote:)).map { ($0.index, $0.frames) }, uniquingKeysWith: max

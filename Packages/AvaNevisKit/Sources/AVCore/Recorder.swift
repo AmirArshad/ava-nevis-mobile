@@ -118,6 +118,8 @@ public struct RecorderStatus: Hashable, Sendable {
     /// Positions in the captured audio of "mark this moment".
     public var markers: [TimeInterval]
     public var audioOnly: Bool
+    /// The slug of the recording's tag. See `Recorder.setTag`.
+    public var tag: String?
 
     public init(
         phase: RecorderPhase = .idle,
@@ -130,7 +132,8 @@ public struct RecorderStatus: Hashable, Sendable {
         warnings: Set<RecorderWarning> = [],
         gaps: [CaptureGap] = [],
         markers: [TimeInterval] = [],
-        audioOnly: Bool = false
+        audioOnly: Bool = false,
+        tag: String? = nil
     ) {
         self.phase = phase
         self.sessionID = sessionID
@@ -143,6 +146,7 @@ public struct RecorderStatus: Hashable, Sendable {
         self.gaps = gaps
         self.markers = markers
         self.audioOnly = audioOnly
+        self.tag = tag
     }
 
     public static let idle = RecorderStatus()
@@ -170,10 +174,13 @@ public struct RecordingOptions: Hashable, Codable, Sendable {
     /// The engine chosen at capture time, kept through recovery so a recovered
     /// recording is transcribed with what the user chose.
     public var transcription: TranscriptionRequest?
+    /// The slug of a tag, kept through recovery. It can still change: `Recorder.setTag`.
+    public var tag: String?
 
-    public init(audioOnly: Bool = false, transcription: TranscriptionRequest? = nil) {
+    public init(audioOnly: Bool = false, transcription: TranscriptionRequest? = nil, tag: String? = nil) {
         self.audioOnly = audioOnly
         self.transcription = transcription
+        self.tag = tag
     }
 }
 
@@ -278,6 +285,9 @@ public extension Recorder {
     func followLevels() async -> (recent: RecentAudioLevels, stream: AsyncStream<AudioLevel>) {
         (RecentAudioLevels(), await levelStream())
     }
+
+    /// For doubles without tags. It says so: the tag is not in the recording.
+    func setTag(_ tag: String?) async -> Bool { false }
 }
 
 /// The app builds exactly one recorder per process and keeps it: a capture
@@ -318,6 +328,12 @@ public protocol Recorder: Sendable {
     /// did. One step inside the recorder: a pause or a call cannot come between the
     /// question and the mark. For whoever cannot see the screen.
     func markIfRecording() async -> MarkResult
+
+    /// Gives the recording that is going on, also while it starts or is paused, a tag by
+    /// its slug, or takes it away. `false` when there is none, or it is already being
+    /// saved or discarded: then the tag is not in it, and the saved recording has to be
+    /// given it with `RecordingLibrary.setTag`.
+    func setTag(_ tag: String?) async -> Bool
 
     /// Finishes the file, saves it to the library and only then removes the
     /// capture data. Stop and Discard are mutually exclusive: the first wins.
@@ -393,6 +409,7 @@ public struct FinishedCapture: Hashable, Codable, Sendable {
     public var markers: [TimeInterval]
     public var input: AudioInputDescriptor?
     public var transcription: TranscriptionRequest?
+    public var tag: String?
 
     public init(
         sessionID: CaptureSessionID,
@@ -404,7 +421,8 @@ public struct FinishedCapture: Hashable, Codable, Sendable {
         gaps: [CaptureGap] = [],
         markers: [TimeInterval] = [],
         input: AudioInputDescriptor? = nil,
-        transcription: TranscriptionRequest? = nil
+        transcription: TranscriptionRequest? = nil,
+        tag: String? = nil
     ) {
         self.sessionID = sessionID
         self.audioFile = audioFile
@@ -416,6 +434,7 @@ public struct FinishedCapture: Hashable, Codable, Sendable {
         self.markers = markers
         self.input = input
         self.transcription = transcription
+        self.tag = tag
     }
 }
 

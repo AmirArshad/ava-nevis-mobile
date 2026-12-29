@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "comment": "Pinned model files. Read from the source's file listing at the pinned revision. sha256Source says where each SHA-256 came from: 'metadata' is the one the source publishes for a large file (its LFS object ID), 'computed' is a hash of the small file fetched at the pinned revision. All files were fetched once and matched. They are the files FluidAudio 0.18.8 loads for its preset fast32-split-w8a8; the same repository holds others that are not used. The second pass also needs the files of speaker-diarization-coreml.",
+  "model": {
+    "id": "nemotron-3-diarization-coreml",
+    "name": "Nemotron 3",
+    "purpose": "Finds who spoke when in a recording, on this device. Tells up to 8 people apart.",
+    "host": "huggingface.co",
+    "repository": "FluidInference/nemotron-3-diarization-coreml",
+    "revision": "25a90f97f254428d4b30374b76af9c74fdee8327",
+    "license": "OpenMDW-1.1",
+    "attribution": "Nemotron 3 Diarization by NVIDIA. Modified: converted to Core ML by Fluid Inference (https://huggingface.co/FluidInference/nemotron-3-diarization-coreml). Licensed under the OpenMDW License Agreement, version 1.1 (https://openmdw.ai/license/1-1/). AvaNevis downloads the converted files unchanged.",
+    "defaultVariant": "s32-split-w8a8",
+    "variants": [
+      {
+        "id": "s32-split-w8a8",
+        "precision": "w8a8",
+        "totalSizeBytes": 102096652,
+        "files": [
+          {
+            "path": "learnable_sil_emb.bin",
+            "sizeBytes": 2048,
+            "sha256": "d4417b3c0eabdf7c47032fac2b5b5a7ee83d819a6ddda8fd8eaf74e2b5cc4ac7",
+            "sha256Source": "metadata"
+          },
+          {
+            "path": "pre_encode_proj_t.bin",
+            "sizeBytes": 2097152,
+            "sha256": "eb15b89e7af9813331a7d8db02e83e30bf97463d272c748e72086bafd4e81c60",
+            "sha256Source": "metadata"
+          },
+          {
+            "path": "split/Nemotron3Diarizer_s32_split_w8a8.mlmodelc/analytics/coremldata.bin",
+            "sizeBytes": 243,
+            "sha256": "3241bd5be194abbf0f625be8bd639b5c2035359594a6a513d70e9159e294ce39",
+            "sha256Source": "metadata"
+          },
+          {
+            "path": "split/Nemotron3Diarizer_s32_split_w8a8.mlmodelc/coremldata.bin",
+            "sizeBytes": 603,
+            "sha256": "b349771fbdb19443fb0af32b6c061fdb183d58e54c0b6376c2fbdca0a9941b70",
+            "sha256Source": "metadata"
+          },
+          {
+            "path": "split/Nemotron3Diarizer_s32_split_w8a8.mlmodelc/model.mil",
+            "sizeBytes": 759102,
+            "sha256": "560f87a4a5124712d51ac7aecfee9a97278cac9087919719b031917a0160b508",
+            "sha256Source": "computed"
+          },
+          {
+            "path": "split/Nemotron3Diarizer_s32_split_w8a8.mlmodelc/weights/weight.bin",
+            "sizeBytes": 99237504,
+            "sha256": "99e2ae43ac6a513abf99951b35a75fb6bc51d2287c3c1af48a9657d917e57aed",
+            "sha256Source": "metadata"
+          }
+        ]
+      }
+    ]
+  }
+}

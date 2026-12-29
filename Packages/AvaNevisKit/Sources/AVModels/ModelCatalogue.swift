@@ -169,7 +169,18 @@ public struct ModelCatalogue: Sendable {
     /// The models that find out who speaks when.
     public static let speakers = ModelID(rawValue: "speaker-diarization-coreml")
 
-    static let manifestNames = ["parakeet-tdt-0.6b-v3-coreml.lock", "speaker-diarization-coreml.lock"]
+    /// The second model for that, on trial beside `speakers`. It needs `speakers` too.
+    public static let speakersNemotron = ModelID(rawValue: "nemotron-3-diarization-coreml")
+
+    /// The downloaded models that write summaries.
+    public static let summaryBonsai = ModelID(rawValue: "ternary-bonsai-2-9b-gguf")
+    public static let summaryGemma = ModelID(rawValue: "gemma-4-e4b-it-gguf")
+    public static let summaryModels = [summaryBonsai, summaryGemma]
+
+    static let manifestNames = [
+        "parakeet-tdt-0.6b-v3-coreml.lock", "speaker-diarization-coreml.lock", "nemotron-3-diarization-coreml.lock",
+        "ternary-bonsai-2-9b-gguf.lock", "gemma-4-e4b-it-gguf.lock",
+    ]
 
     /// The catalogue shipped with the app.
     public static func bundled() throws -> ModelCatalogue {

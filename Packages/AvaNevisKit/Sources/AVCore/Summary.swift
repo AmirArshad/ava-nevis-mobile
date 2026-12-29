@@ -234,6 +234,51 @@ public enum SummarySaveError: Error, Hashable, Sendable {
     case notFound
 }
 
+/// Who writes a summary. Chosen in Settings, and never changed without a tap.
+public enum SummaryWriter: Hashable, Sendable {
+    /// The model of the system.
+    case apple
+    /// One the user has downloaded.
+    case downloaded(ModelID)
+
+    /// As it is kept in the settings.
+    public var stored: String {
+        switch self {
+        case .apple: "apple"
+        case .downloaded(let id): id.rawValue
+        }
+    }
+
+    public init(stored: String?) {
+        self = switch stored {
+        case nil, "", "apple": .apple
+        case let id?: .downloaded(ModelID(rawValue: id))
+        }
+    }
+
+    public var downloadedModel: ModelID? { if case .downloaded(let id) = self { id } else { nil } }
+}
+
+/// Whether the downloaded models are offered on this device.
+public enum SummaryModelFit: Hashable, Sendable {
+    case fits
+    case tooLittleMemory
+    /// The memory could not be read. Not the same as `fits`: nothing is offered.
+    case unknown
+
+    /// Devices sold with 12 GB report somewhat less, those with 8 GB far less.
+    public static let leastMemory: UInt64 = 11_000_000_000
+
+    public init(memory: UInt64?) {
+        self = switch memory {
+        case nil, 0: .unknown
+        case let bytes?: bytes >= Self.leastMemory ? .fits : .tooLittleMemory
+        }
+    }
+
+    public static var thisDevice: SummaryModelFit { SummaryModelFit(memory: ProcessInfo.processInfo.physicalMemory) }
+}
+
 /// Whether a transcript can be summarised on this device right now.
 public enum SummaryAvailability: Hashable, Sendable {
     case ready
@@ -243,6 +288,10 @@ public enum SummaryAvailability: Hashable, Sendable {
     case turnedOff
     /// The system is still getting its model ready.
     case notReady
+    /// A downloaded model is chosen and its files are not, or no longer, there.
+    case needsSetup
+    /// This device has too little memory for the downloaded model.
+    case tooLittleMemory
     /// The model does not have this language. A code such as `fa`.
     case unsupportedLanguage(String)
     /// Hardly anything was said.
@@ -298,9 +347,10 @@ public struct SummaryJobUpdate: Hashable, Sendable {
 /// Makes summaries on this device, one at a time, and only when asked to. A job that has
 /// not finished does not outlive the app.
 public protocol SummaryService: Sendable {
-    func availability(for id: RecordingID) async -> SummaryAvailability
-    /// Asking again for a recording whose summary is being made changes nothing.
-    func start(_ id: RecordingID) async
+    func availability(for id: RecordingID, with writer: SummaryWriter) async -> SummaryAvailability
+    /// Asking again for a recording whose summary is being made changes nothing, also with
+    /// another model.
+    func start(_ id: RecordingID, with writer: SummaryWriter) async
     /// What was made so far is dropped. An earlier summary stays.
     func cancel(_ id: RecordingID) async
     /// The app left the screen or is back.

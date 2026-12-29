@@ -41,6 +41,52 @@ import Testing
         #expect(bench.library.calls == 1)
     }
 
+    /// Chosen before the start, or changed during the recording: a crash right after keeps it.
+    @Test(arguments: [nil, "interview"], [true, false])
+    func aTagSurvivesACrash(changedTo later: String?, isChanged: Bool) async throws {
+        let bench = Bench()
+        var id: CaptureSessionID!
+        do {
+            let recorder = bench.recorder()
+            id = try await recorder.start(RecordingOptions(tag: "lecture"))
+            await bench.record(recorder, seconds: 2)
+            if isChanged { #expect(await recorder.setTag(later)) }
+            #expect(await recorder.status().tag == (isChanged ? later : "lecture"))
+        }
+        _ = try await bench.recorder().recover(id)
+        #expect(bench.library.saved.first?.capture.tag == (isChanged ? later : "lecture"))
+    }
+
+    /// The text of the manifest is damaged, the tag in it can still be read.
+    @Test func aTagIsReadFromADamagedManifest() async throws {
+        let bench = Bench()
+        var id: CaptureSessionID!
+        do {
+            let recorder = bench.recorder()
+            id = try await recorder.start(RecordingOptions(tag: "music"))
+            await bench.record(recorder, seconds: 2)
+        }
+        let url = bench.folder(id).appendingPathComponent("manifest.json")
+        var object = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        object["pieces"] = "?"
+        try JSONSerialization.data(withJSONObject: object).write(to: url)
+        _ = try await bench.recorder().recover(id)
+        #expect(bench.library.saved.first?.capture.tag == "music")
+    }
+
+    @Test func aTagIsSavedAndThenNoLongerTaken() async throws {
+        let bench = Bench()
+        let recorder = bench.recorder()
+        #expect(await recorder.setTag("call") == false)
+        _ = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        try await recorder.pause()
+        #expect(await recorder.setTag("call"))
+        _ = try await recorder.stop()
+        #expect(bench.library.saved.first?.capture.tag == "call")
+        #expect(await recorder.setTag("music") == false)
+    }
+
     @Test(arguments: [CaptureStep.microphoneClosed, .lastAudioCommitted, .encoded, .markedEncoded])
     func crashWhileSavingLosesNothing(at step: CaptureStep) async throws {
         let bench = Bench()

@@ -53,8 +53,8 @@ struct NoSummaries: SummaryLibrary, SummaryService {
     func saveSummary(_ summary: FinishedSummary, for id: RecordingID) async throws { throw SummarySaveError.notFound }
     func deleteSummary(_ summary: SummaryID, for id: RecordingID) async throws { throw SummarySaveError.notFound }
     func exportSummary(_ summary: SummaryID, for id: RecordingID) async throws -> URL { throw SummarySaveError.notFound }
-    func availability(for id: RecordingID) async -> SummaryAvailability { .deviceNotEligible }
-    func start(_ id: RecordingID) async {}
+    func availability(for id: RecordingID, with writer: SummaryWriter) async -> SummaryAvailability { .deviceNotEligible }
+    func start(_ id: RecordingID, with writer: SummaryWriter) async {}
     func cancel(_ id: RecordingID) async {}
     func setAppActive(_ active: Bool) async {}
     func setRecording(_ isRecording: Bool) async {}
@@ -76,6 +76,7 @@ struct NoSpeakers: SpeakerLibrary, SpeakerService {
     func availability() async -> SpeakerAvailability { .needsSetup }
     func start(_ id: RecordingID, _ request: SpeakerRequest) async {}
     func setAutomatic(_ isOn: Bool) async {}
+    func setModel(_ model: ModelID) async {}
     func transcriptWasSaved(for id: RecordingID) async {}
     func cancel(_ id: RecordingID) async {}
     func setAppActive(_ active: Bool) async {}

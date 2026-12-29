@@ -194,7 +194,8 @@ public actor CaptureRecorder: Recorder {
             warnings: s.warnings,
             gaps: s.writer.manifest.gaps,
             markers: s.writer.manifest.markers,
-            audioOnly: s.writer.manifest.audioOnly
+            audioOnly: s.writer.manifest.audioOnly,
+            tag: s.writer.manifest.tag
         )
     }
 
@@ -239,7 +240,7 @@ public actor CaptureRecorder: Recorder {
         let folder = CaptureFolder(captures: captures, id: id, files: files)
         let manifest = CaptureManifest(
             sessionID: id, startedAt: clock.date(),
-            audioOnly: options.audioOnly, transcription: options.transcription
+            audioOnly: options.audioOnly, transcription: options.transcription, tag: options.tag
         )
         let writer = CaptureWriter(folder: folder, manifest: manifest, pieceDuration: configuration.pieceDuration)
         do {
@@ -416,8 +417,30 @@ public actor CaptureRecorder: Recorder {
         return .marked(min(position, s.writer.manifest.duration))
     }
 
+    // `async` although it does not wait: see `levelStream`.
+    public func setTag(_ tag: String?) async -> Bool {
+        drain()
+        guard let s = current, [.starting, .recording, .paused, .interrupted].contains(s.phase) else { return false }
+        guard s.writer.manifest.tag != tag else { return true }
+        s.writer.manifest.tag = tag
+        if s.phase == .starting {
+            // No audio yet, so a full disk is not this one's to report. The first commit
+            // writes the manifest again when this fails.
+            try? s.writer.writeManifest()
+            publish()
+        } else {
+            writeSoon(s)
+        }
+        return true
+    }
+
     private func mark(_ s: Session) {
         s.writer.manifest.markers.append(s.position)
+        writeSoon(s)
+    }
+
+    /// Something new in the manifest goes to disk now.
+    private func writeSoon(_ s: Session) {
         // The audio that waits goes first: when there is no room for the manifest,
         // nothing is written any more, and the open piece may still have taken it.
         watchingTheDisk { if s.pending.isEmpty { writeManifest(s) } else { write(s) } }
@@ -655,7 +678,8 @@ public actor CaptureRecorder: Recorder {
                 gaps: manifest.gaps,
                 markers: manifest.markers,
                 input: manifest.input,
-                transcription: manifest.transcription
+                transcription: manifest.transcription,
+                tag: manifest.tag
             ))
         } catch {
             // It can fail after the new list is in place. Only the library knows, and

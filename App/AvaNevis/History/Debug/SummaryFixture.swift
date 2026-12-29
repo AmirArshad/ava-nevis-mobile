@@ -75,7 +75,7 @@ actor SummaryFixture: SummaryLibrary, SummaryService {
     }
     func plainSummary(_ summary: SummaryID, for id: RecordingID) -> String { "Garden interview" }
 
-    func availability(for id: RecordingID) -> SummaryAvailability {
+    func availability(for id: RecordingID, with writer: SummaryWriter) -> SummaryAvailability {
         switch state {
         case .summaryineligible: .deviceNotEligible
         case .summaryoff: .turnedOff
@@ -85,7 +85,7 @@ actor SummaryFixture: SummaryLibrary, SummaryService {
         default: .ready
         }
     }
-    func start(_ id: RecordingID) { set(.running(piece: 1, of: 4), id) }
+    func start(_ id: RecordingID, with writer: SummaryWriter) { set(.running(piece: 1, of: 4), id) }
     func cancel(_ id: RecordingID) { set(nil, id) }
     func setAppActive(_ active: Bool) {}
     func setRecording(_ isRecording: Bool) {}

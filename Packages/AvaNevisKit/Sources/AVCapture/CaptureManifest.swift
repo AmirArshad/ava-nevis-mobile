@@ -73,6 +73,8 @@ struct CaptureManifest: Codable, Hashable, Sendable {
     /// "Record audio only", fixed at start.
     var audioOnly: Bool
     var transcription: TranscriptionRequest?
+    /// The slug of the recording's tag. Can change while recording.
+    var tag: String?
     var state = State.recording
     var pieces: [Piece] = []
     var gaps: [CaptureGap] = []
@@ -139,6 +141,7 @@ enum ManifestReading {
         var state: CaptureManifest.State?
         var startedAt: Date?
         var audioOnly: Bool?
+        var tag: String?
         var recordingID: RecordingID?
     }
 
@@ -161,6 +164,7 @@ enum ManifestReading {
             state: (object?["state"] as? String).flatMap(CaptureManifest.State.init(rawValue:)),
             startedAt: (object?["startedAt"] as? Double).map(Date.init(timeIntervalSince1970:)),
             audioOnly: object?["audioOnly"] as? Bool,
+            tag: object?["tag"] as? String,
             recordingID: (object?["recordingID"] as? String).map(RecordingID.init(rawValue:))
         ))
     }

@@ -1,4 +1,5 @@
 import AVCore
+import AVModels
 import SwiftUI
 
 /// The user's choices that are not part of a recording. Stored in the app's
@@ -19,6 +20,8 @@ final class AppPreferences {
         static let cellularDownloads = "allowCellularModelDownloads"
         static let speakerOfferDismissed = "speakerOfferDismissed"
         static let speakersAutomatic = "findSpeakersAutomatically"
+        static let speakerModel = "speakerModel"
+        static let summaryWriter = "summaryWriter"
     }
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -59,6 +62,12 @@ final class AppPreferences {
     /// With the models set up, speakers are found after each new transcript. On until switched off.
     var findsSpeakersAutomatically: Bool { didSet { defaults.set(findsSpeakersAutomatically, forKey: Key.speakersAutomatic) } }
 
+    /// The model that finds speakers.
+    var speakerModel: ModelID { didSet { defaults.set(speakerModel.rawValue, forKey: Key.speakerModel) } }
+
+    /// The model that writes summaries.
+    var summaryWriter: SummaryWriter { didSet { defaults.set(summaryWriter.stored, forKey: Key.summaryWriter) } }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         firstLaunchDone = defaults.bool(forKey: Key.firstLaunchDone)
@@ -71,11 +80,18 @@ final class AppPreferences {
         allowCellularModelDownloads = defaults.bool(forKey: Key.cellularDownloads)
         speakerOfferDismissed = defaults.bool(forKey: Key.speakerOfferDismissed)
         findsSpeakersAutomatically = defaults.object(forKey: Key.speakersAutomatic) as? Bool ?? true
+        speakerModel = defaults.string(forKey: Key.speakerModel).map(ModelID.init(rawValue:)) ?? ModelCatalogue.speakers
+        summaryWriter = SummaryWriter(stored: defaults.string(forKey: Key.summaryWriter))
     }
 
     /// Tells `service` about the switch, now and whenever it changes, until the task is cancelled.
     func followSpeakerSwitch(_ service: any SpeakerService) async {
         for await isOn in Observations({ self.findsSpeakersAutomatically }) { await service.setAutomatic(isOn) }
+    }
+
+    /// The same for the model.
+    func followSpeakerModel(_ service: any SpeakerService) async {
+        for await model in Observations({ self.speakerModel }) { await service.setModel(model) }
     }
 
     /// What a new recording asks the transcription queue for. `nil` means the

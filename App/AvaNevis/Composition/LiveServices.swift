@@ -236,7 +236,11 @@ final class LiveServices {
                 Task { [preferences = self.preferences, speakerService = self.speakerService] in
                     await preferences.followSpeakerSwitch(speakerService)
                 }
+                Task { [preferences = self.preferences, speakerService = self.speakerService] in
+                    await preferences.followSpeakerModel(speakerService)
+                }
                 // Before the first transcript of this launch can be saved.
+                await self.speakerService.setModel(self.preferences.speakerModel)
                 await self.speakerService.setAutomatic(self.preferences.findsSpeakersAutomatically)
                 Task { [transcription = self.transcription, speakerService = self.speakerService] in
                     // The transcript is saved and shown first; its speakers follow when they are set up.

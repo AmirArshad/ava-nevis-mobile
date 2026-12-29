@@ -72,6 +72,9 @@ public actor DeviceSpeakers: SpeakerService {
         for (id, job) in jobs where job.isAutomatic { if case .waiting? = states[id] { cancel(id) } }
     }
 
+    /// There is one engine so far.
+    public func setModel(_ model: ModelID) {}
+
     private func start(_ id: RecordingID, _ request: SpeakerRequest, isAutomatic: Bool) {
         guard jobs[id] == nil else { return }
         let token = UUID()

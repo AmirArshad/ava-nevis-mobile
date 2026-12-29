@@ -39,8 +39,8 @@ private actor SummariesDouble: SummaryLibrary, SummaryService {
         if let failure { throw failure }
         return "Words of \(summary.rawValue)"
     }
-    func availability(for id: RecordingID) -> SummaryAvailability { state }
-    func start(_ id: RecordingID) { calls.append("start") }
+    func availability(for id: RecordingID, with writer: SummaryWriter) -> SummaryAvailability { state }
+    func start(_ id: RecordingID, with writer: SummaryWriter) { calls.append("start") }
     func cancel(_ id: RecordingID) { calls.append("cancel") }
     func setAppActive(_ active: Bool) {}
     func setRecording(_ isRecording: Bool) {}

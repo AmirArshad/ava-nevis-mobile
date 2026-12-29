@@ -43,6 +43,7 @@ private actor SpeakersDouble: SpeakerLibrary, SpeakerService {
     func availability() -> SpeakerAvailability { state }
     func start(_ id: RecordingID, _ request: SpeakerRequest) { requests.append(request) }
     func setAutomatic(_ isOn: Bool) async {}
+    func setModel(_ model: ModelID) async {}
     func transcriptWasSaved(for id: RecordingID) {}
     func cancel(_ id: RecordingID) { calls.append("cancel") }
     func setAppActive(_ active: Bool) {}

@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "comment": "Pinned model files. Read from the source's file listing at the pinned revision. sha256Source says where each SHA-256 came from: 'metadata' is the one the source publishes for a large file (its LFS object ID), 'computed' is a hash of the small file fetched at the pinned revision. All files were fetched once and matched. The desktop app pins the same file. The same repository holds others that are not used.",
+  "model": {
+    "id": "gemma-4-e4b-it-gguf",
+    "name": "Gemma 4 E4B",
+    "purpose": "Writes summaries on this device.",
+    "host": "huggingface.co",
+    "repository": "ggml-org/gemma-4-E4B-it-GGUF",
+    "revision": "8903cb408c7df39cde2ed15fac397e6d7be92951",
+    "license": "Apache-2.0",
+    "attribution": "Gemma 4 E4B by Google (https://huggingface.co/google/gemma-4-E4B-it). Modified: converted to GGUF by ggml-org (https://huggingface.co/ggml-org/gemma-4-E4B-it-GGUF). Licensed under the Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0). AvaNevis downloads the file unchanged.",
+    "defaultVariant": "Q4_0",
+    "variants": [
+      {
+        "id": "Q4_0",
+        "precision": "Q4_0",
+        "totalSizeBytes": 4590807392,
+        "files": [
+          {
+            "path": "gemma-4-E4B-it-Q4_0.gguf",
+            "sizeBytes": 4590807392,
+            "sha256": "a555b900214b477d8880e7832e0b8925e139b0159640036b09fe472b6f2097f2",
+            "sha256Source": "metadata"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "comment": "Pinned model files. Read from the source's file listing at the pinned revision. sha256Source says where each SHA-256 came from: 'metadata' is the one the source publishes for a large file (its LFS object ID), 'computed' is a hash of the small file fetched at the pinned revision. All files were fetched once and matched. The desktop app pins the same file. The same repository holds others that are not used.",
+  "model": {
+    "id": "ternary-bonsai-2-9b-gguf",
+    "name": "Bonsai 2 9B",
+    "purpose": "Writes summaries on this device.",
+    "host": "huggingface.co",
+    "repository": "prism-ml/Ternary-Bonsai-2-9B-gguf",
+    "revision": "82265ccc78ddaac4700286a35e9badcc32376dd9",
+    "license": "Apache-2.0",
+    "attribution": "Ternary Bonsai 2 9B by Prism ML (https://huggingface.co/prism-ml/Ternary-Bonsai-2-9B-gguf). This software is copyright 2026-present Prism ML, Inc. Built from Qwen3.5-9B, Copyright 2026 Alibaba Cloud (https://huggingface.co/Qwen/Qwen3.5-9B). Both are licensed under the Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0). AvaNevis downloads the file unchanged.",
+    "defaultVariant": "Q2_0",
+    "variants": [
+      {
+        "id": "Q2_0",
+        "precision": "Q2_0",
+        "totalSizeBytes": 2556640128,
+        "files": [
+          {
+            "path": "Ternary-Bonsai-2-9B-Q2_0.gguf",
+            "sizeBytes": 2556640128,
+            "sha256": "1f884aa56aacd2bbbb2e4b7abaead2b1102b74a9c75a23fc33dab916813a384d",
+            "sha256Source": "metadata"
+          }
+        ]
+      }
+    ]
+  }
+}

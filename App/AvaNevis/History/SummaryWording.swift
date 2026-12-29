@@ -37,6 +37,8 @@ enum SummaryWording {
         case .deviceNotEligible: String(localized: "This \(HistoryText.device) can’t run Apple Intelligence.")
         case .turnedOff: String(localized: "Turn on Apple Intelligence in Settings to make a summary.")
         case .notReady: String(localized: "Apple Intelligence is still getting ready. Try again later.")
+        case .needsSetup: String(localized: "Set up the summary model in Settings first.")
+        case .tooLittleMemory: String(localized: "This \(HistoryText.device) doesn’t have enough memory for this summary model.")
         case .unsupportedLanguage(let code): String(localized: "Apple Intelligence can’t summarise \(language(code)) on this \(HistoryText.device).")
         case .tooLittleSpeech: String(localized: "There isn’t enough speech to summarise.")
         }

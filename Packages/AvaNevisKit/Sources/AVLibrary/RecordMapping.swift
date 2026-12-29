@@ -337,6 +337,8 @@ struct RecordMapping {
             id: id, title: naming.defaultTitle(for: capture.startedAt), date: capture.startedAt, duration: capture.duration,
             audioOnly: capture.audioOnly, transcription: capture.transcription, audioPath: audioPath, notePath: notePath
         )
+        // One this version does not know is left out: it must not keep the recording from being saved.
+        if let tag = capture.tag.flatMap(RecordingTag.normalized) { row["tag"] = .string(tag) }
         row[Key.capture] = .object(JSONObject([
             ("sessionId", .string(capture.sessionID.rawValue)),
             ("startedAt", .string(naming.isoUTC(capture.startedAt))),

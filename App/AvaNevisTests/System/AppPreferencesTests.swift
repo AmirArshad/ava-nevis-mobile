@@ -64,6 +64,7 @@ import Testing
         actor Service: SpeakerService {
             private(set) var heard: [Bool] = []
             func setAutomatic(_ isOn: Bool) { heard.append(isOn) }
+            func setModel(_ model: ModelID) {}
             func availability() -> SpeakerAvailability { .ready }
             func start(_ id: RecordingID, _ request: SpeakerRequest) {}
             func transcriptWasSaved(for id: RecordingID) {}

@@ -113,6 +113,17 @@ import Testing
         #expect(try files.rows()[0]["tag"] == .null)
     }
 
+    /// A tag this version does not know must not keep a recording from being saved.
+    @Test(arguments: [("lecture", "lecture"), (nil, nil), ("of-a-newer-app", nil)] as [(String?, String?)])
+    func aCaptureBringsItsTag(_ given: String?, _ saved: String?) async throws {
+        let files = try TestLibrary()
+        let library = files.open()
+        var capture = try files.capture()
+        capture.tag = given
+        let id = try await library.commit(capture)
+        #expect(try await library.recording(id)?.tag == saved)
+    }
+
     @Test func statusChangesTouchNoFiles() async throws {
         let files = try TestLibrary()
         try files.seedDesktop()

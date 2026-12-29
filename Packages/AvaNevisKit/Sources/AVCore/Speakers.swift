@@ -268,6 +268,9 @@ public protocol SpeakerService: Sendable {
     /// Whether `transcriptWasSaved` may start anything. Switched off, what waits unasked is
     /// dropped and what runs is finished. What somebody asked for goes on.
     func setAutomatic(_ isOn: Bool) async
+    /// The model for what starts from now on, by the ID of its download. A run that has
+    /// begun ends with the one it began with.
+    func setModel(_ model: ModelID) async
     /// Nothing is saved. The transcript stays as it was.
     func cancel(_ id: RecordingID) async
     func setAppActive(_ active: Bool) async
