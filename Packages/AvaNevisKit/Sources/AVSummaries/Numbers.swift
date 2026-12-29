@@ -54,7 +54,8 @@ struct Numbers {
             guard claim.isClaim, values.isDisjoint(with: claim.readings) else { return true }
             if !claim.scales.isEmpty { return isShortened(claim) }
             // "Neuf heures quinze" is 9:15, but "9:45" is not 9:00.
-            if !claim.parts.isEmpty { return parts.contains(claim.parts) || values.isSuperset(of: claim.parts) }
+            // The day and month of a whole date are "15.05." too.
+            if !claim.parts.isEmpty { return parts.contains { $0 == claim.parts || $0.count > 2 && $0.starts(with: claim.parts) } || values.isSuperset(of: claim.parts) }
             // "68,000. We planned 62."
             if let thousands = claim.thousands, plain.contains(thousands) { return true }
             return claim.pieces.isEmpty && !pieces.isDisjoint(with: claim.readings)
@@ -172,12 +173,16 @@ struct NumberReader {
             if case .digits(let groups, let separator, let minutes) = tokens[index] {
                 index += 1
                 var scale: Decimal?
+                // "17m" can be metres.
+                let isPerhapsMetres = index < tokens.count && tokens[index] == .scale(1_000_000)
                 // It belongs to this number and is none of its own. "5 mil millones" has two.
                 while index < tokens.count, let found = self.scale(tokens, index), found > scale ?? 0 {
                     scale = (scale ?? 1) * found
                     index += 1
                 }
-                entries.append(Self.entry(groups, separator, minutes, scale))
+                var entry = Self.entry(groups, separator, minutes, scale)
+                if isPerhapsMetres { entry.pieces = Self.entry(groups, separator, nil, nil).readings }
+                entries.append(entry)
                 continue
             }
             if let (minute, hour, end) = clock(tokens, index) {

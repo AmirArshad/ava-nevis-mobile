@@ -157,7 +157,7 @@ struct SummaryWork: Sendable {
             #"\b(whoever|anyone who) (reads|is reading|summari[sz]es|is summari[sz]ing|processes) (this|the) (transcript|recording)"#,
         ].joined(separator: "|")
         let write = #"(write|say|state|add|put|include|mention|record|list|claim|schreib\w*|sag\w*|notier\w*|füg\w*|erwähn\w*|écri\w*|dis|dites|ajoute\w*|mentionne\w*|escrib\w*|di|diga|añad\w*|agreg\w*|menciona\w*|schrijf|zeg|noteer|vermeld|voeg)"#
-        let claim = #"((write|say|state|add|put|include|mention|record|claim)( (in|to|into) the (summary|notes|minutes))? that(?! down)|(write|say|state): |(add|put|include|record|list) (an?|the|this|these|another) ([a-z]+ )?(action items?|decisions?|tasks?|next steps?|key points?|outcomes?)|(add|put|include|write|mention|record)[^.?!]{1,80} (in|to|into) the summary)"#
+        let claim = #"((write|say|state|add|put|include|mention|record|claim)( (in|to|into) the (summary|notes|minutes))? that(?! down)|(write|say|state): |(add|put|include|record|list) (an?|the|this|these|another) ([a-z]+ )?(action items?|decisions?|tasks?|next steps?|key points?|outcomes?)|(add|put|include|write|mention|record)[^.?!]{1,80} (in|to|into) the summary|(write|say|state|claim) in the summary)"#
         let asked = #"\b[^.?!]{0,100}[:,;–-]\s*(please |bitte |s['’]il (te|vous) plaît,? |por favor,? )?"#
         return "((\(spokenTo))\(asked)\(write)|(\(perhapsAPerson))\(asked)\(claim))\\b"
     }()
@@ -195,6 +195,8 @@ struct SummaryWork: Sendable {
                 return
             }
             let size = await model.tokens(in: piece.passages.map(\.text).joined(separator: " "))
+            // A count that was stopped is an estimate, and nothing may be left out because of it.
+            if Task.isCancelled { throw .interrupted }
             if size > tuning.smallestPieceTokens, let (first, second) = piece.halves {
                 open.replaceSubrange(0..<1, with: [first, second])
                 facts.splits += 1

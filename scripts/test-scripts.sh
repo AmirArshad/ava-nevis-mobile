@@ -694,7 +694,9 @@ expect "llama.sh twice does not nest" 0 "whole" sh -c '[ ! -e "$1/llama.xcframew
 rm -rf "$folder"
 mv "$zip" "$tmp/kept.zip"
 SLOW="$tmp/slow" run_llama >/dev/null 2>&1 &
-while [ ! -e "$tmp/slow" ]; do sleep 0.05; done
+tries=0
+while [ ! -e "$tmp/slow" ] && [ "$tries" -lt 200 ]; do sleep 0.05; tries=$((tries + 1)); done
+expect "llama.sh reaches the download before it is killed" 0 started sh -c '[ -e "$1" ] && echo started' sh "$tmp/slow"
 pkill -KILL -f "$repo/scripts/llama.sh"
 mv "$tmp/kept.zip" "$zip"
 expect "llama.sh goes on after a run that was killed" 0 "unpacking" python3 "$scripts/with-limit.py" 10 "$repo/scripts/llama.sh"
