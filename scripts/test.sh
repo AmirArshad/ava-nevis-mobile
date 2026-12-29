@@ -42,7 +42,7 @@ mode="${1:-all}"
 # Runs a command of the package's tests with their folders on a RAM disk, within
 # the time limit.
 package_tests() {
-    need_llama || return
+    need_libraries || return
     limited python3 "$REPO_ROOT/scripts/with-test-disk.py" "$@"
 }
 
@@ -158,7 +158,7 @@ what_runs_for() { # file
         App/*) need app "$1" ;;
         Packages/AvaNevisKit/Tests/*) need host "$1"; need package "$1" ;;
         Packages/*) need_tests "$1" ;;
-        scripts/test.sh|scripts/common.sh|scripts/llama.sh|scripts/with-limit.py|scripts/with-test-disk.py) need_everything "$1" ;;
+        scripts/test.sh|scripts/common.sh|scripts/llama.sh|scripts/tinyasr.sh|scripts/with-limit.py|scripts/with-test-disk.py) need_everything "$1" ;;
         scripts/*) need scripts "$1" ;;
         docs/*|.agents/*) ;;
         */*) need_everything "$1, a path this script does not know" ;;

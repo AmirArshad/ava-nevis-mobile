@@ -20,3 +20,6 @@ App/Config/Local.xcconfig
 
 # llama.cpp, put there by scripts/llama.sh
 Packages/LlamaKit/Frameworks/
+
+# TinyASR, built there by scripts/tinyasr.sh
+Packages/TinyASRKit/Frameworks/

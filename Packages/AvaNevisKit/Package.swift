@@ -44,6 +44,8 @@ let package = Package(
         // Runs language models from GGUF files with the official build of llama.cpp, MIT.
         // scripts/llama.sh puts the library there. See its README.
         .package(path: "../LlamaKit"),
+        // Speech to text with TinyASR, Apache-2.0. scripts/tinyasr.sh builds the library.
+        .package(path: "../TinyASRKit"),
     ],
     targets: [
         // Shared types and the interfaces between modules. Depends on nothing.
@@ -99,9 +101,13 @@ let package = Package(
             dependencies: [
                 "AVCore",
                 .product(name: "FluidAudio", package: "FluidAudio"),
+                .product(name: "TinyASRKit", package: "TinyASRKit"),
+                .product(name: "TinyASRKitNotices", package: "TinyASRKit"),
             ]
         ),
-        .testTarget(name: "AVTranscriptionTests", dependencies: ["AVTranscription", "AVLibrary", "AVCore"]),
+        .testTarget(name: "AVTranscriptionTests", dependencies: [
+            "AVTranscription", "AVModels", "AVLibrary", "AVEncoding", "AVSpeakers", "AVCore", .product(name: "TinyASRKit", package: "TinyASRKit"),
+        ]),
     ],
     swiftLanguageModes: [.v6]
 )

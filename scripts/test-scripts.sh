@@ -1,9 +1,9 @@
 #!/bin/sh
-# Tests check-bundle.sh, build.sh, test.sh and llama.sh, with small apps made in a temporary
-# folder and stand-ins for the tools. It takes seconds and builds nothing of ours.
+# Tests check-bundle.sh, build.sh, test.sh, llama.sh and tinyasr.sh, with small apps made in
+# a temporary folder and stand-ins for the tools. It takes seconds and builds nothing of ours.
 #
 #   scripts/test-scripts.sh           every case
-#   scripts/test-scripts.sh changed   one part: bundle, disk, changed or llama
+#   scripts/test-scripts.sh changed   one part: bundle, disk, changed, llama or tinyasr
 #
 # The parts mostly wait, and need nothing of each other, so they run at the same time.
 #
@@ -18,21 +18,21 @@ trap 'rm -rf "$tmp"' EXIT
 part="${1:-}"
 case "$part" in
     "")
-        for part in bundle disk changed llama; do
+        for part in bundle disk changed llama tinyasr; do
             "$0" "$part" >"$tmp/$part" 2>&1 &
             eval "pid_$part=$!"
         done
         failed=0
-        for part in bundle disk changed llama; do
+        for part in bundle disk changed llama tinyasr; do
             eval "wait \$pid_$part" || failed=1
             cat "$tmp/$part"
         done
-        cat "$tmp/bundle" "$tmp/disk" "$tmp/changed" "$tmp/llama" |
+        cat "$tmp/bundle" "$tmp/disk" "$tmp/changed" "$tmp/llama" "$tmp/tinyasr" |
             awk '/^test-scripts: [0-9]+ of [0-9]+ cases passed/ { p += $2; c += $4 } END { print "test-scripts: " p + 0 " of " c + 0 " cases passed in all" }'
         exit "$failed"
         ;;
-    bundle|disk|changed|llama) ;;
-    *) echo "usage: scripts/test-scripts.sh [bundle|disk|changed|llama]" >&2; exit 2 ;;
+    bundle|disk|changed|llama|tinyasr) ;;
+    *) echo "usage: scripts/test-scripts.sh [bundle|disk|changed|llama|tinyasr]" >&2; exit 2 ;;
 esac
 
 # A git hook sets GIT_DIR, GIT_INDEX_FILE and more, and the git calls below would
@@ -603,7 +603,7 @@ changed "package tests" "host package" 'echo x >>Packages/AvaNevisKit/Tests/AVCo
 changed "package code" "host app package" 'echo x >>Packages/AvaNevisKit/Sources/Code.swift'
 changed "a rename out of the package" "host app package" 'quiet_git mv Packages/AvaNevisKit/Sources/Code.swift docs/Code.swift'
 changed "another script" "scripts" 'echo "#" >>scripts/device.sh'
-for name in test.sh common.sh llama.sh with-limit.py with-test-disk.py; do
+for name in test.sh common.sh llama.sh tinyasr.sh with-limit.py with-test-disk.py; do
     changed "$name" "$everything" "echo '#' >>scripts/$name"
 done
 changed "documentation" "" 'echo x >>docs/note.md && echo x >>README.md && echo x >>.agents/skill && echo x >NEW.md'
@@ -704,6 +704,106 @@ expect "llama.sh clears what a killed run left" 0 "llama.xcframework made-from.t
 expect "llama.sh does not take a half made result for a whole one" 1 "llama:" sh -c 'rm "$1/made-from.txt"; echo x >"$2"; "$3"' sh "$folder" "$zip" "$repo/scripts/llama.sh"
 : >"$CURL_LOG"
 expect "llama.sh does not download what is in build" 0 "0 downloads" sh -c 'echo "$(wc -l <"$1" | tr -d " ") downloads"' sh "$CURL_LOG"
+
+fi
+
+if [ "$part" = tinyasr ]; then
+
+# tinyasr.sh in small repositories, with two small files as the source, and stand-ins for
+# the network, Rust and Xcode.
+served="$tmp/served"
+mkdir -p "$served/src" "$served/include" "$tmp/changed-source" "$tmp/bin"
+echo 'pub fn shown() {}' >"$served/src/lib.rs"
+echo 'int shown(void);' >"$served/include/tinyasr.h"
+(cd "$served" && shasum -a 256 include/tinyasr.h src/lib.rs) >"$tmp/source.sha256"
+cp -R "$served/." "$tmp/changed-source"
+echo '// changed' >>"$tmp/changed-source/src/lib.rs"
+cat >"$tmp/bin/curl" <<'EOF'
+#!/bin/sh
+echo download >>"$CURL_LOG"
+[ -z "${SLOW:-}" ] || { : >"$SLOW"; exec sleep 20; }
+cp -R "$SERVED/." .
+EOF
+cat >"$tmp/bin/rustc" <<'EOF'
+#!/bin/sh
+for target; do :; done
+[ "$target" = "${NO_TARGET:-}" ] && echo /nowhere || echo /
+EOF
+cat >"$tmp/bin/cargo" <<'EOF'
+#!/bin/sh
+ls -A >"$CARGO_SAW"
+while [ $# -gt 0 ]; do
+    [ "$1" != --target ] || { mkdir -p "target/$2/release"; echo "$2" >"target/$2/release/libtinyasr.a"; }
+    shift
+done
+EOF
+cat >"$tmp/bin/xcodebuild" <<'EOF'
+#!/bin/sh
+while [ "$1" != -output ]; do [ "$1" != -library ] || cat "$2"; shift; done >"$XCODE_SAW"
+mkdir "$2" && echo made >"$2/Info.plist"
+EOF
+chmod +x "$tmp/bin/"*
+export SERVED="$served" CARGO_SAW="$tmp/cargo" XCODE_SAW="$tmp/xcode" CURL_LOG="$tmp/curl.log"
+
+# A new repository for a case, as after a clone.
+new_repo() { # name
+    repo="$tmp/$1 repo"
+    mkdir -p "$repo/scripts" "$repo/Packages/TinyASRKit"
+    cp "$scripts/tinyasr.sh" "$repo/scripts/"
+    cp "$tmp/source.sha256" "$repo/Packages/TinyASRKit/"
+    source="$repo/build/tinyasr-$(sed -n 's/^REVISION=//p' "$scripts/tinyasr.sh")"
+    folder="$repo/Packages/TinyASRKit/Frameworks"
+    : >"$CURL_LOG"
+}
+run_tinyasr() { env PATH="$tmp/bin:$PATH" "$repo/scripts/tinyasr.sh"; }
+downloads() { expect "$1" 0 "$2 downloads" sh -c 'echo "$(wc -l <"$1" | tr -d " ") downloads"' sh "$CURL_LOG"; }
+only_the_result() { expect "$1" 0 "made-from.txt tinyasr.xcframework." sh -c 'echo "$(ls -A "$1" | tr "\n" " " | sed "s/ $//")."' sh "$folder"; }
+
+new_repo "no rust"
+expect "tinyasr.sh says that Rust is missing" 1 "cargo is missing" env PATH=/usr/bin:/bin CARGO_HOME=/nowhere "$repo/scripts/tinyasr.sh"
+expect "tinyasr.sh says which part of Rust is missing" 1 "rustup target add aarch64-apple-ios aarch64-apple-ios-sim" \
+    env NO_TARGET=aarch64-apple-ios-sim PATH="$tmp/bin:$PATH" "$repo/scripts/tinyasr.sh"
+downloads "tinyasr.sh downloads nothing before that" 0
+
+new_repo changed
+expect "tinyasr.sh refuses a changed download" 1 "Nothing was built" env SERVED="$tmp/changed-source" PATH="$tmp/bin:$PATH" "$repo/scripts/tinyasr.sh"
+expect "tinyasr.sh does not keep a changed download" 0 gone sh -c '[ ! -e "$1" ] && [ -z "$(ls -A "$2")" ] && echo gone' sh "$source" "$folder"
+
+new_repo whole
+expect "tinyasr.sh builds what it downloads" 0 "building" run_tinyasr
+expect "tinyasr.sh builds for the iPhone, the simulator and the Mac" 0 "aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin." \
+    sh -c 'echo "$(tr "\n" " " <"$1" | sed "s/ $//")."' sh "$XCODE_SAW"
+only_the_result "tinyasr.sh leaves the result and nothing else"
+expect "tinyasr.sh says nothing when all is there, and needs no Rust" 0 "0 bytes" \
+    env PATH=/usr/bin:/bin CARGO_HOME=/nowhere sh -c 'echo "$("$1" 2>&1 | wc -c | tr -d " ") bytes"' sh "$repo/scripts/tinyasr.sh"
+
+new_repo "source in build"
+mkdir -p "$source"
+cp -R "$served/." "$source"
+# cargo would run it.
+echo 'fn main() {}' >"$source/build.rs"
+expect "tinyasr.sh builds from the source in build" 0 "building" run_tinyasr
+downloads "tinyasr.sh does not download what is in build" 0
+expect "tinyasr.sh gives cargo only the files it checked" 0 "include src." sh -c 'echo "$(tr "\n" " " <"$1" | sed "s/ $//")."' sh "$CARGO_SAW"
+
+new_repo "changed source in build"
+mkdir -p "$source"
+cp -R "$tmp/changed-source/." "$source"
+expect "tinyasr.sh refuses a changed source in build" 1 "Delete it to download it again" run_tinyasr
+
+new_repo twice
+expect "tinyasr.sh twice at the same time works once" 0 "both, 1 built" env PATH="$tmp/bin:$PATH" \
+    sh -c '"$1" >"$2" & one=$!; "$1" >>"$2" && wait $one && echo "both, $(grep -c building "$2") built"' sh "$repo/scripts/tinyasr.sh" "$tmp/twice"
+
+# Killed in the middle, with its lock and its folder left behind.
+new_repo killed
+SLOW="$tmp/slow" run_tinyasr >/dev/null 2>&1 &
+tries=0
+while [ ! -e "$tmp/slow" ] && [ "$tries" -lt 200 ]; do sleep 0.05; tries=$((tries + 1)); done
+expect "tinyasr.sh reaches the download before it is killed" 0 started sh -c '[ -e "$1" ] && echo started' sh "$tmp/slow"
+pkill -KILL -f "$repo/scripts/tinyasr.sh"
+expect "tinyasr.sh goes on after a run that was killed" 0 "building" env PATH="$tmp/bin:$PATH" python3 "$scripts/with-limit.py" 10 "$repo/scripts/tinyasr.sh"
+only_the_result "tinyasr.sh clears what a killed run left"
 
 fi
 

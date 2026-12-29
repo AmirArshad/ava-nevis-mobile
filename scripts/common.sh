@@ -23,14 +23,16 @@ limited() {
     python3 "$REPO_ROOT/scripts/with-limit.py" "$TIME_LIMIT" "$@"
 }
 
-# llama.cpp is not in Git. Every build and every package test needs it. The small
-# repositories of test-scripts.sh have no such script.
-need_llama() {
-    [ ! -f "$REPO_ROOT/scripts/llama.sh" ] || sh "$REPO_ROOT/scripts/llama.sh"
+# llama.cpp and TinyASR are not in Git. Every build and every package test needs them.
+# The small repositories of test-scripts.sh have no such scripts.
+need_libraries() {
+    for library in llama tinyasr; do
+        [ ! -f "$REPO_ROOT/scripts/$library.sh" ] || sh "$REPO_ROOT/scripts/$library.sh" || return
+    done
 }
 
 xcode() {
-    need_llama || return
+    need_libraries || return
     # Ad-hoc signing embeds the App Group entitlement in simulator binaries
     # (CODE_SIGNING_ALLOWED=NO drops it) without a team, account or keychain prompt.
     limited xcodebuild "$@" -quiet \

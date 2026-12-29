@@ -86,7 +86,7 @@ run_on_device() {
     # As in build.sh: only the app of this build may be checked and installed.
     app="$DERIVED_DATA/Build/Products/Release-iphoneos/AvaNevis.app"
     rm -rf "$app"
-    need_llama
+    need_libraries
     echo "device: building Release for the device"
     limited xcodebuild build -quiet \
         -project "$REPO_ROOT/AvaNevis.xcodeproj" -scheme AvaNevis -configuration Release \
