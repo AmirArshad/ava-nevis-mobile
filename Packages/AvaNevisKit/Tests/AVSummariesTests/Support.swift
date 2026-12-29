@@ -72,6 +72,10 @@ actor StandInModel: SummaryModel {
     /// The same for the calls that bring overviews together.
     func holdMerges(_ held: Bool, after count: Int = 0) { freeMerges = held ? count : .max }
 
+    private var isDeaf = false
+    /// A held call does not notice that it was cancelled.
+    func ignoreCancellation(_ deaf: Bool) { isDeaf = deaf }
+
     /// Quotes the first line of the piece.
     static func honest(_ text: String) -> PieceDraft {
         let quote = text.split(whereSeparator: \.isNewline).first.map { String($0.prefix(60)) } ?? ""
@@ -83,7 +87,7 @@ actor StandInModel: SummaryModel {
     func contextTokens() -> Int { context }
     func pieceOverhead(language: String) -> Int { 700 }
     func tokens(in text: String) async -> Int {
-        if holdsOverviewCounts, text.hasSuffix(" came.") {
+        if text.hasSuffix(" came.") {
             overviewCounts += 1
             while holdsOverviewCounts { try? await Task.sleep(for: .milliseconds(2)) }
         }
@@ -91,7 +95,7 @@ actor StandInModel: SummaryModel {
     }
 
     private var holdsOverviewCounts = false
-    /// How many counts of an overview were held.
+    /// How many overviews were counted.
     private(set) var overviewCounts = 0
     /// The counts of overviews do not come back until they are let go, not even when cancelled.
     func holdOverviewCounts(_ held: Bool) { holdsOverviewCounts = held }
@@ -107,7 +111,7 @@ actor StandInModel: SummaryModel {
         }
         let call = pieces.count
         while call > free {
-            if Task.isCancelled { throw .unusable }
+            if Task.isCancelled, !isDeaf { throw .unusable }
             try? await Task.sleep(for: .milliseconds(2))
         }
         return try answer(piece)
@@ -119,7 +123,7 @@ actor StandInModel: SummaryModel {
         defer { running -= 1 }
         let call = merges.count
         while call > freeMerges {
-            if Task.isCancelled { throw .unusable }
+            if Task.isCancelled, !isDeaf { throw .unusable }
             try? await Task.sleep(for: .milliseconds(2))
         }
         return try merged(overviews)
@@ -157,7 +161,14 @@ actor StandInLibrary: SummaryLibrary {
         if let next = changes[reads] { source = next }
         return now
     }
-    func saveSummary(_ summary: FinishedSummary, for id: RecordingID) throws {
+    private var holdsSaving = false
+    private(set) var isSaving = false
+    func holdSaving(_ held: Bool) { holdsSaving = held }
+
+    func saveSummary(_ summary: FinishedSummary, for id: RecordingID) async throws {
+        isSaving = true
+        defer { isSaving = false }
+        while holdsSaving { try? await Task.sleep(for: .milliseconds(2)) }
         if let refusal { throw refusal }
         saved.append(summary)
     }

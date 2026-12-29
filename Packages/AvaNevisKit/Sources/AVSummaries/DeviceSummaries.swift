@@ -18,6 +18,9 @@ public actor DeviceSummaries: SummaryService {
         var task: Task<Void, Never>
         /// The call into the model.
         var step: Task<StepResult, Never>?
+        /// Stopped for a recording, or because the app left. Also when that is over again before the
+        /// model has noticed: it is freed all the same, for its work was cut off.
+        var hasToFree = false
         var isSaving = false
     }
 
@@ -130,7 +133,7 @@ public actor DeviceSummaries: SummaryService {
         isActive = active
         if !active {
             departures += 1
-            for job in jobs.values where job.writer?.model.stopsOffScreen == true { job.step?.cancel() }
+            for (id, job) in jobs where job.writer?.model.stopsOffScreen == true { stopStep(of: id) }
         }
         wake()
     }
@@ -138,8 +141,13 @@ public actor DeviceSummaries: SummaryService {
     public func setRecording(_ isRecording: Bool) {
         guard isRecording != self.isRecording else { return }
         self.isRecording = isRecording
-        if isRecording { for job in jobs.values { job.step?.cancel() } }
+        if isRecording { for id in jobs.keys { stopStep(of: id) } }
         wake()
+    }
+
+    private func stopStep(of id: RecordingID) {
+        jobs[id]?.step?.cancel()
+        jobs[id]?.hasToFree = true
     }
 
     public func jobState(for id: RecordingID) -> SummaryJobState? { states[id] }
@@ -189,8 +197,9 @@ public actor DeviceSummaries: SummaryService {
 
         while work.result == nil {
             guard isCurrent(id, token) else { return nil }
-            if isRecording || !isActive {
-                set(.waiting(isRecording ? .recording : .appNotActive), id, token)
+            if isRecording || !isActive || jobs[id]?.hasToFree == true {
+                jobs[id]?.hasToFree = false
+                if isRecording || !isActive { set(.waiting(isRecording ? .recording : .appNotActive), id, token) }
                 if let held = lease {
                     lease = nil
                     await model.close()
@@ -260,6 +269,12 @@ public actor DeviceSummaries: SummaryService {
         guard isCurrent(id, token), let text = work.result else { return nil }
         jobs[id]?.isSaving = true
         set(.saving, id, token)
+        // Writing needs neither the model nor the device, and a recording may want both.
+        await model.close()
+        if let held = lease {
+            lease = nil
+            await gate.release(held)
+        }
         do {
             try await library.saveSummary(FinishedSummary(
                 text: text, source: source, language: language, languageIsUnsure: SpokenLanguage.isUnsure(text, language: language),

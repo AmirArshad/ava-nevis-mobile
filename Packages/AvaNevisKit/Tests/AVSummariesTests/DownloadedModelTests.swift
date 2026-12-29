@@ -240,6 +240,39 @@ private actor StandInEngine: LanguageEngine {
         await isFree()
     }
 
+    /// The model has not even noticed the stop when it is over again.
+    @Test(arguments: [true, false], [true, false]) func aShortStopFreesItToo(_ byRecording: Bool, _ noticesLate: Bool) async throws {
+        let library = StandInLibrary(speech(200)), service = await service(library)
+        await model.hold(true, after: 1)
+        await model.ignoreCancellation(noticesLate)
+        await service.start(id)
+        await eventually("No second piece") { await (model.pieces.count, model.running) == (2, 1) }
+        if byRecording { await service.setRecording(true) } else { await service.setAppActive(false) }
+        if byRecording { await service.setRecording(false) } else { await service.setAppActive(true) }
+        await model.hold(false)
+        #expect(await finish(service) == nil)
+        #expect(await library.saved.first?.missing == [])
+        #expect(await model.opened == 2)
+        await isFree()
+    }
+
+    /// The files can take a while, and a recording needs the device at once.
+    @Test func savingHoldsNeitherTheModelNorTheDevice() async throws {
+        let library = StandInLibrary(speech(40)), service = await service(library)
+        await library.holdSaving(true)
+        await service.start(id)
+        await eventually("It is not saved") { await library.isSaving }
+        await isFree()
+        #expect(await service.jobState(for: id) == .saving)
+        await service.setRecording(true)
+        await service.cancel(id)
+        await service.start(id)
+        #expect(await service.jobState(for: id) == .saving)
+        await library.holdSaving(false)
+        #expect(await finish(service) == nil)
+        #expect(await library.saved.count == 1)
+    }
+
     @Test func cancelledInAPieceAndWhileItLoads() async {
         let library = StandInLibrary(speech(40)), service = await service(library)
         await model.hold(true)
