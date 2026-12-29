@@ -246,79 +246,88 @@ check_with_tools "a search that fails is not a clean one" 1 "could not search th
 app="$tmp/missing/AvaNevis.app"
 check "a missing app gives 2" 2 "no app at"
 
-# build.sh, with an xcodebuild that only succeeds.
+# build.sh, with an xcodebuild that puts the app prepared for a case and a
+# configuration where xcodebuild would, or nothing when there is none.
 mkdir "$tmp/bin"
-printf '#!/bin/sh\nexit 0\n' >"$tmp/bin/xcodebuild"
+cat >"$tmp/bin/xcodebuild" <<'EOF'
+#!/bin/sh
+configuration=Debug previous=""
+for argument in "$@"; do
+    [ "$previous" != -configuration ] || configuration="$argument"
+    [ "$previous" != -derivedDataPath ] || derived="$argument"
+    previous="$argument"
+done
+[ -d "$BUILDS/$configuration" ] || exit 0
+mkdir -p "$derived/Build/Products/$configuration-iphonesimulator"
+cp -R "$BUILDS/$configuration/AvaNevis.app" "$derived/Build/Products/$configuration-iphonesimulator/"
+EOF
 chmod +x "$tmp/bin/xcodebuild"
 
-# Puts an app of one configuration into the build folder of a case.
-built() { # case name, configuration, "clean" or "dirty"
-    product="$tmp/$1/derived data/Build/Products/$2-iphonesimulator/AvaNevis.app"
-    mkdir -p "$product"
-    cp "$src/clean" "$product/AvaNevis"
-    [ "$3" = clean ] || mkdir "$product/LuxTtsG2pResources.bundle"
+app_in() { # folder, "clean" or "dirty"
+    mkdir -p "$1/AvaNevis.app"
+    cp "$src/clean" "$1/AvaNevis.app/AvaNevis"
+    [ "$2" = clean ] || mkdir "$1/AvaNevis.app/LuxTtsG2pResources.bundle"
+}
+
+builds() { # case name, configuration, "clean" or "dirty": what xcodebuild makes
+    app_in "$tmp/$1/builds/$2" "$3"
+}
+
+older() { # case name, "clean" or "dirty": the app of an earlier build
+    app_in "$tmp/$1/derived data/Build/Products/Debug-iphonesimulator" "$2"
 }
 
 build() { # case name, exit code, text, arguments of build.sh
     name="$1" code="$2" text="$3"
     shift 3
-    expect "build.sh: $name $*" "$code" "$text" env PATH="$tmp/bin:$PATH" \
+    expect "build.sh: $name $*" "$code" "$text" env PATH="$tmp/bin:$PATH" BUILDS="$tmp/$name/builds" \
         AVANEVIS_DERIVED_DATA="$tmp/$name/derived data" "$scripts/build.sh" "$@"
 }
 
-built default Debug clean
+builds default Debug clean
 build default 0 "$ok"
 
-built release Debug dirty
-built release Release clean
+builds release Debug dirty
+builds release Release clean
 build release 0 "$ok" -configuration Release
 
-built release-dirty Debug clean
-built release-dirty Release dirty
+builds release-dirty Debug clean
+builds release-dirty Release dirty
 build release-dirty 1 "$parts" -configuration Release
 
-built last Release dirty
-built last Debug clean
+builds last Release dirty
+builds last Debug clean
 build last 0 "$ok" -configuration Release -configuration Debug
 
-built no-release Debug clean
-build no-release 1 "no app at" -configuration Release
+builds no-release Debug clean
+build no-release 1 "made no app at" -configuration Release
 
-build nothing-built 1 "no app at"
+build nothing-built 1 "made no app at"
 
-# The app would be elsewhere, and this one is an old one.
-built elsewhere Debug clean
-for argument in SYMROOT=/x BUILD_DIR=/x CONFIGURATION_BUILD_DIR=/x 'SYMROOT[sdk=iphonesimulator*]=/x' -derivedDataPath; do
-    build elsewhere 2 "does not look for it" "$argument" /x
+# Whatever the reason is that this build makes no app there, an older one does not count.
+for argument in -resolvePackageDependencies -dry-run SYMROOT=/x PRODUCT_NAME=x SDKROOT=iphoneos; do
+    older older clean
+    build older 1 "made no app at" "$argument"
 done
-for argument in CONFIGURATION=Release EFFECTIVE_PLATFORM_NAME=-x DEPLOYMENT_LOCATION=YES; do
-    build elsewhere 2 "does not look for it" "$argument"
-done
-for argument in PRODUCT_NAME=x 'PRODUCT_NAME[sdk=*]=x' TARGET_NAME=x WRAPPER_NAME=x.app WRAPPER_SUFFIX=.x WRAPPER_EXTENSION=x FULL_PRODUCT_NAME=x.app; do
-    build elsewhere 2 "another name" "$argument"
-done
-for argument in -sdk SDKROOT=iphoneos 'SDKROOT[arch=*]=iphoneos'; do
-    build elsewhere 2 "another platform" "$argument"
-done
-build elsewhere 2 "any build setting" -xcconfig /x
-for argument in -destination -scheme -target -alltargets -project -workspace; do
-    build elsewhere 2 "chooses what is built" "$argument" x
-done
-for argument in -n -dry-run -showBuildSettings -showBuildSettingsForIndex -showdestinations -showsdks -showTestPlans -list -version -usage -help -license -checkFirstLaunchStatus; do
-    build elsewhere 2 "builds nothing" "$argument"
-done
-build elsewhere 0 "$ok" OBJROOT=/x ARCHS=arm64 -arch arm64 -destination-timeout 60 -showBuildTimingSummary
+older older clean
+export XCODE_XCCONFIG_FILE=/x
+build older 1 "made no app at"
+unset XCODE_XCCONFIG_FILE
+
+builds newer Debug clean
+older newer dirty
+build newer 0 "$ok"
 
 # build.sh asks for this Mac's processor, and a caller's choice counts.
 mkdir -p "$tmp/archs/bin"
-printf '#!/bin/sh\necho "$*" >"%s"\n' "$tmp/archs/arguments" >"$tmp/archs/bin/xcodebuild"
+printf '#!/bin/sh\necho "$*" >"%s"\nexec "%s" "$@"\n' "$tmp/archs/arguments" "$tmp/bin/xcodebuild" >"$tmp/archs/bin/xcodebuild"
 chmod +x "$tmp/archs/bin/xcodebuild"
-built archs Debug clean
+builds archs Debug clean
 asked() { # case name, text in xcodebuild's arguments, arguments of build.sh
     name="$1" text="$2"
     shift 2
     expect "build.sh: $name" 0 "$text" sh -c 'arguments="$1"; shift; "$@" >/dev/null && cat "$arguments"' sh "$tmp/archs/arguments" \
-        env PATH="$tmp/archs/bin:$PATH" AVANEVIS_DERIVED_DATA="$tmp/archs/derived data" "$scripts/build.sh" "$@"
+        env PATH="$tmp/archs/bin:$PATH" BUILDS="$tmp/archs/builds" AVANEVIS_DERIVED_DATA="$tmp/archs/derived data" "$scripts/build.sh" "$@"
 }
 asked "one processor" "ARCHS=$(uname -m) -quiet"
 asked "a caller's ARCHS comes later and counts" "ARCHS=$(uname -m) ARCHS=x86_64" ARCHS=x86_64
