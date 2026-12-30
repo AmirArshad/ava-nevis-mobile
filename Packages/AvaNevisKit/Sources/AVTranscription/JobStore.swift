@@ -61,14 +61,6 @@ struct Checkpoint: Sendable {
     }
 }
 
-/// Something is there and cannot be read now: protected before the first unlock, refused, or a
-/// disk error. It says nothing about what is in it, so nothing may be deleted, made anew or
-/// started because of it.
-struct NoAccess: Error {
-    var path: String
-    var reason: any Error
-}
-
 /// A job as it was read, with what else its folder holds.
 struct SavedJob: Sendable {
     var record: JobRecord
@@ -113,10 +105,10 @@ struct JobStore: Sendable {
     /// that cannot be read stops everything.
     func read() throws(NoAccess) -> (jobs: [SavedJob], garbage: [UUID]) {
         var jobs: [SavedJob] = [], garbage: [UUID] = []
-        for name in try names(in: root) ?? [] {
+        for name in try DurableFile.names(in: root) ?? [] {
             guard let id = UUID(uuidString: name) else { continue }
-            let windows = (try names(in: folder(id)) ?? []).filter { $0.hasPrefix(Self.windowPrefix) }
-            for window in windows { _ = try data(at: folder(id).appendingPathComponent(window)) }
+            let windows = (try DurableFile.names(in: folder(id)) ?? []).filter { $0.hasPrefix(Self.windowPrefix) }
+            for window in windows { _ = try DurableFile.contents(of: folder(id).appendingPathComponent(window)) }
             let result = try result(for: id)
             if let record = try decoded(JobRecord.self, at: job(id)), record.id == id {
                 let hasWindows = windows.contains(window(id, 0).lastPathComponent)
@@ -128,33 +120,9 @@ struct JobStore: Sendable {
         return (jobs.sorted { $0.record.sequence < $1.record.sequence }, garbage)
     }
 
-    /// `nil`: there is no such file.
-    private func data(at url: URL) throws(NoAccess) -> Data? {
-        do { return try Data(contentsOf: url) } catch {
-            if isAbsent(url) { return nil }
-            throw NoAccess(path: url.lastPathComponent, reason: error)
-        }
-    }
-
-    /// Asked of the file system itself: how Foundation wraps the reason differs from call to call.
-    private func isAbsent(_ url: URL) -> Bool {
-        var info = stat()
-        // A file where a folder belongs is no folder.
-        guard lstat(url.path, &info) != 0 else { return url.hasDirectoryPath && info.st_mode & S_IFMT == S_IFREG }
-        return errno == ENOENT || errno == ENOTDIR
-    }
-
     /// `nil`: there is no such file, or it makes no sense.
     private func decoded<Value: Decodable>(_ type: Value.Type, at url: URL) throws(NoAccess) -> Value? {
-        try data(at: url).flatMap { try? JSONDecoder().decode(type, from: $0) }
-    }
-
-    /// `nil`: there is no such folder.
-    private func names(in folder: URL) throws(NoAccess) -> [String]? {
-        do { return try FileManager.default.contentsOfDirectory(atPath: folder.path) } catch {
-            if isAbsent(folder) { return nil }
-            throw NoAccess(path: folder.lastPathComponent, reason: error)
-        }
+        try DurableFile.contents(of: url).flatMap { try? JSONDecoder().decode(type, from: $0) }
     }
 
     /// `job.json` goes first, so a crash half way leaves garbage and not a job.
@@ -168,7 +136,7 @@ struct JobStore: Sendable {
     /// The finished windows made from `binding`. Any other checkpoint is deleted.
     func checkpoint(_ id: UUID, binding: CheckpointBinding) throws(NoAccess) -> Checkpoint {
         var checkpoint = Checkpoint()
-        while let data = try data(at: window(id, checkpoint.windows.count)) {
+        while let data = try DurableFile.contents(of: window(id, checkpoint.windows.count)) {
             guard let record = try? JSONDecoder().decode(WindowRecord.self, from: data),
                   record.index == checkpoint.windows.count,
                   record.start == checkpoint.position, record.end > record.start,
@@ -187,7 +155,7 @@ struct JobStore: Sendable {
     }
 
     /// Whether a part of the recording has been transcribed already.
-    func hasWindows(_ id: UUID) throws(NoAccess) -> Bool { try data(at: window(id, 0)) != nil }
+    func hasWindows(_ id: UUID) throws(NoAccess) -> Bool { try DurableFile.contents(of: window(id, 0)) != nil }
 
     private func clearCheckpoint(_ id: UUID) {
         let files = (try? FileManager.default.contentsOfDirectory(at: folder(id), includingPropertiesForKeys: nil)) ?? []

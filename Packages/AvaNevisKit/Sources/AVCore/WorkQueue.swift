@@ -131,11 +131,20 @@ public struct WorkSnapshot: Hashable, Sendable {
     public var isLowPower: Bool
     /// The person chose to go on in Low Power Mode. It counts until nothing is left or the app ends.
     public var allowsLowPower: Bool
+    /// Saved work cannot be read now. Nothing runs and nothing was deleted; the next opening of
+    /// the app reads it again. `jobs` may lack some.
+    public var isUnreadable: Bool
+    /// A damaged task was set aside, and nobody can say what it was. `setAsideWasSeen` ends it.
+    public var hasSetAside: Bool
 
-    public init(jobs: [WorkJob] = [], isLowPower: Bool = false, allowsLowPower: Bool = false) {
+    public init(
+        jobs: [WorkJob] = [], isLowPower: Bool = false, allowsLowPower: Bool = false, isUnreadable: Bool = false, hasSetAside: Bool = false
+    ) {
         self.jobs = jobs
         self.isLowPower = isLowPower
         self.allowsLowPower = allowsLowPower
+        self.isUnreadable = isUnreadable
+        self.hasSetAside = hasSetAside
     }
 }
 
@@ -176,4 +185,11 @@ public protocol WorkQueueService: Sendable {
     /// A new stream for each caller, from now on.
     func endings() async -> AsyncStream<WorkEnding>
     func continueInLowPower() async
+    /// The person closed the message about `WorkSnapshot.hasSetAside`. It never comes back for the
+    /// same task.
+    func setAsideWasSeen() async
+}
+
+public extension WorkQueueService {
+    func setAsideWasSeen() async {}
 }

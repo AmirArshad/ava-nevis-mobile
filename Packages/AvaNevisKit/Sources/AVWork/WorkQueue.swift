@@ -1,0 +1,882 @@
+import AVCore
+import Foundation
+
+/// What the library says about a recording.
+public enum WorkRecording: Hashable, Sendable {
+    case gone, withoutTranscript, withTranscript
+    /// It cannot be read now.
+    case unknown
+}
+
+/// The one order of transcriptions, speakers and summaries, and the only scheduler: it alone
+/// decides which jobs may run and in which order, tells the gate, and holds the gate for the
+/// service that works.
+///
+/// The order files are the truth about speakers and summaries, `job.json` about a transcription.
+/// A change is made on disk first. Nothing runs before everything saved could be read.
+public actor WorkQueue: WorkDesk {
+    /// A job the app ended on this many times without a saved piece or an orderly stop is given up.
+    static let maximumStarts = 5
+    /// How long until a hot device is looked at again.
+    static let coolingPause = Duration.seconds(10)
+    /// How long a model stays loaded after the app is left.
+    static let awayModelRetention = Duration.seconds(30)
+
+    private struct Running {
+        var id: WorkJobID
+        var kind: WorkKind
+        var lease: HeavyWorkGate.Lease
+        var state = WorkState.preparing
+        /// Saved in this turn. A model that loads does one piece first, whatever memory says.
+        var pieces = 0
+        var wasInterrupted = false
+        /// Models can have changed since it was asked whether it is ready.
+        var readinessIsOld = false
+    }
+
+    private struct Kept {
+        var kind: WorkKind
+        var lease: HeavyWorkGate.Lease
+    }
+
+    private let gate: HeavyWorkGate
+    private let store: WorkStore
+    private let recording: @Sendable (RecordingID) async -> WorkRecording
+    private let isTooHot: @Sendable () -> Bool
+    private let sleep: @Sendable (Duration) async throws -> Void
+    private let now: @Sendable () -> Date
+    private let changes = Broadcaster<WorkSnapshot>()
+    private let ended = Broadcaster<WorkEnding>()
+
+    private var performers: [WorkKind: any WorkPerformer] = [:]
+    private var entries: [WorkJobID: WorkEntry] = [:]
+    /// Transcriptions whose order file is from a later version of the app. The file is left alone.
+    private var locked: Set<WorkJobID> = []
+    private var readiness: [WorkJobID: WorkReadiness] = [:]
+    /// The latest question about each job. An answer to an earlier one is out of date.
+    private var questions: [WorkJobID: Int] = [:]
+    private var fractions: [WorkJobID: Double] = [:]
+    private var transcripts: [RecordingID: Bool] = [:]
+
+    private var isRead = false
+    /// The last try to read the files failed. Nothing runs, and nothing is thrown away.
+    private var couldNotBeRead = false
+    /// The same of the transcriptions' own files, as their service says.
+    private var transcriptionsAreUnreadable = false
+    private var reading: Task<Bool, Never>?
+    /// Told by the service while the files were being read.
+    private var joinedMeanwhile: [SavedTranscription] = []
+    private var endedMeanwhile: Set<WorkJobID> = []
+    /// A file that made no sense was set aside, now or earlier, and nobody has seen that yet.
+    private var hasSetAside = false
+
+    private var isActive = false
+    private var isRecording = false
+    private var isLowPower = false
+    private var allowsLowPower = false
+    private var isHot = false
+    private var isShortOfMemory = false
+
+    private var pump: Task<Void, Never>?
+    private var hasChanged = false
+    private var acquiring: (id: WorkJobID, task: Task<HeavyWorkGate.Lease?, Never>)?
+    private var running: Running?
+    private var kept: Kept?
+    private var stuck: Set<HeavyWorkGate.Lease> = []
+    private var stuckEndedEarly: Set<HeavyWorkGate.Lease> = []
+    private var heatWatch: Task<Void, Never>?
+    private var awayPause: Task<Void, Never>?
+    private var awayTooLong = false
+
+    private var wantedList = 0
+    private var publishedList = 0
+    private var isPublishing = false
+    private var publishWaiters: [CheckedContinuation<Void, Never>] = []
+    private var lastSnapshot = WorkSnapshot()
+
+    /// - Parameter recording: Must not wait for a service.
+    public init(gate: HeavyWorkGate, directories: AppDirectories, recording: @escaping @Sendable (RecordingID) async -> WorkRecording) {
+        self.init(gate: gate, store: WorkStore(root: directories.workQueue), recording: recording)
+    }
+
+    init(
+        gate: HeavyWorkGate, store: WorkStore, recording: @escaping @Sendable (RecordingID) async -> WorkRecording,
+        isTooHot: @escaping @Sendable () -> Bool = { ProcessInfo.processInfo.thermalState == .critical },
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        now: @escaping @Sendable () -> Date = { Date() }
+    ) {
+        self.gate = gate
+        self.store = store
+        self.recording = recording
+        self.isTooHot = isTooHot
+        self.sleep = sleep
+        self.now = now
+    }
+
+    deinit {
+        heatWatch?.cancel()
+        awayPause?.cancel()
+        acquiring?.task.cancel()
+        changes.finish()
+        ended.finish()
+    }
+
+    // MARK: - Setting up
+
+    /// Before `start`. A kind without a service is left alone, on disk too.
+    public func connect(_ performer: any WorkPerformer, for kind: WorkKind) { performers[kind] = performer }
+
+    /// Reads what is saved, once. `false`: a file could not be read. Then nothing was changed and
+    /// nothing runs, and the next opening of the app reads everything again.
+    @discardableResult
+    public func start() async -> Bool {
+        if isRead { return true }
+        if let reading { return await reading.value }
+        let task = Task {
+            let result = await self.read()
+            reading = nil
+            couldNotBeRead = !result
+            await changed()
+            return result
+        }
+        reading = task
+        return await task.value
+    }
+
+    private func read() async -> Bool {
+        // From here on the gate follows this order.
+        await publish()
+        let contents: WorkStore.Contents
+        do throws(NoAccess) { contents = try store.read() } catch { return false }
+        (joinedMeanwhile, endedMeanwhile) = ([], [])
+        var saved: [SavedTranscription] = []
+        if let transcription = performers[.transcription] {
+            guard let jobs = await transcription.savedJobs() else { return false }
+            saved = jobs
+        }
+        var facts: [RecordingID: WorkRecording] = [:]
+        for id in Set(contents.entries.map(\.recordingID) + saved.map(\.recordingID)) { facts[id] = await recording(id) }
+
+        // No more waiting from here to the end.
+        for job in joinedMeanwhile where !saved.contains(where: { $0.id == job.id }) { saved.append(job) }
+        saved.removeAll { endedMeanwhile.contains($0.id) }
+        for (id, fact) in facts where transcripts[id] == nil { note(fact, for: id) }
+        let live = Set(saved.map(\.id))
+        for var entry in contents.entries where performers[entry.kind] != nil {
+            if entry.kind == .transcription {
+                if live.contains(entry.id) {
+                    // Its own file says that it is not over.
+                    if entry.failure != nil {
+                        entry.failure = nil
+                        try? store.write(entry)
+                    }
+                } else if entry.failure == nil || facts[entry.recordingID] == .gone {
+                    try? store.remove(entry.id)
+                    continue
+                }
+            } else if facts[entry.recordingID] == .gone {
+                try? store.remove(entry.id)
+                continue
+            }
+            entries[entry.id] = entry
+        }
+        locked = live.intersection(contents.newer)
+        // Which kind a damaged file is of cannot be told without the transcriptions.
+        if performers[.transcription] != nil {
+            for id in contents.damaged where !live.contains(id) {
+                try? store.setAside(id)
+            }
+        }
+        hasSetAside = store.hasSetAside
+        isRead = true
+        for job in saved.sorted(by: { $0.sequence < $1.sequence }) { join(job) }
+        for entry in entries.values where entry.failure == nil { ask(entry.id) }
+        return true
+    }
+
+    // MARK: - What the app tells
+
+    /// Off screen nothing runs. Coming back also reads again what could not be read.
+    public func setAppActive(_ active: Bool) async {
+        guard active != isActive else { return }
+        isActive = active
+        awayPause?.cancel()
+        (awayPause, awayTooLong) = (nil, false)
+        await changed()
+        if active, couldNotBeRead { await start() }
+    }
+
+    /// From the first moment of a recording until it is saved.
+    public func setRecording(_ isRecording: Bool) async {
+        guard isRecording != self.isRecording else { return }
+        self.isRecording = isRecording
+        await changed()
+    }
+
+    public func setLowPower(_ isLowPower: Bool) async {
+        guard isLowPower != self.isLowPower else { return }
+        self.isLowPower = isLowPower
+        await changed()
+    }
+
+    public func continueInLowPower() async {
+        guard !allowsLowPower else { return }
+        allowsLowPower = true
+        await changed()
+    }
+
+    /// The system is short of memory. The running piece is the last one for this load. Without a
+    /// loaded model it does nothing.
+    public func memoryWarning() async {
+        guard running != nil || kept != nil else { return }
+        isShortOfMemory = true
+        await changed()
+    }
+
+    public func recordingWasDeleted(_ id: RecordingID) async {
+        let gone = entries.values.filter { $0.recordingID == id }
+        for entry in gone where entry.kind != .transcription || entry.failure != nil { forget(entry.id) }
+        transcripts[id] = nil
+        await changed()
+        for entry in gone where entry.failure == nil {
+            guard await performers[entry.kind]?.discard(entry.ticket) == true else { continue }
+            forget(entry.id)
+        }
+        await changed()
+    }
+
+    // MARK: - WorkQueueService
+
+    public func snapshot() -> WorkSnapshot { makeSnapshot() }
+    public func snapshots() -> AsyncStream<WorkSnapshot> { changes.stream(initial: makeSnapshot(), bufferingNewest: 1) }
+    public func endings() -> AsyncStream<WorkEnding> { ended.stream(bufferingNewest: 256) }
+
+    public func doNext(_ id: WorkJobID) async throws(WorkQueueError) {
+        var entry = try unfinished(id)
+        guard running?.id != id, nextID != id else { return }
+        entry.position = WorkPlace.front(of: entries.values.filter { $0.failure == nil }.map(\.place))
+        try save(entry)
+        await changed()
+    }
+
+    public func pause(_ id: WorkJobID) async throws(WorkQueueError) {
+        var entry = try unfinished(id)
+        guard !entry.isPaused, !isSaving(id) else { return }
+        entry.isPaused = true
+        try save(entry)
+        await changed()
+    }
+
+    public func resume(_ id: WorkJobID) async throws(WorkQueueError) {
+        var entry = try unfinished(id)
+        guard entry.isPaused || locked.contains(id) else { return }
+        entry.isPaused = false
+        try save(entry)
+        await changed()
+    }
+
+    public func cancel(_ id: WorkJobID) async throws(WorkQueueError) {
+        guard let entry = entries[id] else { throw .notThere }
+        if entry.failure != nil { return try await dismiss(id) }
+        // It is finished, not half made.
+        guard !isSaving(id) else { return }
+        if entry.kind != .transcription {
+            do { try store.remove(id) } catch { throw .notSaved }
+            end(id, .cancelled)
+            await changed()
+            _ = await performers[entry.kind]?.discard(entry.ticket)
+        } else if await performers[.transcription]?.discard(entry.ticket) == true {
+            // The service has told of it, as a rule.
+            await transcriptionEnded(id, .cancelled)
+        } else if entries[id] != nil, !isSaving(id) {
+            throw .notSaved
+        }
+    }
+
+    public func retry(_ id: WorkJobID) async throws(WorkQueueError) {
+        guard var entry = entries[id], entry.failure != nil else { throw .notThere }
+        if entry.kind == .transcription {
+            // The new job takes this one's place on the list when it joins.
+            guard await performers[.transcription]?.askAgain(entry.ticket) == true else { throw .notSaved }
+            return
+        }
+        if job(entry.kind, for: entry.recordingID, failed: false) != nil {
+            // It was asked for in another way since.
+            return try await dismiss(id)
+        }
+        (entry.failure, entry.starts, entry.isPaused) = (nil, 0, false)
+        entry.position = end
+        try save(entry)
+        ask(id)
+        await changed()
+    }
+
+    public func dismiss(_ id: WorkJobID) async throws(WorkQueueError) {
+        guard entries[id]?.failure != nil else { throw .notThere }
+        do { try store.remove(id) } catch { throw .notSaved }
+        forget(id)
+        await changed()
+    }
+
+    public func setAsideWasSeen() async {
+        guard hasSetAside else { return }
+        // Not written: it is said once more after a restart.
+        try? store.setAsideWasSeen()
+        hasSetAside = false
+        await changed()
+    }
+
+    /// A job that may still run.
+    private func unfinished(_ id: WorkJobID) throws(WorkQueueError) -> WorkEntry {
+        guard let entry = entries[id], entry.failure == nil else { throw .notThere }
+        return entry
+    }
+
+    // MARK: - WorkDesk
+
+    @discardableResult
+    public func add(_ kind: WorkKind, for id: RecordingID, _ request: WorkRequest, origin: WorkOrigin) async -> WorkJobID {
+        await start()
+        if let existing = job(kind, for: id, failed: false) {
+            if origin == .person, var entry = entries[existing], entry.origin == .automatic {
+                // One that nobody asked for may go without a word, and this one may not any more.
+                entry.origin = .person
+                if running?.id != existing { entry.request = request }
+                do { try save(entry) } catch { entries[existing] = entry }
+                ask(existing)
+                await changed()
+            }
+            return existing
+        }
+        let entry = WorkEntry(id: WorkJobID(), recordingID: id, kind: kind, origin: origin, position: end, asked: date, request: request)
+        let failed = entries.values.filter { $0.recordingID == id && $0.kind == kind }
+        do {
+            guard isRead else { throw NotRead() }
+            try store.write(entry)
+            entries[entry.id] = entry
+        } catch {
+            entries[entry.id] = entry
+            // Only in memory: no job ever runs that a restart would forget.
+            fail(entry.id, WorkFailure(
+                code: isRead ? "WORK_NOT_SAVED" : "WORK_NOT_READ",
+                message: isRead ? "It could not be started. Check your free storage."
+                    : "It could not be started, because the saved work could not be read. Leave AvaNevis and open it again.",
+                technical: isRead ? ErrorReason.technical(error) : nil, remedy: .retry
+            ), isWritten: false)
+        }
+        for old in failed { forget(old.id) }
+        if entries[entry.id]?.failure == nil { ask(entry.id) }
+        await lookAt(id)
+        await changed()
+        return entry.id
+    }
+
+    private struct NotRead: Error {}
+
+    public func job(_ kind: WorkKind, for id: RecordingID) -> WorkJobID? {
+        job(kind, for: id, failed: false) ?? job(kind, for: id, failed: true)
+    }
+
+    private func job(_ kind: WorkKind, for id: RecordingID, failed: Bool) -> WorkJobID? {
+        entries.values.first { $0.recordingID == id && $0.kind == kind && ($0.failure != nil) == failed }?.id
+    }
+
+    public func setRequest(_ request: WorkRequest, of id: WorkJobID) throws(WorkQueueError) {
+        var entry = try unfinished(id)
+        guard entry.request != request else { return }
+        entry.request = request
+        try save(entry)
+    }
+
+    public func readinessChanged(_ kind: WorkKind) async {
+        if running?.kind == kind { running?.readinessIsOld = true }
+        for entry in entries.values where entry.kind == kind && entry.failure == nil { ask(entry.id) }
+    }
+
+    public func willLoad(_ id: WorkJobID) async -> Bool {
+        guard var entry = entries[id], entry.failure == nil else { return false }
+        guard entry.kind != .transcription else { return true }
+        guard entry.starts < Self.maximumStarts else {
+            fail(id, WorkFailure(
+                code: "REPEATEDLY_INTERRUPTED", message: "The app stopped several times while it worked on this.", remedy: .retry
+            ))
+            await changed()
+            return false
+        }
+        entry.starts += 1
+        // Not written: it runs all the same, and an end of the app is not counted.
+        try? save(entry)
+        return true
+    }
+
+    public func isRunning(_ id: WorkJobID, fraction: Double?) async { await report(id, .running(fraction: fraction)) }
+
+    public func savedPiece(of id: WorkJobID, fraction: Double?) async {
+        guard running?.id == id else { return }
+        running?.pieces += 1
+        fractions[id] = fraction
+        resetStarts(id)
+        await report(id, .running(fraction: fraction))
+    }
+
+    public func willSave(_ id: WorkJobID) async -> Bool {
+        guard running?.id == id, entries[id]?.failure == nil, entries[id] != nil else { return false }
+        await report(id, .saving)
+        return true
+    }
+
+    private func report(_ id: WorkJobID, _ state: WorkState) async {
+        guard running?.id == id, running?.state != .saving else { return }
+        running?.state = state
+        await changed()
+    }
+
+    public func stuckCallEnded(_ lease: HeavyWorkGate.Lease) async {
+        guard stuck.remove(lease) != nil else {
+            // The turn that it belongs to has not been told of yet.
+            if running?.lease == lease || kept?.lease == lease { stuckEndedEarly.insert(lease) }
+            return
+        }
+        await gate.release(lease)
+    }
+
+    public func transcriptionJoined(_ job: SavedTranscription) async {
+        guard isRead else { return joinedMeanwhile.append(job) }
+        join(job)
+        ask(job.id)
+        await lookAt(job.recordingID)
+        await changed()
+    }
+
+    public func transcriptionsCanBeRead(_ canBeRead: Bool) async {
+        transcriptionsAreUnreadable = !canBeRead
+        await changed()
+        // On the side: the first reading asks the service, which may be waiting for this call.
+        if canBeRead, couldNotBeRead { Task { await start() } }
+    }
+
+    /// Needs everything to be read. Its file comes last: without one it runs all the same, at the
+    /// end after a restart.
+    private func join(_ job: SavedTranscription) {
+        fractions[job.id] = job.savedFraction
+        guard entries[job.id] == nil else { return }
+        let entry = WorkEntry(id: job.id, recordingID: job.recordingID, kind: .transcription, origin: job.origin, position: end, asked: date)
+        entries[job.id] = entry
+        if !locked.contains(job.id) { try? store.write(entry) }
+        // The newer one counts, whatever became of the one before.
+        for old in entries.values where old.kind == .transcription && old.recordingID == job.recordingID && old.id != job.id { forget(old.id) }
+    }
+
+    public func transcriptWasSaved(for id: RecordingID) async -> Bool {
+        guard isRead else { return false }
+        transcripts[id] = true
+        if let speakers = performers[.speakers], job(.speakers, for: id, failed: false) == nil,
+           await speakers.isWantedUnasked(for: id), job(.speakers, for: id, failed: false) == nil {
+            let summary = entries.values.first { $0.kind == .summary && $0.recordingID == id && $0.failure == nil }
+            let entry = WorkEntry(id: WorkJobID(), recordingID: id, kind: .speakers, origin: .automatic, position: summary?.position ?? end, asked: date)
+            do { try store.write(entry) } catch { return false }
+            entries[entry.id] = entry
+            ask(entry.id)
+        }
+        // What failed for an earlier transcript says nothing about this one.
+        for old in entries.values where old.recordingID == id && old.failure != nil { forget(old.id) }
+        await changed()
+        return true
+    }
+
+    public func transcriptionEnded(_ id: WorkJobID, _ result: WorkEnding.Result?) async {
+        if !isRead { endedMeanwhile.insert(id) }
+        guard entries[id] != nil, entries[id]?.failure == nil else { return }
+        if case .failed(let failure)? = result {
+            fail(id, failure)
+        } else {
+            // A file that stays goes at the next start: there is no transcription for it.
+            if !locked.contains(id) { try? store.remove(id) }
+            if let result { end(id, result) } else { forget(id) }
+        }
+        await changed()
+    }
+
+    // MARK: - Entries
+
+    private var date: Date { Date(timeIntervalSince1970: now().timeIntervalSince1970.rounded(.down)) }
+
+    private var end: Int { WorkPlace.end(of: entries.values.map(\.place)) }
+
+    private var inOrder: [WorkEntry] { entries.values.filter { $0.failure == nil }.sorted(by: WorkEntry.inOrder) }
+
+    /// The first that nothing of its own holds back, beside the running one.
+    private var nextID: WorkJobID? { inOrder.first { $0.id != running?.id && ownHolds(on: $0).isEmpty }?.id }
+
+    private func isSaving(_ id: WorkJobID) -> Bool { running?.id == id && running?.state == .saving }
+
+    /// The disk first: what cannot be written is not changed.
+    private func save(_ entry: WorkEntry) throws(WorkQueueError) {
+        guard isRead, !locked.contains(entry.id) else { throw .notSaved }
+        do { try store.write(entry) } catch { throw .notSaved }
+        entries[entry.id] = entry
+    }
+
+    private func resetStarts(_ id: WorkJobID) {
+        guard var entry = entries[id], entry.starts > 0 else { return }
+        entry.starts = 0
+        try? save(entry)
+        // Not written: the next saved piece or stop tries again.
+    }
+
+    private func fail(_ id: WorkJobID, _ failure: WorkFailure, isWritten: Bool = true) {
+        guard var entry = entries[id], entry.failure == nil else { return }
+        let job = shown(entry, state: .failed(failure))
+        entry.failure = failure
+        entry.isPaused = false
+        if isWritten, !locked.contains(id) { try? store.write(entry) }
+        // Also when it could not be written: this launch does not run it again.
+        entries[id] = entry
+        ended.send(WorkEnding(job: job, result: .failed(failure)))
+    }
+
+    /// Off the list, with the news of it.
+    private func end(_ id: WorkJobID, _ result: WorkEnding.Result) {
+        guard let entry = entries[id] else { return }
+        ended.send(WorkEnding(job: shown(entry, state: state(of: entry)), result: result))
+        forget(id)
+    }
+
+    private func forget(_ id: WorkJobID) {
+        if entries.removeValue(forKey: id) != nil, !locked.contains(id) { try? store.remove(id) }
+        readiness[id] = nil
+        questions[id] = nil
+        fractions[id] = nil
+        locked.remove(id)
+    }
+
+    private func note(_ fact: WorkRecording, for id: RecordingID) {
+        switch fact {
+        case .withTranscript: transcripts[id] = true
+        case .withoutTranscript: transcripts[id] = false
+        case .gone, .unknown: transcripts[id] = nil
+        }
+    }
+
+    private func lookAt(_ id: RecordingID) async {
+        guard transcripts[id] != true else { return }
+        let fact = await recording(id)
+        if transcripts[id] != true { note(fact, for: id) }
+    }
+
+    /// Asks on the side: an answer can take long and must not hold up the others.
+    private func ask(_ id: WorkJobID) {
+        guard let entry = entries[id], let performer = performers[entry.kind] else { return }
+        let question = questions[id, default: 0] + 1
+        questions[id] = question
+        Task { [weak self] in
+            let answer = await performer.readiness(of: entry.ticket)
+            await self?.answered(answer, to: question, about: id)
+        }
+    }
+
+    private func answered(_ answer: WorkReadiness, to question: Int, about id: WorkJobID) async {
+        guard questions[id] == question, entries[id] != nil else { return }
+        readiness[id] = answer
+        await changed()
+    }
+
+    // MARK: - Who may run
+
+    /// What holds back every job. Memory only when the running job has saved a piece since its
+    /// model was loaded, or repeated warnings could keep it from ever getting on.
+    private var commonHolds: [WorkWait] {
+        var holds: [WorkWait] = []
+        if isRecording { holds.append(.recording) }
+        if isHot { holds.append(.tooHot) }
+        if isShortOfMemory, running.map({ $0.pieces > 0 }) ?? true { holds.append(.lowMemory) }
+        if !isActive {
+            if isLowPower, !allowsLowPower { holds.append(.lowPower) }
+            holds.append(.leftApp)
+        }
+        return holds
+    }
+
+    /// What holds back this job, in the order of `WorkWait`.
+    private func ownHolds(on entry: WorkEntry) -> [WorkWait] {
+        var holds: [WorkWait] = []
+        if entry.isPaused || locked.contains(entry.id) { holds.append(.paused) }
+        if let needed = need(of: entry) { holds.append(.needs(needed)) }
+        switch readiness[entry.id] {
+        case .ready?: break
+        case .checking?, .saved?, .notWanted?, nil: holds.append(.checkingModel)
+        case .missing(let model)?: holds.append(.needsModel(model))
+        }
+        return holds
+    }
+
+    /// The earlier kind of the same recording that comes first, wherever it stands.
+    private func need(of entry: WorkEntry) -> WorkKind? {
+        for earlier in WorkKind.allCases where earlier.rawValue < entry.kind.rawValue {
+            let isHeld = entries.values.contains { other in
+                guard other.kind == earlier, other.recordingID == entry.recordingID, other.failure == nil else { return false }
+                if readiness[other.id] == .saved { return false }
+                if earlier == .transcription, transcripts[entry.recordingID] != true { return true }
+                if case .missing? = readiness[other.id] { return false }
+                return !other.isPaused && !locked.contains(other.id)
+            }
+            if isHeld { return earlier }
+        }
+        return nil
+    }
+
+    private var runnable: [WorkEntry] {
+        guard isRead, !transcriptionsAreUnreadable, commonHolds.isEmpty else { return [] }
+        return inOrder.filter { ownHolds(on: $0).isEmpty }
+    }
+
+    /// Where the piece of a running job must not be finished.
+    private static func interruption(of kind: WorkKind, by holds: [WorkWait]) -> WorkInterruption? {
+        for hold in holds {
+            switch (hold, kind) {
+            case (.recording, .speakers), (.recording, .summary): return .recording
+            case (.tooHot, .speakers): return .tooHot
+            case (.leftApp, .speakers), (.leftApp, .summary): return .leftApp
+            case (.paused, .speakers): return .paused
+            default: continue
+            }
+        }
+        return nil
+    }
+
+    // MARK: - Every change
+
+    /// Every change comes through here. When it returns, the gate knows the new list, and a step
+    /// that must not be finished has been told.
+    private func changed() async {
+        dropWhatIsOver()
+        if isRead, inOrder.isEmpty { allowsLowPower = false }
+        lookAtHeat()
+        wake()
+        await publish()
+        if let job = running, job.state != .saving {
+            let holds = commonHolds + (entries[job.id].map { ownHolds(on: $0) } ?? [])
+            let reason = Self.interruption(of: job.kind, by: holds)
+            // Told once for each time. Told again after a pause that was over before the step noticed.
+            running?.wasInterrupted = reason != nil
+            if let reason, !job.wasInterrupted { await performers[job.kind]?.interrupt(job.id, for: reason) }
+        }
+        let snapshot = makeSnapshot()
+        guard snapshot != lastSnapshot else { return }
+        lastSnapshot = snapshot
+        changes.send(snapshot)
+    }
+
+    /// Jobs that end without a turn: their result is saved already, or nobody wants them any more.
+    private func dropWhatIsOver() {
+        for entry in inOrder where entry.kind != .transcription && running?.id != entry.id {
+            switch readiness[entry.id] {
+            case .saved?: end(entry.id, .done)
+            case .notWanted?: forget(entry.id)
+            // Its turn would have come, and its model is not there. Nobody asked for it.
+            case .missing? where entry.origin == .automatic && commonHolds.isEmpty && ownHolds(on: entry).count == 1: forget(entry.id)
+            default: break
+            }
+        }
+    }
+
+    /// Tells the gate. Calls that come together end with the newest list: two messages to the
+    /// gate could overtake each other.
+    private func publish() async {
+        wantedList += 1
+        if isPublishing { return await withCheckedContinuation { publishWaiters.append($0) } }
+        isPublishing = true
+        while publishedList != wantedList {
+            let number = wantedList
+            await gate.arrange(runnable.map(\.id))
+            publishedList = number
+        }
+        isPublishing = false
+        let waiters = publishWaiters
+        publishWaiters = []
+        for waiter in waiters { waiter.resume() }
+    }
+
+    private func lookAtHeat() {
+        isHot = isTooHot()
+        guard heatWatch == nil, !inOrder.isEmpty, isHot || running != nil else { return }
+        heatWatch = Task { [weak self, sleep] in
+            let slept = (try? await sleep(Self.coolingPause)) != nil
+            await self?.heatPauseEnded(looksAgain: slept)
+        }
+    }
+
+    private func heatPauseEnded(looksAgain: Bool) async {
+        heatWatch = nil
+        if looksAgain { await changed() }
+    }
+
+    // MARK: - The pump
+
+    private func wake() {
+        hasChanged = true
+        // Its place in line is worth nothing any more. The next first job needs a turn of its own.
+        if let acquiring, acquiring.id != runnable.first?.id { acquiring.task.cancel() }
+        guard pump == nil else { return }
+        pump = Task(priority: .utility) { await self.runPump() }
+    }
+
+    /// One turn after the other. Only here is the gate taken and given back.
+    private func runPump() async {
+        while true {
+            hasChanged = false
+            await publish()
+            let first = runnable.first
+            if let holder = kept, holder.kind != first?.kind {
+                // A quick look at another app does not cost a new load.
+                if first == nil, !isShortOfMemory, isOnlyAway, !awayTooLong { startAwayPause() } else {
+                    await free(holder)
+                    continue
+                }
+            }
+            guard let first, let performer = performers[first.kind] else {
+                if hasChanged { continue }
+                pump = nil
+                return
+            }
+            guard let lease = await lease(for: first) else { continue }
+            guard runnable.first?.id == first.id, let ticket = entries[first.id]?.ticket else {
+                // With a model in memory the gate stays taken: the next round frees both.
+                if kept == nil { await gate.release(lease) }
+                continue
+            }
+            kept = nil
+            running = Running(id: first.id, kind: first.kind, lease: lease)
+            await changed()
+            let turn = await performer.perform(ticket, lease)
+            await settle(turn, of: first.id)
+        }
+    }
+
+    /// The kept model's lease for this job, or a new one. `nil`: something changed meanwhile.
+    private func lease(for entry: WorkEntry) async -> HeavyWorkGate.Lease? {
+        if let holder = kept {
+            guard let lease = await gate.pass(holder.lease, to: entry.id) else { return nil }
+            kept?.lease = lease
+            return lease
+        }
+        let owner = "\(entry.kind)"
+        let task = Task { [gate] in try? await gate.acquire(owner: owner, for: entry.id) }
+        acquiring = (entry.id, task)
+        // It can have changed while this came here.
+        if runnable.first?.id != entry.id { task.cancel() }
+        let lease = await task.value
+        acquiring = nil
+        return lease
+    }
+
+    private func settle(_ turn: WorkTurn, of id: WorkJobID) async {
+        guard let job = running else { return }
+        // The end first, while it still counts as running: nothing else can begin meanwhile.
+        switch turn.end {
+        case .done:
+            end(id, .done)
+        case .failed(let failure):
+            fail(id, failure)
+        case .notReady(let answer):
+            resetStarts(id)
+            if job.readinessIsOld { ask(id) } else { readiness[id] = answer }
+        case .gaveWay(let losesProgress):
+            resetStarts(id)
+            if losesProgress, var entry = entries[id], entry.failure == nil, !entry.isPaused {
+                // Short visits must not hold up the other recordings with work that begins anew.
+                entry.position = end
+                try? save(entry)
+            }
+        }
+        running = nil
+        switch turn.model {
+        case .closed: await gate.release(job.lease)
+        case .loaded: kept = Kept(kind: job.kind, lease: job.lease)
+        case .stuck: await leave(job.lease)
+        }
+        if isShortOfMemory, let holder = kept { await free(holder) }
+        isShortOfMemory = false
+        await changed()
+    }
+
+    private func free(_ holder: Kept) async {
+        kept = nil
+        if await performers[holder.kind]?.letGo() == false { await leave(holder.lease) } else { await gate.release(holder.lease) }
+        // Nothing is loaded any more.
+        guard isShortOfMemory else { return }
+        isShortOfMemory = false
+        await changed()
+    }
+
+    /// Nothing but the app's being away holds back the work.
+    private var isOnlyAway: Bool { !isActive && !transcriptionsAreUnreadable && commonHolds.allSatisfy { $0 == .leftApp || $0 == .lowPower } }
+
+    private func startAwayPause() {
+        guard awayPause == nil else { return }
+        awayPause = Task { [weak self, sleep] in
+            guard (try? await sleep(Self.awayModelRetention)) != nil else { return }
+            await self?.wasAwayTooLong()
+        }
+    }
+
+    private func wasAwayTooLong() {
+        guard !isActive else { return }
+        awayTooLong = true
+        wake()
+    }
+
+    /// The gate stays taken until the call that does not come back is over.
+    private func leave(_ lease: HeavyWorkGate.Lease) async {
+        if stuckEndedEarly.remove(lease) != nil { await gate.release(lease) } else { stuck.insert(lease) }
+    }
+
+    // MARK: - What is shown
+
+    private func state(of entry: WorkEntry) -> WorkState {
+        if let failure = entry.failure { return .failed(failure) }
+        if let running, running.id == entry.id { return running.state }
+        if readiness[entry.id] == .saved { return .saving }
+        let holds = commonHolds + ownHolds(on: entry)
+        return .waiting(holds.min { Self.rank($0) < Self.rank($1) } ?? .turn)
+    }
+
+    private static func rank(_ wait: WorkWait) -> Int {
+        switch wait {
+        case .recording: 0
+        case .tooHot: 1
+        case .lowMemory: 2
+        case .paused: 3
+        case .needs: 4
+        case .checkingModel: 5
+        case .needsModel: 6
+        case .lowPower: 7
+        case .leftApp: 8
+        case .endedBySystem: 9
+        case .turn: 10
+        }
+    }
+
+    private func shown(_ entry: WorkEntry, state: WorkState, isNext: Bool = false) -> WorkJob {
+        let isRunning = running?.id == entry.id, isFinal = entry.failure != nil || state == .saving
+        return WorkJob(
+            id: entry.id, recordingID: entry.recordingID, kind: entry.kind, origin: entry.origin, state: state, isNext: isNext,
+            isPausing: isRunning && entry.isPaused && !isFinal,
+            canPause: !entry.isPaused && !isFinal && !locked.contains(entry.id),
+            canDoNext: !isRunning && !isNext && !entry.isPaused && !isFinal && !locked.contains(entry.id) && need(of: entry) == nil,
+            pauseLosesProgress: isRunning && entry.kind == .speakers && !isFinal,
+            savedFraction: fractions[entry.id]
+        )
+    }
+
+    private func makeSnapshot() -> WorkSnapshot {
+        let order = inOrder
+        let next = nextID
+        let jobs = order.filter { $0.id == running?.id } + order.filter { $0.id != running?.id }
+            + entries.values.filter { $0.failure != nil }.sorted(by: WorkEntry.inOrder)
+        return WorkSnapshot(
+            jobs: jobs.map { shown($0, state: state(of: $0), isNext: $0.id == next) }, isLowPower: isLowPower, allowsLowPower: allowsLowPower,
+            isUnreadable: couldNotBeRead || transcriptionsAreUnreadable, hasSetAside: hasSetAside
+        )
+    }
+}
