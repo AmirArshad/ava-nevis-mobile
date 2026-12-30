@@ -27,6 +27,7 @@ enum EvenedSound {
     /// How far the loudest sample of a frame may come up, or has to come down. Below full scale.
     static let target: Float = 0.9
     /// 21.6 dB. Without a limit, silence would become noise and noise a storm.
+    /// Measured and left out: also keeping the background below a peak of 0.03. No sure gain, and Parakeet lost words.
     static let mostGain: Float = 12
     static let frame = AudioWindow.sampleRate / 8
     /// How many borders on each side are averaged.
