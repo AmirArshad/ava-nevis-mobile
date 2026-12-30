@@ -92,8 +92,15 @@ struct JobStore: Sendable {
         folder(id).appendingPathComponent(Self.windowPrefix + String(format: "%06d.json", index))
     }
 
-    func create(_ record: JobRecord) throws {
+    /// - Parameter old: The job whose finished transcript this one takes over. That one keeps it too.
+    func create(_ record: JobRecord, withResultOf old: UUID? = nil) throws {
         try FileManager.default.createDirectory(at: folder(record.id), withIntermediateDirectories: true)
+        if let old {
+            // Before `job.json`, so that a crash leaves garbage and the old job. A copy on the same
+            // volume takes no space, which is what was missing.
+            try FileManager.default.copyItem(at: result(old), to: result(record.id))
+            try DurableFile.sync(result(record.id))
+        }
         try save(record)
         try DurableFile.syncDirectory(root)
     }
@@ -171,6 +178,8 @@ struct JobStore: Sendable {
     func saveResult(_ transcript: Transcript, for id: UUID) throws {
         try DurableFile.writeAtomically(JSONEncoder().encode(transcript), to: result(id))
     }
+
+    func removeResult(_ id: UUID) { try? FileManager.default.removeItem(at: result(id)) }
 
     func result(for id: UUID) throws(NoAccess) -> Transcript? { try decoded(Transcript.self, at: result(id)) }
 }

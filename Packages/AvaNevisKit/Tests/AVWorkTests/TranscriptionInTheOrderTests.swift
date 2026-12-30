@@ -424,6 +424,72 @@ import Testing
         }
     }
 
+    enum After: CaseIterable { case retry, restart, asked, anotherLanguage, dismissed, dismissedAfterARestart, cancelled, deleted, deletedAfterARestart }
+
+    /// The transcript is finished and there is no space for it. The failure itself is small enough.
+    @Test(arguments: After.allCases) func aFullDiskKeepsAFinishedTranscript(_ after: After) async throws {
+        let root = folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var app = try await App(root)
+        app.refusesTranscripts = true
+        let id = try await app.record("a")
+        await app.transcription.resumePending()
+        func failure() async -> WorkJobID? {
+            let job = await app.jobs(.transcription).first
+            return if case .failed(let why)? = job?.state, why.code == TranscriptionFailureCode.saveFailed { job?.id } else { nil }
+        }
+        try await eventually("it fails") { await failure() != nil }
+        try await eventually("the library knows") { try await app.library.recording(id)?.transcription.failureCode == TranscriptionFailureCode.saveFailed }
+        #expect(app.jobFolders.count == 1)
+        #expect(await app.engine.windows.count == 3)
+
+        var windows = 0
+        switch after {
+        case .retry, .asked, .anotherLanguage:
+            // Not yet: it fails again and keeps it again.
+            for _ in 0..<2 {
+                let old = try #require(await failure())
+                try await app.queue.retry(old)
+                try await eventually("it fails again") { let new = await failure(); return new != nil && new != old }
+            }
+            #expect(app.jobFolders.count == 1)
+            app.refusesTranscripts = false
+            if after == .retry { try await app.queue.retry(try #require(await failure())) } else {
+                try await app.transcription.enqueue(id, request: TranscriptionRequest(engine: .parakeetV3, language: after == .asked ? "en" : "de"))
+            }
+            windows = after == .anotherLanguage ? 6 : 3
+        case .restart:
+            for _ in 0..<2 {
+                app = try await App(root)
+                #expect(await failure() != nil && app.jobFolders.count == 1)
+                #expect(app.meter.events.isEmpty)
+            }
+            try await app.queue.retry(try #require(await failure()))
+        case .dismissed, .dismissedAfterARestart, .cancelled:
+            if after == .dismissedAfterARestart { app = try await App(root) }
+            let job = try #require(await failure())
+            if after == .cancelled { try await app.queue.cancel(job) } else { try await app.queue.dismiss(job) }
+            #expect(app.jobFolders.isEmpty)
+        case .deleted, .deletedAfterARestart:
+            try await app.library.delete(id)
+            if after == .deletedAfterARestart { app = try await App(root) } else {
+                await app.transcription.dropJobIfDeleted(id)
+                await app.queue.recordingWasDeleted(id)
+            }
+            #expect(app.jobFolders.isEmpty)
+        }
+        switch after {
+        case .retry, .asked, .anotherLanguage, .restart:
+            try await app.isTranscribed(id)
+            #expect(await app.engine.windows.count == windows)
+            #expect(try await app.library.transcriptVersions(for: id).isEmpty)
+        default:
+            let next = try await App(root)
+            #expect(await next.jobs(.transcription).isEmpty && next.jobFolders.isEmpty)
+            #expect(next.meter.events.isEmpty)
+        }
+    }
+
     @Test func aFailureStaysOnTheListOverARestartAndCanBeTriedAgain() async throws {
         let root = folder()
         defer { try? FileManager.default.removeItem(at: root) }

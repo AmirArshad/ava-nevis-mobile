@@ -432,6 +432,42 @@ import Testing
         let queue = await world.launch()
         try await queue.enqueue(World.id, request: World.request)
         try await queue.waitForFailure(TranscriptionFailureCode.saveFailed)
+        // The finished transcript stays. Asked for again, it is only saved.
+        #expect(world.jobFolders.count == 1 && world.jobFolders.allSatisfy(BuildSeven.reads))
+        await world.library.setSaveBehaviour(.normal)
+        try await queue.enqueue(World.id, request: World.request)
+        try await queue.wait(for: .completed)
+        #expect(await world.engine.offsets.count == 1)
+        #expect(await world.library.saves.map(\.wordTexts) == [world.words.map(\.text)])
+        #expect(world.jobFolders.isEmpty)
+    }
+
+    /// Nor does the library take the failure: then it is told later, and the text stays all the same.
+    @Test(arguments: [false, true]) func aFullDiskThatTakesNothingAtAll(isDismissed: Bool) async throws {
+        let world = try World(seconds: 10)
+        try await world.add()
+        await world.library.setSaveBehaviour(.fail)
+        await world.library.setRefusesFailures(true)
+        let queue = await world.launch()
+        try await queue.enqueue(World.id, request: World.request)
+        let job = try #require(world.jobFolders.first.flatMap { UUID(uuidString: $0.lastPathComponent) })
+        try await queue.waitForFailure(TranscriptionFailureCode.saveFailed)
+        if isDismissed {
+            #expect(await queue.discard(WorkTicket(id: WorkJobID(rawValue: job), recordingID: World.id, kind: .transcription, origin: .person)))
+        }
+        #expect(world.jobFolders.count == 1)
+        await world.library.setRefusesFailures(false)
+        await world.library.setSaveBehaviour(.normal)
+        let next = await world.launch()
+        await next.resumePending()
+        guard case .failed(TranscriptionFailureCode.saveFailed, _)? = await world.library.status(World.id) else {
+            Issue.record("the library was not told")
+            return
+        }
+        #expect(world.jobFolders.count == (isDismissed ? 0 : 1))
+        try await next.enqueue(World.id, request: World.request)
+        try await next.wait(for: .completed)
+        #expect(await world.engine.offsets.count == (isDismissed ? 1 : 0))
         #expect(world.jobFolders.isEmpty)
     }
 

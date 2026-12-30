@@ -134,7 +134,7 @@ public protocol WorkPerformer: Sendable {
 
     /// Ends the job for good and drops what it has done so far. Its order file is gone already,
     /// except for a transcription: that is over once its own file says so, and `false` means that
-    /// it is too late or could not be written.
+    /// it is too late or could not be written. Also asked when a failed transcription is dismissed.
     func discard(_ job: WorkTicket) async -> Bool
 
     /// Whether a recording whose transcript has just been saved gets a job of this kind unasked:

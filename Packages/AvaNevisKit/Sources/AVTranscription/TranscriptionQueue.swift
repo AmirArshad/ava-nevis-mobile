@@ -76,6 +76,10 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
     /// Jobs that ended as failed while the library could not be told. The library
     /// still calls them pending, and they must not run again because of that.
     private var untold: [RecordingID: JobRecord] = [:]
+    /// Failed jobs whose transcript is finished and could not be saved. It stays in their folder, so
+    /// that trying again only saves it. It goes when the failure is dismissed, when something else
+    /// is asked for, and with the recording.
+    private var unsaved: [RecordingID: JobRecord] = [:]
     private var secondsSpent: [UUID: Int] = [:]
     private var startCounted: Set<UUID> = []
     /// Of the jobs that were read from disk.
@@ -247,7 +251,8 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
     /// A new job for a recording, in place of `existing`. Needs the ledger lock.
     private func replace(_ existing: JobRecord?, of id: RecordingID, with request: TranscriptionRequest) async throws(TranscriptionError) {
         let record = JobRecord(id: UUID(), recordingID: id, request: request, sequence: nextSequence())
-        do { try store.create(record) } catch {
+        let finished = unsaved[id].flatMap { $0.request.engine == request.engine && $0.request.language == request.language ? $0.id : nil }
+        do { try store.create(record, withResultOf: finished) } catch {
             store.remove(record.id)
             throw .engineFailed("Transcription could not be started. Check your free storage.")
         }
@@ -256,9 +261,16 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
             throw .engineFailed("The library could not be updated.")
         }
         if let existing { await forget(existing) }
-        if let old = untold.removeValue(forKey: id) { store.remove(old.id) }
+        removeEnded(id)
         jobs.append(record)
         await join(record)
+        // It needs the ledger lock too, so it comes after this.
+        if finished != nil { Task { await finishSaved() } }
+    }
+
+    /// What is left on disk of a job that failed. Needs the ledger lock.
+    private func removeEnded(_ id: RecordingID) {
+        for old in [untold.removeValue(forKey: id), unsaved.removeValue(forKey: id)] { if let old { store.remove(old.id) } }
     }
 
     /// The order gets it when its own file is on disk.
@@ -455,10 +467,9 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
         defer { unlockLedger() }
         guard await restoreJobs() else { return }
         guard let job = jobs.first(where: { $0.recordingID == id }) else {
-            if let old = untold[id], await isGone(id) {
-                untold[id] = nil
+            if untold[id] != nil || unsaved[id] != nil, await isGone(id) {
                 states[id] = nil
-                store.remove(old.id)
+                removeEnded(id)
             }
             return
         }
@@ -472,9 +483,9 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
         guard await restoreJobs() else { return }
         guard await isGone(id) else { return }
         if let job = jobs.first(where: { $0.recordingID == id }) { await dropNow(job) }
-        if let old = untold.removeValue(forKey: id) {
+        if untold[id] != nil || unsaved[id] != nil {
             states[id] = nil
-            store.remove(old.id)
+            removeEnded(id)
         }
     }
 
@@ -493,6 +504,7 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
             // Deleted while their jobs waited.
             let ids = Set(listed.map(\.id))
             for job in jobs where !ids.contains(job.recordingID) { await dropNow(job) }
+            for id in unsaved.keys where !ids.contains(id) { removeEnded(id) }
         }
         let recordings = listed ?? []
         for recording in recordings.sorted(by: { $0.date < $1.date }) {
@@ -593,7 +605,14 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
     public func discard(_ ticket: WorkTicket) async -> Bool {
         await lockLedger()
         defer { unlockLedger() }
-        guard await restoreJobs(), let job = job(ticket) else { return false }
+        guard await restoreJobs() else { return false }
+        guard let job = job(ticket) else {
+            guard let old = unsaved.values.first(where: { $0.id == ticket.id.rawValue }) else { return false }
+            unsaved[old.recordingID] = nil
+            // The library has yet to hear how it ended.
+            if untold[old.recordingID]?.id == old.id { store.removeResult(old.id) } else { store.remove(old.id) }
+            return true
+        }
         await end(job, code: TranscriptionFailureCode.cancelled, message: "Transcription was cancelled.")
         return true
     }
@@ -1112,17 +1131,19 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
             await forget(job, .done)
             return setState(.completed, for: job)
         }
+        let hasResult = (try? store.result(for: job.id)) != nil
         var record = job
         record.outcome = .failed(code: code, message: message)
         let kept = (try? store.save(record)) != nil
+        if code == TranscriptionFailureCode.saveFailed, hasResult { unsaved[job.recordingID] = record }
         // The job leaves the queue first, so the pump cannot go on with it.
         withdraw(job)
         await tellOrder(job, code, message)
         let told = await tellLibrary(record)
-        // Deleted in this moment. The job file has gone with it.
+        // Deleted in this moment.
         if told, await isGone(job.recordingID) {
             states[job.recordingID] = nil
-            return
+            return removeEnded(job.recordingID)
         }
         // Neither place took it. This launch knows, the next one cannot.
         let warning = kept || told ? "" : " This could not be saved. Check your free storage, or it may start again when the app is next opened."
@@ -1144,13 +1165,14 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
         do {
             try await library.markTranscriptionFailed(record.recordingID, code: code, message: message)
         } catch LibraryError.notFound {
-            // Deleted: there is nobody left to tell.
+            // Deleted: there is nobody left to tell, and nothing to save.
+            unsaved[record.recordingID] = nil
         } catch {
             untold[record.recordingID] = record
             return false
         }
         untold[record.recordingID] = nil
-        store.remove(record.id)
+        if unsaved[record.recordingID]?.id != record.id { store.remove(record.id) }
         // The transcript that was there stays, so speakers can be found in it now.
         await desk?.readinessChanged(.speakers)
         return true
@@ -1252,8 +1274,21 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
             if case .failed(let code, let message)? = record.outcome {
                 // The app ended before everybody knew. The order is reading its files now and writes
                 // it down. `resumePending` comes after that, tells the library and removes the job.
+                var isTold = false
+                if code == TranscriptionFailureCode.saveFailed, job.result != nil {
+                    // On a read error it is kept: the library may be readable later.
+                    if let recording = try? await library.recording(record.recordingID) {
+                        // There is a transcript in the end.
+                        if recording.transcription == .completed {
+                            store.remove(record.id)
+                            continue
+                        }
+                        isTold = recording.transcription != .pending
+                    }
+                    unsaved[record.recordingID] = record
+                }
                 await tellOrder(record, code, message)
-                untold[record.recordingID] = record
+                if !isTold { untold[record.recordingID] = record }
                 continue
             }
             // On a read error the job is kept: the library may be readable later.

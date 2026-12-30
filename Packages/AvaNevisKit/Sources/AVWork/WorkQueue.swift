@@ -333,7 +333,13 @@ public actor WorkQueue: WorkDesk {
     }
 
     public func dismiss(_ id: WorkJobID) async throws(WorkQueueError) {
-        guard entries[id]?.failure != nil else { throw .notThere }
+        guard let entry = entries[id], entry.failure != nil else { throw .notThere }
+        if entry.kind == .transcription {
+            // Its service can still have the finished text. First, so that an end of the app in
+            // between leaves a row and not a text that nobody can remove.
+            _ = await performers[.transcription]?.discard(entry.ticket)
+            guard entries[id]?.failure != nil else { throw .notThere }
+        }
         do { try store.remove(id) } catch { throw .notSaved }
         forget(id)
         await changed()
