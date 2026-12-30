@@ -46,6 +46,13 @@ final class FirstLaunchModel {
         if hasProposed, draft != preferences.languages { preferences.languages = draft }
     }
 
+    /// A model taken after its download was agreed to, which may be after this page was left:
+    /// it goes to what was kept then, too.
+    func use(_ engine: EngineID, for language: String) {
+        draft.choose(engine, for: language, table: preferences.table)
+        preferences.languages.choose(engine, for: language, table: preferences.table)
+    }
+
     /// Finishes from any step. What was not answered stays open in Settings.
     func finish() {
         guard !preferences.firstLaunchDone else { return }
@@ -202,43 +209,20 @@ private struct LanguagesStep: View {
     @Environment(SettingsDependencies.self) private var dependencies
     @Environment(AppPreferences.self) private var preferences
     @State private var assets = AssetStates()
-    @State private var setUp: Download?
-
-    private struct Download: Identifiable {
-        var asset: SpeechAsset
-        var languages: [String]
-        var id: SpeechAsset { asset }
-    }
-
-    private var needed: [(asset: SpeechAsset, languages: [String])] {
-        LanguageDownloads.needed(model.draft, table: preferences.table)
-    }
 
     var body: some View {
-        let table = preferences.table
+        let needed = LanguageDownloads.needed(model.draft, table: preferences.table).map(\.asset)
         let device = SettingsDependencies.deviceName
         Form {
             Group {
                 LanguageSections(
-                    settings: $model.draft, table: table, title: String(localized: "Which languages do you speak?"),
-                    introduction: String(localized: "Transcription runs on this \(device).")
+                    settings: $model.draft, assets: assets, title: String(localized: "Which languages do you speak?"),
+                    introduction: String(localized: "Transcription runs on this \(device)."),
+                    facts: needed.isEmpty ? [] : [String(localized: "Nothing is downloaded until you agree to it.")],
+                    // The languages are kept only once a download is agreed to.
+                    onAgree: { model.keepLanguages() },
+                    onUse: { model.use($0, for: $1) }
                 )
-                if !needed.isEmpty {
-                    Section {
-                        ForEach(needed, id: \.asset) { download in
-                            Button {
-                                // The languages are kept only once the download is agreed to.
-                                setUp = Download(asset: download.asset, languages: download.languages)
-                            } label: {
-                                AssetRow(asset: download.asset, languages: download.languages, assets: assets)
-                            }
-                        }
-                    } header: {
-                        Text("Downloads").foregroundStyle(AvaTheme.secondary)
-                    } footer: {
-                        Text("Nothing is downloaded until you agree to it.").foregroundStyle(AvaTheme.secondary)
-                    }
-                }
             }
             .listRowBackground(AvaTheme.surface)
         }
@@ -249,13 +233,7 @@ private struct LanguagesStep: View {
             await preferences.readSystemLanguages(services.transcription)
             model.propose()
         }
-        .task(id: needed.map(\.asset)) { await assets.follow(needed.map(\.asset), services: services, speech: dependencies.speech) }
-        .sheet(item: $setUp) { download in
-            NavigationStack {
-                SpeechAssetScreen(asset: download.asset, languages: download.languages, onAgree: { model.keepLanguages() })
-                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { setUp = nil } } }
-            }
-        }
+        .task(id: needed) { await assets.follow(needed, services: services, speech: dependencies.speech) }
         .skipButton(model)
         .stepButton("Done") {
             model.keepLanguages()
