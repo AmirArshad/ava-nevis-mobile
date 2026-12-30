@@ -336,7 +336,7 @@ final class NeedsAttentionModel {
             settle(id, .recovered(recording))
             // The engine chosen when it was recorded, if there was one.
             _ = await TranscriptionHandoff(library: services.library, transcription: services.transcription)
-                .run(recording.recordingID)
+                .run(recording.recordingID, origin: .person)
             await load()
         } catch {
             await failed(id, error, during: .recover)

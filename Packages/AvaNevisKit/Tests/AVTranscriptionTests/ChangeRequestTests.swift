@@ -138,7 +138,7 @@ import Testing
         } else {
             try await queue.wait(for: .waiting(.needsModelSetup))
         }
-        #expect(try await queue.enqueuePending(World.id, request: english) == german)
+        #expect(try await queue.enqueuePending(World.id, request: english, origin: .person) == german)
         #expect(world.jobFolders.count == 1)
         #expect(try await world.library.recording(World.id)?.transcriptionRequest == german)
         await world.other.endHangs()
@@ -149,11 +149,11 @@ import Testing
         try await pending(world)
         try await world.library.markTranscriptionPending(World.id, request: german)
         let queue = await world.launch()
-        #expect(try await queue.enqueuePending(World.id, request: english) == german)
+        #expect(try await queue.enqueuePending(World.id, request: english, origin: .person) == german)
         try await queue.wait(for: .completed)
         #expect(await world.library.saves.map(\.language) == ["de"])
         // Handed over by two at once: the second comes when all is done.
-        _ = try await queue.enqueuePending(World.id, request: english)
+        _ = try await queue.enqueuePending(World.id, request: english, origin: .person)
         #expect(world.jobFolders.isEmpty)
         #expect(await world.library.saves.count == 1)
     }
@@ -164,7 +164,7 @@ import Testing
         let kept = TranscriptionRequest(engine: .unassigned, language: "xx")
         try await world.library.markTranscriptionPending(World.id, request: kept)
         let queue = await world.launch()
-        #expect(try await queue.enqueuePending(World.id, request: english) == kept)
+        #expect(try await queue.enqueuePending(World.id, request: english, origin: .person) == kept)
         #expect(world.jobFolders.isEmpty)
     }
 
@@ -180,7 +180,7 @@ import Testing
         await world.outstanding.set(german)
         let queue = await world.launch()
         if way == "handed over" {
-            #expect(try await queue.enqueuePending(World.id, request: english) == german)
+            #expect(try await queue.enqueuePending(World.id, request: english, origin: .person) == german)
         } else {
             await queue.resumePending()
         }
@@ -196,7 +196,7 @@ import Testing
         let queue = await world.launch { $0.available = .needsSetup }
         try await queue.enqueue(World.id, request: english)
         await world.outstanding.set(german)
-        #expect(try await queue.enqueuePending(World.id, request: english) == german)
+        #expect(try await queue.enqueuePending(World.id, request: english, origin: .person) == german)
         try await queue.wait(for: .completed)
         #expect(await world.library.saves.map(\.language) == ["de"])
     }
@@ -210,7 +210,7 @@ import Testing
         await world.outstanding.set(german)
         let french = TranscriptionRequest(engine: english.engine, language: "fr")
         #expect(try await queue.change(World.id, to: french))
-        #expect(try await queue.enqueuePending(World.id, request: english) == french)
+        #expect(try await queue.enqueuePending(World.id, request: english, origin: .person) == french)
         #expect(try await world.library.recording(World.id)?.transcriptionRequest == french)
     }
 
@@ -224,7 +224,7 @@ import Testing
         let request = TranscriptionRequest(engine: english.engine, language: language)
         try await queue.enqueue(World.id, request: request)
         #expect(await world.outstanding.taken == [german])
-        #expect(try await queue.enqueuePending(World.id, request: english) == request)
+        #expect(try await queue.enqueuePending(World.id, request: english, origin: .person) == request)
         #expect(try await world.library.recording(World.id)?.transcriptionRequest == request)
     }
 

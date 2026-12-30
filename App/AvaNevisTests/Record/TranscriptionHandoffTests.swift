@@ -9,7 +9,7 @@ import Testing
     private let parakeet = TranscriptionRequest(engine: .parakeetV3, language: "de")
 
     private func run(_ saved: Recording?, options: RecordingOptions? = nil) async -> TranscriptionOutcome {
-        await TranscriptionHandoff(library: LibraryDouble(saved.map { [$0] } ?? []), transcription: queue).run(id, options: options)
+        await TranscriptionHandoff(library: LibraryDouble(saved.map { [$0] } ?? []), transcription: queue).run(id, options: options, origin: .person)
     }
 
     @Test func theSavedRecordingDecidesNotTheOptions() async {
@@ -93,7 +93,7 @@ import Testing
             let shown = Shown()
             await queue.set(.waiting(.queued))
             let watch = await TranscriptionHandoff(library: library, transcription: queue)
-                .follow(id, options: nil) { shown.outcomes.append($0) }
+                .follow(id, options: nil, origin: .person) { shown.outcomes.append($0) }
             #expect(shown.outcomes == [.queued(engine: "Parakeet v3", state: .waiting(.queued))])
             queue.updates.send(.init(recordingID: RecordingID("b"), engine: .parakeetV3, state: .completed))
             await queue.set(.completed)
@@ -110,7 +110,7 @@ import Testing
         final class Shown { var outcomes: [TranscriptionOutcome] = [] }
         let shown = Shown()
         let watch = try #require(await TranscriptionHandoff(library: LibraryDouble([sample("a", request: parakeet)]), transcription: queue)
-            .follow(id, options: nil) { shown.outcomes.append($0) })
+            .follow(id, options: nil, origin: .person) { shown.outcomes.append($0) })
         func send(_ state: TranscriptionJobState) async {
             await queue.set(state)
             queue.updates.send(.init(recordingID: id, engine: .parakeetV3, state: state))
@@ -131,7 +131,7 @@ import Testing
         final class Shown { var outcomes: [TranscriptionOutcome] = [] }
         let shown = Shown()
         let watch = try #require(await TranscriptionHandoff(library: LibraryDouble([sample("a", request: parakeet)]), transcription: queue)
-            .follow(id, options: nil) { shown.outcomes.append($0) })
+            .follow(id, options: nil, origin: .person) { shown.outcomes.append($0) })
         // The queue still says that the job waits.
         queue.updates.send(.init(recordingID: id, engine: .parakeetV3, state: .completed))
         let failed = TranscriptionJobState.failed(code: "X", message: "No.")
@@ -147,7 +147,7 @@ import Testing
         let shown = Shown()
         await queue.set(.completed)
         let watch = await TranscriptionHandoff(library: LibraryDouble([sample("a", request: parakeet)]), transcription: queue)
-            .follow(id, options: nil) { shown.outcomes.append($0) }
+            .follow(id, options: nil, origin: .person) { shown.outcomes.append($0) }
         #expect(watch == nil)
         #expect(shown.outcomes == [.queued(engine: "Parakeet v3", state: .completed)])
     }

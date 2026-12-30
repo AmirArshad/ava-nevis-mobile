@@ -37,7 +37,7 @@ struct AppRecordingActions: AVIntents.RecordingActions {
         self.init(
             recorder: services.recorder, requests: requests,
             queueTranscription: { [library = services.library, transcription = services.transcription] stopped in
-                _ = await TranscriptionHandoff(library: library, transcription: transcription).run(stopped.recordingID)
+                _ = await TranscriptionHandoff(library: library, transcription: transcription).run(stopped.recordingID, origin: .person)
             }
         )
     }

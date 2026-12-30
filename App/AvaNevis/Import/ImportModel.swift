@@ -426,7 +426,7 @@ final class ImportModel {
         // On its own: the import may have been cancelled too late, or the next file be chosen
         // already, and the recording is still handed over.
         let watch = await Task {
-            await handoff.follow(id, options: options) { self.setOutcome($0, for: id) }
+            await handoff.follow(id, options: options, origin: .person) { self.setOutcome($0, for: id) }
         }.value
         if isShowing(id) { jobWatch = watch } else { watch?.cancel() }
     }

@@ -189,6 +189,7 @@ import os
         #expect(bench.saved?.duration == 65)
         #expect(bench.saved?.transcription == .queued(engine: "Parakeet v3", state: .waiting(.queued)))
         #expect(await bench.queue.enqueued == [RecordingID("20261225_120000")])
+        #expect(await bench.queue.origins == [.person])
         #expect(await bench.queue.requests == [TranscriptionRequest(engine: .parakeetV3)])
 
         bench.queue.updates.send(.init(recordingID: RecordingID("20261225_120000"), engine: .parakeetV3, state: .running(fraction: 0.2)))
@@ -428,6 +429,7 @@ import os
         await bench.recorder.set(.idle)
         bench.recorder.events.send(.endedEarly(ended))
         #expect(await eventually { bench.saved?.endReason == .inputLost })
+        #expect(await eventually { await bench.queue.origins == [.automatic] })
     }
 
     @Test func anEarlyEndThatWasNotSavedSaysWhetherItCanBeRecovered() async {
@@ -562,6 +564,7 @@ import os
         #expect(alerted.first == .init(title: "Recording ended early and was saved", body: "The microphone was lost and could not be reopened."))
         #expect(alerted.count == 4 && !alerted.contains { ($0.title + $0.body).contains("Salary") })
         #expect(await bench.queue.enqueued == [id], "with the engine saved in the recording, not today's choice")
+        #expect(await bench.queue.origins == [.automatic], "nobody did anything")
     }
 }
 

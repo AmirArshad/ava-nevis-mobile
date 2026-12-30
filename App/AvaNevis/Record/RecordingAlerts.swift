@@ -121,7 +121,7 @@ final class RecordingAlerts {
         }
         if case .endedEarly(let recording) = event {
             _ = await TranscriptionHandoff(library: services.library, transcription: services.transcription)
-                .run(recording.recordingID)
+                .run(recording.recordingID, origin: .automatic)
         }
     }
 }

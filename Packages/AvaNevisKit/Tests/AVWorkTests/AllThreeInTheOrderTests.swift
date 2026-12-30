@@ -406,6 +406,23 @@ import Testing
         await app.writer.set { $0.error = trouble.map { $0 == .damaged ? .unusable : .busy } }
     }
 
+    /// A recording that ended by itself is handed over by the app, and nobody did anything.
+    @Test(arguments: [true, false]) func onlyWhatThePersonDidAsksForTimeAfterLeaving(byPerson: Bool) async throws {
+        let root = folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = try await App(root, isAutomatic: false, rules: .allProved)
+        let id = try await app.record("a")
+        await app.engine.set { $0.isHeld = true }
+        for _ in 0..<2 { _ = try await app.transcription.enqueuePending(id, request: nil, origin: byPerson ? .person : .automatic) }
+        try await eventually("it runs") { await app.engine.windows.count == 1 }
+        if byPerson { try await eventually("it is asked for") { app.system.runs.count == 1 } } else {
+            for _ in 0..<50 { await Task.yield() }
+            #expect(app.system.runs.isEmpty)
+        }
+        await app.engine.set { $0.isHeld = false }
+        try await app.isDone()
+    }
+
     // MARK: Memory
 
     /// Each stops where it may. Then no kind loads for a while, whoever is next.

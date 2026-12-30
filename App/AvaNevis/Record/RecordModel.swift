@@ -734,7 +734,8 @@ final class RecordModel {
         // A language chosen while it was being saved goes first, so the old one is never asked.
         if let session = lastSession.sessionID { await lateLanguages[session]?.value }
         let id = recording.recordingID
-        let watch = await handoff.follow(id, options: options) { [weak self] in self?.setOutcome($0, for: id) }
+        let origin: WorkOrigin = recording.endReason == .stopped ? .person : .automatic
+        let watch = await handoff.follow(id, options: options, origin: origin) { [weak self] in self?.setOutcome($0, for: id) }
         // The notice can be gone by now.
         if isShowing(id) { jobWatch = watch } else { watch?.cancel() }
     }

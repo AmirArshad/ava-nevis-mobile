@@ -113,9 +113,11 @@ public protocol TranscriptionService: Sendable {
     /// For everything that hands a saved recording over by itself. Queues what the recording
     /// asks for now, and leaves a job that is there, or a recording that is done, alone.
     /// - Parameter request: what the caller believes. The recording's own counts when it differs.
+    /// - Parameter origin: `person` only after a Stop, an import or another act of the person. Only then
+    ///   may the system be asked for time after the app is left.
     /// - Returns: what was asked for in the end. Nothing was queued for `nil` and
     ///   `EngineID.unassigned`.
-    func enqueuePending(_ id: RecordingID, request: TranscriptionRequest?) async throws(TranscriptionError) -> TranscriptionRequest?
+    func enqueuePending(_ id: RecordingID, request: TranscriptionRequest?, origin: WorkOrigin) async throws(TranscriptionError) -> TranscriptionRequest?
 
     /// Asks something else for a recording whose transcription has not started, also after a
     /// relaunch and while it waits for a download. `false`: it has started or is done, and
@@ -152,7 +154,7 @@ public protocol TranscriptionService: Sendable {
 
 public extension TranscriptionService {
     /// For doubles without a queue of their own, as the next one.
-    func enqueuePending(_ id: RecordingID, request: TranscriptionRequest?) async throws(TranscriptionError) -> TranscriptionRequest? {
+    func enqueuePending(_ id: RecordingID, request: TranscriptionRequest?, origin: WorkOrigin) async throws(TranscriptionError) -> TranscriptionRequest? {
         if let request, request.engine != .unassigned { try await enqueue(id, request: request) }
         return request
     }

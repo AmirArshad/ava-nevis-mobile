@@ -9,10 +9,12 @@ struct TranscriptionHandoff: Sendable {
     /// - Parameter options: what the recording was started with, when known. The
     ///   saved recording says the same and is asked first, because the recording
     ///   may have been started by another window or an earlier launch.
+    /// - Parameter origin: `person` after a Stop, an import or a recovery. Not when the recording ended by
+    ///   itself: only what a person did may go on after the app is left.
     ///
     /// Asking twice for the same recording and engine is harmless: the queue keeps
     /// one job.
-    func run(_ id: RecordingID, options: RecordingOptions? = nil) async -> TranscriptionOutcome {
+    func run(_ id: RecordingID, options: RecordingOptions? = nil, origin: WorkOrigin) async -> TranscriptionOutcome {
         let audioOnly: Bool
         let request: TranscriptionRequest?
         if let recording = try? await library.recording(id) {
@@ -28,7 +30,7 @@ struct TranscriptionHandoff: Sendable {
         let queued: TranscriptionRequest?
         do {
             // Also without an engine: a language may have been chosen since.
-            queued = try await transcription.enqueuePending(id, request: request)
+            queued = try await transcription.enqueuePending(id, request: request, origin: origin)
         } catch {
             var engine = request?.engine ?? .unassigned
             if case .engineUnavailable(let refused, _) = error { engine = refused }
@@ -43,11 +45,11 @@ struct TranscriptionHandoff: Sendable {
     /// A failed job is followed on: the user can try again in Library. `nil` when there is
     /// nothing to follow: no job was queued, or it has completed already.
     @MainActor func follow(
-        _ id: RecordingID, options: RecordingOptions?, show: @escaping @MainActor (TranscriptionOutcome) -> Void
+        _ id: RecordingID, options: RecordingOptions?, origin: WorkOrigin, show: @escaping @MainActor (TranscriptionOutcome) -> Void
     ) async -> Task<Void, Never>? {
         // Before the job exists, so that none of its states is missed.
         let updates = await transcription.jobUpdates()
-        let first = await run(id, options: options)
+        let first = await run(id, options: options, origin: origin)
         guard case .queued(let engine, let state) = first else {
             show(first)
             return nil

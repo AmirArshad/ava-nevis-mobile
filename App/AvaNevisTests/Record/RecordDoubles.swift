@@ -215,6 +215,8 @@ extension KeptCapture {
 actor RecordingQueue: TranscriptionService {
     private(set) var enqueued: [RecordingID] = []
     private(set) var requests: [TranscriptionRequest] = []
+    /// Of what was handed over.
+    private(set) var origins: [WorkOrigin] = []
     private var error: TranscriptionError?
     private var available = EngineAvailability.ready
     nonisolated let updates = Broadcaster<TranscriptionJobUpdate>()
@@ -226,7 +228,8 @@ actor RecordingQueue: TranscriptionService {
     /// What the queue knows to be the newest request, when it is not the one it is given.
     private var newest: TranscriptionRequest?
     func set(newest: TranscriptionRequest?) { self.newest = newest }
-    func enqueuePending(_ id: RecordingID, request: TranscriptionRequest?) async throws(TranscriptionError) -> TranscriptionRequest? {
+    func enqueuePending(_ id: RecordingID, request: TranscriptionRequest?, origin: WorkOrigin) async throws(TranscriptionError) -> TranscriptionRequest? {
+        origins.append(origin)
         let request = newest ?? request
         if let request, request.engine != .unassigned { try await enqueue(id, request: request) }
         return request

@@ -155,7 +155,7 @@ enum BuildSeven {
         await world.desk.setAppActive(true)
         await queue.resumePending()
         await #expect(throws: TranscriptionError.self) { try await queue.enqueue(withoutJob, request: World.request) }
-        await #expect(throws: TranscriptionError.self) { try await queue.enqueuePending(withoutJob, request: World.request) }
+        await #expect(throws: TranscriptionError.self) { try await queue.enqueuePending(withoutJob, request: World.request, origin: .person) }
         await #expect(throws: TranscriptionError.self) { try await queue.change(withoutJob, to: World.request) }
         await queue.cancel(World.id)
         await queue.dropJobIfDeleted(World.id)

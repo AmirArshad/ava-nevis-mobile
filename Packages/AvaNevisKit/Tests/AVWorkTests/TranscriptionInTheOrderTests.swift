@@ -354,7 +354,7 @@ import Testing
         await app.transcription.dropJobIfDeleted(deleted)
         let request = TranscriptionRequest(engine: .parakeetV3, language: "de")
         await #expect(throws: TranscriptionError.self) { try await app.transcription.enqueue(new, request: request) }
-        await #expect(throws: TranscriptionError.self) { try await app.transcription.enqueuePending(new, request: nil) }
+        await #expect(throws: TranscriptionError.self) { try await app.transcription.enqueuePending(new, request: nil, origin: .person) }
         await #expect(throws: TranscriptionError.self) { try await app.transcription.change(waiting, to: request) }
         await app.setActive(false)
         await app.setActive(true)

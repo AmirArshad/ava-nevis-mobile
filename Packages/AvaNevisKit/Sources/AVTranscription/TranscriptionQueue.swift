@@ -245,13 +245,13 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
             await wasAskedFor(existing)
             await readinessChanged()
         } else {
-            try await replace(existing, of: id, with: request)
+            try await replace(existing, of: id, with: request, .person)
         }
         if let older { await outstanding?.took(older, for: id) }
     }
 
     /// A new job for a recording, in place of `existing`. Needs the ledger lock.
-    private func replace(_ existing: JobRecord?, of id: RecordingID, with request: TranscriptionRequest) async throws(TranscriptionError) {
+    private func replace(_ existing: JobRecord?, of id: RecordingID, with request: TranscriptionRequest, _ origin: WorkOrigin) async throws(TranscriptionError) {
         let record = JobRecord(id: UUID(), recordingID: id, request: request, sequence: nextSequence())
         let finished = unsaved[id].flatMap { $0.request.engine == request.engine && $0.request.language == request.language ? $0.id : nil }
         do { try store.create(record, withResultOf: finished) } catch {
@@ -266,7 +266,7 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
         removeEnded(id)
         jobs.append(record)
         await join(record)
-        await wasAskedFor(record)
+        if origin == .person { await wasAskedFor(record) }
         // It needs the ledger lock too, so it comes after this.
         if finished != nil { Task { await finishSaved() } }
     }
@@ -292,13 +292,13 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
 
     private func readinessChanged() async { await desk?.readinessChanged(.transcription) }
 
-    public func enqueuePending(_ id: RecordingID, request: TranscriptionRequest?) async throws(TranscriptionError) -> TranscriptionRequest? {
+    public func enqueuePending(_ id: RecordingID, request: TranscriptionRequest?, origin: WorkOrigin) async throws(TranscriptionError) -> TranscriptionRequest? {
         var request = request
         while true {
             let availability: EngineAvailability = if let request, request.engine != .unassigned {
                 await availability(of: request.engine, language: request.language)
             } else { .ready }
-            let now = try await handOver(id, believing: request, availability)
+            let now = try await handOver(id, believing: request, availability, origin)
             if now.isSettled { return now.request }
             // It asks for something else by now, and that has to be looked at first.
             request = now.request
@@ -308,7 +308,7 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
     /// One look under the ledger lock. Not settled: the recording asks for another request than
     /// the one whose `availability` is known, and nothing was done.
     private func handOver(
-        _ id: RecordingID, believing request: TranscriptionRequest?, _ availability: EngineAvailability
+        _ id: RecordingID, believing request: TranscriptionRequest?, _ availability: EngineAvailability, _ origin: WorkOrigin
     ) async throws(TranscriptionError) -> (request: TranscriptionRequest?, isSettled: Bool) {
         try await requireOrder()
         await lockLedger()
@@ -317,11 +317,11 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
         let recording = try await listed(id)
         guard !recording.audioOnly else { throw .audioOnlyRecording }
         if let existing = jobs.first(where: { $0.recordingID == id }) {
-            if try !hasStarted(existing), let wanted = await outstandingRequest(for: recording), try await put(wanted, on: recording) {
+            if try !hasStarted(existing), let wanted = await outstandingRequest(for: recording), try await put(wanted, on: recording, origin) {
                 await outstanding?.took(wanted, for: id)
                 return (wanted, true)
             }
-            await wasAskedFor(existing)
+            if origin == .person { await wasAskedFor(existing) }
             await readinessChanged()
             return (existing.request, true)
         }
@@ -335,7 +335,7 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
         case .unsupportedLanguage, .unsupportedDevice: throw .engineUnavailable(wanted.engine, availability)
         }
         try await checkAnswer(wanted, for: id)
-        _ = try await put(wanted, on: recording)
+        _ = try await put(wanted, on: recording, origin)
         if late != nil { await outstanding?.took(wanted, for: id) }
         return (wanted, true)
     }
@@ -383,7 +383,7 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
         // A later choice is in place, and this one is over.
         guard turn > takenTurns[id, default: 0] else { return true }
         try await requireJobs()
-        guard try await put(request, on: try await listed(id)) else { return false }
+        guard try await put(request, on: try await listed(id), .person) else { return false }
         takenTurns[id] = turn
         if let older { await outstanding?.took(older, for: id) }
         return true
@@ -403,7 +403,7 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
 
     /// Gives a recording that has not started another request. `false`: it has, or it is done.
     /// Needs the ledger lock.
-    private func put(_ request: TranscriptionRequest, on recording: Recording) async throws(TranscriptionError) -> Bool {
+    private func put(_ request: TranscriptionRequest, on recording: Recording, _ origin: WorkOrigin) async throws(TranscriptionError) -> Bool {
         let id = recording.id
         var request = request
         if recording.audioOnly {
@@ -426,7 +426,7 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
             }
             do { try await library.markTranscriptionPending(id, request: request) } catch { throw .engineFailed("The library could not be updated.") }
         } else if existing?.request != request {
-            try await replace(existing, of: id, with: request)
+            try await replace(existing, of: id, with: request, origin)
         }
         return true
     }
