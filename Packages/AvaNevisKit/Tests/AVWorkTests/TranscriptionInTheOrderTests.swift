@@ -266,6 +266,30 @@ import Testing
         #expect(await app.engine.windows.count == (restarts ? 0 : 3))
     }
 
+    /// The person comes back with some space made, and nothing else is there to do.
+    @Test func theSpeakersAreAskedForAgainWhenTheAppIsOpened() async throws {
+        let root = folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = try await App(root)
+        await app.engine.set { $0.isHeld = true }
+        let id = try await app.record("a")
+        await app.transcription.resumePending()
+        try await eventually("a window runs") { await app.engine.windows.count == 1 }
+        app.isFull = true
+        await app.engine.set { $0.isHeld = false }
+        try await eventually("there is a transcript") { try await app.library.recording(id)?.transcription == .completed }
+        try await app.isIdle()
+        for isFull in [true, false] {
+            app.isFull = isFull
+            await app.setActive(false)
+            await app.setActive(true)
+            if isFull { #expect(app.jobFolders.count == 1) }
+        }
+        try await app.isTranscribed(id)
+        #expect(await app.jobs(.speakers).map(\.recordingID) == [id])
+        #expect(await app.engine.windows.count == 3)
+    }
+
     /// Whoever asks, nothing is recovered, made or removed until the order could be read as well.
     /// Then it all goes on by itself.
     @Test func anOrderThatCannotBeReadStopsTheRecovery() async throws {

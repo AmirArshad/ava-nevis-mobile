@@ -87,6 +87,8 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
     private var tellingAccess: Task<Void, Never>?
     /// `resumePending` was asked for while the order could not be read.
     private var owesRecovery = false
+    /// A transcript is saved, and the speakers' job for it could not be written.
+    private var owesSpeakers = false
     private var lastSequence = 0
     /// Choices of the person are counted when they are made, and an answer of an engine can hold
     /// one up. The latest that was taken for a recording.
@@ -522,7 +524,9 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
     /// On screen the iPhone is unlocked, so what was refused before can be read. Who may run is
     /// told to the order, not here.
     public func setAppActive(_ active: Bool) async {
-        if active, hasNoAccess { Task { await resumePending() } }
+        guard active else { return }
+        // Nothing else may be there to do that would try the speakers' job again.
+        if hasNoAccess { Task { await resumePending() } } else if owesSpeakers { Task { await finishSaved() } }
     }
 
     public func jobState(for id: RecordingID) async -> TranscriptionJobState? { states[id]?.state }
@@ -983,6 +987,7 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
     /// Transcripts that are finished and not saved, or saved while the speakers' job could not be
     /// written. They wait for no turn and no model.
     private func finishSaved() async {
+        owesSpeakers = false
         for job in jobs where job.id != runningJob {
             do throws(NoAccess) {
                 if let transcript = try store.result(for: job.id) { _ = await finish(job, transcript) }
@@ -1022,6 +1027,7 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
         // The speakers' job is on disk before this one goes. If it cannot be written, this one
         // stays, saved as it is, and tells of it again later.
         guard await desk?.transcriptWasSaved(for: job.recordingID) ?? false else {
+            owesSpeakers = true
             setState(.completed, for: job)
             await readinessChanged()
             return .notReady(.saved)
