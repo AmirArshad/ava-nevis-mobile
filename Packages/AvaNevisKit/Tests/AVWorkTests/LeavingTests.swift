@@ -616,6 +616,27 @@ extension OffScreenRules {
         #expect(world.state.saved.contains { $0.job == job })
     }
 
+    /// The error belongs to the time off screen, also when the app is opened before it arrives.
+    /// On screen the same error counts.
+    @Test(arguments: [true, false]) func aFailureThatArrivesAfterTheReturnIsNone(itComesAgain: Bool) async throws {
+        let launch = await launch()
+        let (job, _) = try await away(launch, .summary)
+        let performed = await launch.summary.performed.count
+        await launch.queue.setAppActive(true)
+        #expect(await launch.queue.isFailureOfLeaving(job))
+        await launch.summary.set { $0.failure = WorkFailure(code: "x", remedy: .retry) }
+        if itComesAgain {
+            await hold(launch, false)
+            try await eventually("it fails") { await launch.state(job) == .failed(WorkFailure(code: "x", remedy: .retry)) }
+            #expect(await launch.summary.performed.count == performed + 1)
+        } else {
+            await launch.summary.set { $0.failure = nil }
+            await hold(launch, false)
+            try await launch.isDone()
+            #expect(world.state.saved.contains { $0.job == job })
+        }
+    }
+
     /// It is tried on screen next. Off screen it could be taken away again and again.
     @Test func whatFailedOffScreenIsNotTriedThereAgain() async throws {
         let launch = await launch()

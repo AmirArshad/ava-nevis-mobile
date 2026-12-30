@@ -206,8 +206,8 @@ public protocol WorkDesk: WorkQueueService, AnyObject {
     /// its own file. `engine`: the one that loads, whatever was said before.
     func willLoad(_ id: WorkJobID, with engine: WorkEngine?) async -> Bool
     /// The engine of the running job failed in a way that the system can have caused. Not to be asked
-    /// about damaged files or an answer without sense. `true`: the app is not on screen, where the system
-    /// can take away the chip that the engine works on. Then that says nothing about the job: the turn
+    /// about damaged files or an answer without sense. `true`: the app was not on screen at some moment
+    /// since the last piece, and there the system can take away the chip that the engine works on. Then that says nothing about the job: the turn
     /// ends without a failure, and the job goes on when the app is opened again. It does not work off
     /// screen any more before a piece of it was saved on screen.
     func isFailureOfLeaving(_ id: WorkJobID) async -> Bool

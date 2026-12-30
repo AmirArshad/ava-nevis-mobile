@@ -43,6 +43,8 @@ public actor WorkQueue: WorkDesk {
         var interruption: WorkInterruption?
         /// Models can have changed since it was asked whether it is ready.
         var readinessIsOld = false
+        /// The app was not on screen at some moment since the last piece.
+        var wasOffScreen: Bool
     }
 
     private struct Kept {
@@ -265,6 +267,7 @@ public actor WorkQueue: WorkDesk {
     public func setAppActive(_ active: Bool) async {
         guard active != isActive else { return }
         isActive = active
+        if !active { running?.wasOffScreen = true }
         awayPause?.cancel()
         (awayPause, awayTooLong) = (nil, false)
         // Nothing can be asked of the system any more for what the person did before.
@@ -513,8 +516,10 @@ public actor WorkQueue: WorkDesk {
     }
 
     public func isFailureOfLeaving(_ id: WorkJobID) async -> Bool {
-        guard !isActive, running?.id == id, entries[id]?.failure == nil, entries[id] != nil,
+        guard running?.id == id, running?.wasOffScreen == true, entries[id]?.failure == nil, entries[id] != nil,
               engines[id].map(rules.canBeTakenAway) != false else { return false }
+        // Opened before the error arrived: the next turn begins on screen, and there an error counts.
+        guard !isActive else { return true }
         failedOffScreen.insert(id)
         // The others would only find out the same.
         for other in run?.unfinished ?? [] where engines[other] == engines[id] { stopped[other] = .endedBySystem }
@@ -546,6 +551,7 @@ public actor WorkQueue: WorkDesk {
     public func savedPiece(of id: WorkJobID, fraction: Double?) async {
         guard running?.id == id else { return }
         running?.pieces += 1
+        running?.wasOffScreen = !isActive
         fractions[id] = fraction
         if isActive { failedOffScreen.remove(id) }
         resetStarts(id)
@@ -555,6 +561,7 @@ public actor WorkQueue: WorkDesk {
     public func finishedPiece(of id: WorkJobID, fraction: Double?) async {
         guard running?.id == id else { return }
         running?.pieces += 1
+        running?.wasOffScreen = !isActive
         await report(id, .running(fraction: fraction))
     }
 
@@ -941,7 +948,7 @@ public actor WorkQueue: WorkDesk {
                 if kept == nil { await gate.release(lease) }
                 continue
             }
-            running = Running(id: first.id, kind: first.kind, lease: lease, hasModel: kept != nil)
+            running = Running(id: first.id, kind: first.kind, lease: lease, hasModel: kept != nil, wasOffScreen: !isActive)
             kept = nil
             await changed()
             let turn = await performer.perform(ticket, lease)
