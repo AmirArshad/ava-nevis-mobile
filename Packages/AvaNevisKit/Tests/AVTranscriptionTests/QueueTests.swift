@@ -542,6 +542,31 @@ import Testing
         #expect(log.events.isEmpty)
     }
 
+    /// iOS froze the app for 44 minutes in the middle of a call. That is one look at the time, whatever
+    /// the clock says, so a limit of two is not used up and the result counts.
+    @Test func aFreezeDoesNotUseUpTheLimit() async throws {
+        let wakes = AsyncStream<Void>.makeStream()
+        let call = BoundedCall(limit: 2)
+        let looks = Counter()
+        let result = try await call.run(sleep: { _ in
+            guard await looks.next() > 1 else { return }
+            wakes.continuation.yield()
+            try await Task.sleep(for: .seconds(3_600))
+        }) {
+            for await _ in wakes.stream { break }
+            return "text"
+        }
+        #expect(result == "text" && call.secondsUsed == 1)
+    }
+
+    private actor Counter {
+        private var count = 0
+        func next() -> Int {
+            count += 1
+            return count
+        }
+    }
+
     @Test func timeLimitsGrowWithTheAudio() {
         #expect(TranscriptionQueue.timeLimitSeconds(audioDuration: 60) == 3600)
         #expect(TranscriptionQueue.timeLimitSeconds(audioDuration: 1800) == 3600)

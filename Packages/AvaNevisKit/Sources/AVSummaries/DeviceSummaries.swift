@@ -387,9 +387,9 @@ public actor DeviceSummaries: SummaryService, WorkPerformer {
 
     private static func step(_ work: SummaryWork) async throws(SummaryWork.StepError) -> SummaryWork {
         var next = work
-        let began = ContinuousClock.now
+        let watch = AwakeStopwatch()
         _ = try await next.step()
-        next.spent((ContinuousClock.now - began) / .seconds(1))
+        next.spent(watch.seconds)
         return next
     }
 

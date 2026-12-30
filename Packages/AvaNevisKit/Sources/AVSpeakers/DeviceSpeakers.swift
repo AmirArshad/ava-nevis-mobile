@@ -204,7 +204,7 @@ public actor DeviceSpeakers: SpeakerService, WorkPerformer {
         } catch SpeakerSaveError.transcriptChanged { return isToBeReplaced } catch { return failed(error, job) }
         guard await mayGoOn(lease), await desk.willLoad(job.id, with: Self.workEngine(model)), await mayGoOn(lease) else { return .gaveWay(losesProgress: false) }
 
-        let began = ContinuousClock.now
+        let watch = AwakeStopwatch()
         let turns: [SpeakerTurn]
         do { turns = try await step(engine, source, job, desk) } catch {
             if turn?.isStopped != false { return .gaveWay(losesProgress: true) }
@@ -217,7 +217,7 @@ public actor DeviceSpeakers: SpeakerService, WorkPerformer {
         }
         let found = FoundSpeakers(job: job.id, turns: turns, sourceHash: source.hash, facts: SpeakerRunFacts(
             model: engine.model, modelRevision: await engine.revision(), requestedCompute: engine.requestedCompute,
-            requestedSpeakers: job.request.speakers, device: device, seconds: (ContinuousClock.now - began) / .seconds(1), completedAt: now()
+            requestedSpeakers: job.request.speakers, device: device, seconds: watch.seconds, completedAt: now()
         ))
         guard turn?.isStopped == false, await desk.willSave(job.id) else { return .gaveWay(losesProgress: true) }
         do {

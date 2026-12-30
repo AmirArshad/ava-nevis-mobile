@@ -166,7 +166,7 @@ final class BackgroundTransfer: NSObject, PartTransfer, URLSessionDownloadDelega
     }
 
     func end(_ matches: @escaping @Sendable (PartID) -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now + max(patience, .seconds(1)) * 2
+        var waited = AwakeTime(gap: Self.gap)
         while true {
             let left = await allTasks().filter { task in
                 // One without a readable note belongs to nobody.
@@ -174,7 +174,8 @@ final class BackgroundTransfer: NSObject, PartTransfer, URLSessionDownloadDelega
             }
             for task in left where task.state != .canceling { task.cancel() }
             guard !left.isEmpty else { break }
-            guard ContinuousClock.now < deadline else { return false }
+            waited.look()
+            guard waited.passed < max(patience, .seconds(1)) * 2 else { return false }
             await Self.pause()
         }
         // What was already on its way to the delegate has passed it then.
@@ -184,7 +185,7 @@ final class BackgroundTransfer: NSObject, PartTransfer, URLSessionDownloadDelega
     }
 
     func fates(of parts: Set<PartID>, owed: Set<PartID>) async -> [PartID: PartFate] {
-        let deadline = ContinuousClock.now + patience
+        var waited = AwakeTime(gap: Self.gap)
         while true {
             let running = await tasks()
             var fates: [PartID: PartFate] = [:]
@@ -197,7 +198,8 @@ final class BackgroundTransfer: NSObject, PartTransfer, URLSessionDownloadDelega
                     fates[id] = .failed(failure)
                 }
             }
-            if owed.allSatisfy({ fates[$0] != nil }) || ContinuousClock.now >= deadline { return fates }
+            waited.look()
+            if owed.allSatisfy({ fates[$0] != nil }) || waited.passed >= patience { return fates }
             await Self.pause()
         }
     }
@@ -218,6 +220,10 @@ final class BackgroundTransfer: NSObject, PartTransfer, URLSessionDownloadDelega
             await Self.pause()
         }
     }
+
+    /// Between two looks while waiting for the system. A freeze of the app must not use up the wait: the
+    /// news come only after it.
+    private static let gap = Duration.milliseconds(500)
 
     /// Also in a task that was cancelled, where `Task.sleep` would return at once.
     private static func pause() async {
