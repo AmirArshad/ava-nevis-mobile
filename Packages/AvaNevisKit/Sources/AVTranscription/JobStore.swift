@@ -27,8 +27,9 @@ struct CheckpointBinding: Hashable, Codable, Sendable {
     var audio: String
     var engine: EngineID
     var identity: EngineModelIdentity
-    /// Raised when the window or stitching rules change.
-    var layout = 1
+    /// Raised when the window or stitching rules change, or what an engine is given to hear
+    /// (`TranscriptionEngine.hearsEvenedSound`).
+    var layout = 2
 }
 
 /// One finished window (`window-000012.json`). Windows are separate files, so a

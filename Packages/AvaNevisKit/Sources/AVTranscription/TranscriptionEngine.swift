@@ -103,6 +103,5 @@ protocol TranscriptionEngine: Sendable {
 }
 
 extension TranscriptionEngine {
-    var hearsEvenedSound: Bool { false }
     func requiredModel(language: String?) async -> ModelID? { await descriptor().requiredModel }
 }

@@ -202,6 +202,7 @@ actor ScriptedEngine: TranscriptionEngine {
     nonisolated let id: EngineID
     nonisolated let label: String
     nonisolated let hasWordTimings = true
+    nonisolated let hearsEvenedSound = false
 
     let log: EventLog
     let gate: HeavyWorkGate
@@ -340,6 +341,7 @@ struct ParakeetWithScriptedModel: TranscriptionEngine {
     var id: EngineID { adapter.id }
     var label: String { adapter.label }
     var hasWordTimings: Bool { adapter.hasWordTimings }
+    var hearsEvenedSound: Bool { adapter.hearsEvenedSound }
     func descriptor() async -> EngineDescriptor { await adapter.descriptor() }
     func availability(language: String?) async -> EngineAvailability { await adapter.availability(language: language) }
     func readySignals(language: String?) async -> AsyncStream<Void> { await adapter.readySignals(language: language) }

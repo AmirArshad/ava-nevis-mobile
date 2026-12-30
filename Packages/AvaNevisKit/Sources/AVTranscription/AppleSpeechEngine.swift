@@ -22,6 +22,7 @@ actor AppleSpeechEngine: TranscriptionEngine {
     nonisolated let id = EngineID.appleSpeech
     nonisolated let label: String
     nonisolated let hasWordTimings = true
+    nonisolated let hearsEvenedSound = false
 
     private let assets: AppleSpeechAssets
     private let osVersion: String

@@ -167,6 +167,7 @@ actor ParakeetEngine: TranscriptionEngine {
     nonisolated let id = EngineID.parakeetV3
     nonisolated let label = "Parakeet v3"
     nonisolated let hasWordTimings = true
+    nonisolated let hearsEvenedSound = false
 
     private let setup: any ModelSetupService
     private let encoder: ParakeetEncoder

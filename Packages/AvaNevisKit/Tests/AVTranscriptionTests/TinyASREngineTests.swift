@@ -88,8 +88,8 @@ import Testing
         #expect(await engine.availability(language: "uz") == .needsSetup)
         #expect(await engine.requiredModel(language: "fa_IR") == Self.persian)
         #expect(await engine.requiredModel(language: "uz-Cyrl-UZ") == Self.uzbek)
-        #expect(await engine.identity(language: "fa-IR") == EngineModelIdentity(model: "tinyasr-fa", revision: "rev of tinyasr-fa", variant: "fa, beam 1, evened out"))
-        #expect(await engine.identity(language: "uz-Cyrl") == EngineModelIdentity(model: "tinyasr-uz", revision: "rev of tinyasr-uz", variant: "uz-Cyrl, beam 1, evened out"))
+        #expect(await engine.identity(language: "fa-IR") == EngineModelIdentity(model: "tinyasr-fa", revision: "rev of tinyasr-fa", variant: "fa, beam 1"))
+        #expect(await engine.identity(language: "uz-Cyrl") == EngineModelIdentity(model: "tinyasr-uz", revision: "rev of tinyasr-uz", variant: "uz-Cyrl, beam 1"))
         #expect(await engine.loadKey(language: "fa") == engine.loadKey(language: "fa-IR"))
         #expect(await engine.loadKey(language: "uz-Latn") != engine.loadKey(language: "uz-Cyrl"))
         #expect(await engine.descriptor().languages == ["fa", "uz-Latn", "uz-Cyrl"])
@@ -239,8 +239,8 @@ import Testing
 
     // MARK: What it hears
 
-    /// Through the queue: this engine hears the recording evened out, the others hear it as it is.
-    @Test func onlyThisEngineHearsTheSoundEvenedOut() async throws {
+    /// Through the queue: this engine hears the recording evened out, one that does not ask for it hears it as it is.
+    @Test func itHearsTheSoundEvenedOut() async throws {
         let world = try World()
         try await world.add()
         let setup = Setup(try Self.files())

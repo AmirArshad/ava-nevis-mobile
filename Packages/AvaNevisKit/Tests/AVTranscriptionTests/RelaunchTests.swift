@@ -70,7 +70,7 @@ import Testing
         try await expectWholeTranscript(world)
     }
 
-    enum Change: CaseIterable, Sendable { case audio, engine, revision }
+    enum Change: CaseIterable, Sendable { case audio, engine, revision, rules }
 
     @Test(arguments: Change.allCases) func aCheckpointIsNeverMixed(change: Change) async throws {
         let world = try World()
@@ -89,6 +89,15 @@ import Testing
         case .engine:
             try await second.enqueue(World.id, request: TranscriptionRequest(engine: .appleSpeech))
         case .revision:
+            await second.resumePending()
+        case .rules:
+            // Made by a version of the app with other windows, or that gave the engine other sound.
+            for file in FileManager.default.enumerator(at: world.root, includingPropertiesForKeys: nil)!.compactMap({ $0 as? URL })
+            where file.lastPathComponent.hasPrefix("window-") {
+                let text = try String(contentsOf: file, encoding: .utf8)
+                #expect(text.contains("\"layout\":2"))
+                try Data(text.replacing("\"layout\":2", with: "\"layout\":1").utf8).write(to: file)
+            }
             await second.resumePending()
         }
         try await second.wait(for: .completed)
