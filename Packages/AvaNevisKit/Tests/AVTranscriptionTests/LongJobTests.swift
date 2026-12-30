@@ -165,6 +165,35 @@ import Testing
         try await expect(world, engines: [world.engine])
     }
 
+    /// Read back after a kill, it has everything that was found, and of what windows heard beyond their
+    /// ends only what the next one is joined to.
+    @Test func aCheckpointHoldsWhatIsStillAskedFor() throws {
+        let store = JobStore(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)), id = UUID()
+        defer { try? FileManager.default.removeItem(at: store.root) }
+        try FileManager.default.createDirectory(at: store.root.appendingPathComponent(id.uuidString), withIntermediateDirectories: true)
+        let binding = CheckpointBinding(audio: "a", engine: .parakeetV3, identity: EngineModelIdentity(model: "m"))
+        func piece(_ window: Int, _ index: Int) -> TimedPiece {
+            TimedPiece(start: Double(window * 30 + index), end: Double(window * 30 + index) + 0.5, text: "\(window).\(index)")
+        }
+        var direct = Checkpoint(), all: [TimedPiece] = []
+        // Many words, few, and none at all.
+        for (index, count) in [20, 3, 0, 2].enumerated() {
+            let record = WindowRecord(
+                index: index, start: Int64(index) * 480_000, end: Int64(index + 1) * 480_000, pieces: (0..<count).map { piece(index, $0) },
+                lookahead: [piece(index, 30)], binding: binding, compute: EngineCompute(actual: index == 3 ? "b" : "a")
+            )
+            try store.save(record, for: id)
+            direct.append(record)
+            all += record.pieces
+            for checkpoint in [direct, try store.checkpoint(id, binding: binding)] {
+                #expect(checkpoint.count == index + 1 && checkpoint.position == record.end)
+                #expect(checkpoint.pieces == all && checkpoint.tail == all.suffix(PieceAssembly.seamPieces))
+                #expect(checkpoint.lookahead == record.lookahead)
+                #expect(checkpoint.computes.count == (index == 3 ? 2 : 1))
+            }
+        }
+    }
+
     /// The rule needs no more of the transcript than its last pieces.
     @Test func joiningLooksOnlyAtTheEndOfTheTranscript() {
         var previous: [TimedPiece] = []

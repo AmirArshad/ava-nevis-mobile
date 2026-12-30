@@ -762,7 +762,7 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
         if checkpoint.position < total {
             // Much may have happened since the job was chosen.
             try await mayGoOn(job)
-            try await countStart(job, atWindow: checkpoint.windows.count)
+            try await countStart(job, atWindow: checkpoint.count)
             try await load(engine, for: job)
         }
 
@@ -790,12 +790,12 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
             let edge = Double(window.end) / Double(AudioWindow.sampleRate)
             let isLast = window.end >= total
             let record = WindowRecord(
-                index: checkpoint.windows.count,
+                index: checkpoint.count,
                 start: window.start,
                 end: window.end,
                 pieces: PieceAssembly.join(
                     previous: checkpoint.tail,
-                    lookahead: checkpoint.windows.last?.lookahead ?? [],
+                    lookahead: checkpoint.lookahead,
                     following: heard.filter { isLast || $0.start < edge },
                     seam: Double(window.start) / Double(AudioWindow.sampleRate)
                 ),
@@ -813,8 +813,7 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
         }
 
         // One compute answer for the whole transcript, or none when the parts differ.
-        let computes = Set(checkpoint.windows.map(\.compute))
-        let compute = computes.count == 1 ? computes.first : nil
+        let compute = checkpoint.computes.count == 1 ? checkpoint.computes.first : nil
         let transcript = Transcript(
             segments: PieceAssembly.segments(from: checkpoint.pieces, withWords: engine.hasWordTimings),
             language: language,

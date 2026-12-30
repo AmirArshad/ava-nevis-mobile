@@ -47,17 +47,25 @@ struct WindowRecord: Hashable, Codable, Sendable {
     var compute: EngineCompute
 }
 
+/// What the finished windows come to. Only what is still asked for: the model is in memory beside it.
 struct Checkpoint: Sendable {
-    private(set) var windows: [WindowRecord] = []
+    /// How many windows are finished.
+    private(set) var count = 0
+    private(set) var position: Int64 = 0
+    /// Everything so far.
+    private(set) var pieces: [TimedPiece] = []
+    /// What the last window heard beyond its end.
+    private(set) var lookahead: [TimedPiece] = []
+    private(set) var computes: Set<EngineCompute> = []
     /// The last pieces so far, as many as joining the next window looks at.
-    private(set) var tail: [TimedPiece] = []
-    var position: Int64 { windows.last?.end ?? 0 }
-    /// Everything so far. Put together anew each time, so not for every window.
-    var pieces: [TimedPiece] { windows.flatMap(\.pieces) }
+    var tail: [TimedPiece] { Array(pieces[max(0, pieces.count - PieceAssembly.seamPieces)...]) }
 
     mutating func append(_ window: WindowRecord) {
-        windows.append(window)
-        tail = Array((tail + window.pieces.suffix(PieceAssembly.seamPieces)).suffix(PieceAssembly.seamPieces))
+        count += 1
+        position = window.end
+        pieces += window.pieces
+        lookahead = window.lookahead
+        computes.insert(window.compute)
     }
 }
 
@@ -147,9 +155,9 @@ struct JobStore: Sendable {
     /// The finished windows made from `binding`. Any other checkpoint is deleted.
     func checkpoint(_ id: UUID, binding: CheckpointBinding) throws(NoAccess) -> Checkpoint {
         var checkpoint = Checkpoint()
-        while let data = try DurableFile.contents(of: window(id, checkpoint.windows.count)) {
+        while let data = try DurableFile.contents(of: window(id, checkpoint.count)) {
             guard let record = try? JSONDecoder().decode(WindowRecord.self, from: data),
-                  record.index == checkpoint.windows.count,
+                  record.index == checkpoint.count,
                   record.start == checkpoint.position, record.end > record.start,
                   record.binding == binding
             else {
