@@ -620,18 +620,19 @@ import Testing
         await #expect(throws: ModelSetupError.cancelled) { try await install.value }
     }
 
-    @Test func aCancelBeforeTheInstallHasFoundItsLanguageCounts() async throws {
+    @Test(arguments: [("de", "de"), ("de_DE", "de-DE"), ("de-DE", "de_DE"), ("de", "de-DE"), ("de-DE", "de")])
+    func aCancelBeforeTheInstallHasFoundItsLanguageCounts(installed: String, cancelled: String) async throws {
         let system = FakeSystem()
         let assets = AppleSpeechAssets(system: system)
         await system.hold(.locale)
-        let install = Task { try await assets.install(language: "de") }
+        let install = Task { try await assets.install(language: installed) }
         try await eventually("the language is looked up") { await system.isHolding }
-        await assets.cancel(language: "de")
+        await assets.cancel(language: cancelled)
         await system.release()
         await #expect(throws: ModelSetupError.cancelled) { try await install.value }
         #expect(await system.installs == 0)
         // Only that one.
-        try await assets.install(language: "de")
+        try await assets.install(language: installed)
         #expect(await assets.state(for: "de") == .ready)
     }
 

@@ -34,7 +34,7 @@ public actor AppleSpeechAssets {
     /// What this object knows beyond the system's status: progress and failures.
     private var overrides: [String: ModelSetupState] = [:]
     private var broadcasters: [String: Broadcaster<ModelSetupState>] = [:]
-    /// How often `cancel` was called for each language, for an install that is not in `installs` yet.
+    /// How often `cancel` was called for each language, as asked for and as found, for an install that is not in `installs` yet.
     private var cancels: [String: Int] = [:]
 
     public init() { self.init(system: SystemSpeechAssets()) }
@@ -100,14 +100,14 @@ public actor AppleSpeechAssets {
     /// is the consent point. Cancelling the calling task cancels the install, so a
     /// caller that only shows the progress must not be the one that waits here.
     public func install(language: String) async throws(ModelSetupError) {
-        let cancelsBefore = cancels[language]
+        let cancelsBefore = cancels
         guard let locale = await locale(for: language) else {
             throw .unknownModel(ModelID(rawValue: "apple-speech-\(language)"))
         }
         let key = locale.identifier
         guard installs[key] == nil else { throw .busy }
         // Nothing may start for a caller that has already given up.
-        guard !Task.isCancelled, cancels[language] == cancelsBefore else { throw .cancelled }
+        guard !Task.isCancelled, [Self.code(language), key].allSatisfy({ cancels[$0] == cancelsBefore[$0] }) else { throw .cancelled }
         set(.downloading(receivedBytes: 0, totalBytes: nil, fraction: 0), for: locale)
         let id = UUID()
         let steps = ProgressSteps()
@@ -138,8 +138,10 @@ public actor AppleSpeechAssets {
     /// Stops waiting for an install. The system may still finish a download that
     /// it shares with other apps.
     public func cancel(language: String) async {
-        cancels[language, default: 0] += 1
+        cancels[Self.code(language), default: 0] += 1
         guard let locale = await locale(for: language) else { return }
+        // An install may still be looking for the same pack under another name.
+        cancels[locale.identifier, default: 0] += 1
         installs[locale.identifier]?.task.cancel()
     }
 
@@ -195,6 +197,9 @@ public actor AppleSpeechAssets {
         broadcasters[locale.identifier] = new
         return new
     }
+
+    /// "en_US" and "en-US" are one language.
+    private static func code(_ language: String) -> String { Locale(identifier: language).identifier(.bcp47) }
 
     private static let unsupported = ModelSetupState.failed(
         code: "APPLE_SPEECH_UNSUPPORTED", message: "Apple’s speech model does not support this language on this device."

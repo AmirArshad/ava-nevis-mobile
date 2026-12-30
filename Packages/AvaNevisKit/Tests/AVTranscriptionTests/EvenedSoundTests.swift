@@ -154,6 +154,7 @@ import Testing
             private let lock = NSLock()
             private var values: [Int] = []
             var most: Int { lock.withLock { values.max() ?? 0 } }
+            var all: Int { lock.withLock { values.reduce(0, +) } }
             func begin() { lock.withLock { values.append(0) } }
             func add(_ count: Int) { lock.withLock { values[values.count - 1] += count } }
         }
@@ -234,6 +235,24 @@ import Testing
         let talk = Talk(seconds: 130)
         _ = try await Self.windows(AudioWindowSource(url: Self.url, decoding: talk), evenedOut: true)
         #expect(talk.reads.most <= 48 * 16_000)
+    }
+
+    /// But for a few samples at each edge, that the resampling needs on both sides.
+    @Test(arguments: [16_000, 48_000], [false, true]) func nothingIsReadTwice(rate: Int, evenedOut: Bool) async throws {
+        let talk = Talk(seconds: 130, rate: rate)
+        let windows = try await Self.windows(AudioWindowSource(url: Self.url, decoding: talk), evenedOut: evenedOut)
+        #expect(windows.count > 4)
+        #expect(talk.reads.all >= talk.samples.count)
+        #expect(talk.reads.all <= talk.samples.count + windows.count * 200)
+    }
+
+    /// The same window again, and one further back: from the file, with the same sound.
+    @Test func aSourceCanGoBack() async throws {
+        let source = try AudioWindowSource(url: Self.url, decoding: Talk(seconds: 130, rate: 48_000))
+        let windows = try await Self.windows(source, evenedOut: true)
+        for index in [2, 2, 1, 3] {
+            #expect(try await source.window(from: windows[index].start, evenedOut: true)?.audio == windows[index].audio)
+        }
     }
 
     @Test(arguments: [0, 0.0001, 0.2, 29.99, 30, 30.01, 31]) func anyLengthIsCoveredOnce(seconds: Double) async throws {

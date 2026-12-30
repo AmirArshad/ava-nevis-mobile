@@ -131,11 +131,24 @@ private func table(_ chosen: [String: EngineID] = [:], apple list: [String]? = a
 
     @Test func aSavedAppleEngineStaysWithItsLanguage() {
         var settings = LanguageSettings.reading(engine: .appleSpeech, language: "de-DE", firstLaunchDone: true)
-        #expect(settings.request(for: nil, table: table(settings.chosen)) == TranscriptionRequest(engine: .appleSpeech, language: "de-DE"))
+        #expect(settings.request(for: nil, table: table()) == TranscriptionRequest(engine: .appleSpeech, language: "de-DE"))
         settings.add("en")
         #expect(settings.kept == nil && settings.chosen == ["de-DE": .appleSpeech])
         #expect(table(settings.chosen).engine(for: "de-DE") == .appleSpeech)
         #expect(table(settings.chosen).engine(for: "en") == .parakeetV3)
+    }
+
+    /// The table may come without the choices.
+    @Test func theChosenEngineCountsWhateverTableIsGiven() {
+        var settings = LanguageSettings()
+        settings.add("de")
+        #expect(settings.start(table()) == .automatic)
+        settings.choose(.appleSpeech, for: "de", table: table())
+        #expect(settings.start(table()) == .language("de"))
+        #expect(!settings.offersAutomatic(table()))
+        #expect(settings.valid(.automatic, table()) == .language("de"))
+        #expect(settings.request(for: nil, table: table()) == TranscriptionRequest(engine: .appleSpeech, language: "de"))
+        #expect(settings.request(for: .language("de"), table: table()) == TranscriptionRequest(engine: .appleSpeech, language: "de"))
     }
 
     /// Exactly what build 5 wrote.

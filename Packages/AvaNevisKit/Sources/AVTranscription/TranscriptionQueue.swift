@@ -231,6 +231,7 @@ public actor TranscriptionQueue: TranscriptionService {
     /// transcript is another one, the job takes it and keeps what it has done.
     public func enqueue(_ id: RecordingID, request: TranscriptionRequest) async throws(TranscriptionError) {
         let turn = nextTurn()
+        let older = await undelivered(for: id)
         // Refuse what can never run before anything is changed.
         let availability = await availability(of: request.engine, language: request.language)
         switch availability {
@@ -259,15 +260,14 @@ public actor TranscriptionQueue: TranscriptionService {
         if let existing, existing.request == request {
             parked.remove(existing.id)
             wake()
-            return
-        }
-        if let existing, existing.request.engine == request.engine, existing.request.language == request.language {
+        } else if let existing, existing.request.engine == request.engine, existing.request.language == request.language {
             try await take(request.replacement, for: existing)
             parked.remove(existing.id)
             wake()
-            return
+        } else {
+            try await replace(existing, of: id, with: request)
         }
-        try await replace(existing, of: id, with: request)
+        if let older { await outstanding?.took(older, for: id) }
     }
 
     /// A new job for a recording, in place of `existing`. Needs the ledger lock.
@@ -361,10 +361,7 @@ public actor TranscriptionQueue: TranscriptionService {
     public func change(_ id: RecordingID, to request: TranscriptionRequest) async throws(TranscriptionError) -> Bool {
         let turn = nextTurn()
         var request = request
-        // What was chosen before this and is not delivered yet. It is over once this is taken,
-        // or a later hand-over would bring it back.
-        var older: TranscriptionRequest?
-        if let outstanding, let recording = try? await library.recording(id) { older = await outstanding.request(for: recording) }
+        let older = await undelivered(for: id)
         if request.engine != .unassigned {
             switch await availability(of: request.engine, language: request.language) {
             case .ready, .needsSetup: break
@@ -383,6 +380,13 @@ public actor TranscriptionQueue: TranscriptionService {
         takenTurns[id] = turn
         if let older { await outstanding?.took(older, for: id) }
         return true
+    }
+
+    /// What was chosen for a recording before now and is not delivered yet. It is over once a
+    /// newer choice is taken, or a later hand-over would bring it back.
+    private func undelivered(for id: RecordingID) async -> TranscriptionRequest? {
+        guard let outstanding, let recording = try? await library.recording(id) else { return nil }
+        return await outstanding.request(for: recording)
     }
 
     private func nextTurn() -> Int {

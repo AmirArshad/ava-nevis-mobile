@@ -264,6 +264,7 @@ public struct LanguageSettings: Hashable, Codable, Sendable {
         return after.downloads(table).contains { $0.asset == asset } ? nil : asset
     }
 
+    /// The caller's table with the choices kept here, so that no caller has to put them in.
     private func own(_ table: EngineTable) -> EngineTable {
         var own = table
         own.chosen = chosen
@@ -272,13 +273,13 @@ public struct LanguageSettings: Hashable, Codable, Sendable {
 
     /// What a new recording starts on. `nil`: nothing is chosen.
     public func start(_ table: EngineTable) -> LanguagePick? {
-        guard let kept else { return table.start(languages, usual: usual) }
+        guard let kept else { return own(table).start(languages, usual: usual) }
         if let language = kept.language { return .language(language) }
         return kept.engine == .parakeetV3 ? .automatic : nil
     }
 
     public func offersAutomatic(_ table: EngineTable) -> Bool {
-        start(table) == .automatic || table.allowsAutomatic(languages)
+        start(table) == .automatic || own(table).allowsAutomatic(languages)
     }
 
     /// The choice for a new recording: the start choice where nothing was chosen, or where
@@ -301,7 +302,7 @@ public struct LanguageSettings: Hashable, Codable, Sendable {
         if let kept, kept.engine == nil { return TranscriptionRequest(engine: .unassigned, language: pick.language) }
         return switch pick {
         case .automatic: TranscriptionRequest(engine: .parakeetV3)
-        case .language(let language): table.request(for: language)
+        case .language(let language): own(table).request(for: language)
         }
     }
 }

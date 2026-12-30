@@ -181,6 +181,10 @@ import Testing
         ], endsRecording: false)
         #expect(pieces.map(\.text) == ["می\u{200C}خواهم", "کتاب\u{200C}ها،", "چی", "؟", "ادامه"])
         #expect(pieces.map(\.spaceBefore) == [true, true, true, false, true])
+        // A line break after the mark does not hide it.
+        let broken = [TinyASRWord(text: "ادامه...", start: 0, end: 1), TinyASRWord(text: "\n", start: 1, end: 1)]
+        #expect(TinyASREngine.pieces(from: broken, endsRecording: false).map(\.text) == ["ادامه"])
+        #expect(TinyASREngine.pieces(from: broken, endsRecording: true).map(\.text) == ["ادامه..."])
         // In the middle it is what the library heard; alone at the edge of a window it is nothing.
         let other = [TinyASRWord(text: "خب...", start: 0, end: 1), TinyASRWord(text: "...", start: 1, end: 2)]
         #expect(TinyASREngine.pieces(from: other, endsRecording: false).map(\.text) == ["خب..."])

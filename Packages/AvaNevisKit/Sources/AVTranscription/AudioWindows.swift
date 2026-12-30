@@ -57,7 +57,8 @@ struct PlannedWindow: Sendable {
     var audio: AudioWindow
 }
 
-/// Reads a recording window by window as 16 kHz mono. Holds one window in memory.
+/// Reads a recording window by window as 16 kHz mono. Holds one window in memory, and between
+/// two windows the seconds that the next one needs again.
 actor AudioWindowSource {
     /// Above anything that records sound. The rate comes from the file's header, and
     /// the memory for resampling grows with it.
@@ -68,6 +69,8 @@ actor AudioWindowSource {
     /// Length in 16 kHz samples.
     let sampleCount: Int64
     let duration: TimeInterval
+    /// The end of the last window, as `read` gave it, and the place of its first sample.
+    private var kept: (start: Int64, samples: [Float]) = (0, [])
 
     init(url: URL, decoding: any AudioFileDecoding) throws {
         let reader: any AudioFileReader
@@ -109,6 +112,10 @@ actor AudioWindowSource {
         let samples = evenedOut
             ? EvenedSound.evened(sound, startingAt: around.lowerBound, giving: first..<first + Int64(length))
             : around == first..<first + Int64(length) ? sound : Array(sound[window].prefix(length))
+        // Where the next window begins to read.
+        let next = max(0, end - Int64(WindowPlan.context))
+        let again = max(around.lowerBound, evenedOut ? EvenedSound.needed(for: next..<next + 1).lowerBound : next)
+        kept = end < sampleCount ? (again, Array(sound[Int(again - around.lowerBound)...])) : (0, [])
         return PlannedWindow(
             start: position,
             end: end,
@@ -116,7 +123,15 @@ actor AudioWindowSource {
         )
     }
 
+    /// Only what the window before did not read already. Each sample depends on its place alone,
+    /// so it does not matter which of the two read it.
     private func read(_ range: Range<Int64>) throws -> [Float] {
+        let end = kept.start + Int64(kept.samples.count)
+        guard kept.start <= range.lowerBound, range.lowerBound < end, end < range.upperBound else { return try decoded(range) }
+        return try kept.samples[Int(range.lowerBound - kept.start)...] + decoded(end..<range.upperBound)
+    }
+
+    private func decoded(_ range: Range<Int64>) throws -> [Float] {
         let input = resampler.inputRange(for: range)
         let channels = reader.format.channels
         // Silence before the start and after the end of the file.

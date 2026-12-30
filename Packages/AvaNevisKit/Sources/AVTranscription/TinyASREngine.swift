@@ -124,11 +124,15 @@ actor TinyASREngine: TranscriptionEngine {
     static func pieces(from words: [TinyASRWord], endsRecording: Bool) -> [TimedPiece] {
         var pieces = words.map {
             TimedPiece(start: $0.start, end: $0.end, text: $0.text.trimmingCharacters(in: .whitespacesAndNewlines), spaceBefore: !$0.isJoined)
-        }
+        }.filter { !$0.text.isEmpty }
         // The library marks a sentence that the end of the sound cut off. At the edge of a
         // window the sentence goes on in the next one.
-        if !endsRecording, let last = pieces.last, last.text.hasSuffix("...") { pieces[pieces.count - 1].text.removeLast(3) }
-        return pieces.filter { !$0.text.isEmpty }
+        if !endsRecording, let last = pieces.popLast() {
+            var text = last.text
+            if text.hasSuffix("...") { text.removeLast(3) }
+            if !text.isEmpty { pieces.append(TimedPiece(start: last.start, end: last.end, text: text, spaceBefore: last.spaceBefore)) }
+        }
+        return pieces
     }
 
     func unload() async {
