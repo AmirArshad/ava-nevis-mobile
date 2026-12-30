@@ -23,3 +23,4 @@ Packages/LlamaKit/Frameworks/
 
 # TinyASR, built there by scripts/tinyasr.sh
 Packages/TinyASRKit/Frameworks/
+App/AvaNevis/System/Trial/TrialSoundData.swift

@@ -22,26 +22,11 @@ struct AvaNevisApp: App {
         WindowGroup {
             switch LiveServices.shared {
             case .success(let live):
-                RootView()
-                    .appLock()
-                    .environment(live.settings)
-                    .environment(live.startRequests)
-                    .environment(live.needsAttention)
-                    .environment(live.imports)
-                    .environment(live.waitingFiles)
-                    .environment(live.services)
-                    .environment(live.preferences)
-                    .onAppear { FirstFrame.end() }
-                    .task {
-                        await live.launch()
-                        #if DEBUG
-                        if RecordingActivityDebug.isRequested { await RecordingActivityDebug.showRequestedFixture() }
-                        #endif
-                    }
-                    .onChange(of: scenePhase, initial: true) { _, phase in
-                        live.downloads.phaseChanged(to: phase)
-                        Task { await live.sceneBecameActive(phase == .active) }
-                    }
+                #if BACKGROUND_TRIAL
+                BackgroundTrialGate(live: live) { app(live) }
+                #else
+                app(live)
+                #endif
             case .failure(let error):
                 // The app's own folders could not be opened. Nothing can be
                 // recorded safely, so say so and show nothing else.
@@ -56,6 +41,29 @@ struct AvaNevisApp: App {
         // What has arrived of a download while the app was not on screen. Cancelled when the time is over.
         .backgroundTask(.urlSession(Self.downloadSessions[0])) { await Self.takeDeliveries(of: Self.downloadSessions[0]) }
         .backgroundTask(.urlSession(Self.downloadSessions[1])) { await Self.takeDeliveries(of: Self.downloadSessions[1]) }
+    }
+
+    private func app(_ live: LiveServices) -> some View {
+        RootView()
+            .appLock()
+            .environment(live.settings)
+            .environment(live.startRequests)
+            .environment(live.needsAttention)
+            .environment(live.imports)
+            .environment(live.waitingFiles)
+            .environment(live.services)
+            .environment(live.preferences)
+            .onAppear { FirstFrame.end() }
+            .task {
+                await live.launch()
+                #if DEBUG
+                if RecordingActivityDebug.isRequested { await RecordingActivityDebug.showRequestedFixture() }
+                #endif
+            }
+            .onChange(of: scenePhase, initial: true) { _, phase in
+                live.downloads.phaseChanged(to: phase)
+                Task { await live.sceneBecameActive(phase == .active) }
+            }
     }
 
     /// One for Wi-Fi only and one that may use cellular data.

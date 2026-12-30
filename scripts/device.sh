@@ -5,6 +5,10 @@
 #   scripts/device.sh              the device; the simulator if none is reachable
 #   scripts/device.sh --replace    install even if the app is open on the device
 #   scripts/device.sh --simulator  go straight to the simulator
+#   scripts/device.sh --trial      the background trial instead: a build of its own that
+#                                  opens a page to find out what goes on when the phone
+#                                  is locked. Works with --simulator and --replace
+#   scripts/device.sh --trial-results <folder>   fetches what the trial wrote
 #
 # Without a reachable device it opens the same Release build in the simulator and
 # says so. That is good for looking at screens. It proves nothing about real
@@ -21,13 +25,31 @@ set -eu
 
 replace=0
 simulator_only=0
+trial=""
+results=""
+if [ "${1:-}" = --trial-results ]; then
+    [ $# -eq 2 ] || { echo "usage: scripts/device.sh --trial-results <folder>" >&2; exit 2; }
+    results="$2"
+    shift 2
+fi
 for argument in "$@"; do
     case "$argument" in
+        --trial) trial=1 ;;
         --replace) replace=1 ;;
         --simulator) simulator_only=1 ;;
-        *) echo "usage: scripts/device.sh [--replace] [--simulator]" >&2; exit 2 ;;
+        *) echo "usage: scripts/device.sh [--replace] [--simulator] [--trial]" >&2; exit 2 ;;
     esac
 done
+
+if [ -n "$trial" ]; then
+    # Its own build products: every Swift file is compiled with another condition, and
+    # nothing of it can end up in a build for people.
+    DERIVED_DATA="$DERIVED_DATA-trial"
+    # check-bundle.sh refuses the trial's code without it.
+    export AVANEVIS_TRIAL=1
+fi
+# The two callers of xcodebuild put this last.
+trial_setting='OTHER_SWIFT_FLAGS=$(inherited) -D BACKGROUND_TRIAL'
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -92,7 +114,7 @@ run_on_device() {
         -project "$REPO_ROOT/AvaNevis.xcodeproj" -scheme AvaNevis -configuration Release \
         -destination "id=$1" -derivedDataPath "$DERIVED_DATA" \
         -packageAuthorizationProvider netrc -skipPackageUpdates -allowProvisioningUpdates \
-        COMPILER_INDEX_STORE_ENABLE=NO
+        COMPILER_INDEX_STORE_ENABLE=NO ${trial:+"$trial_setting"}
     "$REPO_ROOT/scripts/check-bundle.sh" "$app"
     # Again: the app may have been opened while the build ran.
     stop_if_open "$1"
@@ -110,7 +132,7 @@ run_on_simulator() {
     app="$DERIVED_DATA/Build/Products/Release-iphonesimulator/AvaNevis.app"
     rm -rf "$app"
     echo "device: building Release for the simulator ($SIMULATOR)"
-    xcode build -configuration Release -destination "platform=iOS Simulator,name=$SIMULATOR" ONLY_ACTIVE_ARCH=YES
+    xcode build -configuration Release -destination "platform=iOS Simulator,name=$SIMULATOR" ONLY_ACTIVE_ARCH=YES ${trial:+"$trial_setting"}
     "$REPO_ROOT/scripts/check-bundle.sh" "$app"
     xcrun simctl bootstatus "$SIMULATOR" -b >/dev/null
     xcrun simctl install "$SIMULATOR" "$app"
@@ -123,6 +145,25 @@ run_on_simulator() {
     done
     echo "device: SIMULATOR - the Release build is open in $SIMULATOR. Nothing was installed on a device."
 }
+
+if [ -n "$results" ]; then
+    udid="$(find_device)"
+    [ -n "$udid" ] || { echo "device: no paired iPhone or iPad is reachable" >&2; exit 1; }
+    mkdir -p "$results"
+    # Reads only, and only this folder. Works while the app is open.
+    xcrun devicectl device copy from --device "$udid" --domain-type appDataContainer \
+        --domain-identifier "$(sed -n 's/^AVANEVIS_BUNDLE_ID = //p' "$REPO_ROOT/App/Config/Shared.xcconfig")" \
+        --source "Documents/Background trial" --destination "$results"
+    exit
+fi
+
+# The trial's sound: two of the Mac's voices, in a Swift file that is there only while the
+# trial is built. It is not in Git and not in any other build.
+if [ -n "$trial" ]; then
+    sound="$REPO_ROOT/App/AvaNevis/System/Trial/TrialSoundData.swift"
+    trap 'rm -rf "$work" "$sound"' EXIT
+    python3 "$REPO_ROOT/scripts/trial-sound.py" "$work" "$sound"
+fi
 
 udid=""
 if [ "$simulator_only" -eq 0 ]; then

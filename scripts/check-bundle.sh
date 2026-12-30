@@ -63,6 +63,10 @@ read_symbols() { # file to write, architecture, binary, further nm options
 }
 
 forbidden() { # symbol file, binary or dSYM it came from
+    # The page of device.sh --trial, which must never reach people.
+    if [ "${AVANEVIS_TRIAL:-}" != 1 ] && grep -qE '15BackgroundTrial' "$1"; then
+        fail "$2 has the code of the background trial"
+    fi
     # grep gives 1 when there is none, and more than that when it could not look.
     status=0
     symbols="$(grep -E ' _nemo_|18LuxTtsG2pResources|18NemoTextProcessing|18text_processing_rs' "$1")" || status=$?

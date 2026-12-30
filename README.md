@@ -82,6 +82,7 @@ For speed, heat and battery, use the optimised build:
 scripts/device.sh              # build Release, install it on the device and open it
 scripts/device.sh --replace    # the same, even if the app is open on the device
 scripts/device.sh --simulator  # the Release build in the simulator
+scripts/device.sh --trial      # a page that tries which models work while the phone is locked
 ```
 
 If no device is reachable, the script opens the Release build in the simulator instead and says so. That shows the screens; it is not a device test. Installing closes the app, so the script stops if AvaNevis is open on the device: a recording may be running.

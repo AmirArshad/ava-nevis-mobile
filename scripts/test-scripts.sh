@@ -84,6 +84,8 @@ program lux_swift 'static int helper(void) __asm__("_$s18LuxTtsG2pResources3fooy
 program rust_legacy 'static int helper(void) __asm__("__ZN18text_processing_rs9normalize17h0123456789abcdefE"); static int helper(void) { return 0; } int main(void) { return helper(); }'
 program rust_v0 'static int helper(void) __asm__("__RNvCs64OsW42UVdB_18text_processing_rs9normalize"); static int helper(void) { return 0; } int main(void) { return helper(); }'
 program own_swift 'static int helper(void) __asm__("_$s10FluidAudio18NemoTextNormalizerV9normalizeyS2SF"); static int helper(void) { return 0; } int main(void) { return helper(); }'
+# What `device.sh --trial` adds, and no other build may have.
+program trial 'static int helper(void) __asm__("_$s8AvaNevis15BackgroundTrialC5startyyF"); static int helper(void) { return 0; } int main(void) { return helper(); }'
 program both "$(cat "$src/clean.c")" -arch arm64 -arch x86_64
 : >"$src/empty.c"
 xcrun clang -dynamiclib -o "$src/codeless.dylib" "$src/empty.c"
@@ -138,6 +140,10 @@ for kind in defined referenced hidden nemo_swift lux_swift rust_legacy rust_v0; 
     new_app "$kind" "$kind"
     check "a $kind symbol fails" 1 "$symbols"
 done
+
+new_app trial trial
+check "the background trial fails" 1 "the code of the background trial"
+expect "the background trial passes in its own build" 0 "$ok" env AVANEVIS_TRIAL=1 "$scripts/check-bundle.sh" "$app"
 
 new_app stripped-dsym hidden
 dsym_of "$app/AvaNevis" "$app/.."
