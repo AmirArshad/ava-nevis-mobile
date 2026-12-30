@@ -33,9 +33,9 @@ final class BackgroundTransfer: NSObject, PartTransfer, URLSessionDownloadDelega
         var isTold = false
         /// A wait ended without it. So the next one may still be about that batch.
         var isOverdue = false
-        /// Since when nothing more came after a word that may be about an earlier batch. It counts for
-        /// the next one too if no other one follows.
-        var late: ContinuousClock.Instant?
+        /// How long nothing more has come after a word that may be about an earlier batch. It counts for
+        /// the next one too if no other one follows while somebody waits for it.
+        var late: AwakeTime?
     }
 
     private struct State {
@@ -207,8 +207,9 @@ final class BackgroundTransfer: NSObject, PartTransfer, URLSessionDownloadDelega
     func delivered(_ session: String) async -> Bool {
         while true {
             let isTold: Bool? = state.withLock { state in
+                state.tellings[session]?.late?.look()
                 let telling = state.tellings[session]
-                if telling?.isTold == true || telling?.late.map({ ContinuousClock.now - $0 > patience }) == true {
+                if telling?.isTold == true || telling?.late.map({ $0.passed > patience }) == true {
                     state.tellings[session] = nil
                     return true
                 }
@@ -315,7 +316,7 @@ final class BackgroundTransfer: NSObject, PartTransfer, URLSessionDownloadDelega
     func hasNews(_ session: String) {
         state.withLock { state in
             guard var telling = state.tellings[session], telling.isTold || telling.late != nil else { return }
-            (telling.isTold, telling.late) = (false, .now)
+            (telling.isTold, telling.late) = (false, AwakeTime(gap: Self.gap))
             state.tellings[session] = telling
         }
     }
@@ -323,7 +324,7 @@ final class BackgroundTransfer: NSObject, PartTransfer, URLSessionDownloadDelega
     func toldAll(_ session: String) {
         state.withLock { state in
             var telling = state.tellings[session] ?? Telling()
-            if telling.isOverdue { telling.late = .now } else { (telling.isTold, telling.late) = (true, nil) }
+            if telling.isOverdue { telling.late = AwakeTime(gap: Self.gap) } else { (telling.isTold, telling.late) = (true, nil) }
             telling.isOverdue = false
             state.tellings[session] = telling
         }

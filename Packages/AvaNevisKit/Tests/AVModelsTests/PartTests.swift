@@ -24,6 +24,8 @@ final class FakeTransfer: PartTransfer {
         var tellsAll = true
         /// Runs before it answers about parts.
         var beforeFates: (@Sendable () async -> Void)?
+        /// A task that ends right after it answered about parts.
+        var endsAfterFates: PartID?
         /// Runs once, before it ends tasks.
         var beforeEnd: (@Sendable () async -> Void)?
     }
@@ -70,7 +72,10 @@ final class FakeTransfer: PartTransfer {
     func fates(of parts: Set<PartID>, owed: Set<PartID>) async -> [PartID: PartFate] {
         await state.withLock { $0.beforeFates }?()
         return state.withLock { state in
-            Dictionary(uniqueKeysWithValues: parts.compactMap { id in
+            defer {
+                if let id = state.endsAfterFates { (state.tasks[id], state.endsAfterFates) = (nil, nil) }
+            }
+            return Dictionary(uniqueKeysWithValues: parts.compactMap { id in
                 (state.tasks[id] != nil ? .underWay : state.fates[id]).map { (id, $0) }
             })
         }

@@ -80,6 +80,21 @@ import Testing
         #expect(killed.rig.server.connectionCount + killed.rig.mirrorServer.connectionCount == connections)
     }
 
+    /// The last one ends between the question about parts and the one about tasks. Its file comes a moment later.
+    @Test func aPartThatEndsMeanwhileIsNotAskedForAgain() async throws {
+        let killed = try await killed()
+        let system = FakeTransfer(limit: 8, outlivesApp: true, tasks: [killed.ids[7]], fates: try killed.arrive(0..<7))
+        system.state.withLock {
+            $0.endsAfterFates = killed.ids[7]
+            $0.beforeFates = { [unowned system] in
+                guard await system.tasks().isEmpty, let arrived = try? killed.arrive([7]) else { return }
+                system.state.withLock { $0.fates.merge(arrived) { $1 } }
+            }
+        }
+        await (try killed.store(system)).takeDeliveries(of: "s")
+        #expect(!system.started.isEmpty && !system.started.contains { $0.id == killed.ids[7] })
+    }
+
     @Test(arguments: 0..<6) func anyDoubtWaitsForTheOpening(doubt: Int) async throws {
         let killed = try await killed()
         var fates = try killed.arrive(0..<7)

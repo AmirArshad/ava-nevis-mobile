@@ -594,8 +594,13 @@ extension PinnedModelStore {
     private func refill(_ model: PinnedModel) async throws {
         guard transfer.outlivesApp, case .run(let before) = files.run(of: model) else { return }
         let owed = handedOver(before, of: model)
-        let fates = await transfer.fates(of: ids(before, of: model), owed: owed)
-        var active = await transfer.tasks().filter { $0.key.model == model.id }
+        var fates: [PartID: PartFate], active: [PartID: Int64]
+        // What ended between the two questions is not lost: it would be fetched twice.
+        repeat {
+            try Task.checkCancellation()
+            fates = await transfer.fates(of: ids(before, of: model), owed: owed)
+            active = await transfer.tasks().filter { $0.key.model == model.id }
+        } while fates.contains { $0.value == .underWay && active[$0.key] == nil }
         try Task.checkCancellation()
         guard case .run(let run) = files.run(of: model), run == before, isWanted(run, model) else { return }
         let failed = fates.compactMap { id, fate in

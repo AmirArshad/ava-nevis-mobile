@@ -197,6 +197,21 @@ import Testing
         #expect(await !next.value)
     }
 
+    /// Nobody looks at the time while iOS has frozen the app, and what the system owes comes only after it.
+    @Test func aFreezeDoesNotUseUpTheWaitAfterALateWord() async throws {
+        let bench = try await Bench()
+        let transfer = bench.transfer(patience: .milliseconds(800))
+        defer { transfer.shutDown() }
+        let first = Task { await transfer.delivered("a") }
+        first.cancel()
+        #expect(await !first.value)
+        transfer.toldAll("a")
+        try await Task.sleep(for: .milliseconds(1_000))
+        let began = ContinuousClock.now
+        #expect(await transfer.delivered("a"))
+        #expect(ContinuousClock.now - began > .milliseconds(200))
+    }
+
     /// The word about a batch whose time was over does not stand for the next batch.
     @Test(arguments: [true, false]) func aLateWordIsNotForTheNextBatch(isWaiting: Bool) async throws {
         let bench = try await Bench()
