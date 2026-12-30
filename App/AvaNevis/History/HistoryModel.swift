@@ -69,7 +69,12 @@ final class HistoryModel {
     /// Not kept: every launch shows everything.
     var tagFilter = TagFilter.all
     /// Newest first, as the library gives them.
-    private(set) var rows: [HistoryRow] = []
+    private(set) var rows: [HistoryRow] = [] {
+        didSet { places = Dictionary(rows.indices.map { (rows[$0].id, $0) }, uniquingKeysWith: { first, _ in first }) }
+    }
+    /// Where each recording stands in `rows`, so that a search result is found without
+    /// going through all of them. Read it only after `rows`, which is what views observe.
+    @ObservationIgnored private var places: [RecordingID: Int] = [:]
     /// Also of recordings that are not listed yet.
     @ObservationIgnored private var jobs: [RecordingID: TranscriptionJobState] = [:]
     /// Reloads can overtake each other: only one asked for after the last that counted is used.
@@ -112,7 +117,13 @@ final class HistoryModel {
         groups.filter { tagFilter.matches(current($0).recording) }
     }
 
-    func contains(_ id: RecordingID) -> Bool { rows.contains { $0.id == id } }
+    func contains(_ id: RecordingID) -> Bool { row(of: id) != nil }
+
+    private func row(of id: RecordingID) -> HistoryRow? {
+        // `rows` first, also when there is no place: the view has to hear of a change.
+        let rows = rows
+        return places[id].map { rows[$0] }
+    }
 
     /// Loads the list and follows both streams until the task is cancelled.
     func run() async {
@@ -249,7 +260,7 @@ final class HistoryModel {
 
     /// The row of a search result as it is now: a transcription goes on while the results are
     /// on screen. One that has left the list stays as found until the next search.
-    func current(_ group: SearchGroup) -> HistoryRow { rows.first { $0.id == group.id } ?? group.row }
+    func current(_ group: SearchGroup) -> HistoryRow { row(of: group.id) ?? group.row }
 
     func search(_ query: String) async {
         guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {

@@ -288,6 +288,34 @@ import Testing
         #expect(!writes("not listed", .preparing))
     }
 
+    @Test func aSearchResultFollowsTheListAsItChangesAndIsKeptWhenItLeaves() async {
+        let library = LibraryDouble([sample("a"), sample("b")])
+        await library.set(hits: [SearchHit(recordingID: RecordingID("b"), position: 4, snippet: "one")])
+        await running(library, TranscriptionDouble()) { model in
+            await model.search("t")
+            guard case .found(let groups) = model.search else { Issue.record("no result"); return }
+
+            // Whoever drew the result hears of a change to its row.
+            let heard = Mutex(false)
+            withObservationTracking { _ = model.current(groups[0]) } onChange: { heard.withLock { $0 = true } }
+            model.apply(TranscriptionJobUpdate(recordingID: RecordingID("b"), engine: .parakeetV3, state: .preparing))
+            #expect(heard.withLock { $0 })
+
+            // A new recording moves every place.
+            await library.set(items: [sample("c"), sample("a"), sample("b", title: "Moved")])
+            await model.apply(.added(RecordingID("c")))
+            #expect(model.current(groups[0]).recording.title == "Moved")
+
+            await model.apply(.deleted(RecordingID("a")))
+            #expect(model.current(groups[0]).recording.title == "Moved")
+            #expect(!model.contains(RecordingID("a")) && model.contains(RecordingID("c")))
+
+            await model.apply(.deleted(RecordingID("b")))
+            #expect(model.current(groups[0]) == groups[0].row, "as it was found")
+            #expect(model.shown(groups).map(\.id.rawValue) == ["b"])
+        }
+    }
+
     @Test func hitsAreGroupedByRecording() async {
         let library = LibraryDouble([sample("a"), sample("b")])
         await library.set(hits: [
@@ -306,6 +334,8 @@ import Testing
             // A result follows its transcription without another search.
             model.apply(TranscriptionJobUpdate(recordingID: RecordingID("b"), engine: .parakeetV3, state: .running(fraction: 0.6)))
             #expect(model.current(groups[0]).job == .running(fraction: 0.6))
+            // Also the one that stands elsewhere in the list than in the results.
+            #expect(model.current(groups[1]).job == nil && model.current(groups[1]).id == RecordingID("a"))
             #expect(!model.searchLeavesOut)
 
             await library.set(hits: [SearchHit(recordingID: RecordingID("b"), position: 4, snippet: "one")], leavesOut: true)
