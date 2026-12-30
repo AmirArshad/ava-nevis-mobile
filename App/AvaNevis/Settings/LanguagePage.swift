@@ -52,7 +52,7 @@ struct LanguagePage: View {
                     if settings.usual == language {
                         Text("Your usual language").foregroundStyle(AvaTheme.secondary)
                     } else {
-                        Button("Make usual language") { settings.setUsual(language) }.contentButton(.secondary, maxWidth: .infinity)
+                        Button("Set as usual language") { settings.setUsual(language) }.contentButton(.secondary, maxWidth: .infinity)
                     }
                 }
                 if !models.others.isEmpty { others(models.others) }
