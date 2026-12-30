@@ -149,14 +149,14 @@ private let removalSteps: [LibraryStep] = [.removalDecided] + (1...fileCount + 1
         let files = try TestLibrary()
         try await files.deletable()
         let library = files.open()
-        #expect(try await library.search("roadmap").count == 1)
+        #expect(try await library.search("roadmap").hits.count == 1)
         let words = try await library.transcript(for: id)
         try await library.delete(id)
         let gone = LibraryError.notFound(id)
         #expect(try await library.recordings().isEmpty)
         #expect(try await library.recording(id) == nil)
-        #expect(try await library.search("roadmap").isEmpty)
-        #expect(try await files.open().search("roadmap").isEmpty)
+        #expect(try await library.search("roadmap").hits.isEmpty)
+        #expect(try await files.open().search("roadmap").hits.isEmpty)
         await #expect(throws: gone) { try await library.audioURL(for: id) }
         await #expect(throws: gone) { try await library.transcript(for: id) }
         await #expect(throws: gone) { try await library.exportTranscript(id, as: .srt) }
@@ -172,7 +172,7 @@ private let removalSteps: [LibraryStep] = [.removalDecided] + (1...fileCount + 1
 
         try await library.restore(#require(await library.recentlyDeleted().first?.id))
         #expect(try await library.recordings().map(\.id) == [id])
-        #expect(try await library.search("roadmap").map(\.recordingID) == [id])
+        #expect(try await library.search("roadmap").hits.map(\.recordingID) == [id])
         #expect(try await library.transcript(for: id) == words)
         #expect(try Data(contentsOf: await library.audioURL(for: id)) == TestLibrary.audio)
         #expect(try String(contentsOf: await library.exportTranscript(id, as: .srt), encoding: .utf8).contains("roadmap"))

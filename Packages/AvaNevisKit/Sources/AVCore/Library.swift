@@ -108,6 +108,19 @@ public struct SearchHit: Hashable, Identifiable, Sendable {
     }
 }
 
+/// What a search gives.
+public struct SearchResult: Hashable, Sendable {
+    /// Newest recording first, and the lines of each in time order.
+    public var hits: [SearchHit]
+    /// There are more matches than these.
+    public var leavesOut: Bool
+
+    public init(hits: [SearchHit], leavesOut: Bool = false) {
+        self.hits = hits
+        self.leavesOut = leavesOut
+    }
+}
+
 /// One entry of Recently Deleted. It is not a recording ID: after a restore under
 /// another name, two entries could once have carried the same recording ID.
 public struct DeletedRecordingID: RawRepresentable, Hashable, Codable, Sendable, CustomStringConvertible {
@@ -352,8 +365,8 @@ public protocol RecordingLibrary: FinishedCaptureSink {
     /// Marks the recording `failed`. Audio and any earlier transcript stay.
     func markTranscriptionFailed(_ id: RecordingID, code: String, message: String?) async throws
 
-    /// Titles and transcript lines. Of a very common word only the first lines.
-    func search(_ query: String) async throws -> [SearchHit]
+    /// Titles and transcript lines. Of a very common word only the first lines, and the result says so.
+    func search(_ query: String) async throws -> SearchResult
 
     /// Writes the transcript in `format` into the Exports folder (visible in
     /// the Files app) and returns the file, for the share sheet.

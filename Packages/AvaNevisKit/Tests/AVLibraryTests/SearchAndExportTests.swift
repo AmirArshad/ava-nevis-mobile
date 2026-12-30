@@ -22,7 +22,7 @@ import Testing
     ])
     func words(_ query: String, _ position: Double?) async throws {
         let (_, library, id) = try await seeded()
-        let hits = try await library.search(query)
+        let hits = try await library.search(query).hits
         if query == "ها" {
             #expect(hits.isEmpty)
         } else {
@@ -34,20 +34,20 @@ import Testing
     @Test func noWordsNoHits() async throws {
         let (_, library, _) = try await seeded()
         for query in ["", "  ", "cafe missing", "ubergang ببینم", "' OR 1=1 --", "NEAR(", "*"] {
-            #expect(try await library.search(query).isEmpty, "\(query)")
+            #expect(try await library.search(query).hits.isEmpty, "\(query)")
         }
     }
 
     @Test func changesShowAtOnce() async throws {
         let (files, library, id) = try await seeded()
-        #expect(try await library.search("Übergang").count == 1)
+        #expect(try await library.search("Übergang").hits.count == 1)
         try await library.saveTranscript(transcript([(0, 2, "Something else.")]), for: id)
-        #expect(try await library.search("Übergang").isEmpty)
-        #expect(try await library.search("something").count == 1)
+        #expect(try await library.search("Übergang").hits.isEmpty)
+        #expect(try await library.search("something").hits.count == 1)
         try await library.rename(id, to: "Other name")
-        #expect(try await library.search("café").isEmpty)
+        #expect(try await library.search("café").hits.isEmpty)
         try await library.delete(id)
-        #expect(try await library.search("something").isEmpty)
+        #expect(try await library.search("something").hits.isEmpty)
         // Its words are not left in the index file either.
         let index = try Data(contentsOf: files.directories.search.appendingPathComponent("library-index.sqlite"))
         #expect(index.range(of: Data("something".utf8)) == nil)
@@ -57,7 +57,7 @@ import Testing
     @Test func linesAtOneTimeAreAllFound() async throws {
         let (_, library, id) = try await seeded()
         try await library.saveTranscript(transcript([(0, 0, "budget one"), (0, 0, "budget two"), (0, 0, "budget two"), (3, 4, "budget three")]), for: id)
-        let hits = try await library.search("budget")
+        let hits = try await library.search("budget").hits
         #expect(hits.map(\.snippet) == ["budget one", "budget two", "budget three"])
         #expect(Set(hits.map(\.id)).count == 3)
     }
@@ -65,7 +65,7 @@ import Testing
     @Test func aLineWithANullCharacterIsShownWhole() async throws {
         let (_, library, id) = try await seeded()
         try await library.saveTranscript(transcript([(1, 2, "before\u{0}after")]), for: id)
-        #expect(try await library.search("after").map(\.snippet) == ["before\u{0}after"])
+        #expect(try await library.search("after").hits.map(\.snippet) == ["before\u{0}after"])
     }
 
     @Test func recordingsWithHitsAreNewestFirst() async throws {
@@ -78,15 +78,15 @@ import Testing
             ids.append(id)
         }
         let all = try await library.recordings().map(\.id)
-        #expect(try await library.search("budget").map(\.recordingID) == all.filter { $0 != ids[0] })
+        #expect(try await library.search("budget").hits.map(\.recordingID) == all.filter { $0 != ids[0] })
     }
 
     /// The flag sits on the folder, so a folder made again has to get it again.
     @Test func aSearchFolderMadeAgainStaysOutOfTheBackup() async throws {
         let (files, library, _) = try await seeded()
-        #expect(try await library.search("naive").count == 1)
+        #expect(try await library.search("naive").hits.count == 1)
         try FileManager.default.removeItem(at: files.directories.search)
-        #expect(try await library.search("naive").count == 1)
+        #expect(try await library.search("naive").hits.count == 1)
         var folder = files.directories.search
         folder.removeAllCachedResourceValues()
         #expect(try folder.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
@@ -95,18 +95,18 @@ import Testing
     @Test func aMissingOrBrokenIndexIsMadeAgain() async throws {
         let (files, library, _) = try await seeded()
         let index = files.directories.search.appendingPathComponent("library-index.sqlite")
-        #expect(try await library.search("naive").count == 1)
+        #expect(try await library.search("naive").hits.count == 1)
         try FileManager.default.removeItem(at: index)
-        #expect(try await library.search("naive").count == 1)
+        #expect(try await library.search("naive").hits.count == 1)
         try Data(repeating: 7, count: 9000).write(to: index)
-        #expect(try await files.open().search("naive").count == 1)
+        #expect(try await files.open().search("naive").hits.count == 1)
         // Damage in the middle of a file that is open.
         let size = try Data(contentsOf: index).count
         let handle = try FileHandle(forWritingTo: index)
         try handle.seek(toOffset: 4096)
         try handle.write(contentsOf: Data(repeating: 0xEE, count: size - 4096))
         try handle.close()
-        #expect(try await files.open().search("naive").count == 1)
+        #expect(try await files.open().search("naive").hits.count == 1)
     }
 
     /// Every hit and its place, by the rule and without the index: recordings newest first,
@@ -148,7 +148,7 @@ import Testing
         for query in Self.queries {
             let hits = try await expected(query, library)
             #expect(hits.isEmpty == (query == "nowhere"), "\(label): \(query)")
-            #expect(try await library.search(query) == hits, "\(label): \(query)")
+            #expect(try await library.search(query).hits == hits, "\(label): \(query)")
         }
     }
 
@@ -227,9 +227,9 @@ import Testing
                 let found = try await library.recording(ids[0])
                 ended.add(found == nil ? "no recording" : "call")
             })
-            searches.add(Task { try await library.search("budget") })
+            searches.add(Task { try await library.search("budget").hits })
         }
-        #expect(try await library.search("budget") == all)
+        #expect(try await library.search("budget").hits == all)
         ended.add("search")
         // Each recording is read in a turn of its own, so that no more than one is in memory.
         #expect(searches.items.count == ids.count)
@@ -256,7 +256,7 @@ import Testing
             default: break
             }
         }
-        _ = try await library.search("budget")
+        _ = try await library.search("budget").hits
         try #require(changes.items.count == 7)
         for change in changes.items { try await change.value }
         try await expectAll(files, library, "after")
@@ -275,7 +275,7 @@ import Testing
             throw PowerCut()
         }
         let all = try await expected("budget", plain)
-        #expect(try await library.search("budget") == all)
+        #expect(try await library.search("budget").hits == all)
         #expect(try FileManager.default.contentsOfDirectory(atPath: search.path) == ["library-index.sqlite"])
         // What a launch finds when the app ended at that point.
         try FileManager.default.removeItem(at: search)
@@ -283,7 +283,7 @@ import Testing
         let next = files.open()
         try await next.start()
         #expect(try FileManager.default.contentsOfDirectory(atPath: search.path).allSatisfy { !$0.contains("new") })
-        #expect(try await next.search("budget") == all)
+        #expect(try await next.search("budget").hits == all)
         try await expectAll(files, next, "part \(part)")
         #expect(try FileManager.default.contentsOfDirectory(atPath: search.path) == ["library-index.sqlite"])
     }
@@ -295,7 +295,7 @@ import Testing
         let index = try SearchIndex(url: url)
         func lines(_ id: String) -> [SearchableLine] { [SearchableLine(position: nil, text: "title \(id)"), SearchableLine(position: 1, text: "budget \(id)")] }
         try index.update(signatures: ["a": "1", "b": "1"], lines: lines)
-        let before = try index.search(["budget"])
+        let before = try index.search(["budget"]).lines
         #expect(Set(before.keys) == ["a", "b"])
 
         // Another connection makes the last insert of every recording fail.
@@ -304,12 +304,12 @@ import Testing
         defer { sqlite3_close(other) }
         #expect(sqlite3_exec(other, "CREATE TRIGGER refuse BEFORE INSERT ON recordings WHEN new.id = 'c' BEGIN SELECT RAISE(ABORT, 'no'); END", nil, nil, nil) == SQLITE_OK)
         #expect(throws: SearchIndex.Failure.self) { try index.update(signatures: ["b": "2", "c": "1"], lines: lines) }
-        #expect(try index.search(["budget"]) == before)
+        #expect(try index.search(["budget"]).lines == before)
         #expect(sqlite3_exec(other, "DROP TRIGGER refuse", nil, nil, nil) == SQLITE_OK)
         try index.update(signatures: ["b": "2", "c": "1"], lines: lines)
-        #expect(try Set(index.search(["budget"]).keys) == ["b", "c"])
+        #expect(try Set(index.search(["budget"]).lines.keys) == ["b", "c"])
         try index.remove("b")
-        #expect(try Set(index.search(["budget"]).keys) == ["c"])
+        #expect(try Set(index.search(["budget"]).lines.keys) == ["c"])
     }
 
     @Test func withoutAnIndexTheFilesAreRead() async throws {
@@ -320,9 +320,9 @@ import Testing
         try await library.start()
         try FileManager.default.removeItem(at: folder)
         try Data().write(to: folder)
-        #expect(try await library.search("ubergang naive").map(\.position) == [0])
+        #expect(try await library.search("ubergang naive").hits.map(\.position) == [0])
         // The timing file, which has 2.5, is not read: the transcript has whole seconds.
-        #expect(try await library.search("کتاب").map(\.position) == [2])
+        #expect(try await library.search("کتاب").hits.map(\.position) == [2])
     }
 
     /// In the corpus every line starts on a whole second.
@@ -346,12 +346,12 @@ import Testing
         sidecar["cues"] = .array([(1000, "alpha one two three four five six seven"), (8000, "eight nine ten eleven twelve thirteen fourteen omega")]
             .map { .object(JSONObject([("startMs", .int($0.0)), ("endMs", .int($0.0 + 5000)), ("text", .string($0.1))])) })
         try JSONValue.object(sidecar).serialized().write(to: files[name])
-        #expect(try await library.search("alpha omega").isEmpty)
-        #expect(try await library.search("omega").map(\.position) == [8])
+        #expect(try await library.search("alpha omega").hits.isEmpty)
+        #expect(try await library.search("omega").hits.map(\.position) == [8])
         try FileManager.default.removeItem(at: files.directories.search)
         try Data().write(to: files.directories.search)
-        #expect(try await library.search("alpha omega").map(\.position) == [1])
-        #expect(try await library.search("omega").map(\.position) == [1])
+        #expect(try await library.search("alpha omega").hits.map(\.position) == [1])
+        #expect(try await library.search("omega").hits.map(\.position) == [1])
     }
 
     /// A second try mends a damaged index. On a full disk it would only read every file again.
@@ -367,7 +367,7 @@ import Testing
             }),
             timeZone: { TestLibrary.zone }, now: { files.time.now }
         )
-        #expect(try await library.search("naive").count == 1)
+        #expect(try await library.search("naive").hits.count == 1)
         #expect(tries.items.count == (isFull ? 1 : 2))
     }
 
@@ -385,7 +385,7 @@ import Testing
             }),
             timeZone: { TestLibrary.zone }, now: { files.time.now }
         )
-        #expect(try await library.search("کتاب").map(\.position) == [isFull ? 2 : 2.5])
+        #expect(try await library.search("کتاب").hits.map(\.position) == [isFull ? 2 : 2.5])
         #expect(tries.items.count == (isFull ? 0 : 1))
     }
 
@@ -402,12 +402,35 @@ import Testing
             }
         }
         for word in ["the", "th"] {
-            let hits = try index.search([word])
+            let found = try index.search([word]), hits = found.lines
+            #expect(found.leavesOut)
             #expect(hits["b"]?.map(\.position) == [nil, 90_000])
             #expect(hits["a"] == Array(long.prefix(SearchIndex.mostHits - 2)))
             #expect(hits["c"] == nil)
         }
-        #expect(try index.search(["line", "1999"])["a"]?.map(\.position) == [1999])
+        #expect(try index.search(["line", "1999"]).lines["a"]?.map(\.position) == [1999])
+        #expect(try !index.search(["line", "1999"]).leavesOut)
+    }
+
+    /// Exactly as many as a search gives, and one more.
+    @Test(arguments: [0, 1]) func onlyWhatIsReallyLeftOutIsSaid(more: Int) async throws {
+        let files = try TestLibrary()
+        let index = try SearchIndex(url: files.base.appendingPathComponent("index.sqlite"))
+        let lines = (0..<SearchIndex.mostHits + more).map { SearchableLine(position: Double($0), text: "the line \($0)") }
+        try index.update(signatures: ["a": "1"]) { _ in lines }
+        let found = try index.search(["the"])
+        #expect(found == SearchLines(lines: ["a": Array(lines.prefix(SearchIndex.mostHits))], leavesOut: more > 0))
+
+        // The same without an index, with the last line in an older recording.
+        let library = files.open()
+        for (offset, texts) in [Array(lines.suffix(more).map(\.text)), Array(lines.prefix(SearchIndex.mostHits).map(\.text))].enumerated() where !texts.isEmpty {
+            let id = try await library.commit(files.capture("s\(offset)", at: TestLibrary.clock + Double(offset) * 100))
+            try await library.saveTranscript(transcript(texts.enumerated().map { (Double($0.offset), Double($0.offset) + 1, $0.element) }), for: id)
+        }
+        try? FileManager.default.removeItem(at: files.directories.search)
+        try Data().write(to: files.directories.search)
+        let result = try await library.search("the")
+        #expect(result.hits.count == SearchIndex.mostHits && result.leavesOut == (more > 0))
     }
 
     /// Without an index too there is an end, and then the newest recordings count.
@@ -422,10 +445,10 @@ import Testing
         }
         try? FileManager.default.removeItem(at: files.directories.search)
         try Data().write(to: files.directories.search)
-        let hits = try await library.search("the")
-        #expect(hits.count == SearchIndex.mostHits)
+        let result = try await library.search("the"), hits = result.hits
+        #expect(hits.count == SearchIndex.mostHits && result.leavesOut)
         #expect(hits.filter { $0.recordingID == ids[2] }.count == 600 && hits.last?.recordingID == ids[1])
-        #expect(try await library.search("line 599").count == 3)
+        #expect(try await library.search("line 599").hits.count == 3)
     }
 
     @Test func aFullIndexSaysSo() throws {

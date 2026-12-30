@@ -306,10 +306,16 @@ import Testing
             // A result follows its transcription without another search.
             model.apply(TranscriptionJobUpdate(recordingID: RecordingID("b"), engine: .parakeetV3, state: .running(fraction: 0.6)))
             #expect(model.current(groups[0]).job == .running(fraction: 0.6))
+            #expect(!model.searchLeavesOut)
+
+            await library.set(hits: [SearchHit(recordingID: RecordingID("b"), position: 4, snippet: "one")], leavesOut: true)
+            await model.search("t")
+            #expect(model.searchLeavesOut)
 
             await library.set(failure: .writeFailed("Broken"))
             await model.search("t")
             #expect(model.search == .failed("Broken"))
+            #expect(!model.searchLeavesOut)
             await model.search("  ")
             #expect(model.search == .idle)
         }

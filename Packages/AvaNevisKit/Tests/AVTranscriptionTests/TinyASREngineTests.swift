@@ -234,7 +234,7 @@ import Testing
         let run = transcript.engineRun
         #expect(run.engine == .tinyASR && run.engineLabel == "TinyASR" && run.model == "tinyasr-fa" && run.modelRevision == "rev of tinyasr-fa")
         #expect(run.requestedCompute == "cpuOnly" && run.actualCompute == "cpuOnly")
-        for query in ["کتاب\u{200C}ها", "کتاب"] { #expect(try await library.search(query).map(\.recordingID) == [id], "\(query)") }
+        for query in ["کتاب\u{200C}ها", "کتاب"] { #expect(try await library.search(query).hits.map(\.recordingID) == [id], "\(query)") }
         for format in TranscriptExportFormat.allCases {
             let text = try String(contentsOf: await library.exportTranscript(id, as: format), encoding: .utf8)
             #expect(text.contains("می\u{200C}آیی؟") && text.contains("کتاب\u{200C}ها اینجاست"), "\(format)")

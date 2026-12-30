@@ -64,6 +64,8 @@ final class HistoryModel {
 
     private(set) var phase = Phase.loading
     private(set) var search = SearchState.idle
+    /// The search found more than it shows.
+    private(set) var searchLeavesOut = false
     /// Not kept: every launch shows everything.
     var tagFilter = TagFilter.all
     /// Newest first, as the library gives them.
@@ -252,16 +254,19 @@ final class HistoryModel {
     func search(_ query: String) async {
         guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             search = .idle
+            searchLeavesOut = false
             return
         }
         if search == .idle { search = .searching }
         do {
-            let hits = try await library.search(query)
+            let result = try await library.search(query)
             guard !Task.isCancelled else { return }
-            search = .found(Self.groups(hits, rows: rows))
+            search = .found(Self.groups(result.hits, rows: rows))
+            searchLeavesOut = result.leavesOut
         } catch {
             guard !Task.isCancelled else { return }
             search = .failed(HistoryText.message(for: error))
+            searchLeavesOut = false
         }
     }
 

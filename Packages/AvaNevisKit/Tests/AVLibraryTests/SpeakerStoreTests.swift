@@ -102,7 +102,7 @@ private let phone = SummaryDevice(model: "iPhone18,2", name: "iPhone", osVersion
             let text = try String(contentsOf: await library.exportTranscript(id, as: format), encoding: .utf8)
             #expect(text.contains("سارا Sara") && text.contains("Speaker 1") && !text.contains("Speaker 2"), "\(format)")
         }
-        #expect(try await library.search("nine").count == 1)
+        #expect(try await library.search("nine").hits.count == 1)
     }
 
     @Test func oneSpeakerLeavesTheTranscriptAsItIs() async throws {

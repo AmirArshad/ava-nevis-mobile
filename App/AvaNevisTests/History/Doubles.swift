@@ -24,7 +24,7 @@ actor LibraryDouble: RecordingLibrary {
     var items: [Recording]
     var entries: [DeletedRecording] = []
     var transcripts: [RecordingID: Transcript] = [:]
-    var hits: [SearchHit] = []
+    private var searchResult = SearchResult(hits: [])
     var failure: LibraryError?
     var unreadable = 0
     /// Storage the library counts and no entry names.
@@ -72,7 +72,7 @@ actor LibraryDouble: RecordingLibrary {
     func set(doubt: LibraryError?) { self.doubt = doubt }
     func set(purgeFailure: LibraryError?) { self.purgeFailure = purgeFailure }
     func set(log: CallLog) { self.log = log }
-    func set(hits: [SearchHit]) { self.hits = hits }
+    func set(hits: [SearchHit], leavesOut: Bool = false) { searchResult = SearchResult(hits: hits, leavesOut: leavesOut) }
     func set(failure: LibraryError?) { self.failure = failure }
     func set(_ transcript: Transcript, for id: RecordingID) { transcripts[id] = transcript }
     func set(_ handwork: TranscriptHandwork?, for id: RecordingID) { self.handwork[id] = handwork }
@@ -250,7 +250,7 @@ actor LibraryDouble: RecordingLibrary {
     func saveTranscript(_ transcript: Transcript, for id: RecordingID) {}
     func markTranscriptionPending(_ id: RecordingID, request: TranscriptionRequest) throws { calls.append("pending \(id) \(request.engine)"); try check() }
     func markTranscriptionFailed(_ id: RecordingID, code: String, message: String?) { calls.append("failed \(id) \(code)") }
-    func search(_ query: String) throws -> [SearchHit] { calls.append("search \(query)"); try check(); return hits }
+    func search(_ query: String) throws -> SearchResult { calls.append("search \(query)"); try check(); return searchResult }
     func exportTranscript(_ id: RecordingID, as format: TranscriptExportFormat) throws -> URL { throw LibraryError.notFound(id) }
     func commit(_ capture: FinishedCapture) throws -> RecordingID { throw LibraryError.writeFailed("double") }
 

@@ -1,6 +1,9 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Add a word to narrow the search." : {
+
+    },
     "Choice saved, but unfinished recordings and temporary files may still be in backups. AvaNevis will try again when it next opens." : {
 
     },
@@ -22,7 +25,13 @@
     "Interrupted and couldn’t continue" : {
 
     },
+    "None of the first matches fit this filter" : {
+
+    },
     "Set up %@ to transcribe" : {
+
+    },
+    "Some matches aren’t shown. Add a word to narrow the search." : {
 
     },
     "The microphone was lost" : {

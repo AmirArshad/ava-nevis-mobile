@@ -83,7 +83,7 @@ struct RealTinyASRTrial {
         #expect(words.allSatisfy { $0.start >= 0 && $0.end >= $0.start && $0.end <= duration + 0.01 })
         #expect(zip(words, words.dropFirst()).allSatisfy { $0.start <= $1.start })
         #expect(transcript.segments.map(\.text).joined(separator: " ") == words.map(\.text).joined(separator: " "))
-        if let word = words.first(where: { $0.text.contains("\u{200C}") }) { #expect(try await library.search(word.text).map(\.recordingID) == [id]) }
+        if let word = words.first(where: { $0.text.contains("\u{200C}") }) { #expect(try await library.search(word.text).hits.map(\.recordingID) == [id]) }
 
         // In one go, to see what the windows change.
         let files = try #require(await models.verifiedLocation(of: Self.persian))

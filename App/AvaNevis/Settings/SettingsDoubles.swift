@@ -349,7 +349,7 @@ struct EmptyLibrary: RecordingLibrary {
     func saveTranscript(_ transcript: Transcript, for id: RecordingID) async throws { throw LibraryError.notFound(id) }
     func markTranscriptionPending(_ id: RecordingID, request: TranscriptionRequest) async throws { throw LibraryError.notFound(id) }
     func markTranscriptionFailed(_ id: RecordingID, code: String, message: String?) async throws { throw LibraryError.notFound(id) }
-    func search(_ query: String) async throws -> [SearchHit] { [] }
+    func search(_ query: String) async throws -> SearchResult { SearchResult(hits: []) }
     func exportTranscript(_ id: RecordingID, as format: TranscriptExportFormat) async throws -> URL { throw LibraryError.notFound(id) }
     func commit(_ capture: FinishedCapture) async throws -> RecordingID { throw LibraryError.writeFailed("scripted") }
     func attention() async -> LibraryAttention { LibraryAttention() }

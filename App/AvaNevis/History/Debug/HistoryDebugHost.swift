@@ -29,7 +29,7 @@ import SwiftUI
 /// `summaryrunning` or `summarydesktop`. For its speakers, any of `SpeakerFixture.State`.
 /// Everything is written to a temporary folder by the real library and the real
 /// encoder. Add `-HistoryAutoplay YES` to start playback (`detail`) and
-/// `-HistoryQuery <text>` to search (`list`). `-HistorySidebar YES` opens the iPad's sidebar.
+/// `-HistoryQuery <text>` to search (`list`), `-HistoryLeavesOut YES` as if it had found too much. `-HistorySidebar YES` opens the iPad's sidebar.
 /// `-HistoryScroll <points>` scrolls the page down, for the largest text.
 /// For tags: `tagged` (the list, some recordings with a tag) and `taggeddetail` (a page with one).
 /// Add `-HistoryTag meeting`, `none` or another slug to filter the list (`music` matches nothing).
@@ -616,7 +616,11 @@ actor PreviewLibrary: RecordingLibrary {
     func markTranscriptionFailed(_ id: RecordingID, code: String, message: String?) async throws {
         try await base.markTranscriptionFailed(id, code: code, message: message)
     }
-    func search(_ query: String) async throws -> [SearchHit] { try await base.search(query) }
+    func search(_ query: String) async throws -> SearchResult {
+        var result = try await base.search(query)
+        if UserDefaults.standard.bool(forKey: "HistoryLeavesOut") { result.leavesOut = true }
+        return result
+    }
     func exportTranscript(_ id: RecordingID, as format: TranscriptExportFormat) async throws -> URL {
         try await base.exportTranscript(id, as: format)
     }

@@ -933,13 +933,13 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
 
     /// Recordings newest first; in each, the title and then the lines by time.
     /// A line matches when it holds every word of the query, also as part of a word.
-    public func search(_ query: String) async throws -> [SearchHit] {
+    public func search(_ query: String) async throws -> SearchResult {
         let words = SearchText.words(query)
-        guard !words.isEmpty else { return [] }
+        guard !words.isEmpty else { return SearchResult(hits: []) }
         try start()
-        if let hits = try hits(words, mayWait: true) { return hits }
+        if let result = try result(words, mayWait: true) { return result }
         let diskIsFull = await building?.value ?? false
-        return try hits(words, mayWait: false, withIndex: !diskIsFull) ?? []
+        return try result(words, mayWait: false, withIndex: !diskIsFull) ?? SearchResult(hits: [])
     }
 
     /// Brings the index in line with the library and asks it, without giving up the actor in
@@ -947,7 +947,7 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
     ///
     /// - Parameter mayWait: without any index `nil` is returned, and `building` is under way.
     /// - Parameter withIndex: `false` when there was no room for one a moment ago.
-    private func hits(_ words: [String], mayWait: Bool, withIndex: Bool = true) throws -> [SearchHit]? {
+    private func result(_ words: [String], mayWait: Bool, withIndex: Bool = true) throws -> SearchResult? {
         if mayWait, building != nil { return nil }
         let state = Signposts.begin("library.searchQuery")
         defer { Signposts.end("library.searchQuery", state) }
@@ -962,7 +962,7 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
             }
             return nil
         }
-        var found: [String: [SearchableLine]]?
+        var found: SearchLines?
         for _ in 0..<2 where found == nil && withIndex {
             do {
                 let index = try openIndex()
@@ -976,33 +976,39 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
             }
         }
         // Only the rows with hits, and only their dates: a whole `Recording` reads files.
-        let ordered = Self.newestFirst(found.map { found in list.filter { found[RecordMapping.id($0)] != nil } } ?? list, date: mapping.date)
-        let lines = found ?? linesWithoutIndex(words, in: ordered)
-        return ordered.flatMap { row -> [SearchHit] in
+        let ordered = Self.newestFirst(found.map { found in list.filter { found.lines[RecordMapping.id($0)] != nil } } ?? list, date: mapping.date)
+        let result = found ?? linesWithoutIndex(words, in: ordered)
+        let hits = ordered.flatMap { row -> [SearchHit] in
             let id = RecordMapping.id(row)
             var seen = Set<String>()
-            return (lines[id] ?? [])
+            return (result.lines[id] ?? [])
                 .map { SearchHit(recordingID: RecordingID(id), position: $0.position, snippet: $0.text) }
                 // The same words at the same position are one place to jump to.
                 .filter { seen.insert($0.id).inserted }
         }
+        return SearchResult(hits: hits, leavesOut: result.leavesOut)
     }
 
     /// Without a usable index (a full disk, for example): reads the transcripts, and not the timing
     /// files, which are many times as large. The positions are whole seconds then. It ends with
     /// enough lines, so a common word is found in the newest recordings only.
-    private func linesWithoutIndex(_ words: [String], in rows: [JSONObject]) -> [String: [SearchableLine]] {
+    private func linesWithoutIndex(_ words: [String], in rows: [JSONObject]) -> SearchLines {
         let wanted = words.map { Array($0.utf8) }
-        var lines: [String: [SearchableLine]] = [:]
+        var result = SearchLines()
         var room = SearchIndex.mostHits
-        for row in rows where room > 0 {
-            let found = autoreleasepool {
-                Array(searchSource(row, timed: false).lines.lazy.filter { SearchText.matches($0.text, words: wanted) }.prefix(room))
+        for row in rows where !result.leavesOut {
+            var found = autoreleasepool {
+                Array(searchSource(row, timed: false).lines.lazy.filter { SearchText.matches($0.text, words: wanted) }.prefix(room + 1))
             }
-            if !found.isEmpty { lines[RecordMapping.id(row)] = found }
+            // One more only tells that there are more.
+            if found.count > room {
+                result.leavesOut = true
+                found.removeLast()
+            }
+            if !found.isEmpty { result.lines[RecordMapping.id(row)] = found }
             room -= found.count
         }
-        return lines
+        return result
     }
 
     /// Makes the first index in a file of its own, outside of the actor: everything else in the

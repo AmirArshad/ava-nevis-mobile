@@ -113,7 +113,7 @@ private struct HistoryListContent: View {
                 if !hasFailed { ForEach(model.shownRows) { row($0) } }
                 if showsDeleted { Section { recentlyDeleted } }
             } else if case .found(let groups) = model.search {
-                if placeholderIsRow { placeholderRow }
+                if placeholderIsRow { placeholderRow } else if model.searchLeavesOut { leftOut }
                 ForEach(model.shown(groups)) { group in
                     Section {
                         row(model.current(group))
@@ -230,6 +230,15 @@ private struct HistoryListContent: View {
         .listRowSeparator(.hidden)
     }
 
+    /// Before the results, so that nobody reads them as all there is.
+    private var leftOut: some View {
+        Text("Some matches aren’t shown. Add a word to narrow the search.")
+            .font(AvaTheme.metadata)
+            .foregroundStyle(AvaTheme.secondary)
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+    }
+
     private var recentlyDeleted: some View {
         NavigationLink(value: HistoryPage.recentlyDeleted) {
             LabeledContent {
@@ -257,6 +266,14 @@ private struct HistoryListContent: View {
 
     private var noMatches: some View {
         ContentUnavailableView("No matching recordings", systemImage: "line.3.horizontal.decrease.circle")
+    }
+
+    private var noneOfTheFirst: some View {
+        ContentUnavailableView {
+            Label("None of the first matches fit this filter", systemImage: "line.3.horizontal.decrease.circle")
+        } description: {
+            Text("Add a word to narrow the search.").foregroundStyle(AvaTheme.secondary)
+        }
     }
 
     private func row(_ row: HistoryRow) -> some View {
@@ -292,7 +309,9 @@ private struct HistoryListContent: View {
         }
         case (.ready, .idle) where model.rows.isEmpty: noRecordings
         case (.ready, .idle) where model.shownRows.isEmpty: noMatches
-        case (.ready, .found(let groups)) where model.tagFilter != .all && model.shown(groups).isEmpty: noMatches
+        case (.ready, .found(let groups)) where model.tagFilter != .all && model.shown(groups).isEmpty:
+            // The filter comes after the limit: what fits it can be among those left out.
+            if model.searchLeavesOut { noneOfTheFirst } else { noMatches }
         case (.ready, .found([])): ContentUnavailableView.search(text: query)
         case (.ready, .failed(let message)): failure(message) { await model.search(query) }
         case (.ready, _): EmptyView()

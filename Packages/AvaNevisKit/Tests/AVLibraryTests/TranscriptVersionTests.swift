@@ -313,8 +313,8 @@ extension TestLibrary {
         let files = try await named()
         let library = files.open()
         try await library.save(Self.new(), for: id, choosing: .keepAlongside)
-        #expect(try await library.search("Hello").isEmpty)
-        #expect(try await library.search("words").count == 1)
+        #expect(try await library.search("Hello").hits.isEmpty)
+        #expect(try await library.search("words").hits.count == 1)
     }
 
     // MARK: Export

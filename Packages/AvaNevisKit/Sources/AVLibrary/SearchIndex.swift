@@ -246,7 +246,7 @@ final class SearchIndex {
     /// Lines with every word, the title first and then by position. When there are more than
     /// `mostHits`, every recording gives its first one before any gives its second, so that none
     /// is missing because of the others.
-    func search(_ words: [String]) throws -> [String: [SearchableLine]] {
+    func search(_ words: [String]) throws -> SearchLines {
         // Three characters are the shortest piece the trigram index knows.
         let indexed = words.filter { $0.unicodeScalars.count >= 3 }
         let short = words.filter { $0.unicodeScalars.count < 3 }
@@ -260,19 +260,29 @@ final class SearchIndex {
             conditions.append("instr(folded, ?) > 0")
             values.append(word)
         }
-        var hits: [String: [SearchableLine]] = [:]
+        var found = SearchLines(), count = 0
         try query(
             """
             SELECT lines.recording, lines.position, lines.text FROM (
                 SELECT line, ROW_NUMBER() OVER (PARTITION BY recording ORDER BY position IS NOT NULL, position, line) AS place
-                FROM lines WHERE \(conditions.joined(separator: " AND ")) ORDER BY place, recording DESC LIMIT \(Self.mostHits)
+                FROM lines WHERE \(conditions.joined(separator: " AND ")) ORDER BY place, recording DESC LIMIT \(Self.mostHits + 1)
             ) AS first JOIN lines ON lines.line = first.line ORDER BY first.place
             """,
             values
         ) { row in
+            count += 1
+            // One more only tells that there are more.
+            guard count <= Self.mostHits else { return found.leavesOut = true }
             let position = sqlite3_column_type(row, 1) == SQLITE_NULL ? nil : sqlite3_column_double(row, 1)
-            hits[Self.text(row, 0), default: []].append(SearchableLine(position: position, text: Self.text(row, 2)))
+            found.lines[Self.text(row, 0), default: []].append(SearchableLine(position: position, text: Self.text(row, 2)))
         }
-        return hits
+        return found
     }
+}
+
+/// The matching lines of each recording.
+struct SearchLines: Equatable {
+    var lines: [String: [SearchableLine]] = [:]
+    /// There are more than these.
+    var leavesOut = false
 }
