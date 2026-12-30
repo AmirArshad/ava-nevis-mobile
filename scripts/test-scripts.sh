@@ -252,6 +252,35 @@ check_with_tools() { # case name, exit code, text, folder of the stand-ins
     expect "$1" "$2" "$3" env PATH="$tmp/$4/bin:$PATH" "$scripts/check-bundle.sh" "$app"
 }
 
+# Info.plist and the signature about the Neural Engine after the app is left. The stand-in signs for
+# a team, which this Mac may not have.
+stand_in inference codesign '
+case "$*" in
+    *--entitlements*) [ "${SIGNED:-}" != broken ] || exit 1
+        [ -z "${SIGNED:-}" ] || echo "<plist version=\"1.0\"><dict><key>com.apple.developer.background-tasks.continued-processing.inference</key><$SIGNED/></dict></plist>"
+        exit 0 ;;
+    *) echo "TeamIdentifier=${TEAM:-ABCDE12345}" >&2; exit 0 ;;
+esac'
+inference() { # case name, exit code, text, what Info.plist says or nothing, what the signature says or nothing
+    new_app "inference-$cases" clean
+    said=""
+    [ -z "$4" ] || said="<key>AvaNevisBackgroundInference</key><$4/>"
+    echo "<plist version=\"1.0\"><dict>$said</dict></plist>" >"$app/Info.plist"
+    export SIGNED="$5"
+    check_with_tools "$1" "$2" "$3" inference
+    unset SIGNED
+}
+differs="Info.plist says AvaNevisBackgroundInference is"
+inference "both have the entitlement" 0 "$ok" true true
+inference "neither has the entitlement" 0 "$ok" false ""
+inference "nothing said is no entitlement" 0 "$ok" "" ""
+inference "Info.plist promises what is not signed" 1 "$differs true" true ""
+inference "Info.plist is silent about what is signed" 1 "$differs false" "" true
+inference "entitlements that cannot be read are no proof" 1 "could not read the entitlements" true broken
+export TEAM="not set"
+inference "a build without a team is not compared" 0 "$ok" true ""
+unset TEAM
+
 # The dSYM is of this build for one architecture and of another for the other.
 new_app part-uuid both
 xcrun lipo "$src/both" -thin arm64 -output "$tmp/ours"

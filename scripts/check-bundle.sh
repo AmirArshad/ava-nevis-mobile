@@ -21,6 +21,11 @@
 # neither the program nor its dSYM has them then. The first guard is the trait in
 # the package manifest; this check is the second.
 #
+# It also compares what Info.plist says about the entitlement for the Neural Engine after
+# the app is left (`AvaNevisBackgroundInference`) with the signature. The app decides by the
+# first and iOS by the second. A build without a team, as for the simulator, has no
+# entitlements in its signature, and is not compared.
+#
 # Exit 0: checked and clean. 2: no app at the path. 1: anything else.
 set -eu
 . "$(dirname "$0")/common.sh"
@@ -186,6 +191,21 @@ while IFS= read -r binary <&3; do
     check_binary "$binary"
 done 3<"$work/files"
 [ "$checked" -gt 0 ] || fail "no program or library found in $app, so there was nothing to check"
+
+inference=com.apple.developer.background-tasks.continued-processing.inference
+if codesign -d -v "$app" 2>"$work/signature" >&2 && grep -q '^TeamIdentifier=' "$work/signature" &&
+    ! grep -q '^TeamIdentifier=not set' "$work/signature"; then
+    said="$(plutil -extract AvaNevisBackgroundInference raw -o - "$app/Info.plist" 2>/dev/null)" || said=false
+    if ! codesign -d --entitlements - --xml "$app" >"$work/entitlements" 2>"$work/errors"; then
+        fail "could not read the entitlements of $app, so they are not checked:"
+        head -5 "$work/errors" >&2
+    else
+        # Empty when there are none.
+        signed="$(/usr/libexec/PlistBuddy -c "Print :$inference" "$work/entitlements" 2>/dev/null)" || signed=false
+        [ "$said" = "$signed" ] ||
+            fail "Info.plist says AvaNevisBackgroundInference is $said, and in the signature the entitlement is $signed"
+    fi
+fi
 
 [ "$failed" -eq 0 ] || exit 1
 echo "check-bundle: no excluded FluidAudio parts in $(basename "$app")"

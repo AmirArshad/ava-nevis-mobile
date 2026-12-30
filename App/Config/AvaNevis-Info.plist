@@ -4,6 +4,10 @@
 <dict>
 	<key>CFBundleDisplayName</key>
 	<string>AvaNevis</string>
+	<!-- Whether AvaNevis.entitlements has background-tasks.continued-processing.inference. The app cannot
+	     ask for its own signature. scripts/check-bundle.sh compares the two. -->
+	<key>AvaNevisBackgroundInference</key>
+	<true/>
 	<key>AvaNevisAppGroup</key>
 	<string>$(AVANEVIS_APP_GROUP)</string>
 	<key>NSMicrophoneUsageDescription</key>
