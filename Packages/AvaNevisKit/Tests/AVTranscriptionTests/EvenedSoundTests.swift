@@ -246,6 +246,16 @@ import Testing
         #expect(talk.reads.all <= talk.samples.count + windows.count * 200)
     }
 
+    /// What the first window reads around itself can reach the end already.
+    @Test(arguments: [30.01, 31, 35, 40]) func theEndIsNotReadTwice(seconds: Double) async throws {
+        let talk = Talk(seconds: seconds)
+        let windows = try await Self.windows(AudioWindowSource(url: Self.url, decoding: talk), evenedOut: true)
+        #expect(windows.count == 2)
+        #expect(talk.reads.all == talk.samples.count)
+        let last = try await AudioWindowSource(url: Self.url, decoding: talk).window(from: windows[1].start, evenedOut: true)
+        #expect(last?.audio == windows[1].audio)
+    }
+
     /// The same window again, and one further back: from the file, with the same sound.
     @Test func aSourceCanGoBack() async throws {
         let source = try AudioWindowSource(url: Self.url, decoding: Talk(seconds: 130, rate: 48_000))

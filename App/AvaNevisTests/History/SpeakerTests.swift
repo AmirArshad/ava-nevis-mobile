@@ -377,12 +377,12 @@ private func speakers(_ names: [String?], lines: [String?], count: Int? = nil, m
         }
     }
 
-    /// Until nothing has moved for ten looks in a row, however long the page takes.
+    /// Until the page is no longer being held and nothing has moved for ten looks in a row.
     private func atRest(_ scroll: UIScrollView, _ place: ReadingPlace) async {
         var last: [CGFloat] = [], same = 0
         #expect(await eventually {
             let now = [scroll.contentOffset.y, scroll.contentSize.height, place.top?.1.minY ?? 0]
-            same = now == last ? same + 1 : 0
+            same = now == last && !place.isKept ? same + 1 : 0
             last = now
             return same >= 10
         })

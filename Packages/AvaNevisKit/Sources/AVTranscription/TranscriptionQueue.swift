@@ -231,7 +231,7 @@ public actor TranscriptionQueue: TranscriptionService {
     /// transcript is another one, the job takes it and keeps what it has done.
     public func enqueue(_ id: RecordingID, request: TranscriptionRequest) async throws(TranscriptionError) {
         let turn = nextTurn()
-        let older = await undelivered(for: id)
+        let older = try await undelivered(for: id)
         // Refuse what can never run before anything is changed.
         let availability = await availability(of: request.engine, language: request.language)
         switch availability {
@@ -346,10 +346,12 @@ public actor TranscriptionQueue: TranscriptionService {
     }
 
     private func listed(_ id: RecordingID) async throws(TranscriptionError) -> Recording {
-        let recording: Recording?
-        do { recording = try await library.recording(id) } catch { throw .audioUnreadable("The library could not be read.") }
-        guard let recording else { throw .audioUnreadable("The recording is not in the library.") }
+        guard let recording = try await stored(id) else { throw .audioUnreadable("The recording is not in the library.") }
         return recording
+    }
+
+    private func stored(_ id: RecordingID) async throws(TranscriptionError) -> Recording? {
+        do { return try await library.recording(id) } catch { throw .audioUnreadable("The library could not be read.") }
     }
 
     private func checkAnswer(_ request: TranscriptionRequest, for id: RecordingID) async throws(TranscriptionError) {
@@ -361,7 +363,7 @@ public actor TranscriptionQueue: TranscriptionService {
     public func change(_ id: RecordingID, to request: TranscriptionRequest) async throws(TranscriptionError) -> Bool {
         let turn = nextTurn()
         var request = request
-        let older = await undelivered(for: id)
+        let older = try await undelivered(for: id)
         if request.engine != .unassigned {
             switch await availability(of: request.engine, language: request.language) {
             case .ready, .needsSetup: break
@@ -384,8 +386,8 @@ public actor TranscriptionQueue: TranscriptionService {
 
     /// What was chosen for a recording before now and is not delivered yet. It is over once a
     /// newer choice is taken, or a later hand-over would bring it back.
-    private func undelivered(for id: RecordingID) async -> TranscriptionRequest? {
-        guard let outstanding, let recording = try? await library.recording(id) else { return nil }
+    private func undelivered(for id: RecordingID) async throws(TranscriptionError) -> TranscriptionRequest? {
+        guard let outstanding, let recording = try await stored(id) else { return nil }
         return await outstanding.request(for: recording)
     }
 

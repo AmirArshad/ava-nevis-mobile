@@ -75,6 +75,23 @@ import Testing
         #expect(names().isEmpty)
     }
 
+    /// Whenever the cancel comes, also while the folder is being made.
+    @Test func aCancelledExportLeavesNoFolder() async {
+        defer { try? files.removeItem(at: root) }
+        let library = LibraryDouble()
+        await library.set(audio: URL(filePath: "/talk.opus"))
+        for turns in 0..<40 {
+            let model = ShareModel(library: library, decoder: CountingDecoder(frameCount: 100), temporaryRoot: root)
+            let export = Task { await model.make(sample("a"), as: .convertedAudio(.wav)) }
+            for _ in 0..<turns { await Task.yield() }
+            export.cancel()
+            model.cancel()
+            await export.value
+            model.cancel()
+            #expect(names().isEmpty)
+        }
+    }
+
     /// Without any task being cancelled.
     @Test(.timeLimit(.minutes(1))) func aNewExportTakesOverFromTheOneThatStillRuns() async throws {
         defer { try? files.removeItem(at: root) }

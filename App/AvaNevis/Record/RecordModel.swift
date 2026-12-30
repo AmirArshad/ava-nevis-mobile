@@ -631,10 +631,12 @@ final class RecordModel {
         // A second tap meanwhile is the same moment.
         isMarking = true
         defer { isMarking = false }
+        let session = status.sessionID
         let result = await recorder.markIfRecording()
         receive(await recorder.status())
         // Confirm only what the recorder has really kept, and at its own position: Shortcuts can mark too.
-        guard case .marked(let position) = result else { return }
+        // Another recording can have begun meanwhile.
+        guard case .marked(let position) = result, status.sessionID == session else { return }
         markedPosition = position
         pulse(.mark)
         announce(String(localized: "Moment marked at \(DurationText.spoken(position))"))

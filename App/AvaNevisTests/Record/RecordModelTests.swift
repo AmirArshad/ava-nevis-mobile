@@ -312,11 +312,21 @@ import os
     /// The recording was paused elsewhere, and the page does not know it yet.
     @Test func whileItIsPausedNothingIsMarked() async {
         let bench = await RecordBench.recording()
-        async let marked: Void = bench.model.mark()
-        try? await bench.recorder.pause()
-        await marked
-        let kept = await bench.recorder.status().markers
-        #expect(bench.model.markedPosition == kept.last)
+        var paused = await bench.recorder.status()
+        paused.phase = .paused
+        await bench.recorder.become(paused)
+        #expect(bench.model.display.waveform == .live)
+        await bench.model.mark()
+        #expect(bench.model.markedPosition == nil)
+        #expect(await bench.recorder.status().markers.isEmpty)
+    }
+
+    @Test func aMomentIsNotConfirmedInTheNextRecording() async {
+        let bench = await RecordBench.recording()
+        await bench.recorder.become(RecorderStatus(phase: .recording, sessionID: CaptureSessionID(), audioArriving: true), afterMark: true)
+        await bench.model.mark()
+        #expect(bench.model.markedPosition == nil)
+        #expect(bench.model.status.markers.isEmpty)
     }
 
     @Test func aSecondTapWhileAMomentIsBeingMarkedDoesNothing() async {

@@ -192,6 +192,8 @@ import UniformTypeIdentifiers
             #expect(throws: ImportError.notReadable) { try HandedOverVideo.take(URL(fileURLWithPath: path), isOriginal: true, into: inbox) }
         }
         #expect(try FileManager.default.contentsOfDirectory(atPath: inbox.path).isEmpty)
+        #expect(["", ".", "..", "/", "../a.mov"].allSatisfy { !HandedOverVideo.isOwnName($0) })
+        #expect(["a.mov", ".mov", "..a", "ä 1.MP4"].allSatisfy(HandedOverVideo.isOwnName))
     }
 
     @Test func aHandedOverVideoIsMovedAndAnOriginalIsNot() throws {

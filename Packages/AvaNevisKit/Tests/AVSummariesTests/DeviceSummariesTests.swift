@@ -424,13 +424,67 @@ import Testing
         #expect(await library.saved.first?.missing == [])
     }
 
-    @Test func aJobThatWaitsForTheDeviceToCoolDownCanBeCancelled() async {
+    /// One that looks again leaves the other alone. Otherwise they would keep each other awake.
+    @Test func twoJobsThatWaitForTheDeviceToCoolDownDoNotWakeEachOther() async throws {
+        let library = StandInLibrary(speech(20)), tuning = SummaryTuning(), other = RecordingID("other")
+        let (pauses, begun) = AsyncStream.makeStream(of: AsyncStream<Void>.Continuation.self)
+        let count = Mutex(0)
+        let service = DeviceSummaries(
+            library: library, gate: gate, device: device,
+            sleep: { _ in
+                count.withLock { $0 += 1 }
+                let (end, ends) = AsyncStream.makeStream(of: Void.self)
+                begun.yield(ends)
+                for await _ in end { return }
+                throw CancellationError()
+            },
+            isTooHot: { true }
+        ) { [model] _ in (model, tuning) }
+        await service.start(id)
+        await service.start(other)
+        var pause = pauses.makeAsyncIterator()
+        let first = try #require(await pause.next())
+        _ = try #require(await pause.next())
+        first.yield()
+        // It looks, and waits again.
+        _ = try #require(await pause.next())
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(count.withLock { $0 } == 3)
+        await service.cancel(id)
+        await service.cancel(other)
+    }
+
+    /// It becomes too hot after the last look and before the model is asked.
+    @Test func aDeviceThatIsTooHotBeginsNoPiece() async {
         let library = StandInLibrary(speech(20)), tuning = SummaryTuning()
-        let service = DeviceSummaries(library: library, gate: gate, device: device, isTooHot: { true }) { [model] _ in (model, tuning) }
+        let isTooHot = Mutex(false)
+        // The first reading begins the job, the second splits the text, the third is for a piece.
+        await library.tell { if $0 == 3 { isTooHot.withLock { $0 = true } } }
+        let service = DeviceSummaries(
+            library: library, gate: gate, device: device, sleep: { _ in try await Task.sleep(for: .seconds(3_600)) },
+            isTooHot: { isTooHot.withLock { $0 } }
+        ) { [model] _ in (model, tuning) }
         await service.start(id)
         await eventually("It does not wait") { await service.jobState(for: id) == .waiting(.deviceTooHot) }
+        #expect(await model.pieces.isEmpty)
+        await eventually("The gate is held") { await gate.holder == nil }
+        await service.cancel(id)
+    }
+
+    @Test func aJobThatWaitsForTheDeviceToCoolDownCanBeCancelled() async {
+        let library = StandInLibrary(speech(20)), tuning = SummaryTuning()
+        let sleeping = Mutex(0)
+        let service = DeviceSummaries(library: library, gate: gate, device: device, sleep: { _ in
+            sleeping.withLock { $0 += 1 }
+            defer { sleeping.withLock { $0 -= 1 } }
+            try await Task.sleep(for: .seconds(3_600))
+        }, isTooHot: { true }) { [model] _ in (model, tuning) }
+        await service.start(id)
+        await eventually("It does not wait") { await service.jobState(for: id) == .waiting(.deviceTooHot) }
+        await eventually("It does not look again") { sleeping.withLock { $0 } == 1 }
         await service.cancel(id)
         #expect(await service.jobState(for: id) == nil)
+        await eventually("It still waits") { sleeping.withLock { $0 } == 0 }
         #expect(await model.pieces.isEmpty)
         #expect(await gate.holder == nil)
     }

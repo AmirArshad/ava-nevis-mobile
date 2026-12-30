@@ -636,6 +636,25 @@ import Testing
         #expect(await assets.state(for: "de") == .ready)
     }
 
+    /// The cancel is still looking for the language when the user agrees again.
+    @Test func aCancelEndsNoInstallThatBeganAfterIt() async throws {
+        let system = FakeSystem()
+        let assets = AppleSpeechAssets(system: system)
+        await system.set(hangs: true)
+        await system.hold(.locale)
+        let cancel = Task { await assets.cancel(language: "de-DE") }
+        try await eventually("the language is looked up") { await system.isHolding }
+        let install = Task { try await assets.install(language: "de") }
+        try await eventually("the install runs") { await system.installs == 1 }
+        await system.release()
+        await cancel.value
+        // An install that was cancelled is over by then.
+        try await Task.sleep(for: .milliseconds(50))
+        guard case .downloading = await assets.state(for: "de") else { Issue.record("it was cancelled"); return }
+        await assets.cancel(language: "de")
+        await #expect(throws: ModelSetupError.cancelled) { try await install.value }
+    }
+
     @Test func progressNeverGoesBackAndALateReportChangesNothing() async throws {
         let system = FakeSystem()
         let assets = AppleSpeechAssets(system: system)

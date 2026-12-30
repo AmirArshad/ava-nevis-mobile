@@ -249,7 +249,7 @@ public actor DeviceSummaries: SummaryService {
                 }
             } catch { return .storage(ErrorReason.text(error)) }
             let isOpen = await model.isOpen
-            guard isCurrent(id, token), !isRecording, isActive else { continue }
+            guard isCurrent(id, token), reasonToWait == nil else { continue }
             let departuresBefore = departures
             guard isOpen else {
                 set(.preparing, id, token)
@@ -309,8 +309,8 @@ public actor DeviceSummaries: SummaryService {
         _ id: RecordingID, _ token: UUID, _ body: @escaping @Sendable () async throws(SummaryWork.StepError) -> SummaryWork
     ) async -> StepResult {
         let task = Task { () -> StepResult in
-            // The app can have left between the last look and the start of this task.
-            guard isActive else { return .interrupted }
+            // The app can have left, or the device become too hot, between the last look and the start of this task.
+            guard reasonToWait == nil else { return .interrupted }
             do throws(SummaryWork.StepError) { return .done(try await body()) } catch {
                 switch error {
                 case .interrupted: return .interrupted
@@ -357,11 +357,13 @@ public actor DeviceSummaries: SummaryService {
     /// Until the app comes back, a recording is over, a job is cancelled, or the device may have cooled down.
     private func change(whileJob id: RecordingID, _ token: UUID) async {
         guard isCurrent(id, token), let reason = reasonToWait else { return }
+        let waiter = UUID()
+        // Wakes this job alone: with two of them, each would otherwise wake the other all the time.
         let look = reason == .deviceTooHot ? Task {
-            try? await sleep(Self.coolingPause)
-            wake()
+            guard (try? await sleep(Self.coolingPause)) != nil else { return }
+            waiters.removeValue(forKey: waiter)?.resume()
         } : nil
-        await withCheckedContinuation { waiters[UUID()] = $0 }
+        await withCheckedContinuation { waiters[waiter] = $0 }
         look?.cancel()
     }
 }

@@ -91,7 +91,13 @@ final class HistoryModel {
     @ObservationIgnored private let library: any RecordingLibrary
     @ObservationIgnored private let transcription: any TranscriptionService
 
-    init(library: any RecordingLibrary, transcription: any TranscriptionService) {
+    @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
+
+    init(
+        library: any RecordingLibrary, transcription: any TranscriptionService,
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    ) {
+        self.sleep = sleep
         self.library = library
         self.transcription = transcription
     }
@@ -149,7 +155,7 @@ final class HistoryModel {
                 // library is not asked without a pause.
                 if changes != changesBefore {
                     tries += 1
-                    if tries > 2 { try? await Task.sleep(for: .milliseconds(50)) }
+                    if tries > 2 { try? await sleep(.milliseconds(50)) }
                     continue
                 }
                 answered = turn

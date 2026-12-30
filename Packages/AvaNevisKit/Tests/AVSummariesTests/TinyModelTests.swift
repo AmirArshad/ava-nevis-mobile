@@ -1,9 +1,9 @@
-// The library for the simulator is a stand-in that runs no model.
-#if os(macOS)
 import Foundation
 import LlamaKit
 import Testing
 
+// The library for the simulator is a stand-in that runs no model.
+#if os(macOS)
 /// A whole model of some kilobytes, made here: one layer with made-up weights. It says nonsense, so
 /// what an answer looks like comes from the grammar alone. No model file is needed for it.
 private enum TinyModel {
@@ -68,11 +68,25 @@ private enum TinyModel {
     }
 }
 
+#endif
+
 /// The real llama.cpp, from the file to the answer. One test after the other: the library counts its
 /// errors for the whole app, and a file that is no model is one.
 @Suite(.serialized) struct TinyModelTests {
     private let sampling = LlamaSampling(temperature: 1, topP: 1, topK: 0)
 
+    @Test func aFileThatIsNoModel() async throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "no-model-\(UUID().uuidString).gguf")
+        try Data("GGUF and nothing right after it".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let llama = Llama()
+        await #expect(throws: LlamaError.notLoaded) { try await llama.load(file, contextTokens: 512) }
+        await #expect(throws: LlamaError.notLoaded) { try await llama.answer(to: [.text("a")], grammar: "root ::= \"a\"", sampling: sampling, limit: 4) }
+        #expect(await !llama.isLoaded)
+        await llama.unload()
+    }
+
+#if os(macOS)
     private func withModel(contextTokens: Int = 1024, _ body: (Llama) async throws -> Void) async throws {
         let file = FileManager.default.temporaryDirectory.appending(path: "tiny-\(UUID().uuidString).gguf")
         try TinyModel.write(to: file)
@@ -84,17 +98,6 @@ private enum TinyModel {
         await llama.unload()
         #expect(await !llama.isLoaded)
         await #expect(throws: LlamaError.notLoaded) { try await llama.tokens(in: ["a"]) }
-    }
-
-    @Test func aFileThatIsNoModel() async throws {
-        let file = FileManager.default.temporaryDirectory.appending(path: "no-model-\(UUID().uuidString).gguf")
-        try Data("GGUF and nothing right after it".utf8).write(to: file)
-        defer { try? FileManager.default.removeItem(at: file) }
-        let llama = Llama()
-        await #expect(throws: LlamaError.notLoaded) { try await llama.load(file, contextTokens: 512) }
-        await #expect(throws: LlamaError.notLoaded) { try await llama.answer(to: [.text("a")], grammar: "root ::= \"a\"", sampling: sampling, limit: 4) }
-        #expect(await !llama.isLoaded)
-        await llama.unload()
     }
 
     @Test func tokensAreCounted() async throws {
@@ -144,5 +147,31 @@ private enum TinyModel {
             #expect(next.text == "b")
         }
     }
-}
+
+    /// As when iOS stops the graphics chip: the library says it only in its log. Here another file
+    /// that is no model makes it report an error while a text is being written.
+    @Test(.timeLimit(.minutes(1))) func anErrorThatOnlyTheLogTellsEndsTheAnswer() async throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "no-model-\(UUID().uuidString).gguf")
+        try Data("no model".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        try await withModel { llama in
+            let noise = Task {
+                let other = Llama()
+                while !Task.isCancelled { try? await other.load(file, contextTokens: 512) }
+            }
+            defer { noise.cancel() }
+            var ended: LlamaError?
+            while ended == nil, !Task.isCancelled {
+                do throws(any Error) {
+                    _ = try await llama.answer(to: [.text("a")], grammar: "root ::= [ab]{500}", sampling: sampling, limit: 600)
+                } catch { ended = error as? LlamaError }
+            }
+            #expect(ended == .stopped)
+            noise.cancel()
+            await noise.value
+            let next = try await llama.answer(to: [.text("a")], grammar: "root ::= \"b\"", sampling: sampling, limit: 4)
+            #expect(next.text == "b")
+        }
+    }
 #endif
+}

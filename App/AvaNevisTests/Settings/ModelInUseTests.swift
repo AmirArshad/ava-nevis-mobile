@@ -97,13 +97,13 @@ import Testing
 
     // MARK: Speakers and summaries
 
-    private func services(speakers: SpeakerJobState? = nil, summary: SummaryJobState? = nil) async -> AppServices {
+    private func services(speakers: SpeakerJobState? = nil, summary: SummaryJobState? = nil, models: ScriptedModelStore? = nil) async -> AppServices {
         let base = SettingsScript().services
         // Such a job is known without the library, which cannot be read here.
         let library = LibraryDouble()
         await library.set(failure: .writeFailed("scripted"))
         return AppServices(
-            recorder: base.recorder, library: library, transcription: TranscriptionDouble(), models: base.models,
+            recorder: base.recorder, library: library, transcription: TranscriptionDouble(), models: models ?? base.models,
             audioDecoder: base.audioDecoder, directories: base.directories,
             summaryService: Summaries(states: summary.map { [RecordingID("a"): .failed(.busy), RecordingID("b"): $0] } ?? [:]),
             speakerService: Speakers(states: speakers.map { [RecordingID("a"): .failed(.needsSetup), RecordingID("b"): $0] } ?? [:])
@@ -134,14 +134,15 @@ import Testing
     @Test(arguments: [ModelCatalogue.speakers, ModelCatalogue.speakersNemotron, ModelCatalogue.summaryGemma])
     func aModelInUseIsNeitherCheckedNorRemoved(_ id: ModelID) async {
         let script = SettingsScript(models: ScriptedModelStore(.ready))
-        let services = await services(speakers: .preparing, summary: .preparing)
+        let services = await services(speakers: .preparing, summary: .preparing, models: script.models)
         let model = ModelSetupModel(model: id, services: services, dependencies: script.dependencies, preferences: script.preferences)
+        let reason = id == ModelCatalogue.summaryGemma ? "Making a summary now." : "Finding speakers now."
         await model.perform(.checkFiles)
         #expect(await script.models.checkCalls == 0)
-        #expect(model.notice != nil)
+        #expect(model.notice?.hasPrefix(reason) == true)
         await model.perform(.remove)
         #expect(await script.models.removeCalls == 0)
-        #expect(model.notice != nil)
+        #expect(model.notice?.hasPrefix(reason) == true)
     }
 
     @Test func anUnreadableLibraryBlocksOnlyWhileAJobWorks() async {

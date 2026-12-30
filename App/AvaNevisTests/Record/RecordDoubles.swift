@@ -61,6 +61,12 @@ actor ScriptedRecorder: Recorder {
     func isAlsoMarkedByAnother(at position: TimeInterval) { markOfAnother = position }
     func release() { held?.resume(); held = nil }
 
+    private var afterMark: RecorderStatus?
+    /// Something else happened to the recording, and nobody has been told yet.
+    func become(_ status: RecorderStatus, afterMark: Bool = false) {
+        if afterMark { self.afterMark = status } else { current = status }
+    }
+
     func set(_ status: RecorderStatus) {
         current = status
         statuses.send(status)
@@ -146,6 +152,7 @@ actor ScriptedRecorder: Recorder {
             current.markers.append(next)
             set(current)
         }
+        if let afterMark { current = afterMark }
         return .marked(position)
     }
 

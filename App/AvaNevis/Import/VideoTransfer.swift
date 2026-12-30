@@ -122,6 +122,9 @@ struct HandedOverVideo: Transferable, Sendable {
         }
     }
 
+    /// Any other would lead out of the folder that the video goes into.
+    static func isOwnName(_ name: String) -> Bool { !["", ".", ".."].contains(name) && !name.contains("/") }
+
     /// Keeps the file's name. A copy is moved. An original is never moved but cloned, which
     /// takes no room on the same volume. Where the system allows neither, the content is read.
     /// - Parameter isWanted: asked while the content is read, which can take long, and once
@@ -130,8 +133,7 @@ struct HandedOverVideo: Transferable, Sendable {
         _ file: URL, isOriginal: Bool, into inbox: URL, isWanted: () -> Bool = { true }
     ) throws(ImportError) -> URL {
         let name = file.lastPathComponent
-        // Such a name would lead out of the folder.
-        guard !["", ".", "..", "/"].contains(name) else { throw refusal("name", EINVAL) }
+        guard isOwnName(name) else { throw refusal("name", EINVAL) }
         // A folder of its own, because a transfer that was given up can still arrive.
         let folder = inbox.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         let copy = folder.appending(path: name, directoryHint: .notDirectory)

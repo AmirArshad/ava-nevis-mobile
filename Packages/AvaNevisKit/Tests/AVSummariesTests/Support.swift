@@ -152,12 +152,15 @@ actor StandInLibrary: SummaryLibrary {
 
     func summaries(for id: RecordingID) -> [RecordingSummary] { [] }
     private var reads = 0
+    private var whenRead: (@Sendable (Int) -> Void)?
+    func tell(_ whenRead: @escaping @Sendable (Int) -> Void) { self.whenRead = whenRead }
     private var changes: [Int: SummarySource] = [:]
     /// The source is another one after it was read that many times.
     func set(source: SummarySource, afterReads count: Int) { changes[count] = source }
     func summarySource(for id: RecordingID) -> SummarySource? {
         let now = source
         reads += 1
+        whenRead?(reads)
         if let next = changes[reads] { source = next }
         return now
     }

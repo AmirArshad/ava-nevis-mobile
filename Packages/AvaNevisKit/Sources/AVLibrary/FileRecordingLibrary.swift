@@ -999,7 +999,7 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
             let found = autoreleasepool {
                 Array(searchSource(row, timed: false).lines.lazy.filter { SearchText.matches($0.text, words: wanted) }.prefix(room))
             }
-            lines[RecordMapping.id(row)] = found
+            if !found.isEmpty { lines[RecordMapping.id(row)] = found }
             room -= found.count
         }
         return lines

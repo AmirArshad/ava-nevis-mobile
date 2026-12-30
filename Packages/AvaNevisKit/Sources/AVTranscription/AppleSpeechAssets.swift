@@ -30,11 +30,14 @@ public actor AppleSpeechAssets {
     private let system: any SpeechAssetSystem
     /// The install running for each language. Its `id` tells its late progress
     /// reports from those of a newer one.
-    private var installs: [String: (id: UUID, task: Task<Void, any Error>)] = [:]
+    private var installs: [String: (id: UUID, turn: Int, task: Task<Void, any Error>)] = [:]
     /// What this object knows beyond the system's status: progress and failures.
     private var overrides: [String: ModelSetupState] = [:]
     private var broadcasters: [String: Broadcaster<ModelSetupState>] = [:]
-    /// How often `cancel` was called for each language, as asked for and as found, for an install that is not in `installs` yet.
+    /// Installs and cancels are counted when they are asked for, and finding the language can hold
+    /// one up. A cancel ends only what was asked for before it.
+    private var lastTurn = 0
+    /// The last cancel of each language, as asked for and as found.
     private var cancels: [String: Int] = [:]
 
     public init() { self.init(system: SystemSpeechAssets()) }
@@ -100,14 +103,14 @@ public actor AppleSpeechAssets {
     /// is the consent point. Cancelling the calling task cancels the install, so a
     /// caller that only shows the progress must not be the one that waits here.
     public func install(language: String) async throws(ModelSetupError) {
-        let cancelsBefore = cancels
+        let turn = nextTurn()
         guard let locale = await locale(for: language) else {
             throw .unknownModel(ModelID(rawValue: "apple-speech-\(language)"))
         }
         let key = locale.identifier
         guard installs[key] == nil else { throw .busy }
         // Nothing may start for a caller that has already given up.
-        guard !Task.isCancelled, [Self.code(language), key].allSatisfy({ cancels[$0] == cancelsBefore[$0] }) else { throw .cancelled }
+        guard !Task.isCancelled, [Self.code(language), key].allSatisfy({ cancels[$0, default: 0] < turn }) else { throw .cancelled }
         set(.downloading(receivedBytes: 0, totalBytes: nil, fraction: 0), for: locale)
         let id = UUID()
         let steps = ProgressSteps()
@@ -118,7 +121,7 @@ public actor AppleSpeechAssets {
             }
             try Task.checkCancellation()
         }
-        installs[key] = (id, task)
+        installs[key] = (id, turn, task)
         let result = await withTaskCancellationHandler { await task.result } onCancel: { task.cancel() }
         if case .failure(let error) = result, !task.isCancelled {
             let message = Self.message(for: error)
@@ -138,11 +141,18 @@ public actor AppleSpeechAssets {
     /// Stops waiting for an install. The system may still finish a download that
     /// it shares with other apps.
     public func cancel(language: String) async {
-        cancels[Self.code(language), default: 0] += 1
+        let turn = nextTurn()
+        cancels[Self.code(language)] = turn
         guard let locale = await locale(for: language) else { return }
+        let key = locale.identifier
         // An install may still be looking for the same pack under another name.
-        cancels[locale.identifier, default: 0] += 1
-        installs[locale.identifier]?.task.cancel()
+        cancels[key] = max(turn, cancels[key, default: 0])
+        if let install = installs[key], install.turn < turn { install.task.cancel() }
+    }
+
+    private func nextTurn() -> Int {
+        lastTurn += 1
+        return lastTurn
     }
 
     /// Gives up this app's claim on the language. The system deletes the files

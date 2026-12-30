@@ -127,8 +127,10 @@ actor AudioWindowSource {
     /// so it does not matter which of the two read it.
     private func read(_ range: Range<Int64>) throws -> [Float] {
         let end = kept.start + Int64(kept.samples.count)
-        guard kept.start <= range.lowerBound, range.lowerBound < end, end < range.upperBound else { return try decoded(range) }
-        return try kept.samples[Int(range.lowerBound - kept.start)...] + decoded(end..<range.upperBound)
+        guard kept.start <= range.lowerBound, range.lowerBound < end else { return try decoded(range) }
+        let known = kept.samples[Int(range.lowerBound - kept.start)..<Int(min(range.upperBound, end) - kept.start)]
+        // The last window can have been read as a whole already.
+        return range.upperBound <= end ? Array(known) : try known + decoded(end..<range.upperBound)
     }
 
     private func decoded(_ range: Range<Int64>) throws -> [Float] {
