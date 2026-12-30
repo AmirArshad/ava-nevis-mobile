@@ -73,11 +73,12 @@ enum LanguageNames {
         return found
     }
 
-    /// `Persian + 2` for the Settings row.
+    /// `Persian + 2` for the Settings row. With others beside it the country is left out:
+    /// `English + 2`, not `English (United Kingdom) + 2`. The Languages page has it in full.
     static func summary(_ settings: LanguageSettings, table: EngineTable) -> String {
         guard let first = settings.usual else { return name(settings.start(table)) }
         let others = settings.languages.count - 1
-        return others > 0 ? "\(name(first)) + \(others)" : name(first)
+        return others > 0 ? "\(name(base(first))) + \(others)" : name(first)
     }
 
     static var weak: String { String(localized: "Expect more mistakes in this language.") }

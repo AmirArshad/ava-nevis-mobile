@@ -196,9 +196,9 @@ private struct SettingsForm: View {
     private var models: some View {
         Section {
             NavigationLink { SpeakerSetupScreen() } label: { speakerRow }
-                .modelRowLink(isTall: chosenSpeakerModel?.state?.needsWidth == true)
+                .modelRowLink()
             NavigationLink { SummaryModelScreen() } label: { summaryRow }
-                .modelRowLink(isTall: chosenSummaryModel?.state?.needsWidth == true)
+                .modelRowLink()
         } header: { Text("Models").foregroundStyle(AvaTheme.secondary) } footer: {
             Text("Nothing is downloaded until you agree to it.").foregroundStyle(AvaTheme.secondary)
         }
@@ -278,7 +278,7 @@ private struct SettingsForm: View {
 
     private var deviceBackup: some View {
         Section {
-            Toggle("Include recordings in device backup", isOn: Binding {
+            Toggle("Include recordings", isOn: Binding {
                 backup.isIncluded
             } set: { included in
                 Task { await backup.choose(included) }
@@ -299,22 +299,25 @@ private struct SettingsForm: View {
 
     private var storage: some View {
         Section {
-            size("Recordings", usage?.recordings)
+            size(String(localized: "Recordings"), usage?.recordings)
             NavigationLink { RecentlyDeletedScreen() } label: {
                 if let usage, usage.recentlyDeleted == nil {
-                    LabeledContent("Recently Deleted") { Text("Could not be measured").foregroundStyle(AvaTheme.secondary) }
+                    ModelRow(name: String(localized: "Recently Deleted")) {
+                        Text("Could not be measured").foregroundStyle(AvaTheme.secondary)
+                    }
                 } else {
-                    size("Recently Deleted", usage?.recentlyDeleted)
+                    size(String(localized: "Recently Deleted"), usage?.recentlyDeleted)
                 }
             }
+            .modelRowLink()
             VStack(alignment: .leading, spacing: AvaTheme.small) {
-                size("Downloaded models", usage?.models)
+                size(String(localized: "Downloaded models"), usage?.models)
                 explanation(Text("The system stores Apple Speech packs, so they aren’t counted here."))
             }
             DisclosureGroup(isExpanded: $showsExports) { exportsContent } label: {
                 // Who can open them is said here, so that it is read without unfolding anything.
                 VStack(alignment: .leading, spacing: AvaTheme.small) {
-                    size("Exports", usage?.exports)
+                    size(String(localized: "Exports"), usage?.exports)
                     explanation(Text("Anyone using this \(device) can open them. The app lock doesn’t cover them, and they follow this \(device)’s backup, not the choice above."))
                 }
             }
@@ -349,8 +352,8 @@ private struct SettingsForm: View {
         text.font(.footnote).foregroundStyle(AvaTheme.secondary).fixedSize(horizontal: false, vertical: true)
     }
 
-    private func size(_ label: LocalizedStringKey, _ bytes: Int64?) -> some View {
-        LabeledContent(label) {
+    private func size(_ name: String, _ bytes: Int64?) -> some View {
+        ModelRow(name: name) {
             if let bytes { Text(bytes, format: .byteCount(style: .file)).monospacedDigit().foregroundStyle(AvaTheme.secondary) }
             else { ProgressView().accessibilityLabel("Measuring") }
         }

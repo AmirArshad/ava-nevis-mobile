@@ -52,17 +52,16 @@ struct LanguageRow: View {
         Menu {
             LanguageChoices(selection: selection, engine: engine, choose: choose) { isChoosingOther = true }
         } label: {
-            let layout = typeSize.isAccessibilitySize
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: AvaTheme.small))
-                : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: AvaTheme.gap))
-            layout {
-                Text("Language").foregroundStyle(AvaTheme.ink)
-                if !typeSize.isAccessibilitySize { Spacer(minLength: AvaTheme.gap) }
-                HStack(alignment: .firstTextBaseline, spacing: AvaTheme.small) {
-                    Text(verbatim: LanguageNames.name(selection)).multilineTextAlignment(.leading)
-                    Image(systemName: "chevron.up.chevron.down").font(.caption.weight(.semibold)).accessibilityHidden(true)
+            // Below each other where they do not fit, so that neither breaks inside a word.
+            ViewThatFits(in: .horizontal) {
+                if !typeSize.isAccessibilitySize {
+                    HStack(alignment: .firstTextBaseline, spacing: AvaTheme.gap) {
+                        title
+                        Spacer(minLength: AvaTheme.gap)
+                        value
+                    }
                 }
-                .foregroundStyle(AvaTheme.accent)
+                VStack(alignment: .leading, spacing: AvaTheme.small) { title; value }
             }
             .frame(maxWidth: .infinity, minHeight: AvaTheme.target, alignment: .leading)
             .contentShape(.rect)
@@ -70,6 +69,16 @@ struct LanguageRow: View {
         .accessibilityLabel(label)
         .accessibilityValue(LanguageNames.name(selection))
         .languageSheet(isPresented: $isChoosingOther, selection: selection?.language) { choose(.language($0)) }
+    }
+
+    private var title: some View { Text("Language").foregroundStyle(AvaTheme.ink) }
+
+    private var value: some View {
+        HStack(alignment: .firstTextBaseline, spacing: AvaTheme.small) {
+            Text(verbatim: LanguageNames.name(selection)).multilineTextAlignment(.leading)
+            Image(systemName: "chevron.up.chevron.down").font(.caption.weight(.semibold)).accessibilityHidden(true)
+        }
+        .foregroundStyle(AvaTheme.accent)
     }
 }
 

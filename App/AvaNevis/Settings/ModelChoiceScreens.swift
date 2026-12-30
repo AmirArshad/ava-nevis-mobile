@@ -94,7 +94,7 @@ struct ChoiceRow<Page: View>: View {
                 ChoiceStatusLine(status: status)
             }
         }
-        .modelRowLink(isTall: model.state?.needsWidth == true)
+        .modelRowLink()
         .accessibilityAddTraits(status == .chosen ? .isSelected : [])
         .task { await model.observe() }
     }

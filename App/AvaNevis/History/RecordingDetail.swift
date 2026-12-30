@@ -759,18 +759,13 @@ struct EngineInfoSheet: View {
                 if let speakers, speakers.speakerCount < 2 { speakerSection }
                 Section {
                     if let language {
-                        LabeledContent {
+                        ModelRow(name: String(localized: "Language")) {
                             Text(verbatim: LanguageNames.name(language)).foregroundStyle(AvaTheme.secondary)
-                        } label: { Text("Language").foregroundStyle(AvaTheme.ink) }
+                        }
                     }
                     ForEach(EngineFact.all(for: run)) { fact in
-                        LabeledContent {
-                            Text(verbatim: fact.value)
-                                .foregroundStyle(AvaTheme.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .textSelection(.enabled)
-                        } label: {
-                            Text(verbatim: fact.label).foregroundStyle(AvaTheme.ink)
+                        ModelRow(name: fact.label) {
+                            Text(verbatim: fact.value).foregroundStyle(AvaTheme.secondary).textSelection(.enabled)
                         }
                     }
                 } footer: {
@@ -792,9 +787,9 @@ struct EngineInfoSheet: View {
             Section {
                 Text(verbatim: SpeakerWording.found(speakers.speakerCount)).foregroundStyle(AvaTheme.ink)
                 if let date = speakers.completedAt {
-                    LabeledContent {
+                    ModelRow(name: String(localized: "Finished")) {
                         Text(verbatim: HistoryText.date(date)).foregroundStyle(AvaTheme.secondary)
-                    } label: { Text("Finished").foregroundStyle(AvaTheme.ink) }
+                    }
                 }
             } header: { Text("Speakers").foregroundStyle(AvaTheme.secondary) } footer: {
                 Text(verbatim: SpeakerWording.source(speakers)).foregroundStyle(AvaTheme.secondary)

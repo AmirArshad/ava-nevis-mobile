@@ -166,7 +166,7 @@ struct LanguageSections: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: AvaTheme.gap)
-            if isUsual, !typeSize.isAccessibilitySize { usual }
+            if isUsual, !typeSize.isAccessibilitySize { usual.fixedSize() }
         }
         .frame(minHeight: AvaTheme.target)
     }

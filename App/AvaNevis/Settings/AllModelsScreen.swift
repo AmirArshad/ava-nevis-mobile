@@ -56,7 +56,7 @@ struct AllModelsScreen: View {
                 ChoiceStatusLine(status: status)
             }
         }
-        .modelRowLink(isTall: state?.needsWidth == true)
+        .modelRowLink()
         .accessibilityAddTraits(status == .chosen ? .isSelected : [])
     }
 

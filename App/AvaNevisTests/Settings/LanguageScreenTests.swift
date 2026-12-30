@@ -50,6 +50,15 @@ import Testing
         #expect(LanguageNames.summary(settings, table: table) == "\(LanguageNames.name("fa")) + 2")
     }
 
+    @Test func theSettingsRowLeavesOutTheCountryOnlyBesideOthers() {
+        var settings = LanguageSettings()
+        settings.add("en-GB")
+        #expect(LanguageNames.summary(settings, table: table) == LanguageNames.name("en-GB"))
+        settings.add("fa")
+        settings.add("de")
+        #expect(LanguageNames.summary(settings, table: table) == "\(LanguageNames.name("en")) + 2")
+    }
+
     @Test func aDownloadIsNamedByTheChosenLanguagesNotByItsFile() {
         var settings = LanguageSettings()
         settings.add("el")

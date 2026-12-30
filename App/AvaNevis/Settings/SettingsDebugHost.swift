@@ -14,6 +14,8 @@ struct SettingsDebugHost: View {
         case tinyasr
         /// One language's page, and the list of every model.
         case languagepage, allmodels
+        /// Settings with the longest values: one language with its country, and three with downloads to come.
+        case settingslong, settingsthree
         /// Settings further down.
         case settingsmiddle, settingsend
         /// The end, with everything unfolded.
@@ -62,7 +64,7 @@ struct SettingsDebugHost: View {
 
     @ViewBuilder private var content: some View {
         switch page {
-        case .settings, .persian, .settingsmiddle, .settingsend, .settingsopen:
+        case .settings, .settingslong, .settingsthree, .persian, .settingsmiddle, .settingsend, .settingsopen:
             TabView(selection: .constant(3)) {
                 Tab("Record", systemImage: "mic", value: 0) { Color(.background) }
                 Tab("Import", systemImage: "tray.and.arrow.down", value: 1) { Color(.background) }
@@ -128,6 +130,12 @@ struct SettingsDebugHost: View {
             return SettingsScript(models: ScriptedModelStore(.ready)) {
                 for language in ["de", "fa"] { $0.languages.add(language) }
             }
+        case .settingslong:
+            return SettingsScript(models: ScriptedModelStore(.failed(code: "", message: "The download stopped: the source could not be reached."))) {
+                $0.languages.add("en-GB")
+            }
+        case .settingsthree:
+            return SettingsScript { for language in ["en-GB", "de", "fa"] { $0.languages.add(language) } }
         case .persian:
             return SettingsScript(models: ScriptedModelStore(.ready)) {
                 $0.languages.add("fa")

@@ -197,8 +197,8 @@ struct ModelStatus: View {
     }
 }
 
-/// A model and its state on one line where both fit, and below each other otherwise. The
-/// status and the arrow of a link stand at one height in both.
+/// A name and its value or state on one line where both fit, and below each other otherwise:
+/// the value never squeezes the name. The value and the arrow of a link stand at one height in both.
 struct ModelRow<Status: View>: View {
     let name: String
     /// Below the name: a size, what it is good at.
@@ -207,14 +207,13 @@ struct ModelRow<Status: View>: View {
     @ViewBuilder let status: () -> Status
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.modelRowIsLink) private var isLink
+    /// Room for every short name on one line. A longer one wraps between its words.
+    @ScaledMetric(relativeTo: .body) private var nameWidth: CGFloat = 150
 
     var body: some View {
         Group {
             if isTall || typeSize.isAccessibilitySize {
                 stacked
-            } else if isLink {
-                // The system's arrow is centred on the row, so nothing may stack by itself.
-                sideBySide
             } else {
                 ViewThatFits(in: .horizontal) {
                     sideBySide
@@ -232,8 +231,9 @@ struct ModelRow<Status: View>: View {
         HStack(spacing: AvaTheme.gap) {
             title
                 .fixedSize(horizontal: false, vertical: true)
-                .frame(idealWidth: 150, maxWidth: .infinity, alignment: .leading)
+                .frame(minWidth: 0, idealWidth: nameWidth, maxWidth: .infinity, alignment: .leading)
             status().fixedSize(horizontal: true, vertical: false)
+            if isLink { arrow }
         }
     }
 
@@ -241,18 +241,23 @@ struct ModelRow<Status: View>: View {
         VStack(alignment: .leading, spacing: AvaTheme.small) {
             title
             if isLink {
-                // The system's arrow would stand between the two lines, so it is drawn here.
                 HStack(spacing: AvaTheme.gap) {
                     status().frame(maxWidth: .infinity, alignment: .leading)
-                    Image(systemName: "chevron.forward")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                        .accessibilityHidden(true)
+                    arrow
                 }
             } else {
                 status()
             }
         }
+    }
+
+    /// The system's arrow is centred on the row and would stand between two lines. Only the row
+    /// knows whether it has two, so it always draws the arrow itself.
+    private var arrow: some View {
+        Image(systemName: "chevron.forward")
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(.tertiary)
+            .accessibilityHidden(true)
     }
 
     private var title: some View {
@@ -272,18 +277,9 @@ extension EnvironmentValues {
 }
 
 extension View {
-    /// For a link whose label is a `ModelRow`, with the row's `isTall`.
-    func modelRowLink(isTall: Bool = false) -> some View { modifier(ModelRowLink(isTall: isTall)) }
-}
-
-private struct ModelRowLink: ViewModifier {
-    let isTall: Bool
-    @Environment(\.dynamicTypeSize) private var typeSize
-
-    func body(content: Content) -> some View {
-        content
-            .environment(\.modelRowIsLink, true)
-            .navigationLinkIndicatorVisibility(isTall || typeSize.isAccessibilitySize ? .hidden : .automatic)
+    /// For a link whose label is a `ModelRow`.
+    func modelRowLink() -> some View {
+        environment(\.modelRowIsLink, true).navigationLinkIndicatorVisibility(.hidden)
     }
 }
 
