@@ -254,7 +254,7 @@ import Testing
         #expect(transcript.engineRun.model == next.modelName)
     }
 
-    @Test func theQueueGivesItTheSoundAsItIs() async throws {
+    @Test func theQueueGivesItTheSoundEvenedOut() async throws {
         let world = try World()
         try await world.add()
         let setup = FakeSetup(variant: ParakeetEncoder.corrected.rawValue)
@@ -262,10 +262,8 @@ import Testing
         let queue = await world.launch(parakeet: ParakeetEngine(setup: setup, encoder: .corrected)) { $0.keepsSounds = true }
         try await queue.enqueue(World.id, request: World.request)
         try await queue.wait(for: .completed)
-        for sound in await world.engine.sounds.values {
-            let loudest = sound.map(abs).max()!
-            #expect(loudest == Float(8_000) / 32_768, "\(loudest)")
-        }
+        // A steady tone of 0.24 with pauses, raised to the level aimed at.
+        for sound in await world.engine.sounds.values { #expect(abs(sound.map(abs).max()! - EvenedSound.target) < 0.01) }
         #expect(await world.engine.sounds.count == 3)
     }
 
