@@ -34,13 +34,13 @@ struct QueueRowLine: Equatable {
 @MainActor
 @Observable
 final class QueueModel {
-    private(set) var snapshot = WorkSnapshot()
+    private(set) var snapshot = WorkSnapshot() { didSet { refreshRow() } }
     /// Of the recordings that have a job.
     private(set) var names: [RecordingID: String] = [:]
     /// The order and every model have been read. Until then nothing is said to be empty.
     private(set) var isLoaded = false
 
-    private var states: [ModelID: ModelSetupState] = [:]
+    private var states: [ModelID: ModelSetupState] = [:] { didSet { refreshRow() } }
     private var descriptors: [ModelDescriptor] = []
     var question: QueueQuestion?
     /// A change could not be written, so nothing changed.
@@ -159,7 +159,17 @@ final class QueueModel {
 
     /// `nil`: nothing is unfinished, and there is no row. A failure alone does not keep it, but
     /// saved work that could not be read does: nothing else tells of it.
-    var row: QueueRowLine? {
+    /// Stored and written only when it differs, so that a tick of progress which changes
+    /// nothing in it does not redraw the Library.
+    private(set) var row: QueueRowLine?
+
+    /// Everything the row is made of is in `snapshot` and `states`, or changes just before them.
+    private func refreshRow() {
+        let next = currentRow
+        if row != next { row = next }
+    }
+
+    private var currentRow: QueueRowLine? {
         // Jobs can be missing from the list then.
         if snapshot.isUnreadable { return QueueRowLine(text: QueueWording.unreadable, hasFailure: true) }
         let jobs = unfinished
@@ -186,7 +196,8 @@ final class QueueModel {
                 var fraction: Double?
                 if case .running(let measured) = running.state { fraction = measured }
                 if let fraction { parts.append(QueueWording.percent(fraction)) }
-                bar = QueueRowLine.Bar(fraction: fraction)
+                // To the percent the words say, so that the row changes only with them.
+                bar = QueueRowLine.Bar(fraction: fraction.map { ($0 * 100).rounded() / 100 })
             }
             return QueueRowLine(text: QueueWording.joined(parts), bar: bar)
         }

@@ -1,6 +1,8 @@
 import AVCore
 import AVModels
 import Foundation
+import Observation
+import Synchronization
 import Testing
 @testable import AvaNevis
 
@@ -108,6 +110,62 @@ private let halfway = ModelSetupState.downloading(receivedBytes: 84_000_000, tot
         defer { task.cancel() }
         #expect(await eventually { model.isLoaded })
         #expect(model.downloads.isEmpty == isCheck)
+    }
+
+    /// Whether whoever drew the row from `model` has to draw it again after `change`.
+    private func redraws(_ model: QueueModel, after change: () -> Void) -> Bool {
+        let changed = Mutex(false)
+        withObservationTracking { _ = model.row } onChange: { changed.withLock { $0 = true } }
+        change()
+        return changed.withLock { $0 }
+    }
+
+    private func running(_ fraction: Double) -> WorkSnapshot {
+        var job = Scene.running
+        job.state = .running(fraction: fraction)
+        return WorkSnapshot(jobs: [job])
+    }
+
+    private func downloading(_ fraction: Double) -> ModelSetupState {
+        .downloading(receivedBytes: Int64(fraction * 200_000_000), totalBytes: 200_000_000, fraction: fraction)
+    }
+
+    @Test func aTickThatChangesNoShownWordLeavesTheRowAlone() {
+        let model = queueModelDouble(running(0.421))
+        #expect(!redraws(model) { model.apply(running(0.422)) })
+        #expect(redraws(model) { model.apply(running(0.43)) })
+        #expect(model.row == QueueRowLine(text: "Transcribing · 43%", bar: .init(fraction: 0.43)))
+
+        let download = queueModelDouble()
+        let descriptor = queueModel("Model")
+        download.apply(downloading(0.421), of: descriptor)
+        #expect(!redraws(download) { download.apply(downloading(0.422), of: descriptor) })
+        #expect(redraws(download) { download.apply(downloading(0.43), of: descriptor) })
+
+        // Beside a job the download is only counted.
+        download.apply(running(0.1))
+        #expect(!redraws(download) { download.apply(downloading(0.9), of: descriptor) })
+    }
+
+    @Test func everyChangeOfStateChangesTheRow() {
+        let model = queueModelDouble()
+        let descriptor = queueModel("Model")
+        #expect(redraws(model) { model.apply(downloading(0.5), of: descriptor) })
+        #expect(redraws(model) { model.apply(.verifying, of: descriptor) })
+        #expect(model.row?.text == "Verifying download")
+        #expect(redraws(model) { model.apply(.ready, of: descriptor) })
+        #expect(model.row == nil)
+
+        #expect(redraws(model) { model.apply(running(0.5)) })
+        var job = Scene.running
+        job.state = .saving
+        #expect(redraws(model) { model.apply(WorkSnapshot(jobs: [job])) })
+        job.state = .failed(WorkFailure(code: "X", message: "No.", remedy: .retry))
+        #expect(redraws(model) { model.apply(WorkSnapshot(jobs: [job])) })
+        #expect(model.row == nil, "a failure alone does not keep it")
+        model.apply(running(0.5))
+        #expect(redraws(model) { model.apply(WorkSnapshot()) })
+        #expect(model.row == nil)
     }
 
     @Test func itFollowsTheOrderTheModelsAndTheNames() async {
