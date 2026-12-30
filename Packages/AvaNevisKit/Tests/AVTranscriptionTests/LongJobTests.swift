@@ -31,7 +31,7 @@ import Testing
     }
 
     private func launch(_ world: World, _ prepare: @Sendable (isolated ScriptedEngine) -> Void = { _ in }) async -> TranscriptionQueue {
-        await world.launch {
+        await world.launch(hearsEvenedSound: true) {
             $0.timing = Self.timing
             prepare($0)
         }

@@ -254,6 +254,21 @@ import Testing
         #expect(transcript.engineRun.model == next.modelName)
     }
 
+    @Test func theQueueGivesItTheSoundAsItIs() async throws {
+        let world = try World()
+        try await world.add()
+        let setup = FakeSetup(variant: ParakeetEncoder.corrected.rawValue)
+        await setup.finish(URL(fileURLWithPath: "/nowhere"))
+        let queue = await world.launch(parakeet: ParakeetEngine(setup: setup, encoder: .corrected)) { $0.keepsSounds = true }
+        try await queue.enqueue(World.id, request: World.request)
+        try await queue.wait(for: .completed)
+        for sound in await world.engine.sounds.values {
+            let loudest = sound.map(abs).max()!
+            #expect(loudest == Float(8_000) / 32_768, "\(loudest)")
+        }
+        #expect(await world.engine.sounds.count == 3)
+    }
+
     // MARK: Setup and loading
 
     @Test func theNetworkIsOffOnceAnEngineExists() {

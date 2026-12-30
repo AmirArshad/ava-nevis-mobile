@@ -167,6 +167,9 @@ actor ParakeetEngine: TranscriptionEngine {
     nonisolated let id = EngineID.parakeetV3
     nonisolated let label = "Parakeet v3"
     nonisolated let hasWordTimings = true
+    /// It would hear much quieter speech better, but was measured to write more wrong words for
+    /// ordinary speech and for meetings.
+    nonisolated let hearsEvenedSound = false
 
     private let setup: any ModelSetupService
     private let encoder: ParakeetEncoder

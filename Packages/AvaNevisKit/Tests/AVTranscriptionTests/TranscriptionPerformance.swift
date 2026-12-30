@@ -49,14 +49,14 @@ struct TranscriptionPerformance {
         print("PERF convert \(Self.windows) windows to \(format.commonFormat.rawValue) at \(rate): \(time)")
     }
 
-    @Test(arguments: [1, 2]) func readThreeHoursOfWindows(channels: Int) async throws {
+    @Test(arguments: [1, 2], [false, true]) func readThreeHoursOfWindows(channels: Int, evenedOut: Bool) async throws {
         let decoder = FakeDecoder(format: PCMFormat(sampleRate: 48_000, channels: channels), seconds: 10_800)
         let source = try AudioWindowSource(url: URL(fileURLWithPath: "/nowhere"), decoding: decoder)
         let clock = ContinuousClock()
         let start = clock.now
         var position: Int64 = 0
-        while let window = try await source.window(from: position) { position = window.end }
-        print("PERF read three hours of windows, \(channels) channel(s): \(clock.now - start)")
+        while let window = try await source.window(from: position, evenedOut: evenedOut) { position = window.end }
+        print("PERF read three hours of windows, \(channels) channel(s), evened out \(evenedOut): \(clock.now - start)")
     }
 
     /// Everything but the model, checkpoints on disk included.
@@ -64,7 +64,7 @@ struct TranscriptionPerformance {
         let world = try World(seconds: 10_800, silences: [], words: [])
         world.words = (0..<36_000).map { SpokenWord(start: Double($0) * 0.3, end: Double($0) * 0.3 + 0.25, text: "word\($0 % 100)") }
         try await world.add()
-        let queue = await world.launch()
+        let queue = await world.launch(hearsEvenedSound: true)
         let clock = ContinuousClock()
         let start = clock.now
         try await queue.enqueue(World.id, request: World.request)

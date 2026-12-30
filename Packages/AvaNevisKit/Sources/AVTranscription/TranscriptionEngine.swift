@@ -71,6 +71,9 @@ protocol TranscriptionEngine: Sendable {
     /// Whether the pieces are finer than a phrase, so that segments may carry
     /// word timings.
     var hasWordTimings: Bool { get }
+    /// Whether it hears quiet speech brought nearer to the loud speech around it
+    /// (`EvenedSound`), and not the recording as it is.
+    var hearsEvenedSound: Bool { get }
 
     func descriptor() async -> EngineDescriptor
 

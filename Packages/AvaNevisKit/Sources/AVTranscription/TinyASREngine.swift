@@ -22,6 +22,8 @@ actor TinyASREngine: TranscriptionEngine {
     nonisolated let id = EngineID.tinyASR
     nonisolated let label = "TinyASR"
     nonisolated let hasWordTimings = true
+    /// It writes nothing for quiet speech that stands in one piece with loud speech.
+    nonisolated let hearsEvenedSound = true
 
     private let setup: any ModelSetupService
     private let offered: [TinyASRLanguage]

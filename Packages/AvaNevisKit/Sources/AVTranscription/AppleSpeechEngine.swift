@@ -22,6 +22,9 @@ actor AppleSpeechEngine: TranscriptionEngine {
     nonisolated let id = EngineID.appleSpeech
     nonisolated let label: String
     nonisolated let hasWordTimings = true
+    /// It would hear much quieter speech better, but was measured to write more words for far
+    /// murmuring and noise.
+    nonisolated let hearsEvenedSound = false
 
     private let assets: AppleSpeechAssets
     private let osVersion: String

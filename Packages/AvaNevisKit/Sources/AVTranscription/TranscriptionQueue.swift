@@ -761,7 +761,7 @@ public actor TranscriptionQueue: TranscriptionService {
 
             let window: PlannedWindow
             do {
-                guard let next = try await source.window(from: checkpoint.position) else { break }
+                guard let next = try await source.window(from: checkpoint.position, evenedOut: engine.hearsEvenedSound) else { break }
                 window = next
             } catch {
                 return await failAudio(job, error)
