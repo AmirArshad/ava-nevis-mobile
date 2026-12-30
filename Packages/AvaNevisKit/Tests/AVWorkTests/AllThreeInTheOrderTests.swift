@@ -259,6 +259,31 @@ import Testing
         #expect(app.meter.highest == 1)
     }
 
+    /// Nobody goes on with the new transcript. The summary does with the old one. Speakers wait: the
+    /// person's answer about the old transcript counts for exactly the text that it has now.
+    @Test(arguments: [false, true]) func aPausedNewTranscriptIsWaitedForBySpeakersOnly(_ goesOn: Bool) async throws {
+        let root = folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = try await App(root, isAutomatic: false)
+        let id = try await app.transcribed("a")
+        await app.queue.setAppActive(false)
+        try await app.transcription.enqueue(id, request: TranscriptionRequest(engine: .parakeetV3, language: "en"))
+        let transcription = try #require(await app.job(.transcription, id)?.id)
+        try await app.queue.pause(transcription)
+        await app.speakers.start(id, SpeakerRequest())
+        await app.summarise(id)
+        await app.queue.setAppActive(true)
+        try await eventually("the summary is made") { await app.job(.summary, id) == nil }
+        try await app.isFreed()
+        #expect(await app.speakers.jobState(for: id) == .waiting(.transcript))
+        #expect(await app.finder.runs == 0)
+        if goesOn { try await app.queue.resume(transcription) } else { try await app.queue.cancel(transcription) }
+        try await app.isDone()
+        #expect(try await app.library.speakers(for: id)?.result?.speakerCount == 2)
+        #expect(await app.finder.runs == 1)
+        #expect(await app.engine.windows.count == (goesOn ? 6 : 3))
+    }
+
     @Test func withoutATranscriptInTheEndItFailsWithThatReason() async throws {
         let root = folder()
         defer { try? FileManager.default.removeItem(at: root) }

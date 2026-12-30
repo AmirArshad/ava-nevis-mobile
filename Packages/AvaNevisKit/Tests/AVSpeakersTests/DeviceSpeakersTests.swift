@@ -3,6 +3,7 @@ import AVEncoding
 @testable import AVSpeakers
 import AVWork
 import Foundation
+import Synchronization
 import Testing
 
 /// The service with the real order. Only the engine and the library are made up.
@@ -360,15 +361,20 @@ import Testing
         await isDone()
     }
 
-    @Test func aTranscriptThatGoesAwayIsNoNewsForWorkNobodyAskedFor() async {
+    /// The library knows of the new transcription, and the order does not yet, or not any more.
+    @Test(arguments: [false, true]) func aTranscriptThatIsAboutToBeReplacedIsWaitedFor(_ isAutomatic: Bool) async {
         await library.set(beingReplaced: true)
-        await transcriptWasSaved()
+        let wasRead = Mutex(false)
+        await library.beforeSource { wasRead.withLock { $0 = true } }
+        if isAutomatic { await transcriptWasSaved() } else { await service.start(id, SpeakerRequest()) }
+        await eventually("It was not tried") { wasRead.withLock { $0 } }
+        await eventually("The gate stays taken") { await gate.holder == nil }
+        #expect(await service.jobState(for: id) == .preparing)
+        #expect(await engine.asked.isEmpty)
+        await library.set(beingReplaced: false)
+        await order.queue.readinessChanged(.speakers)
         await isDone()
-        await service.start(id, SpeakerRequest())
-        await reaches(.failed(.transcriptChanged))
-        await service.cancel(id)
-        #expect(await service.jobState(for: id) == nil)
-        await isDone()
+        #expect(await library.saved.count == 1)
     }
 
     // MARK: Changes and failures

@@ -169,11 +169,13 @@ import Testing
         let launch = await Launch(world, active: false)
         await launch.transcription.set { $0.answer = .missing(Installation.modelID) }
         let first = await launch.transcribe(a), again = await launch.transcribe(b)
-        let held = await add(.summary, a, launch), free = await add(.summary, b, launch)
+        let held = await add(.summary, a, launch), free = await add(.summary, b, launch), labels = await add(.speakers, b, launch)
         await launch.queue.setAppActive(true)
         try await eventually("the free one is done") { await launch.job(free) == nil }
         #expect(await launch.state(held) == .waiting(.needs(.transcription)))
         try await launch.waits(first, .needsModel(Installation.modelID))
+        // The library labels no transcript that is about to be replaced.
+        #expect(await launch.state(labels) == .waiting(.needs(.transcription)))
 
         // Ready, and paused by the person: the same.
         try await launch.queue.pause(first)
@@ -183,6 +185,8 @@ import Testing
         try await eventually("the second is done") { await launch.job(second) == nil }
         #expect(await launch.state(held) == .waiting(.needs(.transcription)))
 
+        try await launch.queue.cancel(again)
+        try await eventually("the speakers are found") { await launch.job(labels) == nil }
         // No transcript in the end: it says so.
         try await launch.queue.cancel(first)
         try await eventually("it failed") { if case .failed(let why)? = await launch.state(held) { why.code == "NO_TRANSCRIPT" } else { false } }

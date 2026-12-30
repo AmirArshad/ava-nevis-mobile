@@ -474,6 +474,10 @@ public actor WorkQueue: WorkDesk {
     /// end after a restart.
     private func join(_ job: SavedTranscription) {
         fractions[job.id] = job.savedFraction
+        // The library knew of it a moment earlier, and speakers can have been turned away in between.
+        if let speakers = self.job(.speakers, for: job.recordingID, failed: false) {
+            if running?.id == speakers { running?.readinessIsOld = true } else { ask(speakers) }
+        }
         guard entries[job.id] == nil else { return }
         let entry = WorkEntry(id: job.id, recordingID: job.recordingID, kind: .transcription, origin: job.origin, position: end, asked: date)
         entries[job.id] = entry
@@ -625,13 +629,17 @@ public actor WorkQueue: WorkDesk {
         return holds
     }
 
-    /// The earlier kind of the same recording that comes first, wherever it stands.
+    /// The earlier kind of the same recording that comes first, wherever it stands. One that cannot
+    /// go on holds back nobody who can do with the transcript that is there. Speakers cannot: the
+    /// library puts no labels on a transcript that is about to be replaced.
     private func need(of entry: WorkEntry) -> WorkKind? {
         for earlier in WorkKind.allCases where earlier.rawValue < entry.kind.rawValue {
             let isHeld = entries.values.contains { other in
                 guard other.kind == earlier, other.recordingID == entry.recordingID, other.failure == nil else { return false }
                 if readiness[other.id] == .saved { return false }
-                if earlier == .transcription, transcripts[entry.recordingID] != true { return true }
+                if earlier == .transcription, transcripts[entry.recordingID] != true || entry.kind == .speakers { return true }
+                // They wait for a transcription that does not hold back this one.
+                if earlier == .speakers, need(of: other) != nil { return false }
                 if case .missing? = readiness[other.id] { return false }
                 return !other.isPaused && !locked.contains(other.id)
             }

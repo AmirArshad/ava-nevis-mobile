@@ -1121,6 +1121,8 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
         }
         untold[record.recordingID] = nil
         store.remove(record.id)
+        // The transcript that was there stays, so speakers can be found in it now.
+        await desk?.readinessChanged(.speakers)
         return true
     }
 

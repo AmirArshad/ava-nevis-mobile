@@ -74,7 +74,10 @@ actor Desk: WorkDesk {
 
     // MARK: What the service says
 
-    func readinessChanged(_ kind: WorkKind) async { for job in order { ask(job) } }
+    func readinessChanged(_ kind: WorkKind) async {
+        guard kind == .transcription else { return }
+        for job in order { ask(job) }
+    }
     func isRunning(_ id: WorkJobID, fraction: Double?) {}
     func savedPiece(of id: WorkJobID, fraction: Double?) async {
         hasPiece = true

@@ -184,7 +184,7 @@ public actor DeviceSpeakers: SpeakerService, WorkPerformer {
         do {
             guard let found = try await library.speakerSource(for: job.recordingID) else { return failed(.noTranscript, job) }
             source = found
-        } catch SpeakerSaveError.transcriptChanged { return await beginAgain(job, desk) } catch { return failed(error, job) }
+        } catch SpeakerSaveError.transcriptChanged { return isToBeReplaced } catch { return failed(error, job) }
         guard await mayGoOn(lease), await desk.willLoad(job.id), await mayGoOn(lease) else { return .gaveWay(losesProgress: false) }
 
         let began = ContinuousClock.now
@@ -206,11 +206,14 @@ public actor DeviceSpeakers: SpeakerService, WorkPerformer {
             try await library.saveSpeakers(found, for: job.recordingID, replacing: job.request.replacement)
             return .done
         } catch SpeakerSaveError.transcriptChanged {
-            // Somebody asked for a new transcript meanwhile. This waits for it, and that is not counted.
-            if job.request.replacement == nil, await isBeingReplaced(job.recordingID) { return .gaveWay(losesProgress: false) }
+            if await isBeingReplaced(job.recordingID) { return isToBeReplaced }
             return await beginAgain(job, desk)
         } catch { return failed(error, job) }
     }
+
+    /// Somebody asked for a new transcript. This waits for it, or for the end of that wish, and it is
+    /// not counted. The order asks again once it has the transcription, which then holds this back.
+    private var isToBeReplaced: WorkTurn.End { .notReady(.checking) }
 
     private func isBeingReplaced(_ id: RecordingID) async -> Bool {
         do {
