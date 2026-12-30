@@ -102,10 +102,11 @@ Before the first public release, which goes out together with private sync on th
 - Import an audio or video file, from Files, Photos or another app's share button, and transcribe it on the device. Of a video, only the sound is kept. Built.
 - Summaries made on the device with Apple's built-in model, started by the user. Built; long recordings are still to be tested on a real iPhone.
 - Finding speakers on the device, after its own model is set up. Built; a second pass that puts short turns right is still to be tested on a real iPhone.
-- Better speaker detection: a second engine can be chosen on trial beside today's. Built; still to be tested on a real iPhone.
+- Better speaker detection: two models to choose from, each with a short reason. Built and tried on a real iPhone.
 - Downloadable summary models beside Apple's, chosen by the user and run on the device. Built, for iPhones with enough memory; still to be tested on a real iPhone.
 - Recording tags. Built.
-- Persian and about 40 more languages, and the language picks the engine: you choose the languages you speak, not a model. Built; still to be tested on a real iPhone.
+- Persian and about 40 more languages, and the language picks the engine: you choose the languages you speak, and can change the model of each. Built; Persian was tried on a real iPhone.
+- Quiet speech is evened out for transcription, in memory only; the recording stays as it is. Built; still to be tested on a real iPhone.
 - A summary format for each kind of recording, as on the desktop.
 - Private sync, off until it is turned on.
 
