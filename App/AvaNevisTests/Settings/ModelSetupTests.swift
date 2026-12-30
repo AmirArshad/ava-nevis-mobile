@@ -124,10 +124,10 @@ private let total: Int64 = 632_169_729
         #expect(!ModelSetupState.updateRequired.isBusy)
     }
 
-    @Test func aRunningDownloadSaysBytesAndThatItNeedsTheApp() {
+    @Test func aRunningDownloadSaysBytesAndWhatStopsIt() {
         let notes = show(.downloading(receivedBytes: 1_000_000, totalBytes: total, fraction: 0)).notes
         #expect(notes.first == "\(ModelSetupPresentation.bytes(1_000_000)) of \(ModelSetupPresentation.bytes(total))")
-        #expect(notes.contains { $0.contains("only while AvaNevis is open") })
+        #expect(notes.contains { $0.contains("continues if you leave AvaNevis") })
     }
 
     @Test func theTwoWaitsAreWordedDifferently() {

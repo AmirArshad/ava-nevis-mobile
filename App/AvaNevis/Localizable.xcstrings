@@ -188,6 +188,9 @@
     "The change could not be saved. Check your free storage." : {
 
     },
+    "The download continues if you leave AvaNevis. Closing AvaNevis in the app switcher stops it." : {
+
+    },
     "The list of tasks could not be read. Nothing was deleted." : {
 
     },
@@ -1124,9 +1127,6 @@
 
     },
     "Downloaded models" : {
-
-    },
-    "Downloads only while AvaNevis is open. You can continue later." : {
 
     },
     "Due to be deleted" : {

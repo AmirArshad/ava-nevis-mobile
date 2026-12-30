@@ -99,7 +99,7 @@ struct ModelSetupPresentation: Hashable {
     init(state: ModelSetupState, details: ModelProgressDetails?, deviceName: String, findsSpeakers: Bool = false, writesSummaries: Bool = false, updateProblem: String? = nil, continueTitle: String = Action.continueDownload.title) {
         let staged = details?.stagedBytes ?? 0
         let keptNote = String(localized: "Cancelling keeps downloaded files.")
-        let openNote = String(localized: "Downloads only while AvaNevis is open. You can continue later.")
+        let openNote = String(localized: "The download continues if you leave AvaNevis. Closing AvaNevis in the app switcher stops it.")
         switch state {
         case .notInstalled where staged > 0:
             title = String(localized: "Partly downloaded")
