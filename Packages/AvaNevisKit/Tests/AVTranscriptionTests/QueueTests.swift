@@ -322,6 +322,26 @@ import Testing
         #expect(await world.engine.offsets.isEmpty)
     }
 
+    /// Off screen the model is kept for a moment only. That it goes then has nothing to do with memory.
+    @Test func aModelThatGoesAfterAPauseMakesNobodyWait() async throws {
+        let world = try World(seconds: 10)
+        try await world.add()
+        let queue = await world.launch()
+        await world.engine.configure { $0.beforeWindow = { if $0 == 0 { await queue.setAppActive(false) } } }
+        try await world.add(RecordingID("20260101_130000"))
+        try await queue.enqueue(World.id, request: World.request)
+        try await queue.enqueue(RecordingID("20260101_130000"), request: World.request)
+        let turn = Task { [gate = world.gate] in
+            try await eventually("transcription has begun") { await gate.holder == "transcription" }
+            return try await gate.acquire(owner: "summary")
+        }
+        try await eventually("the next one waits") { await world.gate.isAwaited }
+        try await eventually("the model is kept") { world.time.sleepers > 0 && world.log.count("unload") == 0 }
+        world.time.letsThrough = .seconds(30)
+        await world.gate.release(try await turn.value)
+        #expect(world.log.count("unload") == 1)
+    }
+
     /// Whoever waits for the device would load the next model into the memory that was just missing.
     @Test(arguments: [10.0, 80]) func afterAMemoryWarningTheDeviceRestsBeforeSomeoneElseHasIt(seconds: Double) async throws {
         let world = try World(seconds: seconds)

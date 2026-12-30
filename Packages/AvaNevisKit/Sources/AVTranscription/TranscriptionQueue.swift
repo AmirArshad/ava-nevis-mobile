@@ -125,6 +125,8 @@ public actor TranscriptionQueue: TranscriptionService {
     /// Calls that were given up and have not ended yet.
     private var hungCalls = 0
     private var unloadRequested = false
+    /// Asked for by a memory warning, and not only because the app is away.
+    private var isShortOfMemory = false
     private var pausedUnload: Task<Void, Never>?
     private var setupObservers: [String: Task<Void, Never>] = [:]
     private var setupGeneration = 0
@@ -553,6 +555,7 @@ public actor TranscriptionQueue: TranscriptionService {
     public func handleMemoryPressure() {
         guard loaded != nil || pump != nil else { return }
         unloadRequested = true
+        isShortOfMemory = true
         wake()
     }
 
@@ -679,10 +682,10 @@ public actor TranscriptionQueue: TranscriptionService {
             }
             return
         }
-        let isShortOfMemory = unloadRequested && loaded != nil
-        unloadRequested = false
+        let hasToRest = isShortOfMemory && loaded != nil
+        (unloadRequested, isShortOfMemory) = (false, false)
         await unloadModel()
-        if isShortOfMemory, lease != nil, await gate.isAwaited { try? await sleep(tuning.memoryPressureRest) }
+        if hasToRest, lease != nil, await gate.isAwaited { try? await sleep(tuning.memoryPressureRest) }
         await releaseGate()
     }
 
@@ -976,7 +979,7 @@ public actor TranscriptionQueue: TranscriptionService {
             return false
         }
         // Nothing is loaded, so an earlier memory warning is dealt with.
-        unloadRequested = false
+        (unloadRequested, isShortOfMemory) = (false, false)
         setState(.preparing, for: job)
         do {
             let compute = try await bounded(seconds: tuning.loadLimitSeconds, engine: engine, job: job, counted: false) {
@@ -1038,7 +1041,7 @@ public actor TranscriptionQueue: TranscriptionService {
     private static let hungAdvice = "If other recordings keep waiting for the device, close AvaNevis and open it again."
 
     private func restAfterMemoryPressure(_ job: JobRecord) async {
-        unloadRequested = false
+        (unloadRequested, isShortOfMemory) = (false, false)
         notePause(job)
         await unloadModel()
         // A state set for a job that has gone would stay for ever.
