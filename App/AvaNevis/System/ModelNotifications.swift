@@ -18,6 +18,8 @@ struct ModelAlert: Equatable, Sendable {
     var destination: NotificationDestination
     /// It only corrects what stands there already.
     var isQuiet = false
+    /// Says that work is paused: the one kind that is taken back.
+    var isPause = false
 
     static func work(_ notice: WorkNotices.Notice, device: String) -> ModelAlert {
         switch notice {
@@ -45,7 +47,7 @@ struct ModelAlert: Equatable, Sendable {
             case .tooHot: String(localized: "This \(device) is too hot. Open AvaNevis to continue.")
             case .other: String(localized: "Open AvaNevis to continue.")
             }
-            return ModelAlert(kind: .work, title: String(localized: "Work paused"), body: body, destination: .queue)
+            return ModelAlert(kind: .work, title: String(localized: "Work paused"), body: body, destination: .queue, isPause: true)
         }
     }
 
@@ -53,22 +55,28 @@ struct ModelAlert: Equatable, Sendable {
         switch notice {
         case .one(let model):
             return ModelAlert(kind: .downloads, title: String(localized: "Download ready"), destination: .model(model))
-        case .oneFailed:
-            return ModelAlert(kind: .downloads, title: QueueWording.downloadFailed, destination: .queue)
-        case .several(let ready, let failed):
+        case .oneFailed(let update):
+            let destination = update.map(NotificationDestination.model) ?? .queue
+            return ModelAlert(kind: .downloads, title: QueueWording.downloadFailed, destination: destination)
+        case .several(let ready, let failed, let queueShows):
             let title = if failed == 0 {
-                String(localized: "\(ready) downloads ready")
-            } else if ready == 0 {
+                String(localized: "\(ready.count) downloads ready")
+            } else if ready.isEmpty {
                 String(localized: "\(failed) downloads failed")
             } else {
-                String(localized: "\(ready) finished · \(failed) failed")
+                String(localized: "\(ready.count) finished · \(failed) failed")
             }
-            return ModelAlert(kind: .downloads, title: title, destination: failed == 0 ? .models : .queue)
+            // A failed update stands on no list but the models' own.
+            let destination: NotificationDestination = queueShows ? .queue : .models(failed == 0 ? .holding(ready) : .all)
+            return ModelAlert(kind: .downloads, title: title, destination: destination)
         }
     }
 
     private static let recordingKey = "recording", modelKey = "model"
     private static let thread = "models"
+    /// The category of a pause, which leads to the queue.
+    static let pauseCategory = "paused"
+    private static let listPrefix = "models-"
 
     /// The user info holds ids only. Where a tap leads stands in the category, which has no
     /// actions of its own.
@@ -82,8 +90,8 @@ struct ModelAlert: Equatable, Sendable {
         case .recording(let id): (content.categoryIdentifier, content.userInfo) = ("recording", [Self.recordingKey: id.rawValue])
         case .model(let id): (content.categoryIdentifier, content.userInfo) = ("model", [Self.modelKey: id.rawValue])
         case .library: content.categoryIdentifier = "library"
-        case .queue: content.categoryIdentifier = "queue"
-        case .models: content.categoryIdentifier = "models"
+        case .queue: content.categoryIdentifier = isPause ? Self.pauseCategory : "queue"
+        case .models(let list): content.categoryIdentifier = Self.listPrefix + list.rawValue
         }
         return UNNotificationRequest(identifier: kind.rawValue, content: content, trigger: nil)
     }
@@ -96,8 +104,9 @@ struct ModelAlert: Equatable, Sendable {
         case "recording": (info[recordingKey] as? String).map { .recording(RecordingID($0)) }
         case "model": (info[modelKey] as? String).map { .model(ModelID(rawValue: $0)) }
         case "library": .library
-        case "queue": .queue
-        case "models": .models
+        case "queue", pauseCategory: .queue
+        case let category where category.hasPrefix(listPrefix):
+            ModelList(rawValue: String(category.dropFirst(listPrefix.count))).map { .models($0) }
         default: nil
         }
     }
@@ -107,6 +116,8 @@ struct ModelAlert: Equatable, Sendable {
 struct ModelNotifier: Sendable {
     var post: @Sendable (ModelAlert) async -> Void
     var withdraw: @Sendable (ModelAlert.Kind) -> Void
+    /// Whether a pause stands among the notifications, also one of an earlier run of the app.
+    var showsPause: @Sendable () async -> Bool
 
     static let live = ModelNotifier(post: { alert in
         try? await UNUserNotificationCenter.current().add(alert.request)
@@ -114,6 +125,10 @@ struct ModelNotifier: Sendable {
         let center = UNUserNotificationCenter.current()
         center.removePendingNotificationRequests(withIdentifiers: [kind.rawValue])
         center.removeDeliveredNotifications(withIdentifiers: [kind.rawValue])
+    }, showsPause: {
+        await UNUserNotificationCenter.current().deliveredNotifications().contains {
+            $0.request.identifier == ModelAlert.Kind.work.rawValue && $0.request.content.categoryIdentifier == ModelAlert.pauseCategory
+        }
     })
 }
 
@@ -129,6 +144,8 @@ final class ModelNotifications {
     private let activations: @MainActor () -> AsyncStream<Void>
     /// News that belong together arrive one after the other: a look waits for this long.
     private let settle: @Sendable () async -> Void
+    /// Asks the system not to suspend the app; returns what gives that back.
+    private let holdTime: @MainActor () -> @MainActor () -> Void
     private let device: String
 
     private var workNotices = WorkNotices()
@@ -145,6 +162,10 @@ final class ModelNotifications {
         isAppActive: @escaping @MainActor () -> Bool = { UIApplication.shared.applicationState == .active },
         activations: @escaping @MainActor () -> AsyncStream<Void> = ModelNotifications.systemActivations,
         settle: @escaping @Sendable () async -> Void = { try? await Task.sleep(for: .milliseconds(500)) },
+        holdTime: @escaping @MainActor () -> @MainActor () -> Void = {
+            let time = BackgroundTime("Model notification")
+            return { time.end() }
+        },
         device: String? = nil
     ) {
         self.work = work
@@ -153,6 +174,7 @@ final class ModelNotifications {
         self.isAppActive = isAppActive
         self.activations = activations
         self.settle = settle
+        self.holdTime = holdTime
         self.device = device ?? RecordWording.device
     }
 
@@ -215,7 +237,10 @@ final class ModelNotifications {
             for await state in states {
                 let isCheck = state == .verifying ? await models.isCheckingInstalled(model) : false
                 guard let self else { return }
-                self.downloadNotices.saw(state, of: model, isCheck: isCheck, isActive: self.isAppActive())
+                let installFailed = state == .updateRequired ? await models.lastInstallFailed(model) : false
+                self.downloadNotices.saw(
+                    state, of: model, isCheck: isCheck, installFailed: installFailed, isActive: self.isAppActive()
+                )
                 // Progress comes ten times a second and changes nothing that is said.
                 let isDownloading = if case .downloading = state { true } else { false }
                 if !(isDownloading && wasDownloading) { self.lookSoon() }
@@ -227,23 +252,36 @@ final class ModelNotifications {
     private func opened() {
         workNotices.opened()
         downloadNotices.opened()
-        saysPaused = false
-        notifier.withdraw(.work)
+        // Only the pause is over. What is ready or has failed stays until the person reads it.
+        if saysPaused {
+            saysPaused = false
+            notifier.withdraw(.work)
+        } else {
+            Task { [notifier] in
+                if await notifier.showsPause() { notifier.withdraw(.work) }
+            }
+        }
     }
 
     /// One look at a time, so that a notification is taken back only after it was posted.
     private func lookSoon() {
         hasNews = true
         guard looking == nil else { return }
+        // Also while the app is on screen: it can be left before the look is over, and without
+        // work or audio the system suspends it soon.
+        let first = holdTime()
         looking = Task { [weak self, settle] in
+            var release: (@MainActor () -> Void)? = first
             while let self, self.hasNews {
-                // Without work or audio the system suspends the app soon.
-                let time = self.isAppActive() ? nil : BackgroundTime("Model notification")
                 await settle()
                 self.hasNews = false
                 await self.look()
-                time?.end()
+                // Given back after each look: news that never stop must not use it up.
+                release?()
+                release = nil
+                if self.hasNews { release = self.holdTime() }
             }
+            release?()
             self?.looking = nil
         }
     }
@@ -269,6 +307,6 @@ final class ModelNotifications {
     private func post(_ alert: ModelAlert) async {
         await notifier.post(alert)
         // Opened while it was on its way.
-        if alert.kind == .work, isAppActive() { notifier.withdraw(.work) }
+        if alert.isPause, isAppActive() { notifier.withdraw(.work) }
     }
 }

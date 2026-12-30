@@ -11,6 +11,14 @@ import Foundation
 @Observable
 final class HistoryHost {
     @ObservationIgnored private let modelSetup: () -> Void
+    /// A page asked for from outside Library, until Library has gone there. It goes there as it
+    /// is, without starting again, so that nothing on it is lost.
+    var requested: Request?
+
+    struct Request: Equatable {
+        /// `nil`: the list.
+        var page: HistoryPage?
+    }
 
     /// - Parameter openModelSetup: shows the model setup screen.
     init(openModelSetup: @escaping () -> Void) {

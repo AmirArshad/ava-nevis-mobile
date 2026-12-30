@@ -33,8 +33,10 @@ public struct WorkNotices: Sendable {
     public init() {}
 
     public mutating func saw(_ snapshot: WorkSnapshot, isActive: Bool) {
+        // Also what the list before promised: leaving changes nothing in it, and the system can
+        // end a run before the next news.
+        if !isActive { carried.formUnion((jobs + snapshot.jobs).filter(\.runsAfterLeaving).map(\.id)) }
         jobs = snapshot.jobs
-        if !isActive { carried.formUnion(jobs.filter(\.runsAfterLeaving).map(\.id)) }
     }
 
     public mutating func saw(_ ending: WorkEnding, isActive: Bool) {
@@ -118,19 +120,26 @@ public struct WorkNotices: Sendable {
 public struct DownloadNotices: Sendable {
     public enum Notice: Hashable, Sendable {
         case one(ModelID)
-        case oneFailed
-        case several(ready: Int, failed: Int)
+        /// `update`: a failed update, which only the model's own page shows.
+        case oneFailed(update: ModelID?)
+        /// `queueShows`: one of the failed is listed there.
+        case several(ready: [ModelID], failed: Int, queueShows: Bool)
     }
 
     private var states: [ModelID: ModelSetupState] = [:]
     private var underWay: Set<ModelID> = []
     private var ready: [ModelID] = []
     private var failed = 0
+    private var failedUpdates: [ModelID] = []
 
     public init() {}
 
-    /// - Parameter isCheck: `verifying` is a check of installed files somebody asked for.
-    public mutating func saw(_ state: ModelSetupState, of model: ModelID, isCheck: Bool = false, isActive: Bool) {
+    /// - Parameters:
+    ///   - isCheck: `verifying` is a check of installed files somebody asked for.
+    ///   - installFailed: an `updateRequired` that a failure led to, not a cancel.
+    public mutating func saw(
+        _ state: ModelSetupState, of model: ModelID, isCheck: Bool = false, installFailed: Bool = false, isActive: Bool
+    ) {
         let before = states.updateValue(state, forKey: model)
         switch state {
         case .waiting, .downloading:
@@ -142,23 +151,26 @@ public struct DownloadNotices: Sendable {
             if underWay.remove(model) != nil, !isActive { ready.append(model) }
         case .failed:
             if underWay.remove(model) != nil, !isActive { failed += 1 }
+        case .updateRequired where installFailed:
+            if underWay.remove(model) != nil, !isActive { failedUpdates.append(model) }
         case .notInstalled, .updateRequired, .removing:
             // Cancelled: nothing to tell.
             underWay.remove(model)
         }
     }
 
-    public mutating func opened() { (ready, failed) = ([], 0) }
+    public mutating func opened() { (ready, failed, failedUpdates) = ([], 0, []) }
 
     public mutating func look(isActive: Bool) -> Notice? {
         if isActive {
             opened()
             return nil
         }
-        guard underWay.isEmpty, !ready.isEmpty || failed > 0 else { return nil }
+        let failures = failed + failedUpdates.count
+        guard underWay.isEmpty, !ready.isEmpty || failures > 0 else { return nil }
         defer { opened() }
-        if ready.count == 1, failed == 0 { return .one(ready[0]) }
-        if ready.isEmpty, failed == 1 { return .oneFailed }
-        return .several(ready: ready.count, failed: failed)
+        if ready.count == 1, failures == 0 { return .one(ready[0]) }
+        if ready.isEmpty, failures == 1 { return .oneFailed(update: failedUpdates.first) }
+        return .several(ready: ready, failed: failures, queueShows: failed > 0)
     }
 }

@@ -167,11 +167,20 @@ import Testing
         var notices = WorkNotices()
         #expect(leaves(&notices, for: .lowPower, carried: false) == nil)
 
-        // Carried only while the app was open.
+        // The promise was taken back while the app was still open.
         notices = WorkNotices()
         notices.saw(WorkSnapshot(jobs: [job(1, carried: true)]), isActive: true)
+        notices.saw(WorkSnapshot(jobs: [job(1)]), isActive: true)
         notices.saw(WorkSnapshot(jobs: [job(1, .transcription, .waiting(.endedBySystem))]), isActive: false)
         #expect(notices.look(isActive: false) == nil)
+    }
+
+    /// Leaving changes nothing in the list, and the system can end a run before the next news.
+    @Test func whatWasPromisedWhenTheAppWasLeftCounts() {
+        var notices = WorkNotices()
+        notices.saw(WorkSnapshot(jobs: [job(1, carried: true)]), isActive: true)
+        notices.saw(WorkSnapshot(jobs: [job(1, .transcription, .waiting(.endedBySystem))]), isActive: false)
+        #expect(notices.look(isActive: false) == .post(.paused(.other)))
     }
 
     @Test func nothingIsSaidToBePausedWhileOtherWorkGoesOn() {
@@ -216,6 +225,8 @@ import Testing
         var notices = WorkNotices()
         notices.saw(WorkSnapshot(jobs: [job(1, carried: true)]), isActive: false)
         notices.opened()
+        // Nothing is promised any more by the time the app is left again.
+        notices.saw(WorkSnapshot(jobs: [job(1)]), isActive: true)
         notices.saw(WorkSnapshot(jobs: [job(1, .transcription, .waiting(.endedBySystem))]), isActive: false)
         #expect(notices.look(isActive: false) == nil)
     }
@@ -243,11 +254,26 @@ import Testing
         notices.saw(.ready, of: first, isActive: false)
         #expect(notices.look(isActive: false) == nil)
         notices.saw(.failed(code: "X", message: "No"), of: second, isActive: false)
-        #expect(notices.look(isActive: false) == .several(ready: 1, failed: 1))
+        #expect(notices.look(isActive: false) == .several(ready: [first], failed: 1, queueShows: true))
 
         notices.saw(loading, of: second, isActive: false)
         notices.saw(.failed(code: "X", message: "No"), of: second, isActive: false)
-        #expect(notices.look(isActive: false) == .oneFailed)
+        #expect(notices.look(isActive: false) == .oneFailed(update: nil))
+    }
+
+    /// A failed update leaves the older set, and the state says only that.
+    @Test func aFailedUpdateIsAFailure() {
+        var notices = DownloadNotices()
+        notices.saw(loading, of: first, isActive: false)
+        notices.saw(.updateRequired, of: first, installFailed: true, isActive: false)
+        #expect(notices.look(isActive: false) == .oneFailed(update: first))
+
+        notices.saw(loading, of: first, isActive: false)
+        notices.saw(loading, of: second, isActive: false)
+        notices.saw(.updateRequired, of: first, installFailed: true, isActive: false)
+        notices.saw(.ready, of: second, isActive: false)
+        // The Queue does not list a failed update.
+        #expect(notices.look(isActive: false) == .several(ready: [second], failed: 1, queueShows: false))
     }
 
     @Test(arguments: [ModelSetupState.notInstalled, .updateRequired])

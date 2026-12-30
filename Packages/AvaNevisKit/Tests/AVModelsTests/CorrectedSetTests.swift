@@ -174,15 +174,20 @@ import Testing
         await store.cancel(Rig.id)
         await #expect(throws: ModelSetupError.cancelled) { try await install.value }
         try await rig.expectUpdateRequired(store)
+        // The state is the same after a cancel and after a failure, so the store says which it was.
+        #expect(await store.lastInstallFailed(Rig.id) == false)
 
         await #expect(throws: ModelSetupError.downloadFailed("the server returned an error (404)")) { try await store.install(Rig.id) }
         try await rig.expectUpdateRequired(store)
+        #expect(await store.lastInstallFailed(Rig.id))
         await #expect(throws: ModelSetupError.verificationFailed(file: "vocab.json")) { try await store.install(Rig.id) }
         try await rig.expectUpdateRequired(store)
+        #expect(await store.lastInstallFailed(Rig.id))
         try await rig.expectUpdateRequired(try rig.store(new))
 
         try await store.install(Rig.id)
         try await rig.expectInstalled(store, new, contents: Rig.correctedContents())
+        #expect(await store.lastInstallFailed(Rig.id) == false)
     }
 
     static let steps = Rig.correctedContents().map { PinnedModelStore.Step.staged($0.path) }

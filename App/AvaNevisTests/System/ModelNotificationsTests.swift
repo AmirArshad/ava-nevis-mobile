@@ -12,12 +12,17 @@ import UserNotifications
         private(set) var alerts: [ModelAlert] = []
         private(set) var withdrawn: [ModelAlert.Kind] = []
         private(set) var looks = 0
+        var pauseStands = false
+        func stand() { pauseStands = true }
         func add(_ alert: ModelAlert) { alerts.append(alert) }
         func took(_ kind: ModelAlert.Kind) { withdrawn.append(kind) }
         func looked() { looks += 1 }
     }
 
-    @MainActor private final class Screen { var isActive = false }
+    @MainActor private final class Screen {
+        var isActive = false
+        var held = 0
+    }
 
     private let sent = Sent()
     private let screen = Screen()
@@ -30,12 +35,19 @@ import UserNotifications
         let sent = sent, screen = screen, activations = activations
         let follower = ModelNotifications(
             work: work, models: models,
-            notifier: ModelNotifier(post: { await sent.add($0) }, withdraw: { kind in Task { await sent.took(kind) } }),
+            notifier: ModelNotifier(
+                post: { await sent.add($0) }, withdraw: { kind in Task { await sent.took(kind) } },
+                showsPause: { await sent.pauseStands }
+            ),
             isAppActive: { screen.isActive },
             activations: { activations },
             settle: {
                 for _ in 0..<50 { await Task.yield() }
                 await sent.looked()
+            },
+            holdTime: {
+                screen.held += 1
+                return { screen.held -= 1 }
             },
             device: "iPhone"
         )
@@ -72,10 +84,28 @@ import UserNotifications
         withExtendedLifetime(follower) {}
     }
 
-    @Test func openingTheAppTakesTheWorkNotificationBack() async {
-        let follower = follower(work: ScriptedWorkQueue())
+    @Test func openingTheAppTakesBackAPauseAndNothingElse() async {
+        let work = ScriptedWorkQueue(WorkSnapshot(jobs: [running]))
+        let follower = await followed(work)
+        await work.end(running.id)
+        #expect(await becomesTrue { await !sent.alerts.isEmpty })
+        // A result stands there: it stays.
+        activate.yield()
+        for _ in 0..<50 { await Task.yield() }
+        #expect(await sent.withdrawn.isEmpty)
+
+        await sent.stand()
         activate.yield()
         #expect(await becomesTrue { await sent.withdrawn == [.work] })
+        withExtendedLifetime(follower) {}
+    }
+
+    /// The app can be left before a look that began on screen is over.
+    @Test func timeIsHeldForAPendingLookAndGivenBack() async {
+        screen.isActive = true
+        let follower = follower(work: ScriptedWorkQueue())
+        #expect(await becomesTrue { screen.held == 1 })
+        #expect(await becomesTrue { screen.held == 0 })
         withExtendedLifetime(follower) {}
     }
 
@@ -97,7 +127,8 @@ import UserNotifications
     // MARK: What is in a notification
 
     nonisolated private static let everyDestination: [NotificationDestination] = [
-        .recording(RecordingID("20261230_120000")), .model(ModelID(rawValue: "m")), .library, .queue, .models,
+        .recording(RecordingID("20261230_120000")), .model(ModelID(rawValue: "m")), .library, .queue,
+        .models(.all), .models(.speakers),
     ]
 
     @Test(arguments: everyDestination)
@@ -139,10 +170,13 @@ import UserNotifications
     }
 
     @Test(arguments: [
-        (DownloadNotices.Notice.oneFailed, "Download failed", NotificationDestination.queue),
-        (.several(ready: 2, failed: 0), "2 downloads ready", .models),
-        (.several(ready: 1, failed: 1), "1 finished · 1 failed", .queue),
-        (.several(ready: 0, failed: 2), "2 downloads failed", .queue),
+        (DownloadNotices.Notice.oneFailed(update: nil), "Download failed", NotificationDestination.queue),
+        (.oneFailed(update: ModelCatalogue.summaryGemma), "Download failed", .model(ModelCatalogue.summaryGemma)),
+        (.several(ready: ModelCatalogue.summaryModels, failed: 0, queueShows: false), "2 downloads ready", .models(.summaries)),
+        (.several(ready: [ModelCatalogue.speakers, ModelCatalogue.summaryGemma], failed: 0, queueShows: false),
+         "2 downloads ready", .models(.all)),
+        (.several(ready: [ModelCatalogue.parakeetV3], failed: 1, queueShows: true), "1 finished · 1 failed", .queue),
+        (.several(ready: [], failed: 2, queueShows: false), "2 downloads failed", .models(.all)),
     ])
     func downloadsAreCounted(_ notice: DownloadNotices.Notice, _ title: String, _ destination: NotificationDestination) {
         let alert = ModelAlert.downloads(notice)
@@ -165,6 +199,19 @@ import UserNotifications
         #expect(routes.ready == .queue)
         #expect(routes.take() == .queue)
         #expect(routes.take() == nil)
+    }
+
+    @Test func aTapWaitsForWhatIsOpenToBeClosed() async {
+        let routes = NotificationRoutes { .open }
+        routes.tapped(.queue)
+        var looks = 0
+        #expect(await routes.takeWhenClear(isCovered: { looks += 1; return looks < 3 }, pause: {}) == .queue)
+        #expect(looks == 3)
+        #expect(routes.ready == nil)
+
+        routes.tapped(.library)
+        #expect(await routes.takeWhenClear(isCovered: { true }, pause: { throw CancellationError() }) == nil)
+        #expect(routes.ready == .library)
     }
 
     @Test func whatIsGoneLeadsToLibrary() async {

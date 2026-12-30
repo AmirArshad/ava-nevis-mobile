@@ -49,6 +49,8 @@ public actor PinnedModelStore: ModelSetupService {
     /// Models whose last check or removal failed. Counts while that failure is
     /// the state shown.
     private var doubted: Set<ModelID> = []
+    /// The last install of these failed.
+    private var failedInstalls: Set<ModelID> = []
     /// What was hashed in this run of the app, by the receipt it was hashed against.
     private var verified: [ModelID: InstallReceipt] = [:]
     private var useChecks: [ModelID: Task<UseCheck, Never>] = [:]
@@ -419,6 +421,7 @@ public actor PinnedModelStore: ModelSetupService {
             return self.finish(kind, model, failure)
         }
         operations[model] = Operation(kind: kind, task: task)
+        if kind == .install { failedInstalls.remove(model) }
         return task
     }
 
@@ -436,6 +439,8 @@ public actor PinnedModelStore: ModelSetupService {
             return .success(())
         }
         let onDisk = stateOnDisk(model)
+        // Before the state is told, so that whoever hears it can ask.
+        if kind == .install || kind == .takeIn, failure.error != .cancelled { failedInstalls.insert(model) }
         // A failed update leaves the older set, and that is the state; one that failed after
         // the new set was in place leaves that. Why it failed is in the error `install` throws.
         if failure.error == .cancelled || ((kind == .install || kind == .takeIn) && (onDisk == .updateRequired || onDisk == .ready)) {
@@ -445,6 +450,8 @@ public actor PinnedModelStore: ModelSetupService {
         }
         return .failure(failure.error)
     }
+
+    public func lastInstallFailed(_ model: ModelID) async -> Bool { failedInstalls.contains(model) }
 
     private func fail(_ model: ModelID, _ failure: SetupFailure, isDoubted: Bool) {
         if isDoubted {

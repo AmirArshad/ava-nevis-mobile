@@ -6,12 +6,21 @@ import SwiftUI
 struct HistoryScreen: View {
     @State private var page: HistoryPage?
     @Environment(\.horizontalSizeClass) private var width
+    @Environment(HistoryHost.self) private var host: HistoryHost?
 
     init(selection: HistorySelection? = nil) { self.init(page: selection.map(HistoryPage.recording)) }
 
     init(page: HistoryPage?) { _page = State(initialValue: page) }
 
     var body: some View {
+        layout.onChange(of: host?.requested, initial: true) {
+            guard let requested = host?.requested else { return }
+            page = requested.page
+            host?.requested = nil
+        }
+    }
+
+    @ViewBuilder private var layout: some View {
         if width == .regular {
             NavigationSplitView {
                 HistoryList(page: $page, isColumn: true)

@@ -8,8 +8,8 @@ enum NotificationDestination: Hashable, Sendable {
     case library
     case queue
     case model(ModelID)
-    /// The list of models, which is in Settings.
-    case models
+    /// A list of models, which is in Settings.
+    case models(ModelList)
 
     /// What is gone since the notification was posted leads to Library. Ask only once the app
     /// is open: the library and the lock come first.
@@ -22,6 +22,21 @@ enum NotificationDestination: Hashable, Sendable {
         case .library, .queue, .models:
             return self
         }
+    }
+}
+
+/// The pages of Settings that list models.
+enum ModelList: String, Hashable, Sendable {
+    /// No page has them all: Settings itself.
+    case all
+    case transcription, speakers, summaries
+
+    static func holding(_ models: [ModelID]) -> ModelList {
+        let lists = Set(models.map { model -> ModelList in
+            if SpeakerModels.all.contains(model) { return .speakers }
+            return ModelCatalogue.summaryModels.contains(model) ? .summaries : .transcription
+        })
+        return lists.count == 1 ? lists.first ?? .all : .all
     }
 }
 
@@ -49,6 +64,26 @@ final class NotificationRoutes {
         guard let ready else { return nil }
         pending = nil
         return ready
+    }
+
+    /// Waits until nothing is open over the app's pages, then hands the tap out. Going there
+    /// would take a sheet or a question away, with what was typed in it. `nil`: there is no tap
+    /// to act on, or the wait was cancelled, and the tap stays.
+    func takeWhenClear(
+        isCovered: @MainActor () -> Bool = NotificationRoutes.isSomethingOpen,
+        pause: @MainActor () async throws -> Void = { try await Task.sleep(for: .milliseconds(300)) }
+    ) async -> NotificationDestination? {
+        while ready != nil {
+            if !isCovered() { return take() }
+            do { try await pause() } catch { return nil }
+        }
+        return nil
+    }
+
+    /// A sheet, an alert, a dialog or a picker of the system. The lock's own window is above.
+    static func isSomethingOpen() -> Bool {
+        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+            .contains { !$0.isHidden && $0.windowLevel == .normal && $0.rootViewController?.presentedViewController != nil }
     }
 }
 

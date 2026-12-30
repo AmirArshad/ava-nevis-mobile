@@ -17,10 +17,13 @@ struct RootView: View {
     @Environment(AppPreferences.self) private var preferences
     @State private var tab = AppTab.record
     @State private var historyHost: HistoryHost?
-    /// A page Record or a notification asked Library to open, and a token that makes
-    /// Library start again on it.
-    @State private var historyOpening: HistoryPage?
+    /// A recording Record asked Library to open, and a token that makes Library
+    /// start again on it.
+    @State private var historyOpening: HistorySelection?
     @State private var historyToken = 0
+    /// The list of models a notification asked Settings to open, and the same token for it.
+    @State private var settingsOpening = ModelList.all
+    @State private var settingsToken = 0
     @Environment(AppServices.self) private var services
     @Environment(NeedsAttentionModel.self) private var attention
     @Environment(WaitingFilesModel.self) private var waiting: WaitingFilesModel?
@@ -65,14 +68,15 @@ struct RootView: View {
             }
             .badge(waitingBadgeCount)
             Tab("Library", systemImage: AppTab.librarySymbol, value: AppTab.history) {
-                HistoryScreen(page: historyOpening)
+                HistoryScreen(selection: historyOpening)
                     .id(historyToken)
                     .environment(historyHost)
             }
             // Only a number: what it counts is behind the app lock with the rest of Library.
             .badge(attention.count)
             Tab("Settings", systemImage: "gearshape", value: AppTab.settings) {
-                SettingsScreen()
+                SettingsScreen(opening: settingsOpening)
+                    .id(settingsToken)
             }
         }
         // A sidebar on iPad, the tab bar on iPhone.
@@ -92,8 +96,9 @@ struct RootView: View {
             if id != nil, let id = imports?.takeRecordingToOpen(), tab == .importing { open(id) }
         }
         // A tap on a notification. A running recording goes on, as with a tap on a shared file's.
-        .onChange(of: routes.ready, initial: true) { _, ready in
-            if ready != nil, let destination = routes.take() { Task { await show(destination) } }
+        .task(id: routes.ready) {
+            // On a task of its own: taking the tap changes the id and ends this one.
+            if let destination = await routes.takeWhenClear() { Task { await show(destination) } }
         }
         .sheet(item: $notifiedModel) { notified in
             NavigationStack {
@@ -108,21 +113,30 @@ struct RootView: View {
         .onOpenRecording { open($0) }
     }
 
-    private func open(_ id: RecordingID) { openLibrary(.recording(HistorySelection(id))) }
-
-    private func openLibrary(_ page: HistoryPage?) {
-        historyOpening = page
+    private func open(_ id: RecordingID) {
+        historyOpening = HistorySelection(id)
         historyToken += 1
+        tab = .history
+    }
+
+    /// Library goes there as it stands.
+    private func goInLibrary(to page: HistoryPage?) {
+        if historyHost == nil { historyHost = makeHistoryHost() }
+        historyHost?.requested = HistoryHost.Request(page: page)
         tab = .history
     }
 
     private func show(_ destination: NotificationDestination) async {
         switch await destination.resolved(library: services.library, models: services.models) {
-        case .recording(let id): open(id)
-        case .library: openLibrary(nil)
-        case .queue: openLibrary(.queue)
+        case .recording(let id): goInLibrary(to: .recording(HistorySelection(id)))
+        case .library: goInLibrary(to: nil)
+        case .queue: goInLibrary(to: .queue)
         case .model(let id): notifiedModel = NotifiedModel(id: id)
-        case .models: tab = .settings
+        case .models(let list):
+            // Settings starts again: it can stand on any page.
+            settingsOpening = list
+            settingsToken += 1
+            tab = .settings
         }
     }
 

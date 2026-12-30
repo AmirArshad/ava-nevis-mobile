@@ -5,13 +5,20 @@ import SwiftUI
 /// The Settings tab, with its own navigation.
 struct SettingsScreen: View {
     /// Opens what is folded away, for a look at the whole page.
-    var startsUnfolded = false
+    private let startsUnfolded: Bool
+    /// The list of models to stand on at the start.
+    @State private var path: [ModelList]
     @Environment(AppServices.self) private var services
     @Environment(SettingsDependencies.self) private var dependencies
     @Environment(AppPreferences.self) private var preferences
 
+    init(startsUnfolded: Bool = false, opening: ModelList = .all) {
+        self.startsUnfolded = startsUnfolded
+        _path = State(initialValue: opening == .all ? [] : [opening])
+    }
+
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             SettingsForm(
                 speakers: ModelSetupModel(
                     model: ModelSetupModel.speakers, services: services, dependencies: dependencies, preferences: preferences
@@ -27,6 +34,14 @@ struct SettingsScreen: View {
                 showsExports: startsUnfolded, showsPrivacy: startsUnfolded
             )
             .brandedTitle("Settings", spaceBelow: AvaTheme.gap)
+            .navigationDestination(for: ModelList.self) { list in
+                switch list {
+                case .all: EmptyView()
+                case .transcription: AllModelsScreen()
+                case .speakers: SpeakerSetupScreen()
+                case .summaries: SummaryModelScreen()
+                }
+            }
         }
     }
 }

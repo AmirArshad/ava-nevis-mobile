@@ -121,6 +121,10 @@ public protocol ModelSetupService: Sendable {
     /// Takes a failed download off the list. What had arrived stays, for a later `install`.
     func dismissFailure(of model: ModelID) async
 
+    /// Whether the last install ended in a failure, not in a cancel. A failed update leaves the
+    /// older set and the state `updateRequired`, which says neither.
+    func lastInstallFailed(_ model: ModelID) async -> Bool
+
     /// Deletes only app-managed files of this model.
     func remove(_ model: ModelID) async throws(ModelSetupError)
 
@@ -167,6 +171,7 @@ extension ModelSetupService {
     }
     public func finishedLoading(_ reservation: ModelReservation) async {}
     public func dismissFailure(of model: ModelID) async {}
+    public func lastInstallFailed(_ model: ModelID) async -> Bool { false }
     /// It is a download.
     public func isCheckingInstalled(_ model: ModelID) async -> Bool { false }
     public func release(_ reservation: ModelReservation) async {}
