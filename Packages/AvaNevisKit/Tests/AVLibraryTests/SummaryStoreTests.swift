@@ -186,6 +186,9 @@ import Testing
         let (item, format) = try read(#""template": "sermon", "#, "verses", #"{"verse": "One", "meaning": "Two", "speaker": "Dana"}"#)
         #expect(item == SummaryItem(title: "One", text: "Two", note: "Dana") && format == nil)
         #expect(try read("", "verses", #"{"theme": "Hope"}"#).0 == SummaryItem(text: "Hope"))
+        // Also in a part that another format has: here it can have other names.
+        let topic = try read(#""template": "sermon", "#, "topics", #"{"title": "Budget", "description": "Costs doubled"}"#).0
+        #expect(topic == SummaryItem(title: "Budget", text: "Costs doubled"))
         #expect(try read(#""template": "music", "#, "musical_ideas", "{}").1 == .music)
     }
 

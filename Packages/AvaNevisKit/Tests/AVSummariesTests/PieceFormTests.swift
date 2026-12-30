@@ -110,8 +110,7 @@ import Testing
         let estimate = AppleSummaryModel.estimatedOverhead(language: "de", as: format)
         #expect(4096 - estimate - tuning.answerTokens - tuning.reserveTokens >= 1200, "\(estimate)")
         // On a Mac with the model it counts, and the estimate has to be above.
-        let counted = await AppleSummaryModel().pieceOverhead(language: "de", as: format)
-        #expect(counted <= estimate)
+        if let counted = await AppleSummaryModel().countedOverhead(language: "de", as: format) { #expect(counted <= estimate) }
     }
 }
 
@@ -174,12 +173,50 @@ import Testing
             .init(quote: "The first date is Thursday", title: "Price", text: "none"),
         ]])
         #expect(items["call_details"]?.map(\.title) == ["Customer number", "Ticket", "Visit"])
+        // Without the hyphen, in numerals, a part of a number, and another code with the same number.
+        let more = try kept(.call, ["call_details": [
+            .init(quote: line, title: "Ticket", text: "NL58213"), .init(quote: "Forty two, on nine roofs", title: "Hives", text: "42"),
+            .init(quote: line, title: "Short", text: "7401"), .init(quote: line, title: "Start", text: "7740"),
+            .init(quote: line, title: "Code", text: "AB58213"), .init(quote: line, title: "Cut", text: "NL582"),
+        ]])
+        #expect(more["call_details"]?.map(\.title) == ["Ticket", "Hives"])
     }
 
-    /// "I do not know" quotes no question, but the line before asks it.
+    private func check(_ format: SummaryFormat, _ lines: [(String, String)], _ key: String, _ entries: [PieceDraft.Entry]) throws -> [SummaryItem] {
+        let passages = lines.enumerated().map { Passage(start: Double($0) * 10, end: Double($0) * 10 + 9, speaker: $1.0, text: $1.1) }
+        let check = DraftCheck(format: format, quoteMatch: 0.6, passages: passages, language: "en")
+        return try #require(check.check(PieceDraft(overview: "They talk.", entries: [key: entries]), of: Piece(passages: passages))).items[key] ?? []
+    }
+
+    @Test func aQuestionIsNoDecisionAlsoWhenItsMarkIsLeftOut() throws {
+        let lines = [("Ana", "We are late. Should we cancel the order for good?"), ("Ben", "I will call them today. Is that fine?")]
+        #expect(try check(.meeting, lines, "decisions", [.init(quote: "we cancel the order for good", text: "The order is cancelled.")]).isEmpty)
+        #expect(try check(.other, lines, "outcomes_and_takeaways", [.init(quote: "we cancel the order for good", text: "The order is cancelled.")]).isEmpty)
+        // The question after it does not count.
+        #expect(try check(.meeting, lines, "action_items", [.init(quote: "I will call them today", text: "Call them.")]).count == 1)
+    }
+
+    @Test func aQuotationIsAWholeSentenceOfTheTranscript() throws {
+        let lines = [("Ana", "It was 3.5 percent. I never said we should cancel the order. Never!")]
+        #expect(try check(.interview, lines, "notable_quotes", [.init(quote: "We should cancel the order!", text: "")]).map(\.text) == ["I never said we should cancel the order."])
+        #expect(try check(.interview, lines, "notable_quotes", [.init(quote: "It was 3.5 percent", text: "")]).map(\.text) == ["It was 3.5 percent."])
+        let endless = [("Ana", Array(repeating: "and then we went on", count: 12).joined(separator: " ")), ("Ben", "Really?")]
+        #expect(try check(.interview, endless, "notable_quotes", [.init(quote: "and then we went on", text: "")]).isEmpty)
+    }
+
+    @Test func anAnswerNeedsAQuestionAndAQuestionAnAnswer() throws {
+        let lines = [("Ana", "The weather is fine today."), ("Ben", "It is. Where did you learn it?"), ("Ana", "At home. My mother showed me."), ("Ben", "And who comes after you?")]
+        func answers(_ quote: String) throws -> Int {
+            try check(.interview, lines, "key_qa", [.init(quote: quote, title: "What about it?", text: "She said so.")]).count
+        }
+        #expect(try answers("My mother showed me") == 1 && answers("Where did you learn it") == 1)
+        #expect(try answers("The weather is fine today") == 0 && answers("And who comes after you") == 0)
+    }
+
+    /// The line after a question can be its answer.
     @Test func aQuestionThatWasLeftOpen() throws {
         let quote = PieceDraft.Entry(quote: "I will ask the school on Monday", text: "Who takes over the roofs?")
-        #expect(try kept(.appointment, ["questions_to_follow_up": [quote]])["questions_to_follow_up"]?.count == 1)
+        #expect(try kept(.appointment, ["questions_to_follow_up": [quote]]).isEmpty)
         #expect(try kept(.other, ["open_questions": [quote]]).isEmpty)
         // Said as a statement it counts too, but not where answers have a list of their own.
         let told = PieceDraft.Entry(quote: "Who takes over your roofs one day?", text: "It is open who takes over the roofs.")
@@ -188,7 +225,8 @@ import Testing
     }
 
     @Test func aNameCanBeOneWord() throws {
-        let names = [PieceDraft.Entry(quote: "Thursday", title: "Thursday", text: "A day."), .init(quote: "Friday", title: "Friday", text: "A day.")]
+        let names = [PieceDraft.Entry(quote: "Thursday", title: "Thursday", text: "A day."), .init(quote: "Friday", title: "Friday", text: "Another day."),
+                     .init(quote: "The first date is Thursday the 14th", title: "Friday", text: "A third day.")]
         #expect(try kept(.video, ["references_mentioned": names])["references_mentioned"] == [SummaryItem(title: "Thursday", text: "A day.", times: [30])])
     }
 

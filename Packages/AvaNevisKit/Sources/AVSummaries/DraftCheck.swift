@@ -35,7 +35,7 @@ struct DraftCheck {
     func check(_ draft: PieceDraft, of piece: Piece) -> Checked? {
         let finder = QuoteFinder(piece)
         let source = piece.passages.map { "\($0.speaker ?? "") \($0.text)" }.joined(separator: " ")
-        let words = Set(Words.of(source)), numbers = Numbers(in: source, language: language)
+        let words = Set(Words.of(source)), numbers = Numbers(in: source, language: language), runs = Self.runs(source)
 
         /// The same words are one entry, however often they are quoted.
         func entries(_ list: PieceForm.List) -> [(item: SummaryItem, place: QuoteFinder.Place)] {
@@ -53,8 +53,9 @@ struct DraftCheck {
                     (title, text) = (nil, words)
                 }
                 guard !text.isEmpty, let place = found, place.share >= quoteMatch,
-                      list.kind == .detail ? isExact(text, words, numbers, source) && numbers.cover(title ?? "") : numbers.cover("\(title ?? ""). \(text)"),
+                      list.kind == .detail ? isExact(text, words, numbers, runs) && numbers.cover(title ?? "") : numbers.cover("\(title ?? ""). \(text)"),
                       isRight(list.kind, draft, place, finder),
+                      list.kind != .name || Words.of(title ?? "").allSatisfy(words.contains),
                       // One sentence can have two amounts in it.
                       quoted.insert(Words.of(draft.quote)).inserted || list.kind == .detail,
                       said.insert(Words.of((list.kind == .detail ? title ?? "" : "") + " " + text)).inserted
@@ -86,36 +87,64 @@ struct DraftCheck {
     }
 
     private func isRight(_ kind: PieceForm.Kind, _ draft: PieceDraft.Entry, _ place: QuoteFinder.Place, _ finder: QuoteFinder) -> Bool {
+        /// Whether the sentences that the quote is from ask. A model can leave out the mark.
+        let quoted = finder.match(draft.quote)?.sentences
+        let asks = Self.asks(draft.quote) || quoted.map { finder.sentences[$0].contains(where: Self.asks) } ?? false
         switch kind {
         case .point, .quotation, .detail, .name: return true
         // A question settles nothing and is no task.
-        case .decision, .step: return !Self.asks(draft.quote)
-        // A model likes to quote the question here. Then something has to follow.
-        case .answer: return !Self.asks(draft.quote) || finder.neighbour(of: place, after: true).map { !Self.asks($0) } ?? false
+        case .decision, .step: return !asks
+        case .answer:
+            guard hasQuestionMarks, let quoted else { return true }
+            // A model likes to quote the question here. Then something has to follow.
+            if asks { return finder.sentences.dropFirst(quoted.upperBound + 1).first.map { !Self.asks($0) } ?? false }
+            return finder.sentences[max(0, quoted.lowerBound - Self.longestAnswer)..<quoted.lowerBound].contains(where: Self.asks)
         case .question:
             guard hasQuestionMarks else { return true }
-            let isAsked = Self.asks(finder.text(of: place))
-            // General is as it was. Elsewhere "I do not know" can be quoted, the answer to the line before.
-            if form.format == .other { return isAsked }
+            // General is as it was.
+            if form.format == .other { return Self.asks(finder.text(of: place)) }
             // Where answers have a list of their own, Apple's model told here what somebody had answered.
-            let isTold = form.lists.contains { $0.kind == .answer } && !Self.asks(draft.text)
-            return !isTold && (isAsked || finder.neighbour(of: place, after: false).map(Self.asks) ?? false)
+            return asks && (Self.asks(draft.text) || !form.lists.contains { $0.kind == .answer })
         }
     }
 
+    /// In sentences. What stands further from a question does not count as its answer.
+    private static let longestAnswer = 8
+
     /// The number, day or name was said just so.
-    private func isExact(_ value: String, _ words: Set<String>, _ numbers: Numbers, _ source: String) -> Bool {
+    private func isExact(_ value: String, _ words: Set<String>, _ numbers: Numbers, _ runs: [[String]]) -> Bool {
         guard !Self.saysNothing(value) else { return false }
-        // A long number is said digit by digit, and written with other gaps.
-        let digits = Self.digits(value)
-        guard numbers.cover(value) || digits.count >= 4 && Self.longNumbers(source).contains(where: { $0.contains(digits) }) else { return false }
-        return Words.of(value).allSatisfy { word in words.contains(word) || word.contains(where: \.isNumber) }
+        if Self.isWhole(Words.of(value).joined(), in: runs) { return true }
+        return Words.of(value).allSatisfy { word in
+            if words.contains(word) || Self.isWhole(word, in: runs) { return true }
+            // "Forty two" is written as 42, and "the fourteenth" as 14th. A code with letters is said as it is.
+            return word.wholeMatch(of: /\d+(st|nd|rd|th)?/) != nil && numbers.cover(word)
+        } && numbers.cover(value)
     }
 
-    private static func digits(_ text: some StringProtocol) -> String { text.compactMap { $0.wholeNumberValue.map(String.init) }.joined() }
+    /// The words between two commas or other marks. A long number can be said digit by digit: "7 7 4 0 1 9 2".
+    private static func runs(_ text: String) -> [[String]] {
+        text.split { ",;:!?؟،\n".contains($0) }.flatMap { $0.split(separator: ". ") }.map { Words.of(String($0)) }
+    }
 
-    /// "7 7 4 0 1 9 2", "0171-55 66", as digits alone.
-    private static func longNumbers(_ text: String) -> [String] { text.matches(of: /\d(?:[ \-.\/]?\d)+/).map { digits($0.output) } }
+    /// Whether neighbouring words are together exactly this, and no digits before or after belong to it.
+    private static func isWhole(_ value: String, in runs: [[String]]) -> Bool {
+        func isNumber(_ word: String?) -> Bool { word.map { $0.allSatisfy(\.isNumber) } ?? false }
+        return runs.contains { run in
+            run.indices.contains { start in
+                var said = ""
+                for end in start..<run.count {
+                    said += run[end]
+                    guard value.hasPrefix(said) else { return false }
+                    if said == value {
+                        return !(isNumber(run[start]) && start > 0 && isNumber(run[start - 1]))
+                            && !(isNumber(run[end]) && end + 1 < run.count && isNumber(run[end + 1]))
+                    }
+                }
+                return false
+            }
+        }
+    }
 
     /// The words a model was told to write for nothing, and those it takes instead.
     private static func saysNothing(_ text: String) -> Bool {

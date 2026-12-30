@@ -25,12 +25,17 @@ struct AppleSummaryModel: SummaryModel {
     func contextTokens() async -> Int { model.contextSize > 0 ? model.contextSize : 4096 }
 
     func pieceOverhead(language: String, as format: SummaryFormat) async -> Int {
+        await countedOverhead(language: language, as: format) ?? Self.estimatedOverhead(language: language, as: format)
+    }
+
+    /// `nil` where the system cannot count.
+    func countedOverhead(language: String, as format: SummaryFormat) async -> Int? {
         let instructions = Self.pieceInstructions(language, as: format), form = PieceForm(format)
         if #available(iOS 26.4, macOS 26.4, *) {
             if let schema = try? Self.schema(form), let text = try? await model.tokenCount(for: Instructions(instructions)),
                let form = try? await model.tokenCount(for: schema) { return text + form }
         }
-        return Self.estimatedOverhead(language: language, as: format)
+        return nil
     }
 
     /// The schema takes a token for about four bytes of its words and names, and some for each field and list.

@@ -24,7 +24,7 @@ struct RealModelTrial {
         return SummaryFormat.allCases.first { file.lastPathComponent.hasPrefix($0.rawValue + "-") } ?? .other
     }
 
-    /// What each format leaves of the room, in `room.txt`.
+    /// What each format leaves of the room, in `room.csv`.
     static func writeRoom(_ model: any SummaryModel, _ tuning: SummaryTuning, beside file: URL) async throws {
         let context = await model.contextTokens()
         var lines = ["format, overhead, left for a piece of \(context)"]
@@ -32,7 +32,7 @@ struct RealModelTrial {
             let overhead = await model.pieceOverhead(language: "de", as: format)
             lines.append("\(format.rawValue), \(overhead), \(context - overhead - tuning.answerTokens - tuning.reserveTokens)")
         }
-        try lines.joined(separator: "\n").write(to: file.deletingLastPathComponent().appending(path: "room.txt"), atomically: true, encoding: .utf8)
+        try lines.joined(separator: "\n").write(to: file.deletingLastPathComponent().appending(path: "room.csv"), atomically: true, encoding: .utf8)
     }
 
     static func lines(_ text: SummaryText) -> [String] {

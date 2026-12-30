@@ -36,9 +36,11 @@ enum SummaryFile {
         let overview = TextRules.collapsed(summary["summary"]?.stringValue ?? "")
         guard !overview.isEmpty else { return nil }
         let metadata = file["metadata"]?.objectValue ?? JSONObject()
-        let format = (metadata["template"] ?? summary["template"])?.stringValue.flatMap(SummaryFormat.init(rawValue:))
+        let named = (metadata["template"] ?? summary["template"])?.stringValue
+        let format = named.flatMap(SummaryFormat.init(rawValue:))
         let sections = summary.entries.compactMap { entry -> SummarySection? in
-            let part = part(entry.key, of: format)
+            // A format this app does not know can have other names in a part of the same key.
+            let part = named != nil && format == nil ? nil : part(entry.key, of: format)
             let items = (entry.value.arrayValue ?? []).compactMap { value in
                 value.objectValue.flatMap { object in part.flatMap { item(object, in: $0) } ?? item(object) }
             }
