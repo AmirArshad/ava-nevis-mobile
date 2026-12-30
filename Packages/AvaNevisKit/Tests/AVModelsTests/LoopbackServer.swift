@@ -39,6 +39,8 @@ final class LoopbackServer: @unchecked Sendable {
     private var files: [String: Data] = [:]
     private var plans: [String: [Behaviour]] = [:]
     private var log: [Request] = []
+    private var probeLog: [Request] = []
+    private var probePlans: [Behaviour] = []
     private var accepted = 0
     /// Tells whether the client has stored a file up to this many bytes.
     private let hasArrived: @Sendable (Int) -> Bool
@@ -47,13 +49,17 @@ final class LoopbackServer: @unchecked Sendable {
     init(hasArrived: @escaping @Sendable (Int) -> Bool = { _ in true }) { self.hasArrived = hasArrived }
 
     var requests: [Request] { lock.withLock { log } }
+    /// The requests for a few bytes before a large file. They are kept apart, with a plan of their
+    /// own, so that a test about parts does not have to count them.
+    var probes: [Request] { lock.withLock { probeLog } }
+    func planProbes(_ behaviours: [Behaviour]) { lock.withLock { probePlans = behaviours } }
     var connectionCount: Int { lock.withLock { accepted } }
     var origin: URL { URL(string: "http://127.0.0.1:\(port)")! }
 
     func serve(_ data: Data, at path: String) { lock.withLock { files[path] = data } }
     /// Used one per request, in order. Afterwards the path behaves normally.
     func plan(_ behaviours: [Behaviour], for path: String) { lock.withLock { plans[path] = behaviours } }
-    func clearLog() { lock.withLock { log = [] } }
+    func clearLog() { lock.withLock { (log, probeLog) = ([], []) } }
     func requests(for path: String) -> [Request] { requests.filter { $0.path == path } }
 
     /// Starts, on the port used before if there was one.
@@ -120,6 +126,10 @@ final class LoopbackServer: @unchecked Sendable {
             headers[line[..<colon].lowercased()] = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
         }
         let (file, behaviour) = lock.withLock { () -> (Data?, Behaviour) in
+            if headers["range"] == "bytes=0-15" {
+                probeLog.append(Request(path: path, headers: headers))
+                return (files[path], probePlans.isEmpty ? .normal : probePlans.removeFirst())
+            }
             log.append(Request(path: path, headers: headers))
             let next = plans[path]?.first ?? .normal
             if plans[path]?.isEmpty == false { plans[path]?.removeFirst() }

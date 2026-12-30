@@ -442,16 +442,22 @@ public actor PinnedModelStore: ModelSetupService {
 
         var sources = model.sources
         let small = missing.filter { !arrivesInParts($0) }
-        if !small.isEmpty {
+        // Before anything large is asked for, and also before the small files: a source that cannot
+        // serve is then known at once.
+        var checked: [ModelSource] = []
+        do {
             var connection = connect(for: model.id)
             defer { connection.downloader.shutDown() }
+            if let file = firstToAskFor(of: model) {
+                checked = try await preflight(file, of: model, with: &connection)
+            }
             for file in small {
                 try Task.checkCancellation()
                 try await fetch(file, of: model, from: &sources, with: &connection)
                 try await finish(file, of: model)
             }
         }
-        if small.count < missing.count { try await fetchParts(of: model, from: sources) }
+        if small.count < missing.count { try await fetchParts(of: model, from: checked) }
     }
 
     /// Checks a file that has arrived as a whole and moves it to the staged set.
@@ -476,7 +482,7 @@ public actor PinnedModelStore: ModelSetupService {
         try environment.checkpoint(.staged(file.path))
     }
 
-    private struct Connection {
+    struct Connection {
         let downloader: FileDownloader
         /// Of `cellularChanges`, when it was made.
         let changes: Int
@@ -533,8 +539,27 @@ public actor PinnedModelStore: ModelSetupService {
         let board = board
         let files = files
         let url = try address(of: file, at: source)
-        var delays = environment.retryDelays[...]
+        try await keepTrying(file, of: model, delays: environment.retryDelays, with: &connection) { downloader throws(TransferFailure) in
+            try await downloader.fetch(url, into: partial, size: size, onFirstBytes: { start in
+                do {
+                    try files.note(source, for: file, of: model, from: start)
+                    return nil
+                } catch {
+                    return SetupFailure.meansFullStorage(error) ? .storageFull : .write(EIO)
+                }
+            }, onProgress: { received in
+                board.progress(others + received, of: total, for: model.id)
+            })
+        }
+    }
 
+    /// Attempts at one address, each on a connection with the present choice about cellular data.
+    /// - Parameter delays: Pauses before the second, third… attempt.
+    func keepTrying(
+        _ file: PinnedFile, of model: PinnedModel, delays: [Duration], with connection: inout Connection,
+        _ body: @escaping @Sendable (FileDownloader) async throws(TransferFailure) -> Void
+    ) async throws {
+        var delays = delays[...]
         while true {
             try Task.checkCancellation()
             if connection.changes != cellularChanges {
@@ -544,16 +569,7 @@ public actor PinnedModelStore: ModelSetupService {
             // A task of its own, so that the other setting can end it and not the download.
             let attempt = Task { [downloader = connection.downloader] () -> TransferFailure? in
                 do throws(TransferFailure) {
-                    try await downloader.fetch(url, into: partial, size: size, onFirstBytes: { start in
-                        do {
-                            try files.note(source, for: file, of: model, from: start)
-                            return nil
-                        } catch {
-                            return SetupFailure.meansFullStorage(error) ? .storageFull : .write(EIO)
-                        }
-                    }, onProgress: { received in
-                        board.progress(others + received, of: total, for: model.id)
-                    })
+                    try await body(downloader)
                     return nil
                 } catch {
                     return error

@@ -287,7 +287,7 @@ extension Rig {
         let store = try rig.store(model, retries: 3, parts: small)
         await #expect(throws: ModelSetupError.self) { try await store.install(Rig.id) }
         #expect(await store.state(of: Rig.id).failureCode == "MODEL_SOURCE_REFUSED")
-        #expect(other.connectionCount == 0 && rig.server.connectionCount == 0)
+        #expect(other.connectionCount == 0 && rig.server.requests.isEmpty)
         #expect(rig.partial(model, Rig.big) == 600_000)
         await rig.expectNoRun(model)
     }
@@ -470,6 +470,101 @@ extension Rig {
     }
 }
 
+/// A few bytes from each source before anything large is asked for.
+@Suite(.timeLimit(.minutes(1))) struct PreflightTests {
+    @Test func bothSourcesAreAskedAfterTheRecordIsWritten() async throws {
+        let rig = try await Rig()
+        let model = try await rig.publishWithMirror()
+        let store = try rig.store(model, parts: small, allowsCellular: true, checkpoint: { step in
+            if step == .runWritten { #expect(rig.server.connectionCount + rig.mirrorServer.connectionCount == 0) }
+        })
+        try await store.install(Rig.id)
+        try await rig.expectInstalled(store, model)
+        #expect(rig.mirrorServer.probes.map(\.path) == [Rig.mirrorAddress(Rig.big)])
+        #expect(rig.server.probes.map(\.path) == [Rig.address(Rig.big)])
+        #expect(rig.server.requests.isEmpty)
+    }
+
+    @Test func aModelOfSmallFilesHasNone() async throws {
+        let rig = try await Rig()
+        let model = try await rig.publishWithMirror()
+        try await rig.store(model).install(Rig.id)
+        #expect(rig.mirrorServer.probes.isEmpty && rig.server.connectionCount == 0)
+    }
+
+    /// Nothing has to be asked for, so nothing connects.
+    @Test func noneWhenEveryPartIsHere() async throws {
+        let rig = try await Rig()
+        let model = try rig.publish(contents: [Rig.contents()[1]])
+        try rig.files.prepareRoots()
+        try rig.files.createFolder(rig.files.partialFolder(model))
+        try Rig.contents()[1].data.write(to: rig.partialFile(model, Rig.big))
+        let store = try rig.store(model, parts: small)
+        try await store.install(Rig.id)
+        #expect(await store.state(of: Rig.id) == .ready && rig.server.connectionCount == 0)
+    }
+
+    @Test(arguments: [LoopbackServer.Behaviour.status(404), .status(503), .ignoreRange, .body(Data("<html>".utf8)), .wrongTotal, .wrongRange])
+    func aMirrorThatDoesNotPassIsNotAskedForParts(behaviour: LoopbackServer.Behaviour) async throws {
+        let rig = try await Rig()
+        let model = try await rig.publishWithMirror()
+        rig.mirrorServer.planProbes([behaviour])
+        let store = try rig.store(model, parts: small)
+        try await store.install(Rig.id)
+        try await rig.expectInstalled(store, model)
+        #expect(rig.mirrorServer.requests(for: Rig.mirrorAddress(Rig.big)).isEmpty)
+        #expect(rig.ranges(Rig.big) == bigParts)
+    }
+
+    /// As for every other request: an address that is not allowed is no reason to ask elsewhere.
+    @Test func aMirrorThatLeadsElsewhereEndsTheDownload() async throws {
+        let rig = try await Rig()
+        let model = try await rig.publishWithMirror()
+        rig.mirrorServer.planProbes([.redirect("https://example.com/x")])
+        let store = try rig.store(model, retries: 3, parts: small)
+        await #expect(throws: ModelSetupError.self) { try await store.install(Rig.id) }
+        #expect(await store.state(of: Rig.id).failureCode == "MODEL_SOURCE_REFUSED")
+        #expect(rig.server.connectionCount == 0 && rig.mirrorServer.requests.isEmpty)
+        await rig.expectNoRun(model)
+    }
+
+    /// The second source is only left out. It is then not there when the first one fails later.
+    @Test(arguments: [LoopbackServer.Behaviour.redirect("https://example.com/x"), .status(503), .wrongTotal])
+    func anOriginalThatDoesNotPassIsLeftOut(behaviour: LoopbackServer.Behaviour) async throws {
+        let rig = try await Rig()
+        let model = try await rig.publishWithMirror()
+        rig.server.planProbes([behaviour, behaviour])
+        rig.mirrorServer.plan([.normal, .status(404)], for: Rig.mirrorAddress(Rig.big))
+        let store = try rig.store(model, retries: 3, parts: small)
+        await #expect(throws: ModelSetupError.downloadFailed("the server returned an error (404)")) { try await store.install(Rig.id) }
+        #expect(rig.server.requests.isEmpty && rig.server.probes.count == 1)
+        try await store.install(Rig.id)
+        try await rig.expectInstalled(store, model)
+    }
+
+    @Test func aMirrorThatStumblesIsAskedAgain() async throws {
+        let rig = try await Rig()
+        let model = try await rig.publishWithMirror()
+        rig.mirrorServer.planProbes([.status(503), .status(503)])
+        let store = try rig.store(model, retries: 2, parts: small)
+        try await store.install(Rig.id)
+        #expect(rig.mirrorServer.probes.count == 3 && rig.server.requests.isEmpty)
+    }
+
+    @Test func aCancelEndsIt() async throws {
+        let rig = try await Rig()
+        let model = try await rig.publishWithMirror()
+        rig.mirrorServer.planProbes([.stall(after: 0)])
+        let store = try rig.store(model, parts: small)
+        let install = Task { try await store.install(Rig.id) }
+        #expect(await eventually { rig.mirrorServer.probes.count == 1 })
+        await store.cancel(Rig.id)
+        await #expect(throws: ModelSetupError.cancelled) { try await install.value }
+        #expect(rig.server.connectionCount == 0)
+        await rig.expectNoRun(model)
+    }
+}
+
 /// The next opening of the app after a kill.
 @Suite(.timeLimit(.minutes(1))) struct ContinueTests {
     /// The files as a kill at `step` leaves them.
@@ -583,7 +678,7 @@ extension Rig {
         try await install.value
         try await rig.expectInstalled(store, model, contents: [Rig.contents()[1]])
         #expect(transfer.started.count == 20 && transfer.ended.isEmpty)
-        #expect(rig.server.connectionCount == 0)
+        #expect(rig.server.requests.isEmpty)
     }
 
     @Test func oneFailedPartEndsTheOtherSeven() async throws {

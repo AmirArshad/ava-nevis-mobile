@@ -8,6 +8,7 @@ extension PinnedModelStore {
     /// Parts of one model that may be asked for and not appended yet: 2 GB. A change of mind loses
     /// no more than that, and nothing that is committed.
     static let mostParts = 8
+    static let preflightBytes: Int64 = 16
     /// Tries for one part at one source.
     static let triesPerPart = 5
 
@@ -199,6 +200,53 @@ extension PinnedModelStore {
             run.generation = UUID()
             for name in run.files.keys { run.files[name]?.parts = [] }
         }
+    }
+
+    // MARK: Preflight
+
+    /// The first large file that is not here as a whole. `nil`: no part has to be asked for.
+    func firstToAskFor(of model: PinnedModel) -> PinnedFile? {
+        guard case .run(let run) = files.run(of: model) else { return nil }
+        return model.files.first { file in
+            guard arrivesInParts(file), !isStaged(file, of: model) else { return false }
+            let name = files.partialName(file)
+            guard let entry = run.files[name], entry.nextGap(size: file.download.sizeBytes, partSize: environment.partSize) == nil else { return true }
+            return entry.parts.contains { part in
+                FileState.of(files.part(PartID(generation: run.generation, model: model.id, file: name, offset: part.offset), of: model)).size != part.length
+            }
+        }
+    }
+
+    /// Asks each source for a few bytes of a large file, with every redirect checked before it is
+    /// followed. Returns those that lead to an allowed address and answer with exactly these bytes of
+    /// a file of the pinned size: only they are asked for parts.
+    ///
+    /// The first that serves gets the usual attempts. Every one after it is only there in case, so it
+    /// gets one, and whatever is wrong with it only leaves it out.
+    func preflight(_ file: PinnedFile, of model: PinnedModel, with connection: inout Connection) async throws -> [ModelSource] {
+        try files.createFolder(files.partsFolder(model))
+        let place = files.partsFolder(model).appendingPathComponent("preflight", isDirectory: false)
+        let total = file.download.sizeBytes
+        var good: [ModelSource] = []
+        var last: SetupFailure?
+        for source in model.sources {
+            do {
+                let url = try address(of: file, at: source)
+                let delays = good.isEmpty ? Array(environment.retryDelays.prefix(Self.triesPerPart - 1)) : []
+                try await keepTrying(file, of: model, delays: delays, with: &connection) { downloader throws(TransferFailure) in
+                    unlink(place.path)
+                    defer { unlink(place.path) }
+                    try await downloader.fetchPart(url, offset: 0, length: min(Self.preflightBytes, total), total: total, into: place) { _ in }
+                }
+                good.append(source)
+            } catch let unavailable as SourceUnavailable {
+                last = unavailable.failure
+            } catch let failure as SetupFailure where !good.isEmpty {
+                last = failure
+            }
+        }
+        guard let last, good.isEmpty else { return good }
+        throw last
     }
 
     // MARK: Parts
