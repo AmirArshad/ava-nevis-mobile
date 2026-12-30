@@ -679,9 +679,9 @@ public actor PinnedModelStore: ModelSetupService {
             guard let failure else { return }
             if failure == .cancelled {
                 try Task.checkCancellation()
-                if isHandingOver, smallFetches.contains(model.id) { continue }
-                guard connection.changes != cellularChanges else { throw CancellationError() }
-                // Not a failed attempt.
+                // Ended for another choice about cellular data or because the app was left, which may be
+                // over again. Not a failed attempt: what holds now decides how it goes on.
+                guard attempt.isCancelled else { throw CancellationError() }
                 continue
             }
             guard try step(after: failure, file, of: model, mayTryAgain: !delays.isEmpty) == .tryAgain else { continue }

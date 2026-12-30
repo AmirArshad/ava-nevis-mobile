@@ -623,7 +623,11 @@ extension PinnedModelStore {
         guard order > lastAppChange else { return }
         (lastAppChange, isLeft) = (order, left)
         // Nobody suspends the app now, so what the system has not told yet can come later.
-        if !left { for wait in deliveryWaits { wait.cancel() } }
+        // For the same reason nobody has to wait until a download is idle.
+        if !left {
+            for wait in deliveryWaits { wait.cancel() }
+            for id in Array(idleWaiters.keys) { tellIdle(id) }
+        }
         guard isHandingOver else { return }
         for id in smallFetches { attempts[id]?.cancel() }
         for (id, operation) in operations where operation.kind == .install { await waitUntilIdle(id) }
@@ -640,7 +644,7 @@ extension PinnedModelStore {
 
     private func idle(_ model: ModelID) async {
         await withCheckedContinuation { continuation in
-            guard operations[model] != nil else { return continuation.resume() }
+            guard operations[model] != nil, !isOnScreen else { return continuation.resume() }
             idleWaiters[model, default: []].append(continuation)
             followers[model]?(.flush)
         }

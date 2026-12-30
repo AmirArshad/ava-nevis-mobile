@@ -400,6 +400,25 @@ import Testing
 
     // MARK: Leaving the app
 
+    /// Leaving stops the small file, and the app is back before that is dealt with.
+    @Test func aQuickReturnEndsNothing() async throws {
+        let rig = try await Rig()
+        let model = try rig.publish()
+        rig.server.plan([.stall(after: 100_000)], for: Rig.address("Decoder.mlmodelc/weights/weight.bin"))
+        let transfer = FakeTransfer(limit: 8, outlivesApp: true)
+        let store = try rig.store(model, parts: (600_000, 2_000_000), transfer: transfer)
+        let install = Task { try await store.install(Rig.id) }
+        #expect(await eventually { rig.ranges("Decoder.mlmodelc/weights/weight.bin").count == 1 && rig.hasArrived(100_000) })
+        let leaving = Task { await store.setAppLeft(true, order: 1) }
+        while await !store.isLeft { await Task.yield() }
+        await store.setAppLeft(false, order: 2)
+        // Who left does not wait for the rest of the download.
+        await leaving.value
+        try await install.value
+        try await rig.expectInstalled(store, model)
+        #expect(rig.ranges("Decoder.mlmodelc/weights/weight.bin") == [nil, "bytes=100000-"] && transfer.started.isEmpty)
+    }
+
     @Test func whatIsMissingOfTheSmallFilesIsHandedOver() async throws {
         let rig = try await Rig()
         let model = try rig.publish()
