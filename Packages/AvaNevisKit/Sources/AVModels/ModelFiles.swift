@@ -5,14 +5,20 @@ import zlib
 
 /// What is at a path, without following a link.
 struct FileState: Hashable {
-    enum Kind { case nothing, file, folder, other }
+    enum Kind {
+        case nothing, file, folder, other
+        /// The system could not say, for example after a disk error. Never the same as `nothing`.
+        case unknown
+    }
     var kind: Kind
     /// Only for a regular file.
     var size: Int64?
 
     static func of(_ url: URL) -> FileState {
         var info = stat()
-        guard lstat(url.path, &info) == 0 else { return FileState(kind: .nothing, size: nil) }
+        guard lstat(url.path, &info) == 0 else {
+            return FileState(kind: errno == ENOENT || errno == ENOTDIR ? .nothing : .unknown, size: nil)
+        }
         switch info.st_mode & S_IFMT {
         case S_IFREG: return FileState(kind: .file, size: Int64(info.st_size))
         case S_IFDIR: return FileState(kind: .folder, size: nil)
@@ -125,9 +131,18 @@ struct ModelFiles: Sendable {
         files.allSatisfy { FileState.of(folder.appendingPathComponent($0.path)).size == $0.sizeBytes }
     }
 
+    /// Whether the system cannot say what is there for one of the files. Nothing may be decided then.
+    func cannotTell(_ files: [PinnedFile], in folder: URL) -> Bool {
+        files.contains { FileState.of(folder.appendingPathComponent($0.path)).kind == .unknown }
+    }
+
     func receipt(in folder: URL) -> ReceiptState {
         let url = folder.appendingPathComponent(SafePath.receiptName)
-        guard FileState.of(url).kind == .file else { return .missing }
+        switch FileState.of(url).kind {
+        case .file: break
+        case .unknown: return .unreadable
+        case .nothing, .folder, .other: return .missing
+        }
         guard let data = try? Data(contentsOf: url) else { return .unreadable }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
@@ -193,6 +208,7 @@ struct ModelFiles: Sendable {
     func check(_ file: PinnedFile, at url: URL) async throws(CancellationError) -> FileCheck {
         let state = FileState.of(url)
         if state.kind == .nothing { return .missing }
+        if state.kind == .unknown { return .unreadable }
         guard state.size == file.sizeBytes else { return .wrong }
         guard let handle = try? FileHandle(forReadingFrom: url) else { return .unreadable }
         defer { try? handle.close() }
@@ -406,10 +422,14 @@ struct ModelFiles: Sendable {
                 }
             }
         }
-        if FileState.of(root).kind == .folder { visit(root, "") } else { try? discard(root) }
+        switch FileState.of(root).kind {
+        case .folder: visit(root, "")
+        case .unknown: break
+        case .nothing, .file, .other: try? discard(root)
+        }
         let names = Set(model.files.map(partialName))
         for item in contents(partialFolder(model))
-        where !names.contains(item.lastPathComponent) || FileState.of(item).kind != .file {
+        where !names.contains(item.lastPathComponent) || ![.file, .unknown].contains(FileState.of(item).kind) {
             try? discard(item)
         }
     }
@@ -527,6 +547,7 @@ struct ModelFiles: Sendable {
         guard FileState.of(source).kind != .nothing else { return try restoreReplaced(model) }
         try requireInside(source)
         let target = stagedFiles(model)
+        guard FileState.of(target).kind != .unknown else { throw Self.posixError(EIO) }
         if FileState.of(source).kind == .folder, FileState.of(target).kind == .nothing {
             try createFolder(target.deletingLastPathComponent())
             // Only a record: it must not keep a damaged set in place.

@@ -32,14 +32,46 @@ extension PinnedModelStore {
         guard case .run(let old) = files.run(of: model) else { throw SetupFailure.storageProblem }
         var new = old
         try edit(&new)
-        if new != old { try files.write(new, of: model) }
+        if new != old {
+            try environment.checkpoint(.writingRun(new.state))
+            try files.write(new, of: model)
+        }
         return new
     }
 
-    /// Writes down that a run is over. What to do about it comes afterwards: `endRun`.
+    /// Makes it durable that a run is over. What to do about it comes afterwards: `endRun`.
     func mark(_ model: PinnedModel, _ state: DownloadRun.State) {
-        // On a full disk the file cannot be written, but it can still be deleted a moment later.
-        _ = try? change(model) { if $0.state == .wanted { $0.state = state } }
+        do {
+            try change(model) { if $0.state == .wanted { $0.state = state } }
+        } catch {
+            // On a full disk nothing can be written, but the record can be deleted, and without one
+            // nothing goes on. What is still arriving is lost then.
+            try? deleteRecord(of: model)
+        }
+    }
+
+    /// Whether a record is there that would go on by itself, or one that cannot be read.
+    func wouldGoOn(_ model: PinnedModel) -> Bool {
+        switch files.run(of: model) {
+        case .run(let run): run.state == .wanted
+        case .noAccess: true
+        case .absent, .damaged: false
+        }
+    }
+
+    private func deleteRecord(of model: PinnedModel) throws {
+        switch files.run(of: model) {
+        case .noAccess: throw SetupFailure.storageProblem
+        case .absent: break
+        case .damaged: try files.discard(files.runFile(model))
+        case .run(let run):
+            // Without the record the length of a partial file is all there is to go by.
+            for file in model.files {
+                guard let entry = run.files[files.partialName(file)] else { continue }
+                try files.cutPartial(file, of: model, to: entry.committed)
+            }
+            try files.deleteRun(of: model)
+        }
     }
 
     private func consent(for model: PinnedModel) -> DownloadRun.Consent {
@@ -59,8 +91,14 @@ extension PinnedModelStore {
         await withTaskGroup(of: Void.self) { group in
             for model in catalogue.models {
                 guard operations[model.id] == nil, case .run(let run) = files.run(of: model), isWanted(run, model) else { continue }
+                // What cannot be read now is left alone.
+                if files.cannotTell(model.files, in: files.stagedFiles(model))
+                    || model.files.contains(where: { FileState.of(files.partial($0, of: model)).kind == .unknown }) { continue }
                 if run.consent == consent(for: model), !wasChangedElsewhere(run, model) {
-                    group.addTask { try? await self.install(model.id) }
+                    // Begun before anything else can run here, so that a cancel finds it.
+                    guard let task = try? begin(.install, model.id, { try await self.performInstall(model, continuing: run.generation) })
+                    else { continue }
+                    group.addTask { await withTaskCancellationHandler { _ = await task.value } onCancel: { task.cancel() } }
                 } else {
                     try? await runAlone(model) { await self.endRun(model, as: .cancelled) }
                 }
@@ -69,8 +107,22 @@ extension PinnedModelStore {
     }
 
     /// Whether the files on disk are not as this build left them.
+    ///
+    /// One thing leaves no trace: another build that went on with the very small file at which this
+    /// one was killed, and was stopped in it. A kill of this build looks the same.
     private func wasChangedElsewhere(_ run: DownloadRun, _ model: PinnedModel) -> Bool {
-        model.files.contains { file in
+        let whole = model.files.filter { !arrivesInParts($0) }
+        if let known = run.staged {
+            let here = whole.filter { isStaged($0, of: model) }.map { files.partialName($0) }
+            let missing = whole.filter { !known.contains(files.partialName($0)) }
+            // Killed after a file was moved and before that was written: the next in order.
+            let next = missing.first.map { files.partialName($0) }
+            if !known.isSubset(of: here) || here.contains(where: { !known.contains($0) && $0 != next }) { return true }
+            // One after the other, so only the first that is missing can have begun.
+            let begun = whole.filter { !isStaged($0, of: model) }.dropFirst()
+            if begun.contains(where: { FileState.of(files.partial($0, of: model)).kind != .nothing }) { return true }
+        }
+        return model.files.contains { file in
             guard arrivesInParts(file) else { return false }
             let entry = run.files[files.partialName(file)]
             // Killed between the move of a finished file and the note about it.
@@ -87,7 +139,10 @@ extension PinnedModelStore {
 
     /// The person agreed: writes that before anything connects. What is on disk counts as begun,
     /// also what a build without `run.json` left.
-    func beginRun(_ model: PinnedModel) async throws {
+    ///
+    /// - Parameter continuing: Without a new tap. Then nothing is agreed to here: the run on disk has
+    ///   to be this one still, and wanted under the present choice.
+    func beginRun(_ model: PinnedModel, continuing: UUID? = nil) async throws {
         files.pruneStaged(model)
         var run = DownloadRun(consent: consent(for: model))
         var old: DownloadRun?
@@ -99,6 +154,7 @@ extension PinnedModelStore {
         }
         let goesOn = old?.state == .wanted && old?.consent == run.consent
         if goesOn, let old { run.generation = old.generation }
+        if let continuing, !goesOn || run.generation != continuing { throw CancellationError() }
         for file in model.files where arrivesInParts(file) && !isStaged(file, of: model) {
             let name = files.partialName(file)
             var entry = old?.files[name]
@@ -106,6 +162,7 @@ extension PinnedModelStore {
             if !goesOn { entry?.parts = [] }
             run.files[name] = entry
         }
+        run.staged = stagedWhole(model)
         try Task.checkCancellation()
         do {
             try files.write(run, of: model)
@@ -118,10 +175,27 @@ extension PinnedModelStore {
         files.discardParts(of: model, except: ids(run, of: model))
     }
 
+    private func stagedWhole(_ model: PinnedModel) -> Set<String> {
+        Set(model.files.filter { !arrivesInParts($0) && isStaged($0, of: model) }.map { files.partialName($0) })
+    }
+
+    /// After staged files were hashed: one that was wrong is gone and has to arrive again.
+    func noteMissing(_ model: PinnedModel) throws {
+        try change(model) { run in
+            run.staged = stagedWhole(model)
+            for file in model.files where arrivesInParts(file) && !isStaged(file, of: model) {
+                let name = files.partialName(file)
+                if run.files[name] == nil { run.files[name] = try settle(file, of: model, nil) }
+            }
+        }
+    }
+
     /// Makes the partial file and what is known about it agree. The shorter one is right: what is
     /// behind `committed` may be half a part, and what is missing cannot be continued.
     private func settle(_ file: PinnedFile, of model: PinnedModel, _ known: DownloadRun.File?) throws -> DownloadRun.File {
         let partial = files.partial(file, of: model)
+        // Not the same as an empty one, which would lose all that is committed.
+        guard FileState.of(partial).kind != .unknown else { throw SetupFailure.storageProblem }
         if let size = FileState.of(partial).size, size > file.download.sizeBytes { try files.discard(partial) }
         let here = FileState.of(partial).size ?? 0
         if known == nil, here > 0 { try DurableFile.sync(partial) }
@@ -143,22 +217,7 @@ extension PinnedModelStore {
         try? environment.checkpoint(.runEnding)
         await transfer.end { [id = model.id] in $0.model == id }
         if takingIn { try? await takeIn(model, alsoUnfinished: true) }
-        do {
-            switch files.run(of: model) {
-            case .noAccess: return
-            case .absent: break
-            case .damaged: try files.discard(files.runFile(model))
-            case .run(let run):
-                // Without the record the length of a partial file is all there is to go by.
-                for file in model.files {
-                    guard let entry = run.files[files.partialName(file)] else { continue }
-                    try files.cutPartial(file, of: model, to: entry.committed)
-                }
-                try files.deleteRun(of: model)
-            }
-        } catch {
-            return
-        }
+        guard (try? deleteRecord(of: model)) != nil else { return }
         files.discardParts(of: model)
     }
 
@@ -481,7 +540,9 @@ extension PinnedModelStore {
 
     /// After a verified file has left the partial folder, or a wrong one was deleted.
     func forgetParts(of file: PinnedFile, _ model: PinnedModel) throws {
-        guard arrivesInParts(file) else { return }
-        try change(model) { $0.files[files.partialName(file)] = nil }
+        let name = files.partialName(file)
+        try change(model) { run in
+            if arrivesInParts(file) { run.files[name] = nil } else if isStaged(file, of: model) { run.staged?.insert(name) }
+        }
     }
 }

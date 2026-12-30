@@ -66,6 +66,9 @@ struct DownloadRun: Codable, Hashable, Sendable {
     var consent: Consent
     /// The files that arrive in parts, by `ModelFiles.partialName`.
     var files: [String: File] = [:]
+    /// The files that arrive whole and are verified, by the same names. It shows what another build
+    /// did in between; what is on disk decides about everything else.
+    var staged: Set<String>?
 
     var outstanding: Int { files.values.reduce(0) { $0 + $1.parts.count } }
 
@@ -147,6 +150,7 @@ extension ModelFiles {
     /// Makes a partial file end at `length`, for good.
     func cutPartial(_ file: PinnedFile, of model: PinnedModel, to length: Int64) throws {
         let url = partial(file, of: model)
+        guard FileState.of(url).kind != .unknown else { throw POSIXError(.EIO) }
         guard let size = FileState.of(url).size, size > length else { return }
         try requireInside(url)
         let descriptor = open(url.path, O_WRONLY | O_NOFOLLOW)

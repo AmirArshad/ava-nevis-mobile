@@ -114,6 +114,10 @@ public protocol ModelSetupService: Sendable {
     /// Stops a download. What was there before stays as it was.
     func cancel(_ model: ModelID) async
 
+    /// Whether `verifying` is a check of the installed files somebody asked for, and not the last
+    /// step of a download. Both have the same state.
+    func isCheckingInstalled(_ model: ModelID) async -> Bool
+
     /// Takes a failed download off the list. What had arrived stays, for a later `install`.
     func dismissFailure(of model: ModelID) async
 
@@ -163,6 +167,8 @@ extension ModelSetupService {
     }
     public func finishedLoading(_ reservation: ModelReservation) async {}
     public func dismissFailure(of model: ModelID) async {}
+    /// It is a download.
+    public func isCheckingInstalled(_ model: ModelID) async -> Bool { false }
     public func release(_ reservation: ModelReservation) async {}
 }
 

@@ -75,6 +75,7 @@ final class FileDownloader: Sendable {
         onProgress: @escaping @Sendable (Int64) -> Void
     ) async throws(TransferFailure) {
         guard delegate.policy.allows(url) else { throw .refusedAddress }
+        guard FileState.of(partial).kind != .unknown else { throw .write(EIO) }
         var offset = FileState.of(partial).size ?? 0
         if offset > size {
             unlink(partial.path)
@@ -94,6 +95,7 @@ final class FileDownloader: Sendable {
         onProgress: @escaping @Sendable (Int64) -> Void
     ) async throws(TransferFailure) {
         guard delegate.policy.allows(url) else { throw .refusedAddress }
+        guard FileState.of(file).kind != .unknown else { throw .write(EIO) }
         var here = FileState.of(file).size ?? 0
         if here > length {
             unlink(file.path)

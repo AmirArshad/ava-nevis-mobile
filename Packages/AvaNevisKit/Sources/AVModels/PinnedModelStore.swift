@@ -77,7 +77,7 @@ public actor PinnedModelStore: ModelSetupService {
         var now: @Sendable () -> Date = { Date() }
         /// Called between steps. Tests throw here to stop as a crash would.
         var checkpoint: @Sendable (Step) throws -> Void = { _ in }
-        /// Called before installed files are hashed for their first use. Tests make it take long.
+        /// Called before installed files are hashed, for their first use or a check. Tests make it take long.
         var beforeUseCheck: @Sendable () async -> Void = {}
 
         static let live = Environment()
@@ -86,6 +86,10 @@ public actor PinnedModelStore: ModelSetupService {
     enum Step: Hashable, Sendable {
         /// `run.json` says that the download is wanted. Nothing has connected.
         case runWritten
+        /// Before a change of `run.json` is written, with the state it will say.
+        case writingRun(DownloadRun.State)
+        /// A download goes on without a tap, and its operation has begun.
+        case continuing
         /// The parts to ask for next are in `run.json`, and not all of them have a task.
         case partsWritten
         case partStarted(Int64)
@@ -315,11 +319,24 @@ public actor PinnedModelStore: ModelSetupService {
             // Still wanted since an earlier run of the app, and nobody is at it.
             guard let pinned = catalogue[model], case .run = files.run(of: pinned) else { return }
             try? await runAlone(pinned) { await self.endRun(pinned, as: .cancelled) }
+            await makeSureItEnded(pinned)
             return
         }
         if operation.kind == .install, let pinned = catalogue[model] { mark(pinned, .cancelled) }
         operation.task.cancel()
         _ = await operation.task.value
+        if let pinned = catalogue[model] { await makeSureItEnded(pinned) }
+    }
+
+    /// A cancel must not look settled while a record would go on at the next opening. Where it can be
+    /// neither changed nor deleted, that is said.
+    private func makeSureItEnded(_ model: PinnedModel) async {
+        for attempt in 1...3 {
+            guard operations[model.id] == nil, wouldGoOn(model) else { return }
+            guard attempt < 3 else { break }
+            try? await runAlone(model) { await self.endRun(model, as: .cancelled) }
+        }
+        fail(model.id, .storageProblem, isDoubted: false)
     }
 
     /// Works on staged files while no other operation on the model can begin. Beside an installed
@@ -340,6 +357,15 @@ public actor PinnedModelStore: ModelSetupService {
         _ model: ModelID,
         _ body: @escaping @Sendable () async throws -> Void
     ) async throws(ModelSetupError) {
+        let task = try begin(kind, model, body)
+        let result = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+        try result.get()
+    }
+
+    /// Begins it at once: from here on nothing else can, and a cancel finds it.
+    func begin(
+        _ kind: Operation.Kind, _ model: ModelID, _ body: @escaping @Sendable () async throws -> Void
+    ) throws(ModelSetupError) -> Task<Result<Void, ModelSetupError>, Never> {
         // An engine that uses the files must not have them moved or deleted.
         guard operations[model] == nil, useChecks[model] == nil, reservations[model]?.isEmpty != false else { throw .busy }
         let task = Task { () -> Result<Void, ModelSetupError> in
@@ -348,8 +374,7 @@ public actor PinnedModelStore: ModelSetupService {
             return self.finish(kind, model, failure)
         }
         operations[model] = Operation(kind: kind, task: task)
-        let result = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
-        try result.get()
+        return task
     }
 
     private func finish(
@@ -381,23 +406,28 @@ public actor PinnedModelStore: ModelSetupService {
         board.set(.failed(code: failure.code, message: failure.message), for: model)
     }
 
-    private func performInstall(_ model: PinnedModel) async throws {
+    /// - Parameter continuing: The generation of a run that goes on without a new tap.
+    func performInstall(_ model: PinnedModel, continuing: UUID? = nil) async throws {
+        if continuing != nil { try environment.checkpoint(.continuing) }
         try files.prepareRoots()
         // A folder that lost files since launch goes back to staging first.
         if await settle(model) { return }
         do {
-            try await fetchAndInstall(model)
+            try await fetchAndInstall(model, continuing: continuing)
         } catch {
+            // A cancel that had to delete the record ends in whatever misses it first.
+            let error = Task.isCancelled ? CancellationError() : error
             // Too late for that once the set is installed: then nothing is left of the run.
             await endRun(model, as: SetupFailure(error).error == .cancelled ? .cancelled : .failed, takingIn: true)
             throw error
         }
     }
 
-    private func fetchAndInstall(_ model: PinnedModel) async throws {
-        try await beginRun(model)
+    private func fetchAndInstall(_ model: PinnedModel, continuing: UUID?) async throws {
+        try await beginRun(model, continuing: continuing)
         let total = model.totalSizeBytes
         try await recheckStaged(model)
+        try noteMissing(model)
         let staged = files.stagedBytes(model)
         let needed = neededBytes(for: model, staged: staged)
         if let free = environment.freeBytes(files.staging), free < needed {
@@ -716,8 +746,9 @@ public actor PinnedModelStore: ModelSetupService {
         }
         // An older set of the same revision that is whole stays until replaced.
         guard FileState.of(folder).kind != .nothing, files.installedSet(in: folder, of: model) == nil else { return false }
-        switch files.receipt(in: folder) {
-        case .unreadable:
+        let receipt = files.receipt(in: folder)
+        switch receipt {
+        case _ where files.cannotTell(model.files, in: folder), .unreadable:
             // Cannot be judged now, for example before the first unlock.
             return false
         case .missing where files.hasAllSizes(model.files, in: folder),
@@ -742,6 +773,8 @@ public actor PinnedModelStore: ModelSetupService {
 
     // MARK: Check, remove
 
+    public func isCheckingInstalled(_ model: ModelID) async -> Bool { operations[model]?.kind == .check }
+
     /// Hashes every installed file again. Returns `false` if the catalogue's set
     /// is not installed. An older set is left as it is and not hashed: it is not
     /// used, and the update replaces it whatever the answer. If a file is damaged
@@ -758,6 +791,7 @@ public actor PinnedModelStore: ModelSetupService {
 
     private func performVerify(_ installed: InstalledSet, of model: PinnedModel) async throws {
         board.set(.verifying, for: model.id)
+        await environment.beforeUseCheck()
         do {
             try await hash(installed)
         } catch let failure as SetupFailure {
@@ -874,7 +908,11 @@ public actor PinnedModelStore: ModelSetupService {
             await settleRun(model)
             for folder in files.contents(files.modelFolder(model.id))
             where folder.lastPathComponent != model.revision && files.installedSet(in: folder, of: model) == nil {
-                if case .unreadable = files.receipt(in: folder) { continue }
+                switch files.receipt(in: folder) {
+                case .unreadable: continue
+                case .valid(let receipt) where files.cannotTell(receipt.files, in: folder): continue
+                case .valid, .invalid, .missing: break
+                }
                 try? files.discard(folder)
             }
         }

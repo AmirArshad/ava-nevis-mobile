@@ -401,6 +401,118 @@ extension Rig {
         }
     }
 
+    /// On a full disk the end cannot be written. A kill right after it must not leave a wanted run.
+    @Test func aCancelOnAFullDiskIsDurable() async throws {
+        let rig = try await Rig()
+        let model = try rig.publish()
+        rig.server.plan([.normal, .stall(after: 100)], for: Rig.address(Rig.big))
+        let copy = Mutex<Rig?>(nil)
+        let store = try rig.store(model, parts: small, checkpoint: { step in
+            if step == .writingRun(.cancelled) { throw POSIXError(.ENOSPC) }
+            if step == .runEnding { try copy.withLock { if $0 == nil { $0 = try Rig(killed: rig) } } }
+        })
+        let install = Task { try await store.install(Rig.id) }
+        #expect(await eventually { rig.hasArrived(600_100) })
+        await store.cancel(Rig.id)
+        await #expect(throws: ModelSetupError.cancelled) { try await install.value }
+        #expect(await store.state(of: Rig.id) == .notInstalled)
+        await rig.expectNoRun(model)
+        #expect(rig.partial(model, Rig.big) == 600_000)
+
+        let killed = try #require(copy.withLock { $0 })
+        #expect(killed.run(model) == nil)
+        let connections = rig.server.connectionCount
+        let next = try killed.store(model, parts: small)
+        await next.continueWanted()
+        #expect(rig.server.connectionCount == connections)
+        #expect(await next.details(of: Rig.id)?.stagedBytes == 600_000 + 6_234)
+    }
+
+    /// The record can be neither changed nor deleted, so it would go on at the next opening.
+    @Test func aCancelThatCannotBeMadeDurableIsSaid() async throws {
+        let rig = try await Rig()
+        let model = try rig.publish()
+        rig.server.plan([.normal, .stall(after: 100)], for: Rig.address(Rig.big))
+        let store = try rig.store(model, parts: small)
+        let install = Task { try await store.install(Rig.id) }
+        #expect(await eventually { rig.hasArrived(600_100) })
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: rig.stagingFolder().path)
+        await store.cancel(Rig.id)
+        _ = await install.result
+        #expect(await store.state(of: Rig.id).failureCode == "MODEL_FILE_ERROR")
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: rig.stagingFolder().path)
+        await store.cancel(Rig.id)
+        await rig.expectNoRun(model)
+    }
+
+    /// "The system cannot say" is not "there is nothing".
+    @Test func aPartialFileThatCannotBeSeenIsNotEmpty() async throws {
+        let rig = try await Rig()
+        let model = try rig.publish()
+        let copy = Mutex<Rig?>(nil)
+        try await rig.store(model, parts: small, checkpoint: { step in
+            if step == .partCommitted(600_000) { try copy.withLock { $0 = try Rig(killed: rig) } }
+        }).install(Rig.id)
+        let killed = try #require(copy.withLock { $0 })
+        rig.server.clearLog()
+        let connections = rig.server.connectionCount
+        let folder = killed.files.partialFolder(model).path
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: folder)
+        #expect(FileState.of(killed.partialFile(model, Rig.big)).kind == .unknown)
+        let store = try killed.store(model, parts: small)
+        await store.continueWanted()
+        #expect(killed.run(model)?.state == .wanted && killed.entry(model, Rig.big)?.committed == 1_200_000)
+        await #expect(throws: ModelSetupError.self) { try await store.install(Rig.id) }
+        #expect(rig.server.connectionCount == connections)
+        #expect(killed.exists(killed.files.runFile(model)))
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder)
+        #expect(killed.partial(model, Rig.big) == 1_200_000)
+        try await store.install(Rig.id)
+        try await killed.expectInstalled(store, model)
+        #expect(rig.ranges(Rig.big) == Array(bigParts.dropFirst(2)))
+    }
+
+    /// Damaged after it was verified: it is found by its hash and arrives again.
+    @Test(arguments: [Rig.big, "vocab.json"]) func aDamagedStagedFileArrivesAgain(path: String) async throws {
+        let rig = try await Rig()
+        let model = try rig.publish()
+        await #expect(throws: ModelSetupError.self) { try await rig.store(model, crashAt: .allVerified, parts: small).install(Rig.id) }
+        let url = rig.files.stagedFiles(model).appendingPathComponent(path)
+        try Data(count: Int(try #require(FileState.of(url).size))).write(to: url)
+        rig.server.clearLog()
+        let store = try rig.store(model, parts: small)
+        try await store.install(Rig.id)
+        try await rig.expectInstalled(store, model)
+        #expect(Set(rig.server.requests.map(\.path)) == [Rig.address(path)])
+    }
+
+    @Test func aCheckIsToldFromADownload() async throws {
+        let rig = try await Rig()
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        let model = try rig.publish()
+        try await rig.store(model).install(Rig.id)
+        let store = try rig.store(model, beforeUseCheck: { for await _ in gate { break } })
+        // As the app asks.
+        let service: any ModelSetupService = store
+        #expect(await !service.isCheckingInstalled(Rig.id))
+        let check = Task { try await store.verifyInstalled(Rig.id) }
+        #expect(await eventually { await store.state(of: Rig.id) == .verifying })
+        #expect(await service.isCheckingInstalled(Rig.id))
+        open.finish()
+        #expect(try await check.value)
+        #expect(await !service.isCheckingInstalled(Rig.id))
+
+        let other = try Rig(killed: rig)
+        try FileManager.default.removeItem(at: other.installFolder())
+        rig.server.plan([.stall(after: 1)], for: Rig.address(Rig.big))
+        let loading = try other.store(model)
+        let install = Task { try await loading.install(Rig.id) }
+        #expect(await eventually { rig.server.requests(for: Rig.address(Rig.big)).count == 2 })
+        #expect(await !loading.isCheckingInstalled(Rig.id))
+        await loading.cancel(Rig.id)
+        _ = await install.result
+    }
+
     // MARK: Storage
 
     @Test func bytesAreCountedOnce() async throws {
@@ -632,6 +744,78 @@ extension Rig {
         await rig.expectNoRun(model)
         try await store.install(Rig.id)
         try await rig.expectInstalled(store, model)
+    }
+
+    /// Between the decision and the first step the run ended, or is another one.
+    @Test(arguments: [0, 1, 2]) func whatChangedSinceTheDecisionIsNotTakenForConsent(change: Int) async throws {
+        let (rig, model) = try await killed(at: .partArrived(600_000))
+        let connections = rig.server.connectionCount
+        let store = try rig.store(model, parts: small, checkpoint: { step in
+            guard step == .continuing else { return }
+            guard change > 0 else { return try rig.files.deleteRun(of: model) }
+            var run = try #require(rig.run(model))
+            if change == 1 { run.generation = UUID() } else { run.consent.allowsCellular = true }
+            try rig.files.write(run, of: model)
+        })
+        await store.continueWanted()
+        #expect(rig.server.connectionCount == connections)
+        #expect(await store.state(of: Rig.id) == .notInstalled)
+        await rig.expectNoRun(model)
+    }
+
+    /// Whenever the cancel comes, once it has returned nothing goes on.
+    @Test func aCancelIsNotOvertaken() async throws {
+        let (rig, model) = try await killed(at: .partArrived(600_000))
+        for turns in 0..<40 {
+            let next = try Rig(killed: rig)
+            let transfer = FakeTransfer()
+            let store = try next.store(model, parts: small, transfer: transfer)
+            await store.performHousekeeping()
+            let going = Task { await store.continueWanted() }
+            for _ in 0..<turns { await Task.yield() }
+            await store.cancel(Rig.id)
+            let count = transfer.started.count
+            await going.value
+            #expect(transfer.started.count == count)
+            #expect(await store.state(of: Rig.id) == .notInstalled)
+            await next.expectNoRun(model, transfer)
+        }
+    }
+
+    /// Build 7 went on during the small files, which it fetches one after the other.
+    @Test(arguments: [0, 1, 2, 3]) func aChangeByBuild7AmongSmallFiles(change: Int) async throws {
+        // All of them arrive whole, and the first is here.
+        let rig = try await Rig()
+        let model = try rig.publish()
+        let copy = Mutex<Rig?>(nil)
+        let first = Rig.contents()[0].path
+        try await rig.store(model, checkpoint: { step in
+            if step == .staged(first) { try copy.withLock { $0 = try Rig(killed: rig) } }
+        }).install(Rig.id)
+        let killed = try #require(copy.withLock { $0 })
+        func stage(_ index: Int) throws {
+            let (path, data) = Rig.contents()[index]
+            let url = killed.files.stagedFiles(model).appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: url)
+        }
+        switch change {
+        case 0: try FileManager.default.removeItem(at: killed.files.stagedFiles(model).appendingPathComponent(first))
+        case 1: for index in 1...2 { try stage(index) }
+        case 2:
+            try stage(1)
+            try Data(count: 5).write(to: killed.partialFile(model, "vocab.json"))
+        default:
+            // As a kill of this build leaves it: the next one moved, and not noted.
+            try stage(1)
+        }
+        let connections = rig.server.connectionCount
+        let store = try killed.store(model)
+        await store.continueWanted()
+        if change == 3 { return try await killed.expectInstalled(store, model) }
+        #expect(rig.server.connectionCount == connections)
+        #expect(await store.state(of: Rig.id) == .notInstalled)
+        await killed.expectNoRun(model)
     }
 
     @Test func nothingGoesOnThatHasEnded() async throws {
