@@ -35,7 +35,7 @@ enum EvenedSound {
     /// How many of them have to be as loud, or as quiet: a second.
     private static let lasting = 8
     /// How far apart loud and quiet may be, as a factor, without anything being raised.
-    private static let steady: Float = 1.5
+    private static let steady: Float = 2
     /// How many frames before and after its own have a say in the gain of a sample.
     static let reach = 2 * smoothing + 1 + around
     /// A bell curve over the borders, 1 in sum.
