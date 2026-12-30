@@ -5,7 +5,7 @@ import UserNotifications
 @testable import AvaNevis
 
 @MainActor
-@Suite struct ReadyBannerTapsTests {
+@Suite struct NotificationTapsTests {
     private final class Log { var lines: [String] = [] }
 
     /// The system may put the app to sleep once it hears that the answer is done.
@@ -16,7 +16,7 @@ import UserNotifications
     ])
     func theSystemHearsOnceAndAfterTheTap(_ action: String, _ isKnown: Bool, _ expected: [String]) async {
         let log = Log()
-        let taps = ReadyBannerTaps { _ in log.lines.append("tap") }
+        let taps = NotificationTaps { _ in log.lines.append("tap") }
         taps.answer(action: action, file: isKnown ? ImportID() : nil) {
             #expect(Thread.isMainThread)
             MainActor.assumeIsolated { log.lines.append("done") }
@@ -31,7 +31,7 @@ import UserNotifications
         let shelf = HangingShelf()
         let waiting = WaitingFilesModel(shelf: shelf)
         let id = ImportID()
-        let taps = ReadyBannerTaps { waiting.openTapped($0) }
+        let taps = NotificationTaps { waiting.openTapped($0) }
         let log = Log()
         taps.answer(action: UNNotificationDefaultActionIdentifier, file: id) {
             MainActor.assumeIsolated { log.lines.append(waiting.tapped == id ? "kept" : "not kept") }

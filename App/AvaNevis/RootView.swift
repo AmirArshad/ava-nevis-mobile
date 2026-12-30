@@ -17,9 +17,9 @@ struct RootView: View {
     @Environment(AppPreferences.self) private var preferences
     @State private var tab = AppTab.record
     @State private var historyHost: HistoryHost?
-    /// A recording Record asked Library to open, and a token that makes Library
-    /// start again on it.
-    @State private var historyOpening: HistorySelection?
+    /// A page Record or a notification asked Library to open, and a token that makes
+    /// Library start again on it.
+    @State private var historyOpening: HistoryPage?
     @State private var historyToken = 0
     @Environment(AppServices.self) private var services
     @Environment(NeedsAttentionModel.self) private var attention
@@ -27,6 +27,9 @@ struct RootView: View {
     @Environment(SettingsDependencies.self) private var settings: SettingsDependencies?
     @Environment(RecordingStartRequests.self) private var startRequests: RecordingStartRequests?
     @Environment(ImportModel.self) private var imports: ImportModel?
+    /// The model a tap on "Download ready" opens.
+    @State private var notifiedModel: NotifiedModel?
+    private let routes = NotificationRoutes.shared
 
     /// Not earlier: asked for in the app's own `init`, UIKit starts without the accent colour
     /// and the tab bar turns blue.
@@ -62,7 +65,7 @@ struct RootView: View {
             }
             .badge(waitingBadgeCount)
             Tab("Library", systemImage: AppTab.librarySymbol, value: AppTab.history) {
-                HistoryScreen(selection: historyOpening)
+                HistoryScreen(page: historyOpening)
                     .id(historyToken)
                     .environment(historyHost)
             }
@@ -88,6 +91,16 @@ struct RootView: View {
             // Not over another page the person went to during a long import.
             if id != nil, let id = imports?.takeRecordingToOpen(), tab == .importing { open(id) }
         }
+        // A tap on a notification. A running recording goes on, as with a tap on a shared file's.
+        .onChange(of: routes.ready, initial: true) { _, ready in
+            if ready != nil, let destination = routes.take() { Task { await show(destination) } }
+        }
+        .sheet(item: $notifiedModel) { notified in
+            NavigationStack {
+                NotifiedModelPage(model: notified.id)
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { notifiedModel = nil } } }
+            }
+        }
         .recoveryOffer(when: preferences.firstLaunchDone)
         .fullScreenCover(isPresented: firstLaunchShown) {
             FirstLaunchFlow(onFinished: { Task { await waiting?.actOnArrivals() } })
@@ -95,10 +108,22 @@ struct RootView: View {
         .onOpenRecording { open($0) }
     }
 
-    private func open(_ id: RecordingID) {
-        historyOpening = HistorySelection(id)
+    private func open(_ id: RecordingID) { openLibrary(.recording(HistorySelection(id))) }
+
+    private func openLibrary(_ page: HistoryPage?) {
+        historyOpening = page
         historyToken += 1
         tab = .history
+    }
+
+    private func show(_ destination: NotificationDestination) async {
+        switch await destination.resolved(library: services.library, models: services.models) {
+        case .recording(let id): open(id)
+        case .library: openLibrary(nil)
+        case .queue: openLibrary(.queue)
+        case .model(let id): notifiedModel = NotifiedModel(id: id)
+        case .models: tab = .settings
+        }
     }
 
     /// First launch is shown until it is finished or skipped. It sets
@@ -122,4 +147,8 @@ struct RootView: View {
     private func makeHistoryHost() -> HistoryHost {
         HistoryHost(openModelSetup: { tab = .settings })
     }
+}
+
+private struct NotifiedModel: Identifiable {
+    let id: ModelID
 }

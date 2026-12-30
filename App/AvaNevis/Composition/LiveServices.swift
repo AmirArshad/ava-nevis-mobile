@@ -62,7 +62,7 @@ final class LiveServices {
     let imports: ImportModel
     /// Files shared from other apps that wait to be imported. One for the whole app.
     let waitingFiles: WaitingFilesModel
-    private let bannerTaps: ReadyBannerTaps
+    private let notificationTaps: NotificationTaps
     private let sharedFolder: SharedFileFolder?
     private let importsSettled = ReadinessBox()
     /// What works long and may only do so on screen.
@@ -196,8 +196,11 @@ final class LiveServices {
             openForConfirm: { imports.choose($0) },
             openStraight: { imports.openStraight($0) }
         )
-        bannerTaps = ReadyBannerTaps { waitingFiles.openTapped($0) }
-        UNUserNotificationCenter.current().delegate = bannerTaps
+        notificationTaps = NotificationTaps(onTap: { waitingFiles.openTapped($0) }, onRoute: { NotificationRoutes.shared.tapped($0) })
+        UNUserNotificationCenter.current().delegate = notificationTaps
+        NotificationRoutes.shared.access = {
+            .current(isLoaded: launchSequence.isReadyToRecord, firstLaunchDone: preferences.firstLaunchDone, isLocked: appLock.isLocked)
+        }
         imports.onSavedSharedFile = { await waitingFiles.tidyAfterSave() }
         appLock.onUnlock = { Task { await waitingFiles.actOnArrivals() } }
         self.imports = imports
@@ -240,6 +243,7 @@ final class LiveServices {
 
     /// Follows the recorder whatever screen is open. Kept for the life of the app.
     private var alerts: RecordingAlerts?
+    private var modelNotifications: ModelNotifications?
 
     private var hasLaunched = false
 
@@ -264,6 +268,8 @@ final class LiveServices {
                 let alerts = RecordingAlerts(services: self.services)
                 alerts.start()
                 self.alerts = alerts
+                self.modelNotifications = ModelNotifications(work: self.work, models: self.models)
+                self.modelNotifications?.start()
                 self.needsAttention.follow()
                 self.imports.follow()
                 Task { [recorder = self.recorder, work = self.work] in

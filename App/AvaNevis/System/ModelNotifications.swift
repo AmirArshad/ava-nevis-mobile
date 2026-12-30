@@ -1,0 +1,274 @@
+import AVCore
+import AVWork
+import UIKit
+import UserNotifications
+
+/// A notification about model work or downloads. It names kinds and counts, never a recording,
+/// a model's file or a word of a transcript: it can appear on a locked screen.
+struct ModelAlert: Equatable, Sendable {
+    /// One of each kind stands at a time: the newer takes its place.
+    enum Kind: String, Sendable {
+        case work = "model-work"
+        case downloads = "model-downloads"
+    }
+
+    var kind: Kind
+    var title: String
+    var body = ""
+    var destination: NotificationDestination
+    /// It only corrects what stands there already.
+    var isQuiet = false
+
+    static func work(_ notice: WorkNotices.Notice, device: String) -> ModelAlert {
+        switch notice {
+        case .one(let kind, let recording):
+            let title = switch kind {
+            case .transcription: String(localized: "Transcript ready")
+            case .speakers: String(localized: "Speakers found")
+            case .summary: String(localized: "Summary ready")
+            }
+            return ModelAlert(kind: .work, title: title, destination: .recording(recording))
+        case .oneFailed(let kind):
+            return ModelAlert(kind: .work, title: QueueWording.failed(kind), destination: .queue)
+        case .several(let done, let failed):
+            let title = if failed == 0 {
+                String(localized: "\(done) tasks finished")
+            } else if done == 0 {
+                String(localized: "\(failed) tasks failed")
+            } else {
+                String(localized: "\(done) finished · \(failed) failed")
+            }
+            return ModelAlert(kind: .work, title: title, destination: failed == 0 ? .library : .queue)
+        case .paused(let reason):
+            let body = switch reason {
+            case .lowPower: String(localized: "Paused in Low Power Mode. Open AvaNevis to continue.")
+            case .tooHot: String(localized: "This \(device) is too hot. Open AvaNevis to continue.")
+            case .other: String(localized: "Open AvaNevis to continue.")
+            }
+            return ModelAlert(kind: .work, title: String(localized: "Work paused"), body: body, destination: .queue)
+        }
+    }
+
+    static func downloads(_ notice: DownloadNotices.Notice) -> ModelAlert {
+        switch notice {
+        case .one(let model):
+            return ModelAlert(kind: .downloads, title: String(localized: "Download ready"), destination: .model(model))
+        case .oneFailed:
+            return ModelAlert(kind: .downloads, title: QueueWording.downloadFailed, destination: .queue)
+        case .several(let ready, let failed):
+            let title = if failed == 0 {
+                String(localized: "\(ready) downloads ready")
+            } else if ready == 0 {
+                String(localized: "\(failed) downloads failed")
+            } else {
+                String(localized: "\(ready) finished · \(failed) failed")
+            }
+            return ModelAlert(kind: .downloads, title: title, destination: failed == 0 ? .models : .queue)
+        }
+    }
+
+    private static let recordingKey = "recording", modelKey = "model"
+    private static let thread = "models"
+
+    /// The user info holds ids only. Where a tap leads stands in the category, which has no
+    /// actions of its own.
+    var request: UNNotificationRequest {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = isQuiet ? nil : .default
+        content.threadIdentifier = Self.thread
+        switch destination {
+        case .recording(let id): (content.categoryIdentifier, content.userInfo) = ("recording", [Self.recordingKey: id.rawValue])
+        case .model(let id): (content.categoryIdentifier, content.userInfo) = ("model", [Self.modelKey: id.rawValue])
+        case .library: content.categoryIdentifier = "library"
+        case .queue: content.categoryIdentifier = "queue"
+        case .models: content.categoryIdentifier = "models"
+        }
+        return UNNotificationRequest(identifier: kind.rawValue, content: content, trigger: nil)
+    }
+
+    /// Where a tap on a notification leads, or `nil` when it is another kind of notification.
+    static func destination(of request: UNNotificationRequest) -> NotificationDestination? {
+        guard Kind(rawValue: request.identifier) != nil else { return nil }
+        let info = request.content.userInfo
+        return switch request.content.categoryIdentifier {
+        case "recording": (info[recordingKey] as? String).map { .recording(RecordingID($0)) }
+        case "model": (info[modelKey] as? String).map { .model(ModelID(rawValue: $0)) }
+        case "library": .library
+        case "queue": .queue
+        case "models": .models
+        default: nil
+        }
+    }
+}
+
+/// The system's calls. It never asks for permission: without it nothing appears.
+struct ModelNotifier: Sendable {
+    var post: @Sendable (ModelAlert) async -> Void
+    var withdraw: @Sendable (ModelAlert.Kind) -> Void
+
+    static let live = ModelNotifier(post: { alert in
+        try? await UNUserNotificationCenter.current().add(alert.request)
+    }, withdraw: { kind in
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: [kind.rawValue])
+        center.removeDeliveredNotifications(withIdentifiers: [kind.rawValue])
+    })
+}
+
+/// Follows the work and the downloads for as long as the app runs and tells the person who has
+/// left it. What is worth telling is decided in `WorkNotices` and `DownloadNotices`. The app
+/// makes one and calls `start()`.
+@MainActor
+final class ModelNotifications {
+    private let work: any WorkQueueService
+    private let models: any ModelSetupService
+    private let notifier: ModelNotifier
+    private let isAppActive: @MainActor () -> Bool
+    private let activations: @MainActor () -> AsyncStream<Void>
+    /// News that belong together arrive one after the other: a look waits for this long.
+    private let settle: @Sendable () async -> Void
+    private let device: String
+
+    private var workNotices = WorkNotices()
+    private var downloadNotices = DownloadNotices()
+    private var saysPaused = false
+    private var followers: [Task<Void, Never>] = []
+    private var looking: Task<Void, Never>?
+    private var hasNews = false
+
+    init(
+        work: any WorkQueueService,
+        models: any ModelSetupService,
+        notifier: ModelNotifier = .live,
+        isAppActive: @escaping @MainActor () -> Bool = { UIApplication.shared.applicationState == .active },
+        activations: @escaping @MainActor () -> AsyncStream<Void> = ModelNotifications.systemActivations,
+        settle: @escaping @Sendable () async -> Void = { try? await Task.sleep(for: .milliseconds(500)) },
+        device: String? = nil
+    ) {
+        self.work = work
+        self.models = models
+        self.notifier = notifier
+        self.isAppActive = isAppActive
+        self.activations = activations
+        self.settle = settle
+        self.device = device ?? RecordWording.device
+    }
+
+    isolated deinit {
+        followers.forEach { $0.cancel() }
+        looking?.cancel()
+    }
+
+    static func systemActivations() -> AsyncStream<Void> {
+        let (stream, continuation) = AsyncStream.makeStream(of: Void.self)
+        let listening = Task {
+            for await _ in NotificationCenter.default.notifications(named: UIApplication.didBecomeActiveNotification).map({ _ in () }) {
+                continuation.yield()
+            }
+        }
+        continuation.onTermination = { _ in listening.cancel() }
+        return stream
+    }
+
+    func start() {
+        guard followers.isEmpty else { return }
+        let activations = activations()
+        // Also what an earlier run of the app left standing.
+        if isAppActive() { opened() }
+        followers = [
+            Task { [weak self] in
+                for await _ in activations { self?.opened() }
+            },
+            Task { [weak self, work] in
+                // Both before the first news of either: no end of a job falls in between.
+                let endings = await work.endings()
+                let snapshots = await work.snapshots()
+                await withTaskGroup(of: Void.self) { group in
+                    group.addTask { for await snapshot in snapshots { await self?.saw(snapshot) } }
+                    group.addTask { for await ending in endings { await self?.saw(ending) } }
+                }
+            },
+            Task { [weak self, models] in
+                for model in await models.models() {
+                    let states = await models.stateStream(of: model.id)
+                    self?.follow(states, of: model.id)
+                }
+            },
+        ]
+    }
+
+    private func saw(_ snapshot: WorkSnapshot) {
+        workNotices.saw(snapshot, isActive: isAppActive())
+        lookSoon()
+    }
+
+    private func saw(_ ending: WorkEnding) {
+        workNotices.saw(ending, isActive: isAppActive())
+        lookSoon()
+    }
+
+    private func follow(_ states: AsyncStream<ModelSetupState>, of model: ModelID) {
+        followers.append(Task { [weak self, models] in
+            var wasDownloading = false
+            for await state in states {
+                let isCheck = state == .verifying ? await models.isCheckingInstalled(model) : false
+                guard let self else { return }
+                self.downloadNotices.saw(state, of: model, isCheck: isCheck, isActive: self.isAppActive())
+                // Progress comes ten times a second and changes nothing that is said.
+                let isDownloading = if case .downloading = state { true } else { false }
+                if !(isDownloading && wasDownloading) { self.lookSoon() }
+                wasDownloading = isDownloading
+            }
+        })
+    }
+
+    private func opened() {
+        workNotices.opened()
+        downloadNotices.opened()
+        saysPaused = false
+        notifier.withdraw(.work)
+    }
+
+    /// One look at a time, so that a notification is taken back only after it was posted.
+    private func lookSoon() {
+        hasNews = true
+        guard looking == nil else { return }
+        looking = Task { [weak self, settle] in
+            while let self, self.hasNews {
+                // Without work or audio the system suspends the app soon.
+                let time = self.isAppActive() ? nil : BackgroundTime("Model notification")
+                await settle()
+                self.hasNews = false
+                await self.look()
+                time?.end()
+            }
+            self?.looking = nil
+        }
+    }
+
+    private func look() async {
+        let isActive = isAppActive()
+        switch workNotices.look(isActive: isActive) {
+        case .post(let notice):
+            var alert = ModelAlert.work(notice, device: device)
+            let isPause = if case .paused = notice { true } else { false }
+            alert.isQuiet = isPause && saysPaused
+            saysPaused = isPause
+            await post(alert)
+        case .withdraw:
+            saysPaused = false
+            notifier.withdraw(.work)
+        case nil:
+            break
+        }
+        if let notice = downloadNotices.look(isActive: isAppActive()) { await post(.downloads(notice)) }
+    }
+
+    private func post(_ alert: ModelAlert) async {
+        await notifier.post(alert)
+        // Opened while it was on its way.
+        if alert.kind == .work, isAppActive() { notifier.withdraw(.work) }
+    }
+}
