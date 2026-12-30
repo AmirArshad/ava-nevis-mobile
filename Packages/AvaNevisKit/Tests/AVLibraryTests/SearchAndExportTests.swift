@@ -312,6 +312,23 @@ import Testing
         #expect(try Set(index.search(["budget"]).lines.keys) == ["c"])
     }
 
+    /// It was closed twice, which crashed now and then.
+    @Test func anIndexThatCannotBeOpenedIsClosedOnce() async throws {
+        let files = try TestLibrary()
+        let noFolder = files.base.appendingPathComponent("a file"), damaged = files.base.appendingPathComponent("damaged.sqlite")
+        for url in [noFolder, damaged] { try Data(repeating: 7, count: 5_000).write(to: url) }
+        await withTaskGroup(of: Void.self) { group in
+            for _ in 0..<8 {
+                group.addTask {
+                    for _ in 0..<200 {
+                        #expect(throws: SearchIndex.Failure.self) { _ = try SearchIndex(url: noFolder.appendingPathComponent("index.sqlite")) }
+                        #expect(throws: SearchIndex.Failure.self) { _ = try SearchIndex(url: damaged) }
+                    }
+                }
+            }
+        }
+    }
+
     @Test func withoutAnIndexTheFilesAreRead() async throws {
         let (files, _, _) = try await seeded()
         let folder = files.directories.search

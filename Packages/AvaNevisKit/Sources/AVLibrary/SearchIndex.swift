@@ -78,18 +78,9 @@ final class SearchIndex {
 
     init(url: URL) throws {
         let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX
-        guard sqlite3_open_v2(url.path, &database, flags, nil) == SQLITE_OK else {
-            let failure = error()
-            sqlite3_close_v2(database)
-            throw failure
-        }
-        do {
-            try prepareTables()
-        } catch {
-            sqlite3_close_v2(database)
-            database = nil
-            throw error
-        }
+        // `deinit` closes it, also when this throws. A second time here would crash.
+        guard sqlite3_open_v2(url.path, &database, flags, nil) == SQLITE_OK else { throw error() }
+        try prepareTables()
     }
 
     deinit {
