@@ -35,6 +35,9 @@ enum SummaryModelError: Error, Hashable, Sendable {
     case refused
     /// The answer was not whole.
     case unusable
+    /// An error that the system has not explained. On screen it counts as `unusable`. Off screen it can
+    /// mean that the system stopped the model.
+    case unknown
     /// Too much was asked of the model in a short time, or the app was not on screen.
     case busy
     case unavailable(SummaryAvailability)

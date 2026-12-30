@@ -140,11 +140,11 @@ struct AppleSummaryModel: SummaryModel {
             case .guardrailViolation, .refusal: .refused
             case .rateLimited, .timeout: .busy
             case .unsupportedLanguageOrLocale: .unavailable(.unsupportedLanguage(""))
-            default: .unusable
+            default: .unknown
             }
         }
         if #available(iOS 27.0, macOS 27.0, *), error is SystemLanguageModel.Error { return .unavailable(.notReady) }
-        guard let error = error as? LanguageModelSession.GenerationError else { return .unusable }
+        guard let error = error as? LanguageModelSession.GenerationError else { return .unknown }
         return switch error {
         case .exceededContextWindowSize: .tooLong
         case .guardrailViolation, .refusal: .refused
@@ -152,7 +152,7 @@ struct AppleSummaryModel: SummaryModel {
         case .assetsUnavailable: .unavailable(.notReady)
         case .unsupportedLanguageOrLocale: .unavailable(.unsupportedLanguage(""))
         case .decodingFailure, .unsupportedGuide: .unusable
-        @unknown default: .unusable
+        @unknown default: .unknown
         }
     }
 

@@ -144,6 +144,15 @@ import Testing
         #expect(await library.saved.count == 1)
     }
 
+    /// Nobody stopped it, and it would say so again each time.
+    @Test func anEngineThatSaysItWasCancelledAndWasNotFails() async {
+        await engine.fail(CancellationError())
+        await service.start(id, SpeakerRequest())
+        await eventually("It is tried for ever") { if case .failed? = await service.jobState(for: id) { true } else { false } }
+        #expect(await engine.asked.count == 1)
+        await engine.fail(nil)
+    }
+
     /// Between the look at the transcript and the engine: nothing is loaded.
     @Test func aRecordingDuringThePreparationsLoadsNothing() async {
         await library.beforeSource { [queue = order.queue] in await queue.setRecording(true) }

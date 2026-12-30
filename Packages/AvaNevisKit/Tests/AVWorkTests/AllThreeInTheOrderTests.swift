@@ -44,7 +44,8 @@ import Testing
         /// The calls after this many do not come to their end until let go.
         var free = Int.max
         var isMissing = false
-        var error: SummaryModelError?
+        var error: SummaryModelError?, loadError: SummaryModelError?
+        private(set) var loads = 0
         /// Something that happens in the last question before the model loads.
         var whenAsked: (@Sendable () async -> Void)?
         private let states = Broadcaster<WorkReadiness>()
@@ -60,8 +61,10 @@ import Testing
             await whenAsked?()
             return true
         }
-        func open() {
+        func open() throws(SummaryModelError) {
             guard !isOpen else { return }
+            loads += 1
+            if let loadError { throw loadError }
             isOpen = true
             meter.open(.summary)
         }
@@ -397,6 +400,70 @@ import Testing
         case .speakers: #expect(try await app.library.speakers(for: id)?.result?.speakerCount == 2)
         case .summary: #expect(try await app.library.summaries(for: id).count == 1)
         }
+    }
+
+    /// The files are damaged, and the error does not say so. Tried once off screen, and then on screen,
+    /// where it fails.
+    @Test(arguments: WorkKind.allCases) func whatCannotBeToldApartIsDecidedOnScreen(_ kind: WorkKind) async throws {
+        let root = folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = try await App(root, isAutomatic: false, rules: .allProved)
+        let first = try await app.transcribed("a"), id = kind == .transcription ? try await app.record("b") : first
+        // It begins off screen, behind something else.
+        let other = try await app.transcribed("c")
+        let before = await app.engine.loads
+        await app.finder.set { $0.isHeld = true }
+        if kind != .speakers { await app.speakers.start(other, SpeakerRequest()) }
+        switch kind {
+        case .transcription: try await app.transcription.enqueue(id, request: TranscriptionRequest(engine: .parakeetV3, language: "en"))
+        case .speakers: await app.speakers.start(id, SpeakerRequest())
+        case .summary: await app.summarise(id)
+        }
+        try await eventually("it may go on") { await app.job(kind, id)?.runsAfterLeaving == true }
+        await app.queue.setAppActive(false)
+        await app.engine.set { $0.loadError = EngineFailure.stopped("vocabulary") }
+        await app.writer.set { $0.loadError = .notLoaded }
+        if kind == .speakers { await fail(app, .takenAway) }
+        await app.finder.set { $0.isHeld = false }
+        try await eventually("it waits") { await app.job(kind, id)?.state == .waiting(.endedBySystem) }
+        func tries() async -> Int {
+            switch kind {
+            case .transcription: await app.engine.loads - before
+            case .speakers: await app.finder.runs
+            case .summary: await app.writer.loads
+            }
+        }
+        #expect(await tries() == 1)
+        await app.queue.setAppActive(true)
+        try await eventually("it fails") { if case .failed? = await app.job(kind, id)?.state { true } else { false } }
+        #expect(await tries() == 2)
+    }
+
+    /// An error that Apple has not named. Off screen it leaves nothing out of a summary.
+    @Test func anUnknownErrorOffScreenLeavesNothingOut() async throws {
+        let root = folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = try await App(root, isAutomatic: false, rules: .allProved)
+        let id = try await app.transcribed("a")
+        await app.writer.set { $0.free = 1 }
+        await app.summarise(id)
+        try await eventually("the second piece runs and may go on") {
+            let isPromised = await app.job(.summary, id)?.runsAfterLeaving == true
+            return await app.writer.pieces.count == 2 && isPromised
+        }
+        await app.queue.setAppActive(false)
+        await app.writer.set { ($0.error, $0.free) = (AppleSummaryModel.reason(NSError(domain: "x", code: 1)), .max) }
+        try await eventually("it waits", { "\(String(describing: await app.job(.summary, id)?.state))" }) {
+            await app.job(.summary, id)?.state == .waiting(.endedBySystem)
+        }
+        await app.writer.set { $0.error = nil }
+        await app.queue.setAppActive(true)
+        try await app.isDone()
+        let summaries = try await app.library.summaries(for: id)
+        #expect(summaries.count == 1)
+        // The second piece was asked for again, whole, and nothing else was.
+        let pieces = await app.writer.pieces
+        #expect(pieces.count == Set(pieces).count + 1 && pieces[1] == pieces[2])
     }
 
     /// The order file says who asked. What a person asked for stays theirs.

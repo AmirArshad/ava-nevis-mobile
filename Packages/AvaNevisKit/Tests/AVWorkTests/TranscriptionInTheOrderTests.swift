@@ -14,7 +14,8 @@ import Testing
         private(set) var windows: [Double] = []
         private var isLoaded = false
         var isHeld = false, fails = false, hangs = false
-        var error: (any Error)?
+        var error: (any Error)?, loadError: (any Error)?
+        private(set) var loads = 0
         /// What is said in each window.
         var said = "w"
         var beforeLoad: (@Sendable () async -> Void)?
@@ -31,7 +32,9 @@ import Testing
             await beforeLoad?()
             return key
         }
-        func prepare(language: String?) -> EngineCompute {
+        func prepare(language: String?) throws -> EngineCompute {
+            loads += 1
+            if let loadError { throw loadError }
             isLoaded = true
             meter.open(.transcription)
             return EngineCompute(requested: "cpu", actual: nil)

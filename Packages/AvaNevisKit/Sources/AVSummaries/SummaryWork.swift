@@ -12,6 +12,8 @@ struct SummaryWork: Sendable {
         /// The task was cancelled. The step can be done again.
         case interrupted
         case failed(SummaryFailure)
+        /// Nothing could be made of the whole transcript, and the last error had no explanation.
+        case unknown
     }
 
     private let model: any SummaryModel
@@ -80,6 +82,9 @@ struct SummaryWork: Sendable {
         let finished = done.count + leftOut, count = finished + open.count
         return count == 0 ? 0 : Double(finished) / Double(count > 1 ? count + 1 : count)
     }
+
+    /// How often an error had no explanation.
+    private(set) var unknowns = 0
 
     /// How often something went wrong so far.
     var troubles: Int { facts.splits + facts.retries + leftOut + unmerged }
@@ -202,6 +207,7 @@ struct SummaryWork: Sendable {
 
     private mutating func handle(_ error: SummaryModelError) async throws(StepError) {
         if Task.isCancelled { throw .interrupted }
+        if error == .unknown { unknowns += 1 }
         switch error {
         case .unavailable(let reason):
             throw .failed(.unavailable(reason == .unsupportedLanguage("") ? .unsupportedLanguage(language) : reason))
@@ -212,7 +218,7 @@ struct SummaryWork: Sendable {
             do { try await sleep(pause) } catch { throw .interrupted }
             busyPauses = busyPauses.dropFirst()
             facts.retries += 1
-        case .tooLong, .refused, .unusable:
+        case .tooLong, .refused, .unusable, .unknown:
             guard let piece = open.first else {
                 // Bringing the overviews together did not work. The first sentence of each says it as well.
                 unmerged += 1
@@ -230,6 +236,7 @@ struct SummaryWork: Sendable {
             open.removeFirst()
             missing = Self.joined(missing + [piece.range])
             leftOut += 1
+            if open.isEmpty, done.isEmpty, error == .unknown { throw .unknown }
             if open.isEmpty, done.isEmpty { throw .failed(error == .refused ? .refused : .unusable) }
         }
     }
@@ -267,8 +274,9 @@ struct SummaryWork: Sendable {
             } catch {
                 switch error {
                 case .busy, .unavailable, .notLoaded: throw error
-                case .tooLong, .refused, .unusable:
+                case .tooLong, .refused, .unusable, .unknown:
                     if Task.isCancelled { throw error }
+                    if error == .unknown { unknowns += 1 }
                     unmerged += 1
                     now.merged.append(Self.openings(group))
                 }

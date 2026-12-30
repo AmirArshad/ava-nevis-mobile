@@ -60,7 +60,7 @@ public actor DeviceSummaries: SummaryService, WorkPerformer {
     private enum StepResult: Sendable {
         case done(SummaryWork)
         case interrupted
-        case failed(SummaryFailure)
+        case failed(SummaryFailure, isUnknown: Bool = false)
     }
 
     private let library: any SummaryLibrary
@@ -319,7 +319,8 @@ public actor DeviceSummaries: SummaryService, WorkPerformer {
             case .done(let next):
                 if wasAway, next.troubles > now.work.troubles { continue }
                 // Too much was asked of it, and off screen the system allows less.
-                if next.facts.retries > now.work.facts.retries, await desk.isFailureOfLeaving(job.id) { return .gaveWay(losesProgress: false) }
+                // The same for an error without an explanation: nothing is left out because of it.
+                if next.facts.retries > now.work.facts.retries || next.unknowns > now.work.unknowns, await desk.isFailureOfLeaving(job.id) { return .gaveWay(losesProgress: false) }
                 begun?.work = next
                 guard progress != nil else { continue }
                 // With the piece that is finished now: a cancel throws it away.
@@ -331,12 +332,12 @@ public actor DeviceSummaries: SummaryService, WorkPerformer {
                 } else {
                     await desk.finishedPiece(of: job.id, fraction: fraction)
                 }
-            case .failed(let failure):
+            case .failed(let failure, let isUnknown):
                 if wasAway { continue }
                 guard await mayGoOn(lease) else { return .gaveWay(losesProgress: false) }
                 guard case .unavailable(let reason) = failure, let missing = reason.missing(model.id) else {
                     // The others are about the text or the answer.
-                    if failure == .busy || failure == .notLoaded, await desk.isFailureOfLeaving(job.id) { return .gaveWay(losesProgress: false) }
+                    if isUnknown || failure == .busy || failure == .notLoaded, await desk.isFailureOfLeaving(job.id) { return .gaveWay(losesProgress: false) }
                     return failed(failure, model)
                 }
                 observe(model)
@@ -375,6 +376,7 @@ public actor DeviceSummaries: SummaryService, WorkPerformer {
                 switch error {
                 case .interrupted: return .interrupted
                 case .failed(let failure): return .failed(failure)
+                case .unknown: return .failed(.unusable, isUnknown: true)
                 }
             }
         }

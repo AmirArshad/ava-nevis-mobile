@@ -207,7 +207,7 @@ public actor DeviceSpeakers: SpeakerService, WorkPerformer {
         let began = ContinuousClock.now
         let turns: [SpeakerTurn]
         do { turns = try await step(engine, source, job, desk) } catch {
-            if turn?.isStopped != false || error is CancellationError { return .gaveWay(losesProgress: true) }
+            if turn?.isStopped != false { return .gaveWay(losesProgress: true) }
             guard error as? SpeakerEngineError == .notInstalled else {
                 if SpeakerEngineError.canComeFromLeaving(error), await desk.isFailureOfLeaving(job.id) { return .gaveWay(losesProgress: true) }
                 return failed(.engine(ErrorReason.text(error)), job, technical: ErrorReason.technical(error))

@@ -226,6 +226,15 @@ import Testing
         #expect(saved.text == expected.text && saved.facts.merges == expected.rounds)
     }
 
+    /// Off screen it can be the system's doing, so it must not look like an answer without sense.
+    @Test func anErrorWithoutAnExplanationIsKeptApart() async {
+        #expect(AppleSummaryModel.reason(NSError(domain: "x", code: 1)) == .unknown)
+        await model.answer { _ throws(SummaryModelError) in throw .unknown }
+        var work = SummaryWork(source: speech(1), language: "en", model: model)
+        await #expect(throws: SummaryWork.StepError.unknown) { while try await work.step() {} }
+        #expect(work.unknowns == 1)
+    }
+
     @Test func cancelledWhileTheGroupsAreFormed() async {
         let library = StandInLibrary(speech(720))
         let (service, order) = await merging(model, library)
