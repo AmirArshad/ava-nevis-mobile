@@ -31,6 +31,19 @@ private actor CountedDetails: ModelSetupDetailsProviding {
     func deletePartial(of model: ModelID) async throws(ModelSetupError) { try await store.deletePartial(of: model) }
 }
 
+private actor CountedStorage: StorageReporting {
+    private(set) var measured = 0
+
+    func usage() async -> StorageUsage {
+        measured += 1
+        return StorageUsage(recordings: 0, recentlyDeleted: nil, models: 0, exports: 0, free: nil)
+    }
+    func freeBytes() async -> Int64? { nil }
+    func prepareExports() async throws {}
+    func exportedFiles() async -> ExportedFiles { ExportedFiles() }
+    func deleteExportedFiles() async throws {}
+}
+
 /// Answers with what is true when asked. The first answer arrives only once released.
 private actor SlowStorage: StorageReporting {
     private var bytes: Int64 = 1
@@ -132,6 +145,31 @@ private func overlap(_ storage: SlowStorage, _ ask: @escaping @MainActor () asyn
         let storage = SlowStorage()
         let model = makeModel(SettingsScript(), storage: storage)
         await overlap(storage) { await model.refresh() } _: { model.freeBytes == 2 }
+    }
+
+    @Test func openingMeasuresOnceAndOnlyAChangeOfFilesMeasuresAgain() async {
+        let storage = CountedStorage()
+        let measured = StorageUsageModel()
+        await measured.refresh(storage)
+        // The states arrive one after the other after the page has opened.
+        var before: [String: Bool] = [:]
+        for now in [["a": false], ["a": false, "b": false], ["a": false, "b": false, "c": true]] {
+            await measured.refresh(storage, after: before, became: now)
+            before = now
+        }
+        #expect(await storage.measured == 1)
+
+        // One finishes, one begins to download, and one begins to be removed.
+        for (count, now) in [
+            (2, ["a": false, "b": false, "c": false]), (3, ["a": true, "b": false, "c": false]),
+            (4, ["a": true, "b": true, "c": false]),
+        ] {
+            await measured.refresh(storage, after: before, became: now)
+            before = now
+            #expect(await storage.measured == count)
+        }
+        await measured.refresh(storage, after: before, became: before)
+        #expect(await storage.measured == 4)
     }
 
     @Test func anOlderMeasurementDoesNotOverwriteANewerOne() async {

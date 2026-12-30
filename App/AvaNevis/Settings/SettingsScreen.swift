@@ -90,6 +90,15 @@ final class StorageUsageModel {
     func refresh(_ storage: any StorageReporting) async {
         await measuring.ask { await storage.usage() } use: { usage = $0 }
     }
+
+    /// Which models or language packs are on their way, before and now. Files change when one
+    /// starts or ends. Hearing of one for the first time, as on opening, changes none.
+    func refresh<Key: Hashable>(
+        _ storage: any StorageReporting, after before: [Key: Bool], became now: [Key: Bool]
+    ) async {
+        guard now.contains(where: { key, isBusy in before[key].map { $0 != isBusy } ?? false }) else { return }
+        await refresh(storage)
+    }
 }
 
 private struct SettingsForm: View {
@@ -134,8 +143,8 @@ private struct SettingsForm: View {
         .onChange(of: exportsProblem || exports.problem != nil) { _, failed in
             if failed { showsExports = true }
         }
-        .onChange(of: assets.states.mapValues(\.isBusy)) { measure() }
-        .onChange(of: shown.map { $0.state?.isBusy }) { measure() }
+        .onChange(of: assets.states.mapValues(\.isBusy)) { measure(after: $0, became: $1) }
+        .onChange(of: busyModels) { measure(after: $0, became: $1) }
         .task {
             do { try await dependencies.storage.prepareExports() } catch { exportsProblem = true }
             await exports.load()
@@ -143,8 +152,13 @@ private struct SettingsForm: View {
         }
     }
 
-    private func measure() {
-        Task { await measured.refresh(dependencies.storage) }
+    /// Without those whose state has not been heard yet.
+    private var busyModels: [ModelID: Bool] {
+        Dictionary(shown.compactMap { model in model.state.map { (model.model, $0.isBusy) } }, uniquingKeysWith: { first, _ in first })
+    }
+
+    private func measure<Key: Hashable>(after before: [Key: Bool], became now: [Key: Bool]) {
+        Task { await measured.refresh(dependencies.storage, after: before, became: now) }
     }
 
     // MARK: Transcription
