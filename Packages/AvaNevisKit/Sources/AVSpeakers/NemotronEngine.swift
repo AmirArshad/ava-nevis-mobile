@@ -37,9 +37,7 @@ struct NemotronRuntime: LoadedSpeakerModel {
         else { throw SpeakerEngineError.failed("The speaker models do not fit this version of the app.") }
         self.config = config
         func numbers(_ name: String, _ count: Int) throws -> [Float] {
-            let data = try Data(contentsOf: folder.appending(path: name))
-            guard data.count == count * MemoryLayout<Float>.size else { throw SpeakerEngineError.damagedParameters }
-            return data.withUnsafeBytes { raw in (0..<count).map { raw.loadUnaligned(fromByteOffset: $0 * 4, as: Float.self) } }
+            try Self.numbers(Data(contentsOf: folder.appending(path: name)), count)
         }
         let silence = try numbers(Self.silence, config.preEncoderDims)
         let projection = try numbers(Self.projection, config.preEncoderDims * config.subsamplingFactor * config.melFeatures)
@@ -52,6 +50,13 @@ struct NemotronRuntime: LoadedSpeakerModel {
             segmentationModel: embedding, fbankModel: try SpeakerRuntime.open(SpeakerRuntime.filterbank, in: voices, .cpuOnly),
             embeddingModel: embedding, pldaRhoModel: embedding, pldaPsi: [Double](repeating: 1, count: 128), compilationDuration: 0
         )
+    }
+
+    static func numbers(_ data: Data, _ count: Int) throws -> [Float] {
+        guard data.count == count * MemoryLayout<Float>.size else { throw SpeakerEngineError.damagedParameters }
+        let values = data.withUnsafeBytes { raw in (0..<count).map { raw.loadUnaligned(fromByteOffset: $0 * 4, as: Float.self) } }
+        guard values.allSatisfy(\.isFinite) else { throw SpeakerEngineError.damagedParameters }
+        return values
     }
 
     func turns(

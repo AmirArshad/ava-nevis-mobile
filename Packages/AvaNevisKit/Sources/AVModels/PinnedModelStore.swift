@@ -518,7 +518,11 @@ public actor PinnedModelStore: ModelSetupService {
                     throw SourceUnavailable(failure: failure, isForAllFiles: status >= 500)
                 }
             case .unexpectedAnswer:
-                guard !delays.isEmpty else { throw SetupFailure.download("the source answered with something other than the file") }
+                // For example a cache on the way that has an older file. Another source goes on with
+                // what is there, and the hash of the whole decides.
+                guard !delays.isEmpty else {
+                    throw SourceUnavailable(failure: .download("the source answered with something other than the file"), isForAllFiles: false)
+                }
             case .startOver:
                 guard !delays.isEmpty else { throw SetupFailure.download("the download could not be continued") }
             case .stillWaiting(networkIsUsable: false):

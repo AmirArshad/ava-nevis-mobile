@@ -140,6 +140,20 @@ import Testing
         #expect(try receipt(rig).sources == sources([Rig.big: [Rig.mirror, Rig.original]]))
     }
 
+    /// The mirror goes on with another file, also when it is asked again.
+    @Test(arguments: [LoopbackServer.Behaviour.body(Data("<html>sign in</html>".utf8)), .wrongTotal])
+    func theOriginalContinuesWhatTheMirrorCannot(behaviour: LoopbackServer.Behaviour) async throws {
+        let rig = try await Rig()
+        let model = try await rig.publishWithMirror()
+        rig.mirrorServer.plan([.hangUp(after: 500_000), behaviour, behaviour], for: Rig.mirrorAddress(Rig.big))
+        let store = try rig.store(model, retries: 2)
+        try await store.install(Rig.id)
+        try await rig.expectInstalled(store, model)
+        #expect(rig.mirrorServer.requests(for: Rig.mirrorAddress(Rig.big)).count == 3)
+        #expect(rig.server.requests.map(\.range) == ["bytes=500000-"])
+        #expect(try receipt(rig).sources == sources([Rig.big: [Rig.mirror, Rig.original]]))
+    }
+
     /// The hash of the whole file decides about both parts.
     @Test func aWrongBeginningFromTheMirrorIsCaughtAfterTheOriginalFinishedIt() async throws {
         let rig = try await Rig()
