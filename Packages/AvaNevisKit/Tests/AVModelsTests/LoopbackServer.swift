@@ -125,7 +125,8 @@ final class LoopbackServer: @unchecked Sendable {
             if plans[path]?.isEmpty == false { plans[path]?.removeFirst() }
             return (files[path], next)
         }
-        let start = headers["range"].flatMap { Int($0.dropFirst("bytes=".count).dropLast()) }
+        let range = headers["range"]?.dropFirst("bytes=".count).split(separator: "-").map { Int($0)! }
+        let start = range?.first
 
         func whole(_ body: Data, sending count: Int? = nil, close: Bool = true) {
             send(connection, "200 OK", ["Content-Length": "\(body.count)"], body.prefix(count ?? body.count), close: close)
@@ -135,9 +136,10 @@ final class LoopbackServer: @unchecked Sendable {
             guard start < body.count else {
                 return send(connection, "416 Range Not Satisfiable", ["Content-Length": "0"], Data(), close: true)
             }
-            let part = body.dropFirst(start)
+            let end = min(range!.count > 1 ? range![1] : .max, body.count - 1)
+            let part = body[body.startIndex + start...body.startIndex + end]
             send(connection, "206 Partial Content", [
-                "Content-Length": "\(part.count)", "Content-Range": "bytes \(start)-\(body.count - 1)/\(body.count)",
+                "Content-Length": "\(part.count)", "Content-Range": "bytes \(start)-\(end)/\(body.count)",
             ], part.prefix(count ?? part.count), close: close)
         }
 

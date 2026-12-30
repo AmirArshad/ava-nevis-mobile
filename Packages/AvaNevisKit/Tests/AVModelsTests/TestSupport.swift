@@ -32,14 +32,29 @@ final class Rig: Sendable {
         let partials = directories.modelStaging.appendingPathComponent("test-model")
         hasArrived = { count in
             [Rig.revisionA, Rig.revisionB].contains { revision in
-                let folder = partials.appendingPathComponent("\(revision)/partial")
-                let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-                return names.contains { FileState.of(folder.appendingPathComponent($0)).size == Int64(count) }
+                ["partial", "parts"].contains { kind in
+                    let folder = partials.appendingPathComponent("\(revision)/\(kind)")
+                    let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+                    return names.contains { name in
+                        // The name of a part ends with its place in the file.
+                        let place = kind == "partial" ? 0 : name.split(separator: ".")[0].split(separator: "-").last.flatMap { Int64($0) } ?? 0
+                        return FileState.of(folder.appendingPathComponent(name)).size.map { $0 + place } == Int64(count)
+                    }
+                }
             }
         }
         server = LoopbackServer(hasArrived: hasArrived)
         mirrorServer = LoopbackServer(hasArrived: hasArrived)
         try await server.start()
+    }
+
+    /// What a kill at this moment leaves: a copy of all files, with the same servers.
+    init(killed rig: Rig) throws {
+        root = scratchFolder.appendingPathComponent("AVModelsTests-\(UUID().uuidString)")
+        directories = AppDirectories(root: root.appendingPathComponent("app"), exports: root.appendingPathComponent("exports"))
+        (server, mirrorServer, hasArrived) = (rig.server, rig.mirrorServer, rig.hasArrived)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: rig.directories.root, to: directories.root)
     }
 
     deinit { try? FileManager.default.removeItem(at: root) }
@@ -121,6 +136,9 @@ final class Rig: Sendable {
         policy: DownloadPolicy? = nil,
         freeBytes: Int64? = nil,
         crashAt: PinnedModelStore.Step? = nil,
+        parts: (size: Int64, above: Int64)? = nil,
+        transfer: (any PartTransfer)? = nil,
+        allowsCellular: Bool = false,
         onConnect: @escaping @Sendable (_ allowsCellular: Bool) -> Void = { _ in },
         checkpoint: (@Sendable (PinnedModelStore.Step) throws -> Void)? = nil,
         beforeUseCheck: @escaping @Sendable () async -> Void = {}
@@ -133,6 +151,8 @@ final class Rig: Sendable {
         environment.waitLimit = .milliseconds(50)
         environment.freeBytes = { _ in freeBytes }
         environment.beforeUseCheck = beforeUseCheck
+        environment.transfer = transfer
+        if let parts { (environment.partSize, environment.smallFileLimit) = parts }
         if let checkpoint { environment.checkpoint = checkpoint }
         if let crashAt {
             environment.checkpoint = { if $0 == crashAt { throw SimulatedCrash() } }
@@ -143,7 +163,7 @@ final class Rig: Sendable {
             return DownloadRules.configuration(allowsCellular: true)
         }
         return PinnedModelStore(
-            directories: directories, catalogue: try ModelCatalogue(models: models), environment: environment
+            directories: directories, catalogue: try ModelCatalogue(models: models), allowsCellular: allowsCellular, environment: environment
         )
     }
 

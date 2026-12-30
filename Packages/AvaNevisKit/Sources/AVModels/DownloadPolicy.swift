@@ -159,6 +159,24 @@ enum DownloadRules {
         }
     }
 
+    /// Why an answer to a request for `range` is not used, or `nil` when it is exactly what was asked
+    /// for: from an allowed address, those bytes, of a file with the pinned size. Everyone who
+    /// fetches parts asks this before a byte of the answer counts.
+    static func refusal(of response: HTTPURLResponse, for range: Range<Int64>, of total: Int64, policy: DownloadPolicy) -> TransferFailure? {
+        guard response.url.map(policy.allows) == true else { return .refusedAddress }
+        switch response.statusCode {
+        case 206:
+            guard let sent = response.value(forHTTPHeaderField: "Content-Range").flatMap(parseContentRange),
+                  sent.start == range.lowerBound, sent.end == range.upperBound - 1, sent.total == total
+            else { return .unexpectedAnswer }
+            let length = response.value(forHTTPHeaderField: "Content-Length").flatMap(Int64.init)
+            return length == nil || length == range.upperBound - range.lowerBound ? nil : .unexpectedAnswer
+        case 200: return .wholeFile
+        case 416: return .unexpectedAnswer
+        default: return .server(response.statusCode)
+        }
+    }
+
     static func parseContentRange(_ value: String) -> (start: Int64, end: Int64, total: Int64?)? {
         guard let match = value.wholeMatch(of: /(?i:bytes)\s+(\d+)-(\d+)\/(\d+|\*)/),
               let start = Int64(match.1), let end = Int64(match.2), start <= end

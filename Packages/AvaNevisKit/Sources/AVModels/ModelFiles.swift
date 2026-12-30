@@ -68,6 +68,8 @@ struct InstalledSet: Sendable {
 ///     models/<model>/<revision>/<files>, installed.json
 ///     model-staging/<model>/<revision>/files/<files>      verified, complete
 ///     model-staging/<model>/<revision>/partial/<key>      still arriving
+///     model-staging/<model>/<revision>/parts/<part>       pieces of large files, to be appended
+///     model-staging/<model>/<revision>/run.json           what is wanted: `DownloadRun`
 ///     model-staging/<model>/<revision>/sources.json       where those came from
 ///     model-staging/<model>/<revision>/replaced/          the variant that was
 ///         installed, kept until the one that takes its place has a receipt.
@@ -100,7 +102,7 @@ struct ModelFiles: Sendable {
     }
     /// From the path, because two files may have the same contents, and from the
     /// hash, because another variant may have other contents at the same path.
-    private func partialName(_ file: PinnedFile) -> String {
+    func partialName(_ file: PinnedFile) -> String {
         let file = file.download
         return SHA256.hash(data: Data("\(file.path)\n\(file.sha256)".utf8)).hexString
     }
@@ -165,14 +167,24 @@ struct ModelFiles: Sendable {
             .max { $0.receipt.installedAt < $1.receipt.installedAt }
     }
 
-    /// Bytes of the download that are already here from an unfinished one.
-    func stagedBytes(_ model: PinnedModel) -> Int64 {
-        model.files.reduce(0) { sum, file in
+    /// Bytes of the download that are already here from an unfinished one, each counted once
+    /// wherever it lies: verified, in a partial file, in `parts` or, as in `receiving`, with a task.
+    func stagedBytes(_ model: PinnedModel, receiving: [PartID: Int64] = [:]) -> Int64 {
+        var parts = partsHere(model)
+        for (id, count) in receiving { parts[id.file, default: []].append((id.offset, count)) }
+        return model.files.reduce(0) { sum, file in
             let size = file.download.sizeBytes
             if FileState.of(stagedFiles(model).appendingPathComponent(file.path)).size == file.sizeBytes {
                 return sum + size
             }
-            return sum + min(FileState.of(partial(file, of: model)).size ?? 0, size)
+            var end = min(FileState.of(partial(file, of: model)).size ?? 0, size)
+            var bytes = end
+            for part in (parts[partialName(file)] ?? []).sorted(by: { $0.offset < $1.offset }) {
+                let last = min(part.offset + part.length, size)
+                bytes += max(0, last - max(part.offset, end))
+                end = max(end, last)
+            }
+            return sum + bytes
         }
     }
 
@@ -465,7 +477,7 @@ struct ModelFiles: Sendable {
     /// What was downloaded for this revision and not installed. A set that was moved aside
     /// for an update stays, also that of another revision.
     func discardDownloaded(_ model: PinnedModel) throws {
-        for item in [stagedFiles(model), partialFolder(model), sourcesRecord(model)] where FileState.of(item).kind != .nothing {
+        for item in [stagedFiles(model), partialFolder(model), partsFolder(model), runFile(model), sourcesRecord(model)] where FileState.of(item).kind != .nothing {
             try discard(item)
         }
     }

@@ -19,6 +19,8 @@ enum TransferFailure: Error, Hashable, Sendable {
     /// The answer to a request for the rest of a file was about something of
     /// another size, such as a sign-in page. What had arrived is untouched.
     case unexpectedAnswer
+    /// The whole file came when a part of it was asked for. This source cannot serve parts.
+    case wholeFile
     /// A redirect to a place that is not allowed.
     case refusedAddress
     /// Every address was allowed, and there was no end to them.
@@ -78,13 +80,31 @@ final class FileDownloader: Sendable {
         }
         if offset == size { return }
 
-        var request = URLRequest(url: url)
-        if offset > 0 { request.setValue("bytes=\(offset)-", forHTTPHeaderField: "Range") }
-        let task = session.dataTask(with: request)
-        let transfer = Transfer(
+        try await run(Transfer(
             partial: partial, offset: offset, size: size, onFirstBytes: onFirstBytes, onProgress: onProgress
-        )
+        ), from: url)
+    }
 
+    /// One attempt at the bytes of a file from `offset`, `length` of them. Returns once `file` holds
+    /// them all. Whatever ends it, what `file` has got stays for the next attempt.
+    func fetchPart(
+        _ url: URL, offset: Int64, length: Int64, total: Int64, into file: URL,
+        onProgress: @escaping @Sendable (Int64) -> Void
+    ) async throws(TransferFailure) {
+        guard delegate.policy.allows(url) else { throw .refusedAddress }
+        var here = FileState.of(file).size ?? 0
+        if here > length {
+            unlink(file.path)
+            here = 0
+        }
+        if here == length { return }
+        try await run(Transfer(partial: file, offset: here, size: length, piece: (offset, total), onProgress: onProgress), from: url)
+    }
+
+    private func run(_ transfer: Transfer, from url: URL) async throws(TransferFailure) {
+        var request = URLRequest(url: url)
+        if let range = transfer.rangeHeader { request.setValue(range, forHTTPHeaderField: "Range") }
+        let task = session.dataTask(with: request)
         let failure: TransferFailure? = await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 delegate.begin(transfer, taskIdentifier: task.taskIdentifier) { continuation.resume(returning: $0) }
@@ -102,6 +122,9 @@ final class Transfer {
     let partial: URL
     let offset: Int64
     let size: Int64
+    /// For a part: where it begins in the file, and the pinned size of the whole. `offset` and
+    /// `size` are then places in the part.
+    let piece: (offset: Int64, total: Int64)?
     let onFirstBytes: @Sendable (Int64) -> TransferFailure?
     let onProgress: @Sendable (Int64) -> Void
     var hasBytes = false
@@ -111,15 +134,21 @@ final class Transfer {
     var failure: TransferFailure?
 
     init(
-        partial: URL, offset: Int64, size: Int64,
+        partial: URL, offset: Int64, size: Int64, piece: (offset: Int64, total: Int64)? = nil,
         onFirstBytes: @escaping @Sendable (Int64) -> TransferFailure? = { _ in nil },
         onProgress: @escaping @Sendable (Int64) -> Void
     ) {
         self.partial = partial
         self.offset = offset
         self.size = size
+        self.piece = piece
         self.onFirstBytes = onFirstBytes
         self.onProgress = onProgress
+    }
+
+    var rangeHeader: String? {
+        if let piece { return "bytes=\(piece.offset + offset)-\(piece.offset + size - 1)" }
+        return offset > 0 ? "bytes=\(offset)-" : nil
     }
 
     func open(at start: Int64) -> TransferFailure? {
@@ -178,7 +207,8 @@ final class Transfer {
             }
         }
         // The server said it was done, and it was not the whole file.
-        if result == nil, position != size { result = .wrongSize }
+        // A part that stops early is only a part to go on with.
+        if result == nil, position != size { result = piece == nil ? .wrongSize : .connection("the connection was lost") }
         if descriptor >= 0 {
             do {
                 try DurableFile.sync(fileDescriptor: descriptor)
@@ -294,7 +324,7 @@ final class SessionDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendab
         }
         // Built fresh, so only our own headers reach the next host.
         var next = URLRequest(url: url)
-        if transfer.offset > 0 { next.setValue("bytes=\(transfer.offset)-", forHTTPHeaderField: "Range") }
+        if let range = transfer.rangeHeader { next.setValue(range, forHTTPHeaderField: "Range") }
         completionHandler(next)
     }
 
@@ -311,6 +341,13 @@ final class SessionDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendab
             return completionHandler(.cancel)
         }
         let length = response.value(forHTTPHeaderField: "Content-Length").flatMap(Int64.init)
+        if let piece = transfer.piece {
+            transfer.failure = DownloadRules.refusal(
+                of: response, for: piece.offset + transfer.offset..<piece.offset + transfer.size, of: piece.total, policy: policy
+            ) ?? transfer.open(at: transfer.offset)
+            if transfer.failure == nil { transfer.onProgress(transfer.position) }
+            return completionHandler(transfer.failure == nil ? .allow : .cancel)
+        }
         switch DownloadRules.plan(
             status: response.statusCode,
             contentRange: response.value(forHTTPHeaderField: "Content-Range"),
