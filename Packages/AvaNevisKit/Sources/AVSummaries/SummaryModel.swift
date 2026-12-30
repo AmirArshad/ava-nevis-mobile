@@ -10,21 +10,22 @@ struct PieceDraft: Hashable, Sendable {
         var text: String
         var owner: String?
         var due: String?
+        /// The other facts: who said it, or what kind it is.
+        var note: String?
 
-        init(quote: String, title: String? = nil, text: String, owner: String? = nil, due: String? = nil) {
+        init(quote: String, title: String? = nil, text: String, owner: String? = nil, due: String? = nil, note: String? = nil) {
             self.quote = quote
             self.title = title
             self.text = text
             self.owner = owner
             self.due = due
+            self.note = note
         }
     }
 
     var overview: String
-    var keyPoints: [Entry] = []
-    var outcomes: [Entry] = []
-    var nextSteps: [Entry] = []
-    var openQuestions: [Entry] = []
+    /// By the key of their part.
+    var entries: [String: [Entry]] = [:]
 }
 
 enum SummaryModelError: Error, Hashable, Sendable {
@@ -61,13 +62,13 @@ protocol SummaryModel: Sendable {
     /// All the model can hold, with its instructions and its answer.
     func contextTokens() async -> Int
     /// What a piece costs besides its text.
-    func pieceOverhead(language: String) async -> Int
+    func pieceOverhead(language: String, as format: SummaryFormat) async -> Int
     func tokens(in text: String) async -> Int
     /// The same for many at once. After a cancel the answer is not to be used.
     func tokens(in texts: [String]) async -> [Int]
-    func summarize(piece: String, language: String, answerTokens: Int) async throws(SummaryModelError) -> PieceDraft
+    func summarize(piece: String, language: String, as format: SummaryFormat, answerTokens: Int) async throws(SummaryModelError) -> PieceDraft
     /// One overview from those of the pieces, in their order.
-    func overview(of overviews: [String], language: String, answerTokens: Int) async throws(SummaryModelError) -> String
+    func overview(of overviews: [String], language: String, as format: SummaryFormat, answerTokens: Int) async throws(SummaryModelError) -> String
 }
 
 /// The system keeps its own model and takes care of its memory.

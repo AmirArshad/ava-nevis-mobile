@@ -11,6 +11,8 @@ actor StandInModel: SummaryModel {
     var context = 4096
     private(set) var pieces: [String] = []
     private(set) var merges: [[String]] = []
+    /// Those it was asked for.
+    private(set) var formats: Set<SummaryFormat> = []
     private(set) var running = 0
     private var answer: @Sendable (String) throws(SummaryModelError) -> PieceDraft = { text throws(SummaryModelError) in StandInModel.honest(text) }
     private var merged: @Sendable ([String]) throws(SummaryModelError) -> String = { list throws(SummaryModelError) in "All of it." }
@@ -85,7 +87,7 @@ actor StandInModel: SummaryModel {
     func availability() -> SummaryAvailability { state }
     func supports(language: String) -> Bool { languages.contains(language) }
     func contextTokens() -> Int { context }
-    func pieceOverhead(language: String) -> Int { 700 }
+    func pieceOverhead(language: String, as format: SummaryFormat) -> Int { 700 }
     func tokens(in text: String) async -> Int {
         if text.hasSuffix(" came.") {
             overviewCounts += 1
@@ -100,8 +102,9 @@ actor StandInModel: SummaryModel {
     /// The counts of overviews do not come back until they are let go, not even when cancelled.
     func holdOverviewCounts(_ held: Bool) { holdsOverviewCounts = held }
 
-    func summarize(piece: String, language: String, answerTokens: Int) async throws(SummaryModelError) -> PieceDraft {
+    func summarize(piece: String, language: String, as format: SummaryFormat, answerTokens: Int) async throws(SummaryModelError) -> PieceDraft {
         pieces.append(piece)
+        formats.insert(format)
         running += 1
         defer { running -= 1 }
         if stopsNext {
@@ -117,8 +120,9 @@ actor StandInModel: SummaryModel {
         return try answer(piece)
     }
 
-    func overview(of overviews: [String], language: String, answerTokens: Int) async throws(SummaryModelError) -> String {
+    func overview(of overviews: [String], language: String, as format: SummaryFormat, answerTokens: Int) async throws(SummaryModelError) -> String {
         merges.append(overviews)
+        formats.insert(format)
         running += 1
         defer { running -= 1 }
         let call = merges.count
@@ -128,6 +132,23 @@ actor StandInModel: SummaryModel {
         }
         return try merged(overviews)
     }
+}
+
+/// The parts of General by the names a model gives them. Most tests are about these.
+extension PieceDraft {
+    init(overview: String, keyPoints: [Entry] = [], outcomes: [Entry] = [], nextSteps: [Entry] = [], openQuestions: [Entry] = []) {
+        self.init(overview: overview, entries: [
+            SummarySection.keyPoints: keyPoints, SummarySection.outcomes: outcomes, SummarySection.nextSteps: nextSteps,
+            SummarySection.openQuestions: openQuestions,
+        ])
+    }
+}
+
+extension DraftCheck.Checked {
+    var keyPoints: [SummaryItem] { items[SummarySection.keyPoints] ?? [] }
+    var outcomes: [SummaryItem] { items[SummarySection.outcomes] ?? [] }
+    var nextSteps: [SummaryItem] { items[SummarySection.nextSteps] ?? [] }
+    var openQuestions: [SummaryItem] { items[SummarySection.openQuestions] ?? [] }
 }
 
 extension DeviceSummaries {

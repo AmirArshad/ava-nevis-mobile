@@ -17,7 +17,7 @@ struct SummaryTuning: Sendable {
     var smallestPieceTokens = 300
     /// Lines are put together to paragraphs of this length, each with one time.
     var paragraphSeconds: TimeInterval = 30
-    var keptKeyPoints = 12
+    /// Of a list that does not say it itself, see `PieceForm`.
     var keptPerList = 8
     /// Letters and digits. With less the model makes something up.
     var leastSpeech = 80

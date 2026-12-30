@@ -82,6 +82,12 @@ struct RealSummaryModelTrial {
         let environment = ProcessInfo.processInfo.environment
         let modelFile = URL(filePath: try #require(environment["AVANEVIS_SUMMARY_MODEL"]))
         let profile = try #require(DownloadedModelProfile.all.first { $0.file == modelFile.lastPathComponent })
+        if file == RealModelTrial.files.first {
+            let model = DownloadedSummaryModel(profile, files: Files(folder: modelFile.deletingLastPathComponent()), fit: .fits)
+            try await model.open()
+            try await RealModelTrial.writeRoom(model, .downloaded, beside: file)
+            await model.close()
+        }
         let engine = Noting(), gate = HeavyWorkGate(), id = RecordingID("trial")
         let library = StandInLibrary(try Self.source(file))
         let service = DeviceSummaries(library: library, gate: gate, device: SummaryDevice(model: "", name: "", osVersion: "", appVersion: "")) { _ in
@@ -117,7 +123,7 @@ struct RealSummaryModelTrial {
         }
 
         let began = ContinuousClock.now
-        await service.start(id)
+        await service.start(id, with: .apple, as: RealModelTrial.format(of: file))
         var state: SummaryJobState?
         while true {
             state = await service.jobState(for: id)
@@ -130,12 +136,8 @@ struct RealSummaryModelTrial {
         var lines = ["\(ContinuousClock.now - began), \(state.map { "\($0)" } ?? "saved"), \(Self.memory())"]
         if let saved = await library.saved.first {
             #expect(saved.model == profile.name)
-            lines += ["\(saved.language), unsure \(saved.languageIsUnsure), missing \(saved.missing), \(saved.facts)", "S: \(saved.text.overview)"]
-            for section in saved.text.sections {
-                lines += section.items.map {
-                    "\(section.key): \($0.title.map { "\($0) | " } ?? "")\($0.text) [\($0.owner ?? "-"), \($0.due ?? "-")] @\(formatTranscriptTimestamp($0.times.first ?? 0))"
-                }
-            }
+            lines.append("\(saved.language), unsure \(saved.languageIsUnsure), missing \(saved.missing), \(saved.facts)")
+            lines += RealModelTrial.lines(saved.text)
         }
         let place = file.deletingPathExtension()
         try lines.joined(separator: "\n").write(to: place.appendingPathExtension("summary"), atomically: true, encoding: .utf8)

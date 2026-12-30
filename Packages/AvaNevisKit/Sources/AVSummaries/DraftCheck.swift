@@ -8,14 +8,13 @@ import Foundation
 struct DraftCheck {
     struct Checked: Hashable, Sendable {
         var overview: String
-        var keyPoints: [SummaryItem] = []
-        var outcomes: [SummaryItem] = []
-        var nextSteps: [SummaryItem] = []
-        var openQuestions: [SummaryItem] = []
+        /// By the key of their part.
+        var items: [String: [SummaryItem]] = [:]
     }
 
     private static let questionMarks: Set<Character> = ["?", "？", "؟", "\u{37E}"]
 
+    private let form: PieceForm
     let quoteMatch: Double
     /// The transcript was written with question marks. Without any, a question cannot be told.
     let hasQuestionMarks: Bool
@@ -23,7 +22,8 @@ struct DraftCheck {
     /// The one spoken, and the one the draft is written in.
     let language: String
 
-    init(quoteMatch: Double, passages: [Passage], language: String) {
+    init(format: SummaryFormat = .other, quoteMatch: Double, passages: [Passage], language: String) {
+        form = PieceForm(format)
         self.quoteMatch = quoteMatch
         self.language = language
         hasQuestionMarks = passages.contains { Self.asks($0.text) }
@@ -38,41 +38,107 @@ struct DraftCheck {
         let words = Set(Words.of(source)), numbers = Numbers(in: source, language: language)
 
         /// The same words are one entry, however often they are quoted.
-        func entries(_ drafts: [PieceDraft.Entry], _ isRight: (PieceDraft.Entry, String) -> Bool = { _, _ in true }) -> [(SummaryItem, QuoteFinder.Place)] {
+        func entries(_ list: PieceForm.List) -> [(item: SummaryItem, place: QuoteFinder.Place)] {
             var quoted: Set<[String]> = []
             var said: Set<[String]> = []
-            return drafts.compactMap { draft in
-                let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !text.isEmpty, let place = finder.place(of: draft.quote), place.share >= quoteMatch,
-                      numbers.cover("\(draft.title ?? ""). \(text)"),
-                      isRight(draft, finder.text(of: place)),
-                      quoted.insert(Words.of(draft.quote)).inserted, said.insert(Words.of(text)).inserted
+            return (draft.entries[list.part.key] ?? []).compactMap { draft in
+                var title = draft.title, text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                var found = finder.place(of: draft.quote)
+                if list.kind == .quotation {
+                    guard let quotation = finder.quotation(draft.quote) else { return nil }
+                    (text, found) = (quotation.text, quotation.place)
+                } else if list.kind == .name {
+                    found = found ?? finder.place(ofName: draft.quote)
+                } else if list.mayLackDetail, Self.saysNothing(text), let words = title?.trimmingCharacters(in: .whitespacesAndNewlines) {
+                    (title, text) = (nil, words)
+                }
+                guard !text.isEmpty, let place = found, place.share >= quoteMatch,
+                      list.kind == .detail ? isExact(text, words, numbers, source) && numbers.cover(title ?? "") : numbers.cover("\(title ?? ""). \(text)"),
+                      isRight(list.kind, draft, place, finder),
+                      // One sentence can have two amounts in it.
+                      quoted.insert(Words.of(draft.quote)).inserted || list.kind == .detail,
+                      said.insert(Words.of((list.kind == .detail ? title ?? "" : "") + " " + text)).inserted
                 else { return nil }
                 return (SummaryItem(
-                    title: draft.title, text: text, owner: known(draft.owner, in: words), due: known(draft.due, in: words),
-                    times: [finder.time(of: place)]
+                    title: title, text: text, owner: known(draft.owner, in: words), due: known(draft.due, in: words),
+                    note: note(draft.note, list.note, words, numbers, finder.speaker(of: place)), times: [finder.time(of: place)]
                 ), place)
             }
         }
 
-        let steps = entries(draft.nextSteps) { draft, _ in !Self.asks(draft.quote) }
-        let outcomes = entries(draft.outcomes) { draft, _ in !Self.asks(draft.quote) }
-            // What someone will do stands under the next steps only.
-            .filter { outcome in !steps.contains { $0.1 == outcome.1 } }
-        let questions = entries(draft.openQuestions) { _, passage in !hasQuestionMarks || Self.asks(passage) }
         let overview = Self.sentences(draft.overview).filter { numbers.cover($0) }.joined(separator: " ")
         guard !overview.isEmpty, !Self.deniesTranscript(overview) else { return nil }
-        return Checked(
-            overview: overview, keyPoints: entries(draft.keyPoints).map(\.0), outcomes: outcomes.map(\.0),
-            nextSteps: steps.map(\.0), openQuestions: questions.map(\.0)
-        )
+        let found = form.lists.map { (list: $0, entries: entries($0)) }
+        // What someone will do stands under the steps only.
+        let steps = Set(found.filter { $0.list.kind == .step }.flatMap { $0.entries.map(\.place) })
+        let answered = found.filter { $0.list.kind == .answer }.flatMap { $0.entries.map(\.place) }
+        return Checked(overview: overview, items: found.reduce(into: [:]) { items, found in
+            let kept = found.entries.filter { entry in
+                switch found.list.kind {
+                case .decision: !steps.contains(entry.place)
+                // What was answered is not open. The answer stands there or in the next line.
+                case .question: !answered.contains { (entry.place.first...entry.place.last + 1).contains($0.last) }
+                default: true
+                }
+            }
+            if !kept.isEmpty { items[found.list.part.key] = kept.map(\.item) }
+        })
+    }
+
+    private func isRight(_ kind: PieceForm.Kind, _ draft: PieceDraft.Entry, _ place: QuoteFinder.Place, _ finder: QuoteFinder) -> Bool {
+        switch kind {
+        case .point, .quotation, .detail, .name: return true
+        // A question settles nothing and is no task.
+        case .decision, .step: return !Self.asks(draft.quote)
+        // A model likes to quote the question here. Then something has to follow.
+        case .answer: return !Self.asks(draft.quote) || finder.neighbour(of: place, after: true).map { !Self.asks($0) } ?? false
+        case .question:
+            guard hasQuestionMarks else { return true }
+            let isAsked = Self.asks(finder.text(of: place))
+            // General is as it was. Elsewhere "I do not know" can be quoted, and what is no question is dropped:
+            // Apple's model told here what somebody had answered.
+            return form.format == .other ? isAsked : Self.asks(draft.text) && (isAsked || finder.neighbour(of: place, after: false).map(Self.asks) ?? false)
+        }
+    }
+
+    /// The number, day or name was said just so.
+    private func isExact(_ value: String, _ words: Set<String>, _ numbers: Numbers, _ source: String) -> Bool {
+        guard !Self.saysNothing(value) else { return false }
+        // A long number is said digit by digit, and written with other gaps.
+        let digits = Self.digits(value)
+        guard numbers.cover(value) || digits.count >= 4 && Self.longNumbers(source).contains(where: { $0.contains(digits) }) else { return false }
+        return Words.of(value).allSatisfy { word in words.contains(word) || word.contains(where: \.isNumber) }
+    }
+
+    private static func digits(_ text: some StringProtocol) -> String { text.compactMap { $0.wholeNumberValue.map(String.init) }.joined() }
+
+    /// "7 7 4 0 1 9 2", "0171-55 66", as digits alone.
+    private static func longNumbers(_ text: String) -> [String] { text.matches(of: /\d(?:[ \-.\/]?\d)+/).map { digits($0.output) } }
+
+    /// The words a model was told to write for nothing, and those it takes instead.
+    private static func saysNothing(_ text: String) -> Bool {
+        let words = Words.of(text)
+        return words.isEmpty || ["unknown", "none", "null"].contains(words.joined(separator: " "))
+    }
+
+    private func note(_ text: String?, _ fact: SummaryFormat.Fact?, _ words: Set<String>, _ numbers: Numbers, _ speaker: String?) -> String? {
+        switch fact {
+        case nil: nil
+        // The transcript knows better than the model.
+        case .speaker: speaker ?? known(text, in: words)
+        // The model's own word for the kind of an entry. It was not said and claims nothing.
+        case .theme, .kind:
+            text.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .flatMap { !Self.saysNothing($0) && Words.of($0).count <= 4 && numbers.cover($0) ? $0 : nil }
+        default: known(text, in: words)
+        }
     }
 
     /// A name or a day only when it was said.
     private func known(_ text: String?, in words: Set<String>) -> String? {
         let text = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let own = Words.of(text)
-        guard !own.isEmpty, own.count <= 6, !["unknown", "none", "null"].contains(own.joined(separator: " ")), Set(own).isSubset(of: words) else { return nil }
+        guard !Self.saysNothing(text), own.count <= 6, Set(own).isSubset(of: words) else { return nil }
         return text
     }
 

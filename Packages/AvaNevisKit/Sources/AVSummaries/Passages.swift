@@ -143,10 +143,11 @@ struct QuoteFinder {
     private let passages: [Passage]
     /// Every pair of neighbouring words, with the passage of the first one.
     private let pairs: [(pair: String, passage: Int)]
+    private let words: [(word: String, passage: Int)]
 
     init(_ piece: Piece) {
         passages = piece.passages
-        let words = passages.enumerated().flatMap { index, passage in Words.of(passage.text).map { (word: $0, passage: index) } }
+        words = passages.enumerated().flatMap { index, passage in Words.of(passage.text).map { (word: $0, passage: index) } }
         pairs = zip(words, words.dropFirst()).map { ("\($0.word) \($1.word)", $0.passage) }
     }
 
@@ -177,6 +178,46 @@ struct QuoteFinder {
             if share > best?.share ?? 0 { best = Place(share: share, first: hit.element.passage, last: last) }
         }
         return best
+    }
+
+    /// The words of a quotation, when one person said exactly these, one after the other. Without the marks around them.
+    func quotation(_ quote: String) -> (text: String, place: Place)? {
+        var quote = quote.trimmingCharacters(in: Self.around)
+        // A model that copies takes the name with it.
+        if let name = Set(passages.compactMap(\.speaker)).first(where: { quote.hasPrefix("\($0):") }) {
+            quote = quote.dropFirst(name.count + 1).trimmingCharacters(in: Self.around)
+        }
+        let wanted = Words.of(quote)
+        // Two or three words are no quotation, and are found everywhere.
+        guard wanted.count >= 4, wanted.count <= words.count else { return nil }
+        for start in 0...words.count - wanted.count {
+            let part = words[start..<start + wanted.count]
+            guard part.elementsEqual(wanted, by: { $0.word == $1 }) else { continue }
+            let place = Place(share: 1, first: part.first!.passage, last: part.last!.passage)
+            if Set(passages[place.first...place.last].map(\.speaker)).count == 1 { return (quote, place) }
+        }
+        return nil
+    }
+
+    private static let around = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'“”„«»‘’"))
+
+    /// `nil` also when it goes over from one to another.
+    func speaker(of place: Place) -> String? {
+        let speakers = Set(passages[place.first...place.last].map(\.speaker))
+        return speakers.count == 1 ? speakers.first! : nil
+    }
+
+    /// The one before the place, or after it.
+    func neighbour(of place: Place, after: Bool) -> String? {
+        let index = after ? place.last + 1 : place.first - 1
+        return passages.indices.contains(index) ? passages[index].text : nil
+    }
+
+    /// Where a name of one word was said first.
+    func place(ofName name: String) -> Place? {
+        let wanted = Words.of(name)
+        guard wanted.count == 1, let found = words.first(where: { $0.word == wanted[0] }) else { return nil }
+        return Place(share: 1, first: found.passage, last: found.passage)
     }
 
     func time(of place: Place) -> TimeInterval { passages[place.first].start }

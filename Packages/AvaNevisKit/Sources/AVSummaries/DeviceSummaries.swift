@@ -13,6 +13,8 @@ import Foundation
 public actor DeviceSummaries: SummaryService {
     private struct Job {
         var token: UUID
+        /// The one that was asked for. `nil`: the one of the recording's tag.
+        var format: SummaryFormat?
         /// Of the writer the job was started with. `nil` for one that this version does not know.
         var writer: (model: any SummaryModel, tuning: SummaryTuning)?
         var task: Task<Void, Never>
@@ -111,7 +113,7 @@ public actor DeviceSummaries: SummaryService {
         guard jobs[id] == nil else { return }
         let token = UUID()
         let task = Task { await self.run(id, token) }
-        jobs[id] = Job(token: token, writer: self.writer(writer), task: task)
+        jobs[id] = Job(token: token, format: format, writer: self.writer(writer), task: task)
         set(isRecording ? .waiting(.recording) : .preparing, id, token)
     }
 
@@ -187,18 +189,20 @@ public actor DeviceSummaries: SummaryService {
 
     /// Returns why there is no summary. After a cancel the answer is not used.
     private func make(_ id: RecordingID, _ token: UUID, _ lease: inout HeavyWorkGate.Lease?) async -> SummaryFailure? {
-        guard let (model, tuning) = jobs[id]?.writer else { return .unavailable(.needsSetup) }
+        guard let job = jobs[id], let (model, tuning) = job.writer else { return .unavailable(.needsSetup) }
         var source: SummarySource
         do {
             guard let found = try await library.summarySource(for: id) else { return .unavailable(.tooLittleSpeech) }
             source = found
         } catch { return .storage(ErrorReason.text(error)) }
+        // Settled here for the whole job, whatever tag the recording gets meanwhile.
+        let tag = source.tag, format = job.format ?? SummaryFormat(tag: tag)
         var language: String
         switch await begun(source, model, tuning) {
         case .success(let begun): language = begun
         case .failure(let reason): return reason
         }
-        var work = SummaryWork(source: source, language: language, model: model, tuning: tuning, sleep: sleep)
+        var work = SummaryWork(source: source, language: language, format: format, model: model, tuning: tuning, sleep: sleep)
         // The model was asked for a piece of this work, and work of that kind was given up once.
         var wasAsked = false, hasBegunAgain = false
 
@@ -244,7 +248,7 @@ public actor DeviceSummaries: SummaryService {
                     case .success(let begun): language = begun
                     case .failure(let reason): return reason
                     }
-                    work = SummaryWork(source: source, language: language, model: model, tuning: tuning, sleep: sleep)
+                    work = SummaryWork(source: source, language: language, format: format, model: model, tuning: tuning, sleep: sleep)
                     continue
                 }
             } catch { return .storage(ErrorReason.text(error)) }
@@ -285,7 +289,7 @@ public actor DeviceSummaries: SummaryService {
         }
         do {
             try await library.saveSummary(FinishedSummary(
-                text: text, source: source, language: language, languageIsUnsure: SpokenLanguage.isUnsure(text, language: language),
+                text: text, source: source, format: format, tag: tag, language: language, languageIsUnsure: SpokenLanguage.isUnsure(text, language: language),
                 model: model.name, modelID: model.id, device: device, madeAt: now(), missing: work.missing, facts: work.facts
             ), for: id)
             return nil

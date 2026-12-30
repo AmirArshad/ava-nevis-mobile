@@ -118,26 +118,32 @@ actor DownloadedSummaryModel: SummaryModel {
 
     func tokens(in texts: [String]) async -> [Int] { (try? await engine.tokens(in: texts)) ?? texts.map(AppleSummaryModel.estimate) }
 
-    func pieceOverhead(language: String) async -> Int {
+    func pieceOverhead(language: String, as format: SummaryFormat) async -> Int {
         // The marks and the lines around the transcript take less than 80.
-        await tokens(in: AppleSummaryModel.pieceInstructions(language) + Self.form) + 80
+        await tokens(in: AppleSummaryModel.pieceInstructions(language, as: format) + Self.words(PieceForm(format))) + 80
     }
 
     /// Apple's framework tells its model the form of an answer. Here it is said in words, and the
     /// grammar lets nothing else through.
-    static let form = """
+    static func words(_ form: PieceForm) -> String {
+        let shape = form.lists.map { list in
+            "\"\(list.name)\":[{\(list.fields.map { "\"\($0.name)\":string" }.joined(separator: ","))}]"
+        } + ["\"\(PieceForm.overviewName)\":string"]
+        let lists = form.lists.map { list in
+            (["\(list.name): \(list.what), at most \(list.most)."] + [list.empty].filter { !$0.isEmpty }
+                + list.fields.filter(\.isExplained).map { "\($0.name): \($0.meaning)." }).joined(separator: " ")
+        }
+        return """
 
 
         Answer with one JSON object and nothing else, in this form:
-        {"keyPoints":[{"quote":string,"title":string,"summary":string}],"outcomes":[{"quote":string,"text":string}],"nextSteps":[{"quote":string,"text":string,"owner":string,"due":string}],"openQuestions":[{"quote":string,"text":string}],"summary":string}
+        {\(shape.joined(separator: ","))}
         A list with nothing in it is []. Never write an entry without words.
-        keyPoints: main points, at most 4. title: a few words. summary: one sentence on what was said.
-        outcomes: only what was decided or settled, at most 3. Empty if nothing was.
-        nextSteps: only what someone said they will do, at most 4. Empty if nobody did. owner: name of the person who will do it, or Unknown. due: the day or date that was said for it, or none.
-        openQuestions: only questions that were asked and got no answer, at most 2. Empty if there are none.
-        quote: the words from the transcript that say it, copied exactly as they stand there, without the name of the speaker, at most 12 words. text: one sentence.
-        summary: two or three sentences on what was said, with the facts that matter.
+        \(lists.joined(separator: "\n"))
+        quote: \(PieceForm.quote) as they stand there, without the name of the speaker, at most 12 words. text: one sentence.
+        \(PieceForm.overviewName): \(PieceForm.overview).
         """
+    }
 
     private static let strings = #"""
 
@@ -146,46 +152,47 @@ actor DownloadedSummaryModel: SummaryModel {
 
     /// A space after a colon or a comma is allowed: Gemma writes one, and without it put the colon
     /// into the words.
-    private static let grammar = #"""
-        root ::= "{\"keyPoints\":" s "[" (point ("," s point){0,3})? "]," s "\"outcomes\":" s "[" (remark ("," s remark){0,2})? "]," s "\"nextSteps\":" s "[" (step ("," s step){0,3})? "]," s "\"openQuestions\":" s "[" (remark ("," s remark)?)? "]," s "\"summary\":" s string "}"
-        s ::= " "?
-        point ::= "{\"quote\":" s string "," s "\"title\":" s string "," s "\"summary\":" s string "}"
-        remark ::= "{\"quote\":" s string "," s "\"text\":" s string "}"
-        step ::= "{\"quote\":" s string "," s "\"text\":" s string "," s "\"owner\":" s string "," s "\"due\":" s string "}"
-        """# + strings
+    static func grammar(_ form: PieceForm) -> String {
+        func name(_ name: String) -> String { #"\"\#(name)\":"# }
+        var rules: [String] = []
+        let lists = form.lists.enumerated().map { index, list in
+            rules.append("e\(index) ::= \"{" + list.fields.map { name($0.name) + "\" s string " }.joined(separator: "\",\" s \"") + "\"}\"")
+            let more = list.most > 1 ? #" ("," s e\#(index)){0,\#(list.most - 1)}"# : ""
+            return name(list.name) + "\" s \"[\" (e\(index)\(more))? \"],\" s \""
+        }
+        let root = "root ::= \"{" + lists.joined() + name(PieceForm.overviewName) + "\" s string \"}\""
+        return ([root, #"s ::= " "?"#] + rules).joined(separator: "\n") + strings
+    }
 
     private static let overviewGrammar = #"root ::= "{\"summary\":" " "? string "}""# + strings
 
-    private struct Piece: Decodable {
-        struct Point: Decodable { var quote, title, summary: String }
-        struct Remark: Decodable { var quote, text: String }
-        struct Step: Decodable { var quote, text, owner, due: String }
-        var keyPoints: [Point]
-        var outcomes: [Remark]
-        var nextSteps: [Step]
-        var openQuestions: [Remark]
-        var summary: String
+    private enum Value: Decodable {
+        case text(String), entries([[String: String]])
+
+        init(from decoder: any Decoder) throws {
+            let value = try decoder.singleValueContainer()
+            self = if let text = try? value.decode(String.self) { .text(text) } else { .entries(try value.decode([[String: String]].self)) }
+        }
     }
 
     private struct Overview: Decodable { var summary: String }
 
-    func summarize(piece: String, language: String, answerTokens: Int) async throws(SummaryModelError) -> PieceDraft {
-        let answer: Piece = try await ask(
-            system: AppleSummaryModel.pieceInstructions(language) + Self.form, user: AppleSummaryModel.piecePrompt(piece, language: language),
-            grammar: Self.grammar, answerTokens: answerTokens
+    func summarize(piece: String, language: String, as format: SummaryFormat, answerTokens: Int) async throws(SummaryModelError) -> PieceDraft {
+        let form = PieceForm(format)
+        let answer: [String: Value] = try await ask(
+            system: AppleSummaryModel.pieceInstructions(language, as: format) + Self.words(form),
+            user: AppleSummaryModel.piecePrompt(piece, language: language), grammar: Self.grammar(form), answerTokens: answerTokens
         )
-        return PieceDraft(
-            overview: answer.summary,
-            keyPoints: answer.keyPoints.map { .init(quote: $0.quote, title: $0.title, text: $0.summary) },
-            outcomes: answer.outcomes.map { .init(quote: $0.quote, text: $0.text) },
-            nextSteps: answer.nextSteps.map { .init(quote: $0.quote, text: $0.text, owner: $0.owner, due: $0.due) },
-            openQuestions: answer.openQuestions.map { .init(quote: $0.quote, text: $0.text) }
-        )
+        guard case .text(let overview)? = answer[PieceForm.overviewName] else { throw .unusable }
+        return try form.draft(overview: overview) { list throws(SummaryModelError) in
+            guard case .entries(let entries)? = answer[list.name], entries.allSatisfy({ $0.count == list.fields.count }) else { throw .unusable }
+            return entries
+        }
     }
 
-    func overview(of overviews: [String], language: String, answerTokens: Int) async throws(SummaryModelError) -> String {
+    func overview(of overviews: [String], language: String, as format: SummaryFormat, answerTokens: Int) async throws(SummaryModelError) -> String {
         let answer: Overview = try await ask(
-            system: AppleSummaryModel.overviewInstructions(language) + """
+            system: AppleSummaryModel.overviewInstructions(language, as: format) + """
 
 
             Answer with one JSON object and nothing else, in this form: {"summary":string}

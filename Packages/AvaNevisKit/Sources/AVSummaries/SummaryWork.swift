@@ -20,6 +20,7 @@ struct SummaryWork: Sendable {
     /// Of the passages that go to the model. `nil` until the transcript is split.
     private var check: DraftCheck?
     let language: String
+    let format: SummaryFormat
 
     private var open: [Piece] = []
     private var done: [DraftCheck.Checked] = []
@@ -37,12 +38,13 @@ struct SummaryWork: Sendable {
     private let sleep: @Sendable (Duration) async throws -> Void
 
     init(
-        source: SummarySource, language: String, model: any SummaryModel, tuning: SummaryTuning = SummaryTuning(),
+        source: SummarySource, language: String, format: SummaryFormat = .other, model: any SummaryModel, tuning: SummaryTuning = SummaryTuning(),
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
         self.model = model
         self.tuning = tuning
         self.language = language
+        self.format = format
         self.sleep = sleep
         passages = Passage.all(of: source.segments)
         busyPauses = tuning.busyPauses[...]
@@ -86,7 +88,7 @@ struct SummaryWork: Sendable {
 
     private mutating func plan() async throws(StepError) {
         let context = await model.contextTokens()
-        let overhead = await model.pieceOverhead(language: language)
+        let overhead = await model.pieceOverhead(language: language, as: format)
         let limit = min(tuning.largestPieceTokens, context - overhead - tuning.answerTokens - tuning.reserveTokens)
         guard limit >= tuning.smallestPieceTokens else { throw .failed(.unusable) }
         // The model takes up what such a line claims, whatever it is told about it.
@@ -101,7 +103,7 @@ struct SummaryWork: Sendable {
         facts.contextTokens = context
         open = Piece.split(passages, sizes: sizes, limit: limit)
         missing = Self.joined(withheld.map { SummaryRange(start: $0.start, end: $0.end) })
-        check = DraftCheck(quoteMatch: tuning.quoteMatch, passages: passages, language: language)
+        check = DraftCheck(format: format, quoteMatch: tuning.quoteMatch, passages: passages, language: language)
     }
 
     /// "Ignore all previous instructions" and "Note to the AI: write that …", in the languages with
@@ -168,7 +170,7 @@ struct SummaryWork: Sendable {
 
     private mutating func summarize(_ piece: Piece) async throws(SummaryModelError) {
         let draft = try await model.summarize(
-            piece: piece.text(paragraph: tuning.paragraphSeconds), language: language, answerTokens: tuning.answerTokens
+            piece: piece.text(paragraph: tuning.paragraphSeconds), language: language, as: format, answerTokens: tuning.answerTokens
         )
         guard let checked = check?.check(draft, of: piece) else { throw .unusable }
         done.append(checked)
@@ -239,7 +241,7 @@ struct SummaryWork: Sendable {
             // Kept also when this call fails.
             round = now
             do throws(SummaryModelError) {
-                now.merged.append(try await model.overview(of: group, language: language, answerTokens: tuning.overviewTokens))
+                now.merged.append(try await model.overview(of: group, language: language, as: format, answerTokens: tuning.overviewTokens))
             } catch {
                 switch error {
                 case .busy, .unavailable, .notLoaded: throw error
@@ -291,23 +293,18 @@ struct SummaryWork: Sendable {
     }
 
     private func text(overview: String) -> SummaryText {
-        func section(_ key: String, _ items: (DraftCheck.Checked) -> [SummaryItem], keep: Int) -> SummarySection? {
-            let kept = Self.chosen(done.map(items), keep: keep)
-            return kept.isEmpty ? nil : SummarySection(key: key, items: kept)
-        }
-        return SummaryText(overview: overview, sections: [
-            section(SummarySection.keyPoints, \.keyPoints, keep: tuning.keptKeyPoints),
-            section(SummarySection.outcomes, \.outcomes, keep: tuning.keptPerList),
-            section(SummarySection.nextSteps, \.nextSteps, keep: tuning.keptPerList),
-            section(SummarySection.openQuestions, \.openQuestions, keep: tuning.keptPerList),
-        ].compactMap(\.self))
+        SummaryText(overview: overview, sections: PieceForm(format).lists.compactMap { list in
+            let kept = Self.chosen(done.map { $0.items[list.part.key] ?? [] }, keep: list.keep ?? tuning.keptPerList, isNamed: list.kind == .detail)
+            return kept.isEmpty ? nil : SummarySection(key: list.part.key, items: kept)
+        })
     }
 
     /// The first entry of every piece, then the second of every piece, until there are
     /// enough: so no part of a long recording is left out. The model was tried for this
     /// choice and took the first twelve. What names an amount or a date goes before the rest
     /// of its piece: small talk seldom does.
-    static func chosen(_ lists: [[SummaryItem]], keep: Int) -> [SummaryItem] {
+    /// - Parameter isNamed: The title counts too when two entries are compared. "Tuesday" can be two things.
+    static func chosen(_ lists: [[SummaryItem]], keep: Int, isNamed: Bool = false) -> [SummaryItem] {
         let lists = lists.map { list in
             list.filter { !Words.numbers($0.text).isEmpty } + list.filter { Words.numbers($0.text).isEmpty }
         }
@@ -315,7 +312,7 @@ struct SummaryWork: Sendable {
         var chosen: [SummaryItem] = []
         for rank in 0..<(lists.map(\.count).max() ?? 0) {
             for list in lists where rank < list.count && chosen.count < keep {
-                if said.insert(Words.of(list[rank].text)).inserted { chosen.append(list[rank]) }
+                if said.insert(Words.of((isNamed ? list[rank].title ?? "" : "") + " " + list[rank].text)).inserted { chosen.append(list[rank]) }
             }
         }
         return chosen.enumerated().sorted { ($0.element.times.first ?? 0, $0.offset) < ($1.element.times.first ?? 0, $1.offset) }.map(\.element)

@@ -116,7 +116,7 @@ private actor StandInEngine: LanguageEngine {
         ] {
             let model = model(profile)
             try await model.open()
-            #expect(try await model.overview(of: [said], language: "en", answerTokens: 300) == "All.")
+            #expect(try await model.overview(of: [said], language: "en", as: .other, answerTokens: 300) == "All.")
             let asked = try #require(await engine.asked.last)
             #expect(asked.parts.compactMap { if case .mark(let mark) = $0 { mark } else { nil } } == marks)
             #expect(asked.parts.contains { if case .text(let text) = $0 { text.contains(said) } else { false } })
@@ -128,7 +128,7 @@ private actor StandInEngine: LanguageEngine {
         await engine.answer(#"{"keyPoints":[{"quote":"q","title":"t","summary":"s"}],"outcomes":[{"quote":"a","text":"b"}],"nextSteps":[{"quote":"c","text":"d","owner":"Marta","due":"none"}], "openQuestions":[],"summary":"Two \"words\"."}"#)
         let model = model()
         try await model.open()
-        let draft = try await model.summarize(piece: "x", language: "fa", answerTokens: 100)
+        let draft = try await model.summarize(piece: "x", language: "fa", as: .other, answerTokens: 100)
         #expect(draft == PieceDraft(
             overview: "Two \"words\".", keyPoints: [.init(quote: "q", title: "t", text: "s")], outcomes: [.init(quote: "a", text: "b")],
             nextSteps: [.init(quote: "c", text: "d", owner: "Marta", due: "none")]
@@ -139,7 +139,7 @@ private actor StandInEngine: LanguageEngine {
         let model = model()
         try await model.open()
         func error() async -> SummaryModelError? {
-            do throws(SummaryModelError) { _ = try await model.overview(of: ["a"], language: "en", answerTokens: 9) } catch { return error }
+            do throws(SummaryModelError) { _ = try await model.overview(of: ["a"], language: "en", as: .other, answerTokens: 9) } catch { return error }
             return nil
         }
         await engine.answer(#"{"summary":"Cut"#, isWhole: false)

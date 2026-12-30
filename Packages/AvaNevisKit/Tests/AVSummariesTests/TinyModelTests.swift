@@ -1,3 +1,5 @@
+import AVCore
+@testable import AVSummaries
 import Foundation
 import LlamaKit
 import Testing
@@ -133,6 +135,17 @@ private enum TinyModel {
 
             let cut = try await llama.answer(to: prompt, grammar: grammar, sampling: sampling, limit: 3)
             #expect(!cut.isWhole && first.text.hasPrefix(cut.text) && !cut.text.isEmpty)
+        }
+    }
+
+    /// The library takes the grammar that is made for each format.
+    @Test func theGrammarOfEveryFormat() async throws {
+        try await withModel { llama in
+            for format in SummaryFormat.allCases {
+                let form = PieceForm(format)
+                let answer = try await llama.answer(to: [.text("a")], grammar: DownloadedSummaryModel.grammar(form), sampling: sampling, limit: 60)
+                #expect(answer.text.hasPrefix("{\"\(form.lists[0].name)\":"), "\(format)")
+            }
         }
     }
 
