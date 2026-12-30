@@ -195,6 +195,8 @@ actor ScriptedPerformer: WorkPerformer {
     var hangs = false
     var failure: WorkFailure?
     var answer = WorkReadiness.ready
+    /// The question about a job has no answer until let go.
+    var holdsAnswer = false
     var isWanted = false
     var cannotRead = false
     var refusesDiscard = false
@@ -218,7 +220,8 @@ actor ScriptedPerformer: WorkPerformer {
         await desk.readinessChanged(kind)
     }
 
-    func readiness(of job: WorkTicket) -> WorkReadiness {
+    func readiness(of job: WorkTicket) async -> WorkReadiness {
+        while holdsAnswer { try? await Task.sleep(for: .microseconds(300)) }
         // Saved, and the app ended before the order file went.
         if kind != .transcription, world.state.saved.contains(where: { $0.job == job.id }) { return .saved }
         if job.origin == .automatic, kind == .speakers, !isWanted { return .notWanted }

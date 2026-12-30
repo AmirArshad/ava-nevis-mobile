@@ -56,6 +56,8 @@ final class BackgroundRun {
     let id = UUID()
     let hasGraphics: Bool
     var isAskedFor = false
+    /// Then its model has to go, or its time to pass, before it is completed.
+    var endedOffScreen = false
     /// What the person acted on since it began, and the speakers that follow from it.
     private(set) var unfinished: [WorkJobID] = []
     /// Of the unfinished ones.
@@ -64,7 +66,7 @@ final class BackgroundRun {
     /// Failed, cancelled or gone, and not done since.
     private var undone: Set<WorkJobID> = []
     private var task: (any RunTask)?
-    private var isCompleted = false
+    private(set) var isCompleted = false
     private var reported: (completed: Int, total: Int)?
     private var shown: RunActivity?
 

@@ -330,6 +330,50 @@ extension OffScreenRules {
         }
     }
 
+    /// They are known only after the end of the run that they follow from.
+    @Test(arguments: [true, false]) func speakersGoWithTheRunTheyCameFrom(hasOtherRun: Bool) async throws {
+        let launch = await launch(wantsSpeakers: true)
+        await launch.speakers.set { ($0.holdsAnswer, $0.isHeld) = (true, true) }
+        _ = await ask(.transcription, a, launch)
+        try await eventually("speakers follow") { await launch.queue.snapshot().jobs.map(\.kind) == [.speakers] }
+        try await eventually("it is granted") { system.runs.first?.isGranted == true }
+        let speakers = try #require(await launch.queue.job(.speakers, for: a))
+        system.runs[0].expire()
+        try await completed(system.runs[0])
+        if hasOtherRun {
+            await launch.transcription.set { $0.isHeld = true }
+            _ = try await granted(launch, await ask(.transcription, b, launch), 1)
+        }
+        await launch.speakers.set { $0.holdsAnswer = false }
+        try await eventually("the answer is there") { await launch.state(speakers) != .waiting(.checkingModel) }
+        if !hasOtherRun { try await launch.runs(speakers) }
+        for _ in 0..<50 { await Task.yield() }
+        #expect(system.runs.count == (hasOtherRun ? 2 : 1))
+        #expect(await launch.job(speakers)?.runsAfterLeaving == false)
+    }
+
+    enum Outside: CaseIterable { case transcription, speakers }
+
+    /// What it waits for is not in the run, so off screen it would never come to its turn.
+    @Test(arguments: Outside.allCases) func nothingIsPromisedThatWaitsForWorkOutsideTheRun(_ outside: Outside) async throws {
+        let launch = await launch(wantsSpeakers: outside == .speakers)
+        await hold(launch, true)
+        let transcription: WorkJobID
+        if outside == .transcription { transcription = await launch.transcribe(a) } else {
+            await launch.queue.add(.speakers, for: a, WorkRequest(), origin: .automatic)
+            transcription = await ask(.transcription, a, launch)
+        }
+        let summary = await ask(.summary, a, launch)
+        try await launch.runs(transcription)
+        try await eventually("the summary belongs to it") { system.runs.first?.last?.total == (outside == .speakers ? 200 : 100) }
+        #expect(await launch.job(transcription)?.runsAfterLeaving == (outside == .speakers))
+        #expect(await launch.job(summary)?.runsAfterLeaving == false)
+        // Nothing is in its way any more.
+        await launch.transcription.set { $0.isHeld = false }
+        await launch.speakers.set { $0.isHeld = false }
+        try await eventually("it may go on") { await launch.job(summary)?.runsAfterLeaving == true }
+    }
+
     /// The person acted off screen, or the system must not be asked.
     @Test func whatIsAskedForOffScreenBeginsNoRun() async throws {
         let launch = await launch()
@@ -489,6 +533,21 @@ extension OffScreenRules {
         #expect(run.completions == [false])
     }
 
+    /// The model that has to go is the one from off screen, wherever the app is by now.
+    @Test(arguments: [true, false]) func comingBackDoesNotCutTheClosingShort(itCloses: Bool) async throws {
+        let launch = await launch()
+        await launch.speakers.set { $0.isDeaf = true }
+        let (_, run) = try await away(launch, .speakers)
+        run.expire()
+        try await eventually("the time runs") { world.clock.sleepers.contains(WorkQueue.closingTime) }
+        await launch.queue.setAppActive(true)
+        for _ in 0..<50 { await Task.yield() }
+        #expect(run.completions.isEmpty)
+        if itCloses { await hold(launch, false) } else { world.clock.pass() }
+        try await completed(run)
+        #expect(run.completions == [false])
+    }
+
     @Test func aRunWithOneFailureIsNoSuccess() async throws {
         transcribed(a)
         let launch = await launch()
@@ -557,6 +616,25 @@ extension OffScreenRules {
         #expect(await launch.state(job) == .waiting(wait))
         await launch.queue.setAppActive(true)
         try await launch.isDone()
+    }
+
+    /// The system would end a task that is silent while the iPhone cools down.
+    @Test func heatEndsTheRunOnScreenToo() async throws {
+        let launch = await launch()
+        await hold(launch, true)
+        let job = await ask(.transcription, a, launch)
+        let run = try await granted(launch, job)
+        try await launch.runs(job)
+        world.isHot = true
+        try await eventually("heat is looked at") { world.clock.sleepers.contains(WorkQueue.coolingPause) }
+        world.clock.pass()
+        try await completed(run)
+        #expect(run.completions == [false])
+        await hold(launch, false)
+        try await launch.waits(job, .tooHot)
+        world.isHot = false
+        try await launch.isDone()
+        #expect(system.runs.count == 1 && world.state.saved.contains { $0.job == job })
     }
 
     @Test(arguments: [true, false]) func continueAnyway(isBeforeLeaving: Bool) async throws {
