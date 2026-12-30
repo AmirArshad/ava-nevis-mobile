@@ -66,6 +66,53 @@ import Testing
         #expect(LanguageDownloads.needed(none, table: table).isEmpty)
     }
 
+    private func leftover(_ language: String, _ script: SettingsScript, _ services: AppServices? = nil) async -> SpeechAsset? {
+        let preferences = script.preferences
+        return await AssetUse.leftover(
+            byRemoving: language, from: preferences.languages, services: services ?? script.services, preferences: preferences,
+            speech: script.dependencies.speech
+        )
+    }
+
+    @Test func anInstalledModelNoLanguageNeedsIsLeftOver() async throws {
+        let persian = try #require(TinyASRLanguage.entry(for: "fa")).model
+        let store = ScriptedModelStore(separate: [persian: .ready])
+        let script = SettingsScript(models: store)
+        for language in ["fa", "tr", "az"] { script.preferences.languages.add(language) }
+        #expect(await leftover("fa", script) == .tinyASR(persian))
+        // Not installed, shared, and not on the list.
+        #expect(await leftover("tr", script) == nil)
+        #expect(await leftover("de", script) == nil)
+        // Its files are there, and an update cannot keep them from going.
+        await store.set(.updateRequired, of: persian)
+        #expect(await leftover("fa", script) == .tinyASR(persian))
+        await store.set(.waiting(.waitingForWiFi), of: persian)
+        #expect(await leftover("fa", script) == nil)
+    }
+
+    @Test func aModelThatARecordingWaitsForIsNotLeftOver() async throws {
+        let persian = try #require(TinyASRLanguage.entry(for: "fa")).model
+        let script = SettingsScript(models: ScriptedModelStore(separate: [persian: .ready]))
+        script.preferences.languages.add("fa")
+        script.preferences.lateLanguages = ["session": TranscriptionRequest(engine: .tinyASR, language: "fa")]
+        #expect(await leftover("fa", script) == nil)
+        script.preferences.lateLanguages = ["session": TranscriptionRequest(engine: .parakeetV3)]
+        #expect(await leftover("fa", script) == .tinyASR(persian))
+
+        var waiting = sample("a")
+        waiting.transcription = .pending
+        waiting.transcriptionRequest = TranscriptionRequest(engine: .tinyASR, language: "fa")
+        func services(_ recording: Recording) -> AppServices {
+            AppServices(
+                recorder: RecorderDouble(), library: LibraryDouble([recording]), transcription: TranscriptionDouble(),
+                models: script.services.models, audioDecoder: NoAudioDecoder(), directories: .temporary()
+            )
+        }
+        #expect(await leftover("fa", script, services(waiting)) == nil)
+        waiting.transcription = .completed
+        #expect(await leftover("fa", script, services(waiting)) == .tinyASR(persian))
+    }
+
     @Test func firstLaunchKeepsNothingUntilAskedTo() {
         let script = SettingsScript()
         let model = FirstLaunchModel(preferences: script.preferences) {}

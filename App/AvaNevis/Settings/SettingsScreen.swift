@@ -163,10 +163,15 @@ private struct SettingsForm: View {
     private var models: some View {
         Section {
             NavigationLink { SpeakerSetupScreen() } label: {
-                chosenRow(
-                    String(localized: "Find speakers"), preferences.speakerModel == ModelCatalogue.speakersNemotron ? nemotron : speakers,
-                    name: SpeakerModels.name(preferences.speakerModel)
-                )
+                // Before one is chosen, the one on its way.
+                if let model = preferences.speakerModel ?? preferences.wantedSpeakerModel {
+                    chosenRow(
+                        String(localized: "Find speakers"), model == ModelCatalogue.speakersNemotron ? nemotron : speakers,
+                        name: SpeakerModels.name(model)
+                    )
+                } else {
+                    statusRow(String(localized: "Find speakers"), String(localized: "Not set up"), symbol: "arrow.down.circle")
+                }
             }
             NavigationLink { SummaryModelScreen() } label: { summaryRow }
         } header: { Text("Models").foregroundStyle(AvaTheme.secondary) } footer: {

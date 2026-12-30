@@ -45,13 +45,14 @@ public struct EngineTable: Hashable, Sendable {
     /// What the system offers Apple Speech on this device, as BCP 47 codes. `nil`: it has not
     /// said yet. Whatever depends on that has no engine until it has.
     public var apple: [String]?
-    /// Where Parakeet and Apple Speech are equally good.
-    public var preferred: EngineID
+    /// What the person chose for a language instead of the standard one. It counts only while
+    /// the engine knows the language.
+    public var chosen: [String: EngineID]
     public var tiny: [TinyASRLanguage]
 
-    public init(apple: [String]?, preferred: EngineID = .parakeetV3, tiny: [TinyASRLanguage] = TinyASRLanguage.offered) {
+    public init(apple: [String]?, chosen: [String: EngineID] = [:], tiny: [TinyASRLanguage] = TinyASRLanguage.offered) {
         self.apple = apple
-        self.preferred = preferred
+        self.chosen = chosen
         self.tiny = tiny
     }
 
@@ -61,7 +62,8 @@ public struct EngineTable: Hashable, Sendable {
         "it", "lv", "lt", "mt", "pl", "pt", "ro", "sk", "sl", "es", "sv", "ru", "uk",
     ]
     private static let appleFirst: Set<String> = ["ja", "ko", "zh", "yue"]
-    private static let either: Set<String> = ["en", "de", "fr", "it", "es", "pt"]
+    /// Parakeet and Apple Speech are equally good.
+    fileprivate static let either: Set<String> = ["en", "de", "fr", "it", "es", "pt"]
     /// What Parakeet does well by itself: only these can be found out.
     private static let detectable = either.union(["ru", "uk", "pl", "nl", "sv", "da", "hu", "hr", "ro", "mt"])
 
@@ -75,30 +77,44 @@ public struct EngineTable: Hashable, Sendable {
         return apple?.contains { Self.base($0) == base } ?? false
     }
 
-    /// `nil`: nobody takes it here.
+    /// Whether `engine` can write this language. Apple Speech: as far as the system has said.
+    public func knows(_ engine: EngineID, _ language: String) -> Bool {
+        switch engine {
+        case .parakeetV3: Self.parakeetLanguages.contains(Self.base(language))
+        case .tinyASR: TinyASRLanguage.entry(for: language, in: tiny) != nil
+        case .appleSpeech: offersApple(language)
+        default: false
+        }
+    }
+
+    /// Who takes it: the one chosen for it, else the standard one. `nil`: nobody takes it here.
     public func engine(for language: String) -> EngineID? {
+        guard let choice = chosen[language] else { return standard(for: language) }
+        // Chosen, and the system has not said yet whether it has the language: nobody else
+        // takes it meanwhile.
+        if choice == .appleSpeech, apple == nil { return nil }
+        return knows(choice, language) ? choice : standard(for: language)
+    }
+
+    /// The one the app takes by itself.
+    public func standard(for language: String) -> EngineID? {
         let base = Self.base(language)
         let system = offersApple(language)
         if Self.appleFirst.contains(base), system || apple == nil { return system ? .appleSpeech : nil }
-        if TinyASRLanguage.entry(for: language, in: tiny) != nil { return .tinyASR }
-        if Self.either.contains(base) {
-            if preferred == .appleSpeech, apple == nil { return nil }
-            return preferred == .appleSpeech && system ? .appleSpeech : .parakeetV3
-        }
-        if Self.parakeetLanguages.contains(base) { return .parakeetV3 }
+        if knows(.tinyASR, language) { return .tinyASR }
+        if knows(.parakeetV3, language) { return .parakeetV3 }
         return system ? .appleSpeech : nil
+    }
+
+    /// Everyone who knows the language, the standard one first.
+    public func engines(for language: String) -> [EngineID] {
+        let standard = standard(for: language)
+        let others = [EngineID.parakeetV3, .appleSpeech, .tinyASR].filter { $0 != standard && knows($0, language) }
+        return (standard.map { [$0] } ?? []) + others
     }
 
     /// For certain: not while the system has not said what it offers.
     public func isUnsupported(_ language: String) -> Bool { apple != nil && engine(for: language) == nil }
-
-    /// Whether another preferred engine would take one of these.
-    public func dependsOnPreference(_ languages: [String]) -> Bool {
-        guard apple != nil else { return false }
-        var other = self
-        other.preferred = preferred == .appleSpeech ? .parakeetV3 : .appleSpeech
-        return languages.contains { engine(for: $0) != other.engine(for: $0) }
-    }
 
     public func request(for language: String) -> TranscriptionRequest {
         TranscriptionRequest(engine: engine(for: language) ?? .unassigned, language: language)
@@ -114,11 +130,15 @@ public struct EngineTable: Hashable, Sendable {
         return (usual ?? languages.first).map(LanguagePick.language)
     }
 
-    public func asset(for language: String) -> SpeechAsset? {
-        switch engine(for: language) {
-        case .parakeetV3?: .parakeet
-        case .tinyASR?: TinyASRLanguage.entry(for: language, in: tiny).map { .tinyASR($0.model) }
-        case .appleSpeech?: .appleSpeech(language)
+    public func asset(for language: String) -> SpeechAsset? { engine(for: language).flatMap { asset($0, for: language) } }
+
+    /// What `engine` needs for this language. `nil` when it does not know it.
+    public func asset(_ engine: EngineID, for language: String) -> SpeechAsset? {
+        guard knows(engine, language) else { return nil }
+        return switch engine {
+        case .parakeetV3: .parakeet
+        case .tinyASR: TinyASRLanguage.entry(for: language, in: tiny).map { .tinyASR($0.model) }
+        case .appleSpeech: .appleSpeech(language)
         default: nil
         }
     }
@@ -159,10 +179,31 @@ public struct LanguageSettings: Hashable, Codable, Sendable {
 
     public private(set) var languages: [String] = []
     public private(set) var usual: String?
-    public private(set) var preferred = EngineID.parakeetV3
+    /// The engine for a language where it is not the standard one.
+    public private(set) var chosen: [String: EngineID] = [:]
     public private(set) var kept: Kept?
 
     public init() {}
+
+    private enum CodingKeys: String, CodingKey { case languages, usual, chosen, kept }
+    /// Until build 5: one engine for every language that Parakeet and Apple Speech do equally well.
+    private enum EarlierKeys: String, CodingKey { case preferred }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        languages = try values.decode([String].self, forKey: .languages)
+        usual = try values.decodeIfPresent(String.self, forKey: .usual)
+        kept = try values.decodeIfPresent(Kept.self, forKey: .kept)
+        if let stored = try values.decodeIfPresent([String: EngineID].self, forKey: .chosen) {
+            chosen = stored
+        } else if try decoder.container(keyedBy: EarlierKeys.self).decodeIfPresent(EngineID.self, forKey: .preferred) == .appleSpeech {
+            keepAppleSpeech()
+        }
+    }
+
+    private mutating func keepAppleSpeech() {
+        for language in languages where EngineTable.either.contains(EngineTable.base(language)) { chosen[language] = .appleSpeech }
+    }
 
     /// From what earlier versions stored.
     public static func reading(engine: EngineID?, language: String?, firstLaunchDone: Bool) -> LanguageSettings {
@@ -173,7 +214,7 @@ public struct LanguageSettings: Hashable, Codable, Sendable {
         settings.kept = Kept(engine: engine, language: language)
         settings.languages = language.map { [$0] } ?? []
         settings.usual = language
-        if engine == .appleSpeech { settings.preferred = .appleSpeech }
+        if engine == .appleSpeech { settings.keepAppleSpeech() }
         return settings
     }
 
@@ -183,12 +224,13 @@ public struct LanguageSettings: Hashable, Codable, Sendable {
         if usual == nil { usual = languages.first }
     }
 
-    /// The usual one stays while there are others: another has to be chosen first.
+    /// After the usual one the next in the list takes over. The language's own choice goes too.
     public mutating func remove(_ language: String) {
-        guard language != usual || languages.count == 1 else { return }
+        guard let index = languages.firstIndex(of: language) else { return }
         kept = nil
-        languages.removeAll { $0 == language }
-        if languages.isEmpty { usual = nil }
+        languages.remove(at: index)
+        chosen[language] = nil
+        if usual == language { usual = index < languages.count ? languages[index] : languages.first }
     }
 
     public mutating func setUsual(_ language: String) {
@@ -197,9 +239,35 @@ public struct LanguageSettings: Hashable, Codable, Sendable {
         usual = language
     }
 
-    public mutating func setPreferred(_ engine: EngineID) {
+    /// Another engine for one language. The standard one is no choice of its own: the language
+    /// follows the app again. One that does not know the language changes nothing.
+    public mutating func choose(_ engine: EngineID, for language: String, table: EngineTable) {
+        guard languages.contains(language), table.knows(engine, language) else { return }
         kept = nil
-        preferred = engine
+        chosen[language] = engine == table.standard(for: language) ? nil : engine
+    }
+
+    /// Each download once: what the languages need, or what an earlier choice goes on with.
+    public func downloads(_ table: EngineTable) -> [(asset: SpeechAsset, languages: [String])] {
+        guard let kept else { return own(table).downloads(for: languages) }
+        guard let engine = kept.engine, let asset = TranscriptionRequest(engine: engine, language: kept.language).asset else { return [] }
+        return [(asset, kept.language.map { [$0] } ?? [])]
+    }
+
+    /// What `language` needs and no other language would after it is gone. The packs of two
+    /// languages from Apple can be the same one: only the system knows that.
+    public func freed(byRemoving language: String, table: EngineTable) -> SpeechAsset? {
+        guard languages.contains(language),
+              let asset = downloads(table).first(where: { $0.languages.contains(language) })?.asset else { return nil }
+        var after = self
+        after.remove(language)
+        return after.downloads(table).contains { $0.asset == asset } ? nil : asset
+    }
+
+    private func own(_ table: EngineTable) -> EngineTable {
+        var own = table
+        own.chosen = chosen
+        return own
     }
 
     /// What a new recording starts on. `nil`: nothing is chosen.

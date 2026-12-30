@@ -552,7 +552,7 @@ final class ModelSetupModel {
             do {
                 try await setup.remove(model)
                 if removal.resetsChoice {
-                    if writesSummaries { ModelChoices.choose(.apple, preferences) } else { ModelChoices.chooseSpeakers(Self.speakers, preferences) }
+                    if writesSummaries { ModelChoices.choose(.apple, preferences) } else { ModelChoices.chooseSpeakers(nil, preferences) }
                 }
                 // Setting them up again is a new start, with the switch on.
                 if model == Self.speakers { preferences.findsSpeakersAutomatically = true }

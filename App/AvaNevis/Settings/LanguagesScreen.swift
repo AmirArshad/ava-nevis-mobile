@@ -20,20 +20,6 @@ struct LanguagesScreen: View {
                     facts: [startLine, keptLine(table)].compactMap(\.self)
                 )
                 downloads(table)
-                if table.dependsOnPreference(preferences.languages.languages) {
-                    Section {
-                        Picker("Preferred engine", selection: Binding {
-                            preferences.languages.preferred
-                        } set: {
-                            preferences.languages.setPreferred($0)
-                        }) {
-                            Text(verbatim: LanguageNames.engine(.parakeetV3)).tag(EngineID.parakeetV3)
-                            Text(verbatim: LanguageNames.engine(.appleSpeech)).tag(EngineID.appleSpeech)
-                        }
-                    } footer: {
-                        Text("Used when a language can use either engine.").foregroundStyle(AvaTheme.secondary)
-                    }
-                }
             }
             .listRowBackground(AvaTheme.surface)
         }
@@ -106,9 +92,7 @@ enum LanguageDownloads {
     /// with.
     @MainActor
     static func needed(_ settings: LanguageSettings, table: EngineTable) -> [(asset: SpeechAsset, languages: [String])] {
-        guard let kept = settings.kept else { return table.downloads(for: settings.languages) }
-        guard let engine = kept.engine, let asset = TranscriptionRequest(engine: engine, language: kept.language).asset else { return [] }
-        return [(asset, kept.language.map { [$0] } ?? [])]
+        settings.downloads(table)
     }
 
     /// Apple's packs that the app has claimed, also before the languages could be chosen,

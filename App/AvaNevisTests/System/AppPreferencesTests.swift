@@ -1,4 +1,5 @@
 import AVCore
+import AVModels
 import Foundation
 import Testing
 @testable import AvaNevis
@@ -20,6 +21,7 @@ import Testing
             #expect(fresh.includeRecordingsInDeviceBackup == nil)
             #expect(fresh.languages == LanguageSettings())
             #expect(fresh.transcriptionRequest == nil)
+            #expect(fresh.speakerModel == nil && !fresh.hasEarlierSpeakerDefault)
         }
     }
 
@@ -30,7 +32,9 @@ import Testing
             first.includeRecordingsInDeviceBackup = false
             first.recordingReminderSeen = true
             first.languages.add("fa")
-            first.languages.setPreferred(.appleSpeech)
+            first.languages.add("de")
+            first.languages.choose(.appleSpeech, for: "de", table: EngineTable(apple: ["de-DE"]))
+            first.speakerModel = ModelCatalogue.speakersNemotron
             first.recordAudioOnly = true
             first.appLockEnabled = true
             first.allowCellularModelDownloads = true
@@ -41,14 +45,18 @@ import Testing
             #expect(second.appLockEnabled && second.allowCellularModelDownloads)
             #expect(second.includeRecordingsInDeviceBackup == false)
             #expect(second.lateTags == ["session": "call", "other": ""])
-            #expect(second.languages.languages == ["fa"] && second.languages.usual == "fa")
-            #expect(second.languages.preferred == .appleSpeech)
+            #expect(second.languages.languages == ["fa", "de"] && second.languages.usual == "fa")
+            #expect(second.languages.chosen == ["de": .appleSpeech])
+            #expect(second.speakerModel == ModelCatalogue.speakersNemotron)
 
             second.includeRecordingsInDeviceBackup = nil
             second.languages.remove("fa")
+            second.languages.remove("de")
+            second.speakerModel = nil
             let third = AppPreferences(defaults: defaults)
             #expect(third.includeRecordingsInDeviceBackup == nil)
             #expect(third.languages.languages.isEmpty && third.languages.usual == nil)
+            #expect(third.speakerModel == nil && !third.hasEarlierSpeakerDefault)
         }
     }
 
@@ -64,6 +72,44 @@ import Testing
         }
     }
 
+    /// Exactly what build 5 stored.
+    @Test func thePreferredEngineOfBuild5GoesOnForItsLanguages() {
+        withDefaults { defaults, _ in
+            defaults.set(true, forKey: "firstLaunchDone")
+            defaults.set(["de-DE", "ja-JP"], forKey: "systemSpeechLanguages")
+            defaults.set(Data(#"{"languages":["de","fa"],"preferred":"apple-speech","usual":"de"}"#.utf8), forKey: "languageSettings")
+            let read = AppPreferences(defaults: defaults)
+            #expect(read.transcriptionRequest == TranscriptionRequest(engine: .appleSpeech, language: "de"))
+            #expect(read.request(for: .language("fa")) == TranscriptionRequest(engine: .tinyASR, language: "fa"))
+        }
+    }
+
+    /// In build 5 nobody had to choose Community-1, so nothing was stored about it.
+    @Test(arguments: [
+        (nil, ModelSetupState.ready, ModelCatalogue.speakers), (nil, .updateRequired, ModelCatalogue.speakers), (nil, .notInstalled, nil),
+        (ModelCatalogue.speakers, .ready, ModelCatalogue.speakers), (ModelCatalogue.speakers, .notInstalled, nil),
+        (ModelCatalogue.speakersNemotron, .ready, ModelCatalogue.speakersNemotron),
+    ] as [(ModelID?, ModelSetupState, ModelID?)])
+    func theSpeakerModelOfBuild5Stays(stored: ModelID?, state: ModelSetupState, expected: ModelID?) async {
+        let suite = "PreferencesTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "firstLaunchDone")
+        defaults.set(stored?.rawValue, forKey: "speakerModel")
+        let store = ScriptedModelStore(separate: [ModelCatalogue.speakers: .waiting(.waitingForWiFi), ModelCatalogue.speakersNemotron: .ready])
+        await ModelChoices.adopt(AppPreferences(defaults: defaults), models: store)
+        // Nothing is settled while the files are on their way.
+        #expect(AppPreferences(defaults: defaults).speakerModel == stored)
+        await store.set(state, of: ModelCatalogue.speakers)
+        await ModelChoices.adopt(AppPreferences(defaults: defaults), models: store)
+        #expect(AppPreferences(defaults: defaults).speakerModel == expected)
+        // Installed later without having been chosen: nobody's choice.
+        await store.set(.ready, of: ModelCatalogue.speakers)
+        let next = AppPreferences(defaults: defaults)
+        await ModelChoices.adopt(next, models: store)
+        #expect(next.speakerModel == expected)
+    }
+
     @Test func theSpeakerSwitchIsOnUntilSwitchedOffAndStaysOff() {
         withDefaults { defaults, _ in
             let first = AppPreferences(defaults: defaults)
@@ -77,7 +123,7 @@ import Testing
         actor Service: SpeakerService {
             private(set) var heard: [Bool] = []
             func setAutomatic(_ isOn: Bool) { heard.append(isOn) }
-            func setModel(_ model: ModelID) {}
+            func setModel(_ model: ModelID?) {}
             func availability() -> SpeakerAvailability { .ready }
             func start(_ id: RecordingID, _ request: SpeakerRequest) {}
             func transcriptWasSaved(for id: RecordingID) {}

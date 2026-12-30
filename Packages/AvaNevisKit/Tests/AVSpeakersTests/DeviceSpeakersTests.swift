@@ -9,8 +9,20 @@ import Testing
     private let engine = StandInEngine(), second = StandInEngine(model: "second"), library = StandInLibrary(), gate = HeavyWorkGate()
     private let service: DeviceSpeakers
 
-    init() {
+    init() async {
         service = DeviceSpeakers(library: library, gate: gate, engines: [DownloadedEngine.communityOne: engine, DownloadedEngine.nemotron: second], device: SummaryDevice(model: "m", name: "iPhone", osVersion: "", appVersion: ""))
+        await service.setModel(DownloadedEngine.communityOne)
+    }
+
+    @Test func withoutAChosenModelNothingIsFound() async {
+        await service.setModel(nil)
+        #expect(await service.availability() == .needsSetup)
+        await service.transcriptWasSaved(for: id)
+        #expect(await service.jobState(for: id) == nil)
+        await service.start(id, SpeakerRequest())
+        await reaches(.failed(.needsSetup))
+        #expect(await library.saved.isEmpty)
+        #expect(await engine.asked.isEmpty)
     }
 
     private func reaches(_ state: SpeakerJobState?) async {

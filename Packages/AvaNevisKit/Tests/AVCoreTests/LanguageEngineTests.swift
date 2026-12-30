@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import AVCore
 
@@ -7,8 +8,8 @@ private let tiny = [
     TinyASRLanguage("fa", model: "fa"), TinyASRLanguage("el", model: "el"), TinyASRLanguage("cs", model: "cs-sk"),
     TinyASRLanguage("sk", model: "cs-sk"), TinyASRLanguage("ja", model: "ja"),
 ]
-private func table(_ preferred: EngineID = .parakeetV3, apple list: [String]? = apple) -> EngineTable {
-    EngineTable(apple: list, preferred: preferred, tiny: tiny)
+private func table(_ chosen: [String: EngineID] = [:], apple list: [String]? = apple) -> EngineTable {
+    EngineTable(apple: list, chosen: chosen, tiny: tiny)
 }
 
 @Suite struct EngineTableTests {
@@ -21,12 +22,35 @@ private func table(_ preferred: EngineID = .parakeetV3, apple list: [String]? = 
         #expect(table().request(for: language) == TranscriptionRequest(engine: engine, language: language))
     }
 
-    @Test func appleTiesFollowThePerson() {
-        #expect(table(.appleSpeech).engine(for: "de") == .appleSpeech)
-        // Only where the system has the language.
-        #expect(table(.appleSpeech).engine(for: "it") == .parakeetV3)
-        #expect(table(.appleSpeech).engine(for: "ru") == .parakeetV3)
-        #expect(table(.appleSpeech).engine(for: "fa") == .tinyASR)
+    @Test func aChosenModelTakesItsLanguageAndNoOther() {
+        let table = table(["de": .appleSpeech, "cs": .parakeetV3])
+        #expect(table.engine(for: "de") == .appleSpeech && table.engine(for: "en") == .parakeetV3)
+        #expect(table.engine(for: "cs") == .parakeetV3 && table.engine(for: "sk") == .tinyASR)
+        // What the app would take is still known.
+        #expect(table.standard(for: "de") == .parakeetV3 && table.standard(for: "cs") == .tinyASR)
+        #expect(table.asset(for: "cs") == .parakeet && table.asset(for: "de") == .appleSpeech("de"))
+    }
+
+    /// The system can lose a language, and a list of files can change.
+    @Test func aChosenModelCountsOnlyWhileItKnowsTheLanguage() {
+        #expect(table(["it": .appleSpeech]).engine(for: "it") == .parakeetV3)
+        #expect(table(["fa": .parakeetV3]).engine(for: "fa") == .tinyASR)
+        #expect(table(["ru": .tinyASR]).engine(for: "ru") == .parakeetV3)
+        #expect(table(["fa": .unassigned]).engine(for: "fa") == .tinyASR)
+    }
+
+    @Test func theModelsForALanguageStartWithTheOneTheAppWouldTake() {
+        #expect(table().engines(for: "de") == [.parakeetV3, .appleSpeech])
+        #expect(table().engines(for: "cs") == [.tinyASR, .parakeetV3, .appleSpeech])
+        #expect(table().engines(for: "ja") == [.appleSpeech, .tinyASR])
+        #expect(table().engines(for: "fa") == [.tinyASR])
+        #expect(table().engines(for: "it") == [.parakeetV3])
+        #expect(table().engines(for: "xx").isEmpty)
+        // A choice changes what is used, not the list.
+        #expect(table(["de": .appleSpeech]).engines(for: "de") == [.parakeetV3, .appleSpeech])
+        #expect(table(apple: nil).engines(for: "de") == [.parakeetV3])
+        #expect(table().asset(.parakeetV3, for: "cs") == .parakeet)
+        #expect(table().asset(.parakeetV3, for: "fa") == nil)
     }
 
     @Test func withoutAppleTheNextEngineTakesIt() {
@@ -38,10 +62,10 @@ private func table(_ preferred: EngineID = .parakeetV3, apple list: [String]? = 
     /// No other engine in silence, and no "not supported", while the system has not answered.
     @Test func whatDependsOnTheSystemWaitsForItsAnswer() {
         #expect(table(apple: nil).engine(for: "ja") == nil)
-        #expect(table(.appleSpeech, apple: nil).engine(for: "en") == nil)
+        #expect(table(["en": .appleSpeech], apple: nil).engine(for: "en") == nil)
         #expect(table(apple: nil).engine(for: "en") == .parakeetV3)
-        #expect(table(.appleSpeech, apple: nil).engine(for: "fa") == .tinyASR)
-        #expect(table(.appleSpeech, apple: nil).start(["en"], usual: "en") == .language("en"))
+        #expect(table(["en": .appleSpeech], apple: nil).engine(for: "fa") == .tinyASR)
+        #expect(table(["en": .appleSpeech], apple: nil).start(["en"], usual: "en") == .language("en"))
         #expect(!table(apple: nil).isUnsupported("nb"))
         #expect(table(apple: []).isUnsupported("nb"))
         #expect(!table().isUnsupported("nb"))
@@ -52,19 +76,8 @@ private func table(_ preferred: EngineID = .parakeetV3, apple list: [String]? = 
         #expect(table().start(["en"], usual: "en") == .automatic)
         #expect(table().start(["en", "el"], usual: "en") == .language("en"))
         #expect(table().start(["cs"], usual: "cs") == .language("cs"))
-        #expect(table(.appleSpeech).start(["en", "ru"], usual: "ru") == .language("ru"))
+        #expect(table(["en": .appleSpeech]).start(["en", "ru"], usual: "ru") == .language("ru"))
         #expect(table().start([], usual: nil) == nil)
-    }
-
-    /// The page offers the preferred engine only then.
-    @Test func thePreferenceMattersOnlyWhereItChangesAnEngine() {
-        let table = EngineTable(apple: ["de-DE", "ja-JP"])
-        #expect(table.dependsOnPreference(["fa", "de"]))
-        #expect(EngineTable(apple: ["de-DE"], preferred: .appleSpeech).dependsOnPreference(["de"]))
-        #expect(!table.dependsOnPreference([]))
-        // Persian, Japanese, and French where Apple does not have it.
-        #expect(!table.dependsOnPreference(["fa", "ja", "fr"]))
-        #expect(!EngineTable(apple: nil).dependsOnPreference(["de"]))
     }
 
     @Test func eachDownloadIsListedOnce() {
@@ -116,10 +129,59 @@ private func table(_ preferred: EngineID = .parakeetV3, apple list: [String]? = 
         #expect(settings.valid(.language("ja"), table()) == .language("ja"))
     }
 
-    @Test func aSavedAppleEngineIsThePreferredOne() {
-        let settings = LanguageSettings.reading(engine: .appleSpeech, language: "de-DE", firstLaunchDone: true)
-        #expect(settings.preferred == .appleSpeech)
-        #expect(settings.request(for: nil, table: table(.appleSpeech)) == TranscriptionRequest(engine: .appleSpeech, language: "de-DE"))
+    @Test func aSavedAppleEngineStaysWithItsLanguage() {
+        var settings = LanguageSettings.reading(engine: .appleSpeech, language: "de-DE", firstLaunchDone: true)
+        #expect(settings.request(for: nil, table: table(settings.chosen)) == TranscriptionRequest(engine: .appleSpeech, language: "de-DE"))
+        settings.add("en")
+        #expect(settings.kept == nil && settings.chosen == ["de-DE": .appleSpeech])
+        #expect(table(settings.chosen).engine(for: "de-DE") == .appleSpeech)
+        #expect(table(settings.chosen).engine(for: "en") == .parakeetV3)
+    }
+
+    /// Exactly what build 5 wrote.
+    @Test func thePreferredEngineOfBuild5BecomesAChoiceForTheLanguagesItTook() throws {
+        func read(_ json: String) throws -> LanguageSettings { try JSONDecoder().decode(LanguageSettings.self, from: Data(json.utf8)) }
+        let settings = try read(#"{"languages":["fa","de","en-GB","ru","ja"],"usual":"de","preferred":"apple-speech"}"#)
+        #expect(settings.languages == ["fa", "de", "en-GB", "ru", "ja"] && settings.usual == "de" && settings.kept == nil)
+        #expect(settings.chosen == ["de": .appleSpeech, "en-GB": .appleSpeech])
+        #expect(table(settings.chosen, apple: ["en-GB"]).engine(for: "de") == .parakeetV3)
+
+        #expect(try read(#"{"languages":["de"],"usual":"de","preferred":"parakeet-v3"}"#).chosen.isEmpty)
+        let kept = try read(#"{"languages":["fa"],"usual":"fa","preferred":"parakeet-v3","kept":{"engine":"parakeet-v3","language":"fa"}}"#)
+        #expect(kept.kept == LanguageSettings.Kept(engine: .parakeetV3, language: "fa"))
+        // Written by this version, a choice taken back stays taken back.
+        var next = settings
+        next.choose(.parakeetV3, for: "de", table: table())
+        let again = try JSONDecoder().decode(LanguageSettings.self, from: JSONEncoder().encode(next))
+        #expect(again == next && again.chosen == ["en-GB": .appleSpeech])
+    }
+
+    @Test func aModelIsChosenForOneLanguage() {
+        var settings = LanguageSettings()
+        settings.add("de")
+        settings.add("fa")
+        settings.choose(.appleSpeech, for: "de", table: table())
+        #expect(settings.chosen == ["de": .appleSpeech])
+        // One that does not know the language, and a language that is not on the list.
+        settings.choose(.parakeetV3, for: "fa", table: table())
+        settings.choose(.appleSpeech, for: "en", table: table())
+        #expect(settings.chosen == ["de": .appleSpeech])
+        // The one the app takes anyway is no choice, so that it follows the app again.
+        settings.choose(.parakeetV3, for: "de", table: table())
+        #expect(settings.chosen.isEmpty)
+        settings.choose(.appleSpeech, for: "de", table: table())
+        settings.remove("de")
+        #expect(settings.chosen.isEmpty)
+    }
+
+    /// Looking at a model is no edit; one that changes nothing leaves "no engine" as it is.
+    @Test func choosingAModelEndsTheOldChoice() {
+        var settings = LanguageSettings.reading(engine: nil, language: "de", firstLaunchDone: true)
+        settings.choose(.tinyASR, for: "de", table: table())
+        #expect(settings.kept != nil)
+        settings.choose(.parakeetV3, for: "de", table: table())
+        #expect(settings.kept == nil && settings.chosen.isEmpty)
+        #expect(settings.request(for: .language("de"), table: table())?.engine == .parakeetV3)
     }
 
     @Test func noEngineStaysUntilTheLanguagesAreEdited() {
@@ -138,18 +200,45 @@ private func table(_ preferred: EngineID = .parakeetV3, apple list: [String]? = 
         #expect(settings.request(for: nil, table: table()) == TranscriptionRequest(engine: .tinyASR, language: "fa"))
     }
 
-    @Test func theUsualOneNeedsASuccessorBeforeItGoes() {
+    @Test func theNextLanguageTakesOverAsTheUsualOne() {
         var settings = LanguageSettings()
-        settings.add("en")
-        settings.add("de")
-        settings.add("de")
-        #expect(settings.languages == ["en", "de"])
+        for language in ["en", "de", "de", "fa"] { settings.add(language) }
+        #expect(settings.languages == ["en", "de", "fa"])
         settings.remove("en")
-        #expect(settings.languages == ["en", "de"])
-        settings.setUsual("de")
-        settings.remove("en")
-        #expect(settings.languages == ["de"])
+        #expect(settings.languages == ["de", "fa"] && settings.usual == "de")
+        settings.setUsual("fa")
+        settings.remove("xx")
+        settings.remove("fa")
+        // It was the last of the list.
+        #expect(settings.languages == ["de"] && settings.usual == "de")
         settings.remove("de")
         #expect(settings.languages.isEmpty && settings.usual == nil)
+    }
+
+    @Test func aModelIsFreeOnceNoLanguageNeedsIt() {
+        var settings = LanguageSettings()
+        for language in ["cs", "sk", "en", "ru", "fa", "ja", "xx"] { settings.add(language) }
+        func freed(_ language: String) -> SpeechAsset? { settings.freed(byRemoving: language, table: table()) }
+        // Shared with another language.
+        #expect(freed("cs") == nil && freed("en") == nil)
+        #expect(freed("fa") == .tinyASR(ModelID(rawValue: "tinyasr-fa")))
+        #expect(freed("ja") == .appleSpeech("ja"))
+        #expect(freed("xx") == nil)
+        settings.remove("sk")
+        #expect(freed("cs") == .tinyASR(ModelID(rawValue: "tinyasr-cs-sk")))
+        // By the model chosen for it, not by the one the app would take.
+        settings.choose(.parakeetV3, for: "cs", table: table())
+        #expect(freed("cs") == nil)
+        settings.remove("en")
+        settings.choose(.appleSpeech, for: "cs", table: table())
+        #expect(freed("ru") == .parakeet)
+        #expect(freed("pl") == nil)
+    }
+
+    @Test func anOldChoiceNeedsItsOwnModel() {
+        let settings = LanguageSettings.reading(engine: .parakeetV3, language: "fa", firstLaunchDone: true)
+        #expect(settings.downloads(table()).map(\.asset) == [.parakeet])
+        #expect(settings.freed(byRemoving: "fa", table: table()) == .parakeet)
+        #expect(LanguageSettings.reading(engine: nil, language: "fa", firstLaunchDone: true).freed(byRemoving: "fa", table: table()) == nil)
     }
 }

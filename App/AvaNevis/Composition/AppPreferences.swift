@@ -26,6 +26,7 @@ final class AppPreferences {
         static let speakerOfferDismissed = "speakerOfferDismissed"
         static let speakersAutomatic = "findSpeakersAutomatically"
         static let speakerModel = "speakerModel"
+        static let speakerChoiceSettled = "speakerChoiceSettled"
         static let summaryWriter = "summaryWriter"
         static let wantedSpeakerModel = "wantedSpeakerModel"
         static let wantedSummaryModel = "wantedSummaryModel"
@@ -74,8 +75,22 @@ final class AppPreferences {
     /// With the models set up, speakers are found after each new transcript. On until switched off.
     var findsSpeakersAutomatically: Bool { didSet { defaults.set(findsSpeakersAutomatically, forKey: Key.speakersAutomatic) } }
 
-    /// The model that finds speakers.
-    var speakerModel: ModelID { didSet { defaults.set(speakerModel.rawValue, forKey: Key.speakerModel) } }
+    /// The model that finds speakers. `nil`: nobody has chosen one yet.
+    var speakerModel: ModelID? {
+        didSet {
+            defaults.set(speakerModel?.rawValue, forKey: Key.speakerModel)
+            settleSpeakerChoice()
+        }
+    }
+
+    /// Until build 5 Community-1 was the model without anybody having chosen it. Whether this
+    /// person has it is known once its files were looked at (`ModelChoices.adopt`).
+    @ObservationIgnored private(set) var hasEarlierSpeakerDefault: Bool
+
+    private func settleSpeakerChoice() {
+        hasEarlierSpeakerDefault = false
+        defaults.set(true, forKey: Key.speakerChoiceSettled)
+    }
 
     /// The model that writes summaries.
     var summaryWriter: SummaryWriter { didSet { defaults.set(summaryWriter.stored, forKey: Key.summaryWriter) } }
@@ -103,7 +118,10 @@ final class AppPreferences {
         allowCellularModelDownloads = defaults.bool(forKey: Key.cellularDownloads)
         speakerOfferDismissed = defaults.bool(forKey: Key.speakerOfferDismissed)
         findsSpeakersAutomatically = defaults.object(forKey: Key.speakersAutomatic) as? Bool ?? true
-        speakerModel = defaults.string(forKey: Key.speakerModel).map(ModelID.init(rawValue:)) ?? ModelCatalogue.speakers
+        let speakers = defaults.string(forKey: Key.speakerModel).map(ModelID.init(rawValue:))
+        speakerModel = speakers
+        hasEarlierSpeakerDefault = defaults.bool(forKey: Key.firstLaunchDone) && !defaults.bool(forKey: Key.speakerChoiceSettled)
+            && (speakers == nil || speakers == ModelCatalogue.speakers)
         summaryWriter = SummaryWriter(stored: defaults.string(forKey: Key.summaryWriter))
         wantedSpeakerModel = defaults.string(forKey: Key.wantedSpeakerModel).map(ModelID.init(rawValue:))
         wantedSummaryModel = defaults.string(forKey: Key.wantedSummaryModel).map(ModelID.init(rawValue:))
@@ -122,6 +140,7 @@ final class AppPreferences {
             // Once: somebody who skips first launch today has not said "no engine".
             save(languages, as: Key.languageSettings)
         }
+        if !hasEarlierSpeakerDefault { settleSpeakerChoice() }
     }
 
     private func save(_ value: some Encodable, as key: String) {
@@ -142,7 +161,7 @@ final class AppPreferences {
         for await model in Observations({ self.speakerModel }) { await service.setModel(model) }
     }
 
-    var table: EngineTable { EngineTable(apple: systemLanguages, preferred: languages.preferred) }
+    var table: EngineTable { EngineTable(apple: systemLanguages, chosen: languages.chosen) }
 
     /// Call when a screen about languages appears. The last known list stays when the system
     /// names no language: that can pass, and only a device without Apple Speech has none.

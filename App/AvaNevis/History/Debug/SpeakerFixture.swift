@@ -135,7 +135,7 @@ actor SpeakerFixture: SpeakerService {
         }
     }
     func setAutomatic(_ isOn: Bool) async {}
-    func setModel(_ model: ModelID) async {}
+    func setModel(_ model: ModelID?) async {}
     func transcriptWasSaved(for id: RecordingID) {}
     func cancel(_ id: RecordingID) {
         work?.cancel()

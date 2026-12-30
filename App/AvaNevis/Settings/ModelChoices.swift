@@ -104,7 +104,7 @@ struct ModelRemoval: Hashable {
         if model == ModelCatalogue.speakersNemotron {
             guard isChosen else { return ModelRemoval() }
             if hasOtherChoice { return ModelRemoval(blocked: String(localized: "Choose Community-1 before removing Nemotron 3.")) }
-            return ModelRemoval(note: String(localized: "Finding speakers goes back to Community-1."), resetsChoice: true)
+            return ModelRemoval(resetsChoice: true)
         }
         if model == ModelCatalogue.speakers {
             switch nemotron {
@@ -114,6 +114,7 @@ struct ModelRemoval: Hashable {
                 break
             }
             if isNemotronChosen { return ModelRemoval(blocked: String(localized: "Nemotron 3 is chosen and needs Community-1. Choose Community-1 first.")) }
+            return ModelRemoval(resetsChoice: isChosen)
         }
         return ModelRemoval()
     }
@@ -157,9 +158,27 @@ enum ModelChoices {
            preferences.wantedSummaryModel == wanted {
             choose(.downloaded(wanted), preferences)
         }
+        await keepEarlierSpeakerDefault(preferences, models: models)
         if let wanted = preferences.wantedSpeakerModel {
             for id in SpeakerModels.needed(for: wanted) where await !models.state(of: id).isUsable { return }
             if preferences.wantedSpeakerModel == wanted { chooseSpeakers(wanted, preferences) }
+        }
+    }
+
+    /// Whoever has Community-1 from when it was the standard one keeps it, and whoever does
+    /// not has no model chosen. While its files are on their way the question stays open.
+    @MainActor
+    private static func keepEarlierSpeakerDefault(_ preferences: AppPreferences, models: any ModelSetupService) async {
+        guard preferences.hasEarlierSpeakerDefault else { return }
+        let state = await models.state(of: ModelCatalogue.speakers)
+        guard preferences.hasEarlierSpeakerDefault else { return }
+        switch state {
+        case .ready, .preparing, .updateRequired, .failed(code: ModelSetupPresentation.removeFailedCode, _):
+            preferences.speakerModel = ModelCatalogue.speakers
+        case .notInstalled, .failed:
+            preferences.speakerModel = nil
+        case .waiting, .downloading, .verifying, .removing:
+            break
         }
     }
 
@@ -179,7 +198,7 @@ enum ModelChoices {
     }
 
     @MainActor
-    static func chooseSpeakers(_ model: ModelID, _ preferences: AppPreferences) {
+    static func chooseSpeakers(_ model: ModelID?, _ preferences: AppPreferences) {
         preferences.speakerModel = model
         preferences.wantedSpeakerModel = nil
     }

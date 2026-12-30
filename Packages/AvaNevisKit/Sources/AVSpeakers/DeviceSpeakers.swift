@@ -23,7 +23,8 @@ public actor DeviceSpeakers: SpeakerService {
     private let library: any SpeakerLibrary
     private let gate: HeavyWorkGate
     private let engines: [ModelID: any SpeakerEngine]
-    private var chosen = DownloadedEngine.communityOne
+    /// `nil` until the app has said which.
+    private var chosen: ModelID?
     private let device: SummaryDevice
     private let now: @Sendable () -> Date
     private let updates = Broadcaster<SpeakerJobUpdate>()
@@ -61,20 +62,20 @@ public actor DeviceSpeakers: SpeakerService {
     public func availability() async -> SpeakerAvailability {
         while true {
             let asked = chosen
-            let isReady = await engines[asked]?.isReady() == true
+            let isReady = await engine(asked)?.isReady() == true
             // Another one can have been chosen meanwhile, and this is no answer about that.
             if asked == chosen { return isReady ? .ready : .needsSetup }
         }
     }
 
-    public func start(_ id: RecordingID, _ request: SpeakerRequest) { start(id, request, with: engines[chosen], isAutomatic: false) }
+    public func start(_ id: RecordingID, _ request: SpeakerRequest) { start(id, request, with: engine(chosen), isAutomatic: false) }
 
     public func transcriptWasSaved(for id: RecordingID) async {
         // A failure of an earlier transcript says nothing about this one.
         if jobs[id] == nil, states[id] != nil { clear(id) }
         guard jobs[id] == nil, let speakers = try? await library.speakers(for: id), speakers.speakers.isEmpty, speakers.result == nil, !speakers.lines.isEmpty,
               // Last, so that the choice cannot change between this answer and the start.
-              await availability() == .ready, startsByItself, let engine = engines[chosen]
+              await availability() == .ready, startsByItself, let engine = engine(chosen)
         else { return }
         start(id, SpeakerRequest(), with: engine, isAutomatic: true)
     }
@@ -85,7 +86,9 @@ public actor DeviceSpeakers: SpeakerService {
         for (id, job) in jobs where job.isAutomatic { if case .waiting? = states[id] { cancel(id) } }
     }
 
-    public func setModel(_ model: ModelID) { chosen = model }
+    public func setModel(_ model: ModelID?) { chosen = model }
+
+    private func engine(_ model: ModelID?) -> (any SpeakerEngine)? { model.flatMap { engines[$0] } }
 
     private func start(_ id: RecordingID, _ request: SpeakerRequest, with engine: (any SpeakerEngine)?, isAutomatic: Bool) {
         guard jobs[id] == nil else { return }

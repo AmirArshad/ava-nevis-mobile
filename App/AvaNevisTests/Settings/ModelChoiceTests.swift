@@ -118,7 +118,7 @@ private let nemotron = ModelCatalogue.speakersNemotron
         let setup = await model(nemotron)
         await setup.perform(.download)
         #expect(await store.installed == [community])
-        #expect(preferences.speakerModel == community)
+        #expect(preferences.speakerModel == nil)
     }
 
     @Test func theDependencyStaysWhileItIsNeeded() async {
@@ -178,7 +178,18 @@ private let nemotron = ModelCatalogue.speakersNemotron
         #expect(setup.removalMessage.contains(ModelSetupPresentation.bytes(own)))
         await setup.perform(.remove)
         #expect(await store.removed == [nemotron])
+        #expect(preferences.speakerModel == nil)
+    }
+
+    @Test func noSpeakerModelIsChosenUntilOneIsSetUp() async {
+        #expect(preferences.speakerModel == nil)
+        await store.script(install: [.verifying, .ready])
+        let setup = await model(community)
+        await setup.perform(.download)
         #expect(preferences.speakerModel == community)
+        await setup.perform(.remove)
+        #expect(await store.removed == [community])
+        #expect(preferences.speakerModel == nil)
     }
 
     @Test func aWishWithoutADownloadDoesNotKeepCommunity() async {
@@ -231,7 +242,7 @@ private let nemotron = ModelCatalogue.speakersNemotron
         #expect(setup.state == .notInstalled)
         #expect(setup.title(of: .continueDownload) == "Continue download")
         await setup.perform(.continueDownload)
-        #expect(preferences.wantedSpeakerModel == nil && preferences.speakerModel == community)
+        #expect(preferences.wantedSpeakerModel == nil && preferences.speakerModel == nil)
     }
 
     /// Asked on one page, cancelled on another before the first answer of the store.
@@ -255,7 +266,7 @@ private let nemotron = ModelCatalogue.speakersNemotron
         actor Service: SpeakerService {
             var calls: [String] = []
             func setAutomatic(_ isOn: Bool) { calls.append("automatic \(isOn)") }
-            func setModel(_ model: ModelID) { calls.append("model \(model)") }
+            func setModel(_ model: ModelID?) { calls.append("model \(model.map(String.init(describing:)) ?? "none")") }
             func availability() -> SpeakerAvailability { .ready }
             func start(_ id: RecordingID, _ request: SpeakerRequest) {}
             func transcriptWasSaved(for id: RecordingID) {}
