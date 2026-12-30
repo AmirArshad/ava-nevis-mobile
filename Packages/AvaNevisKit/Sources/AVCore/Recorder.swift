@@ -99,7 +99,8 @@ public struct StorageEstimate: Hashable, Codable, Sendable {
 }
 
 /// A snapshot of the recorder. Sent on every change and about once per second
-/// while recording. Levels come separately and faster: see `Recorder.levelStream()`.
+/// while recording. A pause without news sends nothing. Levels come
+/// separately and faster: see `Recorder.levelStream()`.
 public struct RecorderStatus: Hashable, Sendable {
     public var phase: RecorderPhase
     public var sessionID: CaptureSessionID?

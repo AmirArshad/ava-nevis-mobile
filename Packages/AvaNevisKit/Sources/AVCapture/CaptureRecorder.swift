@@ -1604,11 +1604,15 @@ public actor CaptureRecorder: Recorder {
         guard current === s else { return }
         if now - s.storageCheckedAt >= configuration.storageCheckInterval {
             s.storageCheckedAt = now
+            let before = (s.storage, s.warnings)
             s.storage = storageEstimate()
             updateStorageWarnings(s)
-            publish()
+            if before != (s.storage, s.warnings) { publish() }
         }
-        if now - s.publishedAt >= 1 { publish() }
+        // While recording once per second in any case. A pause can last for hours, and each word
+        // wakes everybody who listens: when nothing changes, one repetition is enough, for
+        // somebody whom an older answer to `status()` reached after the news.
+        if now - s.publishedAt >= 1, s.phase == .recording || !s.isRepeated || !board.isLast(currentStatus()) { publish() }
     }
 
     private func storageEstimate() -> StorageEstimate? {
@@ -1631,8 +1635,10 @@ public actor CaptureRecorder: Recorder {
     /// promises that the last audio is on disk. `announcePhase` publishes then.
     private func publish() {
         if current?.phaseIsUnannounced == true { return }
+        let status = currentStatus()
         current?.publishedAt = clock.seconds()
-        board.publish(currentStatus())
+        current?.isRepeated = board.isLast(status)
+        board.publish(status)
     }
 
     private func audioStopped(_ s: Session) {
@@ -1764,6 +1770,8 @@ private final class Session {
     var storage: StorageEstimate?
     var storageCheckedAt: TimeInterval
     var publishedAt: TimeInterval
+    /// What was published last was the same as before it.
+    var isRepeated = false
     var meter = LevelMeter()
 
     init(id: CaptureSessionID, writer: CaptureWriter, source: any AudioSource, inbox: AudioInbox, now: TimeInterval) {

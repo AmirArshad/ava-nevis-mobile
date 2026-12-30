@@ -21,6 +21,9 @@ final class StatusBoard: @unchecked Sendable {
         }
     }
 
+    /// Whether this is what was published last.
+    func isLast(_ status: RecorderStatus) -> Bool { lock.withLock { last == status } }
+
     func writeBegins(at time: TimeInterval) { lock.withLock { writingSince = time } }
 
     /// The caller publishes afterwards when this answers true: writes flow again.

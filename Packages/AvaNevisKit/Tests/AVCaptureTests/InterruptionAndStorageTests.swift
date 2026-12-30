@@ -114,6 +114,52 @@ import Testing
         #expect(await recorder.status().phase == phase)
     }
 
+    /// Every status wakes the screens and the Live Activity. A pause is told, repeated once,
+    /// and then nothing is sent until something changes, which is sent at once.
+    @Test(arguments: [true, false]) func aLongPauseIsNotToldAgainAndAgain(pause: Bool) async throws {
+        let bench = Bench()
+        let recorder = bench.recorder()
+        _ = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        let sent = Statuses(await recorder.statusStream())
+        if pause { try await recorder.pause() } else { bench.source.send(.interruptionBegan) }
+        await recorder.settle()
+        for _ in 0..<(25 * 60 * 4) { await bench.pass(recorder, seconds: 0.25) }
+        let phase: RecorderPhase = pause ? .paused : .interrupted
+        #expect(await recorder.status().phase == phase)
+        // Asked last, so that everything before it has arrived.
+        await recorder.addMarker()
+        try await until("the marker") { sent.all.last?.markers.count == 1 }
+        #expect(sent.all.count { $0.phase == phase && $0.markers.isEmpty } == 2)
+
+        // Less room, and then hardly any: told when it is found.
+        for (bytes, warnings) in [(50_000_000_000, []), (1_000_000, [RecorderWarning.storageCritical])] as [(Int64, Set<RecorderWarning>)] {
+            bench.storage.set(bytes)
+            await bench.pass(recorder, seconds: 10)
+            try await until("the room") { sent.all.last?.storage?.freeBytes == bytes }
+            #expect(sent.all.last?.warnings == warnings)
+        }
+        try await recorder.discard()
+        try await until("the end") { sent.all.last?.phase == .idle }
+    }
+
+    /// Everything a stream has delivered.
+    private final class Statuses: @unchecked Sendable {
+        private let lock = NSLock()
+        private var seen: [RecorderStatus] = []
+        private var task: Task<Void, Never>?
+        var all: [RecorderStatus] { lock.withLock { seen } }
+
+        init(_ stream: AsyncStream<RecorderStatus>) {
+            task = Task { [weak self] in
+                for await status in stream { self?.add(status) }
+            }
+        }
+
+        deinit { task?.cancel() }
+        private func add(_ status: RecorderStatus) { lock.withLock { seen.append(status) } }
+    }
+
     /// The same when the user marks a moment while the microphone still closes.
     @Test func aMarkerDoesNotAnnounceThePauseEarly() async throws {
         let bench = Bench()
