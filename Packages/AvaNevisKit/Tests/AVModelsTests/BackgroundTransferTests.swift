@@ -23,10 +23,14 @@ import Testing
         }
         deinit { try? FileManager.default.removeItem(at: folder) }
 
+        /// How often it was asked where a part belongs.
+        let looks = Mutex(0)
+
         func transfer(ports: [Int] = [], patience: Duration = .milliseconds(500)) -> BackgroundTransfer {
             let policy = DownloadPolicy(scheme: "http", hosts: ["127.0.0.1"], ports: Set(ports + [Int(server.port)]))
-            let transfer = BackgroundTransfer(identifier: identifier, policy: policy, patience: patience) { [folder] id in
-                FileState.of(folder).kind == .folder ? folder.appendingPathComponent(id.fileName) : nil
+            let transfer = BackgroundTransfer(identifier: identifier, policy: policy, patience: patience) { [folder, weak self] id in
+                self?.looks.withLock { $0 += 1 }
+                return FileState.of(folder).kind == .folder ? folder.appendingPathComponent(id.fileName) : nil
             }
             transfer.follow(Rig.id) { [weak self] event in self?.events.withLock { $0.append(event) } }
             return transfer
@@ -146,6 +150,40 @@ import Testing
         let unknown = bench.request(50).id
         let fates = await transfer.fates(of: Set(parts.map(\.id) + [unknown]), owed: Set(parts.map(\.id)))
         #expect(fates == [parts[0].id: .arrived, parts[1].id: .failed(.server(404)), parts[2].id: .underWay])
+    }
+
+    /// Every look asks the system for all its tasks, so there are few of them, and news end the wait at once.
+    @Test func waitingForNewsLooksSeldomAndEndsWithThem() async throws {
+        let bench = try await Bench()
+        let transfer = bench.transfer(patience: .seconds(1))
+        defer { transfer.shutDown() }
+        let unknown = bench.request(50).id
+        #expect(await transfer.fates(of: [unknown], owed: [unknown]).isEmpty)
+        #expect((2...12).contains(bench.looks.withLock { $0 }))
+
+        transfer.unfollow(Rig.id)
+        bench.server.plan([.stall(after: 1)], for: "/file")
+        let part = bench.request(0)
+        transfer.start(part)
+        #expect(await eventually { bench.server.requests.count == 1 })
+        // The end of the task comes long before it is time for another look.
+        let began = ContinuousClock.now
+        #expect(await transfer.end { _ in true })
+        #expect(ContinuousClock.now - began < .milliseconds(180))
+        #expect(await transfer.tasks().isEmpty)
+    }
+
+    /// The word of the system, and a cancel, end the wait when they come.
+    @Test(arguments: [true, false]) func theEndOfTheWaitIsNoticedAtOnce(isTold: Bool) async throws {
+        let bench = try await Bench()
+        let transfer = bench.transfer()
+        defer { transfer.shutDown() }
+        let waiting = Task { await transfer.delivered("a") }
+        try await Task.sleep(for: .milliseconds(30))
+        let began = ContinuousClock.now
+        if isTold { transfer.toldAll("a") } else { waiting.cancel() }
+        #expect(await waiting.value == isTold)
+        #expect(ContinuousClock.now - began < .milliseconds(150))
     }
 
     // MARK: When the system has told everything

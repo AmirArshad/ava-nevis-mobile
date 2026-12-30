@@ -49,6 +49,10 @@ final class BackgroundTransfer: NSObject, PartTransfer, URLSessionDownloadDelega
         var past: [PartID: TransferFailure] = [:]
         var lastTold: [PartID: ContinuousClock.Instant] = [:]
         var tellings: [String: Telling] = [:]
+        /// How often a task has ended, the system has said that it told everything, or a wait was cancelled.
+        var news = 0
+        /// Who waits for the next of these.
+        var pauses: [UUID: CheckedContinuation<Void, Never>] = [:]
         var network: NetworkFacts?
         var monitor: NWPathMonitor?
     }
@@ -168,6 +172,7 @@ final class BackgroundTransfer: NSObject, PartTransfer, URLSessionDownloadDelega
     func end(_ matches: @escaping @Sendable (PartID) -> Bool) async -> Bool {
         var waited = AwakeTime(gap: Self.gap)
         while true {
+            let seen = state.withLock { $0.news }
             let left = await allTasks().filter { task in
                 // One without a readable note belongs to nobody.
                 task.state != .completed && (Self.note(task).map { matches($0.id) } ?? true)
@@ -176,7 +181,7 @@ final class BackgroundTransfer: NSObject, PartTransfer, URLSessionDownloadDelega
             guard !left.isEmpty else { break }
             waited.look()
             guard waited.passed < max(patience, .seconds(1)) * 2 else { return false }
-            await Self.pause()
+            await pause(after: seen)
         }
         // What was already on its way to the delegate has passed it then.
         await withCheckedContinuation { continuation in queue.addBarrierBlock { continuation.resume() } }
@@ -187,6 +192,7 @@ final class BackgroundTransfer: NSObject, PartTransfer, URLSessionDownloadDelega
     func fates(of parts: Set<PartID>, owed: Set<PartID>) async -> [PartID: PartFate] {
         var waited = AwakeTime(gap: Self.gap)
         while true {
+            let seen = state.withLock { $0.news }
             let running = await tasks()
             var fates: [PartID: PartFate] = [:]
             for id in parts {
@@ -200,37 +206,62 @@ final class BackgroundTransfer: NSObject, PartTransfer, URLSessionDownloadDelega
             }
             waited.look()
             if owed.allSatisfy({ fates[$0] != nil }) || waited.passed >= patience { return fates }
-            await Self.pause()
+            await pause(after: seen)
         }
     }
 
     func delivered(_ session: String) async -> Bool {
-        while true {
-            let isTold: Bool? = state.withLock { state in
-                state.tellings[session]?.late?.look()
-                let telling = state.tellings[session]
-                if telling?.isTold == true || telling?.late.map({ $0.passed > patience }) == true {
-                    state.tellings[session] = nil
-                    return true
+        await withTaskCancellationHandler {
+            while true {
+                let (isTold, seen, isLate): (Bool?, Int, Bool) = state.withLock { state in
+                    state.tellings[session]?.late?.look()
+                    let telling = state.tellings[session]
+                    if telling?.isTold == true || telling?.late.map({ $0.passed > patience }) == true {
+                        state.tellings[session] = nil
+                        return (true, state.news, false)
+                    }
+                    guard Task.isCancelled else { return (nil, state.news, telling?.late != nil) }
+                    state.tellings[session] = Telling(isOverdue: true)
+                    return (false, state.news, false)
                 }
-                guard Task.isCancelled else { return nil }
-                state.tellings[session] = Telling(isOverdue: true)
-                return false
+                if let isTold { return isTold }
+                // Before a word of the system there is no time to measure: only news can end this.
+                await pause(after: seen, looksAgain: isLate)
             }
-            if let isTold { return isTold }
-            await Self.pause()
+        } onCancel: { tellNews() }
+    }
+
+    /// The most that lies between two looks while waiting for the system, when no news come.
+    private static let betweenLooks = DispatchTimeInterval.milliseconds(200)
+    /// How much of that counts. A freeze of the app must not use up the wait: the news come only after it.
+    /// Longer than `betweenLooks`, as a busy device can be late.
+    private static let gap = Duration.milliseconds(500)
+
+    /// Until there are more news than `seen`, or until it is time for another look. Also in a task that was
+    /// cancelled, where `Task.sleep` would return at once.
+    private func pause(after seen: Int, looksAgain: Bool = true) async {
+        let id = UUID()
+        await withCheckedContinuation { continuation in
+            let isWaiting = state.withLock { state in
+                guard state.news == seen else { return false }
+                state.pauses[id] = continuation
+                return true
+            }
+            guard isWaiting else { return continuation.resume() }
+            guard looksAgain else { return }
+            DispatchQueue.global().asyncAfter(deadline: .now() + Self.betweenLooks) { [weak self] in
+                self?.state.withLock { $0.pauses.removeValue(forKey: id) }?.resume()
+            }
         }
     }
 
-    /// Between two looks while waiting for the system. A freeze of the app must not use up the wait: the
-    /// news come only after it.
-    private static let gap = Duration.milliseconds(500)
-
-    /// Also in a task that was cancelled, where `Task.sleep` would return at once.
-    private static func pause() async {
-        await withCheckedContinuation { continuation in
-            DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(20)) { continuation.resume() }
+    private func tellNews() {
+        let pauses = state.withLock { state in
+            state.news += 1
+            defer { state.pauses = [:] }
+            return Array(state.pauses.values)
         }
+        for pause in pauses { pause.resume() }
     }
 
     // MARK: What the system tells. On the serial queue, and done before each of these returns.
@@ -291,6 +322,7 @@ final class BackgroundTransfer: NSObject, PartTransfer, URLSessionDownloadDelega
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+        defer { tellNews() }
         if let name = session.configuration.identifier { hasNews(name) }
         guard let note = Self.note(task) else { return }
         let key = Self.key(session, task)
@@ -322,6 +354,7 @@ final class BackgroundTransfer: NSObject, PartTransfer, URLSessionDownloadDelega
     }
 
     func toldAll(_ session: String) {
+        defer { tellNews() }
         state.withLock { state in
             var telling = state.tellings[session] ?? Telling()
             if telling.isOverdue { telling.late = AwakeTime(gap: Self.gap) } else { (telling.isTold, telling.late) = (true, nil) }
