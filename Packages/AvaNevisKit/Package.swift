@@ -80,12 +80,12 @@ let package = Package(
             "AVCore", .product(name: "LlamaKit", package: "LlamaKit"), .product(name: "LlamaKitNotices", package: "LlamaKit"),
         ]),
         .testTarget(name: "AVSummariesTests", dependencies: [
-            "AVSummaries", "AVLibrary", "AVModels", "AVCore", .product(name: "LlamaKit", package: "LlamaKit"),
+            "AVSummaries", "AVWork", "AVLibrary", "AVModels", "AVCore", .product(name: "LlamaKit", package: "LlamaKit"),
         ]),
 
         // Who speaks when, found on the device.
         .target(name: "AVSpeakers", dependencies: ["AVCore", "AVEncoding", .product(name: "FluidAudio", package: "FluidAudio")]),
-        .testTarget(name: "AVSpeakersTests", dependencies: ["AVSpeakers", "AVModels", "AVLibrary", "AVEncoding", "AVCore"]),
+        .testTarget(name: "AVSpeakersTests", dependencies: ["AVSpeakers", "AVWork", "AVModels", "AVLibrary", "AVEncoding", "AVCore"]),
 
         // The one order of transcriptions, speakers and summaries, kept on disk.
         .target(name: "AVWork", dependencies: ["AVCore"]),
@@ -113,7 +113,7 @@ let package = Package(
             ]
         ),
         .testTarget(name: "AVTranscriptionTests", dependencies: [
-            "AVTranscription", "AVModels", "AVLibrary", "AVEncoding", "AVSpeakers", "AVCore", .product(name: "TinyASRKit", package: "TinyASRKit"),
+            "AVTranscription", "AVWork", "AVModels", "AVLibrary", "AVEncoding", "AVSpeakers", "AVCore", .product(name: "TinyASRKit", package: "TinyASRKit"),
         ]),
     ],
     swiftLanguageModes: [.v6]

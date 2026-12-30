@@ -233,7 +233,12 @@ final class LiveServices {
     /// Follows the recorder whatever screen is open. Kept for the life of the app.
     private var alerts: RecordingAlerts?
 
+    private var hasLaunched = false
+
     func launch() async {
+        // Every window calls this.
+        guard !hasLaunched else { return }
+        hasLaunched = true
         // Before anything can ask for a transcription. Nothing runs until the order has been read.
         await work.connect(transcription, for: .transcription)
         await transcription.follow(work)
