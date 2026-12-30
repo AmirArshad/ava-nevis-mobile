@@ -671,19 +671,32 @@ final class RecordModel {
         guard request == nil, display.controls == .session else { return }
         request = .discarding
         notice = nil
+        let session = lastSession.sessionID
         do {
             try await recorder.discard()
-            options = nil
-            if let session = lastSession.sessionID {
-                forgetLateTag(of: session)
-                forgetLateLanguage(of: session)
-            }
+            forgetDiscarded(session)
             announce(String(localized: "Recording discarded"))
         } catch {
-            report(error, during: .discard)
+            // Also an error where the audio went and only the library's copy of it stayed.
+            // What the recorder still keeps says which.
+            if case .saveFailed(let why) = error, let session, await !recorder.keptCaptures().captures.contains(where: { $0.id == session }) {
+                forgetDiscarded(session)
+                pulse(.warning)
+                show(.init(title: String(localized: "Recording discarded"), detail: why.text, remedy: .none, technical: error.technical))
+            } else {
+                report(error, during: .discard)
+            }
         }
         receive(await recorder.status())
         request = nil
+    }
+
+    private func forgetDiscarded(_ session: CaptureSessionID?) {
+        options = nil
+        if let session {
+            forgetLateTag(of: session)
+            forgetLateLanguage(of: session)
+        }
     }
 
     // MARK: - Notices
