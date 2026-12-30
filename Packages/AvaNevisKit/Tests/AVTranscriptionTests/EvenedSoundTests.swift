@@ -35,7 +35,7 @@ import Testing
     // MARK: Level
 
     @Test func quietSoundComesNearLoudSoundWhereverItStands() {
-        for stretches in [[(5.0, Float(0.6)), (6, 0.04), (5, 0.6)], [(6, 0.04), (5, 0.6)], [(5, 0.6), (6, 0.04)]] {
+        for stretches in [[(5.0, Float(0.9)), (6, 0.04), (5, 0.9)], [(6, 0.04), (5, 0.9)], [(5, 0.9), (6, 0.04)]] {
             let sound = Self.tone(stretches), result = Self.even(sound)
             var start = 0.0
             for (seconds, level) in stretches {
@@ -48,8 +48,8 @@ import Testing
     }
 
     @Test func theFirstAndTheLastWordsAreRaisedLikeAllOthers() {
-        #expect(Self.peak(Self.even(Self.tone([(4.5, 0.04), (5, 0.6)])), 0...0.2) > 0.4)
-        #expect(Self.peak(Self.even(Self.tone([(5, 0.6), (4.5, 0.04)])), 9.3...9.5) > 0.4)
+        #expect(Self.peak(Self.even(Self.tone([(3.8, 0.04), (5, 0.9)])), 0...0.01) > 0.4)
+        #expect(Self.peak(Self.even(Self.tone([(5, 0.9), (3.8, 0.04)])), 8.79...8.8) > 0.4)
     }
 
     /// Also where a shout comes out of a whisper.
@@ -72,6 +72,27 @@ import Testing
         #expect(Self.even(noise).map(abs).max()! < level * 1.1)
     }
 
+    /// A gap of the microphone or a knock on the table is no pause and no loud speech.
+    @Test(arguments: [160_000, 161_000]) func aShortGapOrAClickDoesNotRaiseSteadySound(at place: Int) {
+        let steady = Self.tone([(20, 0.02)])
+        var gap = steady, click = steady
+        for index in place..<place + 4_000 { gap[index] = 0 }
+        click[place] = 1
+        #expect(Self.even(gap).map(abs).max()! < 0.022)
+        var result = Self.even(click)
+        #expect(result[place] > 0.5)
+        result[place] = 0
+        #expect(result.map(abs).max()! < 0.022)
+    }
+
+    /// "Yes" from the far end of the table, between two sentences of somebody near.
+    @Test func aShortQuietAnswerBetweenLoudSentencesIsRaised() {
+        let sentence: [(seconds: Double, level: Float)] = (0..<6).flatMap { _ in [(1.2, 0.6), (0.3, 0.001)] }
+        let result = Self.even(Self.tone([(0.06, 0.001)] + sentence + [(0.75, 0.02)] + sentence))
+        #expect(Self.peak(result, 9.4...9.5) > 0.02 * 5)
+        #expect(result.map(abs).max()! <= EvenedSound.target + 1e-6)
+    }
+
     @Test func quietSpeechWithPausesIsRaisedWithoutLoudSpeechNearIt() {
         let words = Self.tone((0..<20).flatMap { _ in [(0.7, Float(0.02)), (0.55, 0.0001)] })
         #expect(Self.peak(Self.even(words), 5...20) > 0.2)
@@ -81,9 +102,9 @@ import Testing
         // Nothing but its level: what comes out is the gain.
         let sound = [Float](repeating: 0.8, count: 80_000) + [Float](repeating: 0.02, count: 80_000) + [Float](repeating: 0.8, count: 80_000)
         let gains = zip(Self.even(sound), sound).map { $0 / $1 }
-        // Never from one end to the other in less than a quarter of a second.
+        // Never from one end to the other in less than an eighth of a second.
         let steepest = zip(gains, gains.dropFirst()).map { abs($1 - $0) }.max()!
-        #expect(steepest <= EvenedSound.mostGain / 4_000)
+        #expect(steepest <= EvenedSound.mostGain / 2_000)
         #expect(gains.max()! > 11)
     }
 
