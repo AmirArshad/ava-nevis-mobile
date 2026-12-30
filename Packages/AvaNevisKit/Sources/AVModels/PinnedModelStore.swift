@@ -310,9 +310,9 @@ public actor PinnedModelStore: ModelSetupService {
             return .success(())
         }
         let onDisk = stateOnDisk(model)
-        // A failed update leaves the older set, and that is the state. Why it
-        // failed is in the error `install` throws.
-        if failure.error == .cancelled || (kind == .install && onDisk == .updateRequired) {
+        // A failed update leaves the older set, and that is the state; one that failed after
+        // the new set was in place leaves that. Why it failed is in the error `install` throws.
+        if failure.error == .cancelled || (kind == .install && (onDisk == .updateRequired || onDisk == .ready)) {
             board.clear(model, onDisk: onDisk)
         } else {
             fail(model, failure, isDoubted: kind != .install)

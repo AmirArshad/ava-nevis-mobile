@@ -100,6 +100,17 @@ import Testing
         #expect(rig.server.requests.map(\.path) == [Rig.address("vocab.json")])
     }
 
+    /// The install throws after the receipt is written: the new set is whole and used.
+    @Test func anUpdateThatFailsWithTheNewSetInPlaceIsReportedReady() async throws {
+        let rig = try await Rig()
+        try await rig.store(rig.publish()).install(Rig.id)
+        let new = try rig.publish(revision: Rig.revisionB, seed: 50)
+        let store = try rig.store(new, crashAt: .receiptWritten)
+        await #expect(throws: ModelSetupError.self) { try await store.install(Rig.id) }
+        #expect(await store.installedLocation(of: Rig.id) != nil)
+        #expect(await store.state(of: Rig.id) == .ready)
+    }
+
     @Test func killedDuringAnUpdate() async throws {
         for step in [PinnedModelStore.Step.allVerified, .moved, .receiptWritten] {
             let rig = try await Rig()
