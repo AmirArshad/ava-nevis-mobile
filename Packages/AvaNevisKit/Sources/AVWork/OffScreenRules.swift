@@ -57,6 +57,9 @@ public struct OffScreenRules: Sendable {
         case runs(needsGraphics: Bool)
     }
 
+    /// Whether the system can take the engine away after the app is left. Nobody takes the processor.
+    func canBeTakenAway(_ engine: WorkEngine) -> Bool { table.first { $0.engine == engine }?.chip != .processor }
+
     /// - Parameter offersGraphics: What the system says of this device.
     func answer(for engine: WorkEngine, offersGraphics: Bool) -> Answer {
         guard let row = table.first(where: { $0.engine == engine }), row.provedOn.contains(system) else { return .pauses }

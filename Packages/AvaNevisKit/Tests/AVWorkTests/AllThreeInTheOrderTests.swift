@@ -15,7 +15,8 @@ import Testing
         nonisolated let model = SpeakerEngineName.model, requestedCompute = "none"
         private let meter: ModelMeter
         private(set) var runs = 0
-        var isHeld = false, fails = false
+        var isHeld = false
+        var error: (any Error)?
         var beforeLoad: (@Sendable () async -> Void)?
         init(_ meter: ModelMeter) { self.meter = meter }
         func set(_ change: @Sendable (isolated Finder) -> Void) { change(self) }
@@ -29,7 +30,7 @@ import Testing
             meter.open(.speakers)
             defer { meter.close(.speakers) }
             repeat { try await Task.sleep(for: .microseconds(200)) } while isHeld
-            if fails { throw EngineFailure.windowFailed("no") }
+            if let error { throw error }
             return [SpeakerTurn(start: 0, end: 20, voice: 0), SpeakerTurn(start: 20, end: 80, voice: 1)]
         }
     }
@@ -42,7 +43,8 @@ import Testing
         private(set) var pieces: [String] = []
         /// The calls after this many do not come to their end until let go.
         var free = Int.max
-        var isMissing = false, fails = false
+        var isMissing = false
+        var error: SummaryModelError?
         /// Something that happens in the last question before the model loads.
         var whenAsked: (@Sendable () async -> Void)?
         private let states = Broadcaster<WorkReadiness>()
@@ -77,7 +79,7 @@ import Testing
             repeat {
                 do { try await Task.sleep(for: .microseconds(200)) } catch { throw .unusable }
             } while call > free
-            if fails { throw .unusable }
+            if let error { throw error }
             return PieceDraft(overview: "They talk about the garden.")
         }
         func overview(of overviews: [String], language: String, as format: SummaryFormat, answerTokens: Int) -> String { "The garden." }
@@ -349,8 +351,11 @@ import Testing
         #expect(await app.finder.runs == 1)
     }
 
-    /// The system takes the engine away. It says nothing about the recording.
-    @Test(arguments: WorkKind.allCases) func anEngineThatFailsOffScreenIsTriedAgainOnScreen(_ kind: WorkKind) async throws {
+    private enum Trouble { case takenAway, damaged }
+
+    /// Taken away by the system: that says nothing about the recording, and it is tried again on
+    /// screen. Damaged files or answers without sense are as bad there.
+    @Test(arguments: WorkKind.allCases, [true, false]) func anEngineThatFailsOffScreen(_ kind: WorkKind, isTakenAway: Bool) async throws {
         let root = folder()
         defer { try? FileManager.default.removeItem(at: root) }
         let app = try await App(root, isAutomatic: false, rules: .allProved)
@@ -368,10 +373,15 @@ import Testing
             return job?.runsAfterLeaving == true && !app.meter.isEmpty
         }
         await app.queue.setAppActive(false)
-        await fail(app, true)
+        await fail(app, isTakenAway ? .takenAway : .damaged)
         await app.engine.set { $0.isHeld = false }
         await app.finder.set { $0.isHeld = false }
         await app.writer.set { $0.free = .max }
+        guard isTakenAway else {
+            return try await eventually("it fails", { "\(String(describing: await app.job(kind, id)?.state))" }) {
+                if case .failed? = await app.job(kind, id)?.state { true } else { false }
+            }
+        }
         try await eventually("it waits", { "\(String(describing: await app.job(kind, id)?.state))" }) {
             await app.job(kind, id)?.state == .waiting(.endedBySystem)
         }
@@ -379,7 +389,7 @@ import Testing
         let run = try #require(app.system.runs.last)
         try await eventually("the task is completed") { !run.completions.isEmpty }
         #expect(run.completions == [false])
-        await fail(app, false)
+        await fail(app, nil)
         await app.queue.setAppActive(true)
         try await app.isDone()
         switch kind {
@@ -389,10 +399,11 @@ import Testing
         }
     }
 
-    private func fail(_ app: App, _ fails: Bool) async {
-        await app.engine.set { $0.fails = fails }
-        await app.finder.set { $0.fails = fails }
-        await app.writer.set { $0.fails = fails }
+    private func fail(_ app: App, _ trouble: Trouble?) async {
+        let system: any Error = NSError(domain: "com.apple.CoreML", code: 0)
+        await app.engine.set { $0.error = trouble.map { $0 == .damaged ? EngineFailure.windowFailed("no") as any Error : system } }
+        await app.finder.set { $0.error = trouble.map { $0 == .damaged ? SpeakerEngineError.damagedParameters as any Error : system } }
+        await app.writer.set { $0.error = trouble.map { $0 == .damaged ? .unusable : .busy } }
     }
 
     // MARK: Memory

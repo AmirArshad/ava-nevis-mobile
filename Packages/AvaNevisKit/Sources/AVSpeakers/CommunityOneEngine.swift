@@ -118,7 +118,7 @@ struct SpeakerRuntime: LoadedSpeakerModel {
             return []
         } catch is OfflineDiarizationError {
             // Its own texts are for developers.
-            throw SpeakerEngineError.failed("The speaker models could not finish.")
+            throw SpeakerEngineError.stopped
         }
     }
 }

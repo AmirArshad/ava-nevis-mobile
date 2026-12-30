@@ -97,7 +97,7 @@ actor AppleSpeechEngine: TranscriptionEngine {
             try await analyzer.prepareToAnalyze(in: format)
         } catch {
             await analyzer.cancelAndFinishNow()
-            throw await failure(error, locale: locale) { .loadFailed($0) }
+            throw await failure(error, locale: locale)
         }
         await analyzer.cancelAndFinishNow()
         self.locale = locale
@@ -136,7 +136,7 @@ actor AppleSpeechEngine: TranscriptionEngine {
             }
         } catch {
             if error is CancellationError { throw error }
-            throw await failure(error, locale: locale) { .windowFailed($0) }
+            throw await failure(error, locale: locale)
         }
     }
 
@@ -154,12 +154,13 @@ actor AppleSpeechEngine: TranscriptionEngine {
         commonFormat: .pcmFormatFloat32, sampleRate: Double(AudioWindow.sampleRate), channels: 1, interleaved: false
     )
 
-    private func failure(_ error: any Error, locale: Locale, _ make: (String) -> EngineFailure) async -> EngineFailure {
+    private func failure(_ error: any Error, locale: Locale) async -> EngineFailure {
+        if let own = error as? EngineFailure { return own }
         if let code = (error as? SFSpeechError)?.code, code == .noModel || code == .assetLocaleNotAllocated {
             await assets.assetWasRefused(locale)
             return .modelNotInstalled
         }
-        return make(String(describing: error))
+        return .stopped(String(describing: error))
     }
 
     private static func collect(_ transcriber: SpeechTranscriber) async throws -> [TimedToken] {

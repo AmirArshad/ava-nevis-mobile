@@ -202,7 +202,7 @@ public actor DeviceSpeakers: SpeakerService, WorkPerformer {
         do { turns = try await step(engine, source, job, desk) } catch {
             if turn?.isStopped != false || error is CancellationError { return .gaveWay(losesProgress: true) }
             guard error as? SpeakerEngineError == .notInstalled else {
-                if await desk.isFailureOfLeaving(job.id) { return .gaveWay(losesProgress: true) }
+                if SpeakerEngineError.canComeFromLeaving(error), await desk.isFailureOfLeaving(job.id) { return .gaveWay(losesProgress: true) }
                 return failed(.engine(ErrorReason.text(error)), job, technical: ErrorReason.technical(error))
             }
             observe(engine, model)

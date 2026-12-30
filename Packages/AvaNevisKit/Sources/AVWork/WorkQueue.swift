@@ -117,6 +117,9 @@ public actor WorkQueue: WorkDesk {
     private var candidates: [WorkJobID: Reason] = [:]
     /// Why jobs that went on after leaving stopped. Until the app is opened again.
     private var stopped: [WorkJobID: WorkWait] = [:]
+    /// Their engine failed off screen. They are not tried there again before a piece was saved on
+    /// screen, or it could go on like that for ever.
+    private var failedOffScreen: Set<WorkJobID> = []
     /// Those that Low Power Mode stopped. "Continue anyway" is meant for them.
     private var stoppedByLowPower: Set<WorkJobID> = []
 
@@ -505,7 +508,9 @@ public actor WorkQueue: WorkDesk {
     }
 
     public func isFailureOfLeaving(_ id: WorkJobID) async -> Bool {
-        guard !isActive, running?.id == id, entries[id]?.failure == nil, entries[id] != nil else { return false }
+        guard !isActive, running?.id == id, entries[id]?.failure == nil, entries[id] != nil,
+              engines[id].map(rules.canBeTakenAway) != false else { return false }
+        failedOffScreen.insert(id)
         // The others would only find out the same.
         for other in run?.unfinished ?? [] where engines[other] == engines[id] { stopped[other] = .endedBySystem }
         await changed()
@@ -532,6 +537,7 @@ public actor WorkQueue: WorkDesk {
         guard running?.id == id else { return }
         running?.pieces += 1
         fractions[id] = fraction
+        if isActive { failedOffScreen.remove(id) }
         resetStarts(id)
         await report(id, .running(fraction: fraction))
     }
@@ -692,6 +698,7 @@ public actor WorkQueue: WorkDesk {
         run?.ended(id, isDone: false)
         candidates[id] = nil
         stopped[id] = nil
+        failedOffScreen.remove(id)
         stoppedByLowPower.remove(id)
     }
 
@@ -1016,7 +1023,7 @@ public actor WorkQueue: WorkDesk {
 
     /// Whether the job belongs to the run and has an engine that may work off screen.
     private func mayGoOn(_ id: WorkJobID, in run: BackgroundRun) -> Bool {
-        guard run.unfinished.contains(id), stopped[id] == nil, let engine = engines[id], let scheduler,
+        guard run.unfinished.contains(id), stopped[id] == nil, !failedOffScreen.contains(id), let engine = engines[id], let scheduler,
               case .runs(let needsGraphics) = rules.answer(for: engine, offersGraphics: scheduler.offersGraphics) else { return false }
         return !needsGraphics || run.hasGraphics
     }
@@ -1075,7 +1082,7 @@ public actor WorkQueue: WorkDesk {
         for id in Array(candidates.keys) {
             guard let answer = readiness[id] else { continue }
             candidates[id] = nil
-            guard answer == .ready || answer == .checking, let engine = engines[id],
+            guard answer == .ready || answer == .checking, !failedOffScreen.contains(id), let engine = engines[id],
                   case .runs(let needs) = rules.answer(for: engine, offersGraphics: scheduler.offersGraphics) else { continue }
             // Off screen no other task can be asked for.
             if needs, run?.hasGraphics != true { if isActive { needsGraphics = true } else { continue } }

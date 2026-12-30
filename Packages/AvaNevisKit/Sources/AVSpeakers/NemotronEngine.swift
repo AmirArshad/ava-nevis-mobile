@@ -75,7 +75,7 @@ struct NemotronRuntime: LoadedSpeakerModel {
             return PhraseVoices.corrected(turns, phrases: phrases, sounds: sounds, keepingTurnsUnder: Self.brief)
         } catch let error where error is Nemotron3Error || error is OfflineDiarizationError {
             // Their own texts are for developers.
-            throw SpeakerEngineError.failed("The speaker models could not finish.")
+            throw SpeakerEngineError.stopped
         }
     }
 

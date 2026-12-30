@@ -577,6 +577,39 @@ extension OffScreenRules {
         #expect(world.state.saved.contains { $0.job == job })
     }
 
+    /// It is tried on screen next. Off screen it could be taken away again and again.
+    @Test func whatFailedOffScreenIsNotTriedThereAgain() async throws {
+        let launch = await launch()
+        let (job, run) = try await away(launch, .speakers)
+        await launch.speakers.set { $0.failure = WorkFailure(code: "x", remedy: .retry) }
+        await hold(launch, false)
+        try await launch.waits(job, .endedBySystem)
+        try await completed(run)
+        await launch.speakers.set { ($0.failure, $0.isHeld) = (nil, true) }
+        await launch.queue.setAppActive(true)
+        try await launch.runs(job)
+        try await launch.queue.doNext(job)
+        for _ in 0..<50 { await Task.yield() }
+        #expect(await launch.job(job)?.runsAfterLeaving == false && system.runs.count == 1)
+        await launch.queue.setAppActive(false)
+        try await launch.waits(job, .leftApp)
+        await hold(launch, false)
+        await launch.queue.setAppActive(true)
+        try await launch.isDone()
+        #expect(world.state.saved.contains { $0.job == job })
+    }
+
+    /// Nobody takes the processor away.
+    @Test func anEngineOnTheProcessorFailsAlsoOffScreen() async throws {
+        let launch = await launch()
+        await launch.transcription.set { $0.uses = .tinyASR }
+        let (job, run) = try await away(launch, .transcription)
+        await launch.transcription.set { $0.failure = WorkFailure(code: "x", remedy: .retry) }
+        await hold(launch, false)
+        try await completed(run)
+        #expect(await launch.state(job) == .failed(WorkFailure(code: "x", remedy: .retry)))
+    }
+
     @Test(arguments: WorkKind.allCases) func aRecordingEndsTheRun(_ kind: WorkKind) async throws {
         let launch = await launch()
         let (job, run) = try await away(launch, kind)

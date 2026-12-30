@@ -335,7 +335,8 @@ public actor DeviceSummaries: SummaryService, WorkPerformer {
                 if wasAway { continue }
                 guard await mayGoOn(lease) else { return .gaveWay(losesProgress: false) }
                 guard case .unavailable(let reason) = failure, let missing = reason.missing(model.id) else {
-                    if await desk.isFailureOfLeaving(job.id) { return .gaveWay(losesProgress: false) }
+                    // The others are about the text or the answer.
+                    if failure == .busy || failure == .notLoaded, await desk.isFailureOfLeaving(job.id) { return .gaveWay(losesProgress: false) }
                     return failed(failure, model)
                 }
                 observe(model)

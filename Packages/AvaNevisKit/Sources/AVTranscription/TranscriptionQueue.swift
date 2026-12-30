@@ -873,7 +873,7 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
                 try await mayGoOn(job)
                 attempt += 1
                 guard attempt <= tuning.windowAttempts else {
-                    try await pauseIfLeft(job)
+                    try await pauseIfLeft(job, error)
                     throw await fail(job, TranscriptionFailureCode.engineFailed, "\(engine.label) could not transcribe this recording.", error)
                 }
             }
@@ -881,8 +881,8 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
     }
 
     /// Off screen the system can refuse an engine that it had allowed. That is no failure either.
-    private func pauseIfLeft(_ job: JobRecord) async throws(Stop) {
-        guard await desk?.isFailureOfLeaving(WorkJobID(rawValue: job.id)) == true else { return }
+    private func pauseIfLeft(_ job: JobRecord, _ error: any Error) async throws(Stop) {
+        guard EngineFailure.canComeFromLeaving(error), await desk?.isFailureOfLeaving(WorkJobID(rawValue: job.id)) == true else { return }
         notePause(job)
         throw Stop()
     }
@@ -951,7 +951,7 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
             if hung {
                 throw await fail(job, TranscriptionFailureCode.modelLoadFailed, "\(engine.label) took too long to load. \(Self.hungAdvice)")
             }
-            try await pauseIfLeft(job)
+            try await pauseIfLeft(job, error)
             throw await fail(job, TranscriptionFailureCode.modelLoadFailed, "\(engine.label) could not be loaded. Remove the model in Settings and set it up again if this keeps happening.", error)
         }
     }

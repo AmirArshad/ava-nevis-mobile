@@ -62,6 +62,17 @@ enum EngineFailure: Error, Hashable, Sendable {
     case modelNotInstalled
     case loadFailed(String)
     case windowFailed(String)
+    /// The system's own part of the engine failed, while it loaded or worked. The others are about the
+    /// files, the language or the answer.
+    case stopped(String)
+
+    /// Whether the system can have caused it by taking the engine away from an app that was left. An
+    /// error that is not one of these comes straight from the system.
+    static func canComeFromLeaving(_ error: any Error) -> Bool {
+        guard let error = error as? EngineFailure else { return true }
+        if case .stopped = error { return true }
+        return false
+    }
 }
 
 protocol TranscriptionEngine: Sendable {

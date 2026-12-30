@@ -14,6 +14,7 @@ import Testing
         private(set) var windows: [Double] = []
         private var isLoaded = false
         var isHeld = false, fails = false, hangs = false
+        var error: (any Error)?
         /// What is said in each window.
         var said = "w"
         var beforeLoad: (@Sendable () async -> Void)?
@@ -40,6 +41,7 @@ import Testing
             while isHeld { try await Task.sleep(for: .microseconds(300)) }
             if hangs { await withCheckedContinuation { hung = $0 } }
             if fails { throw EngineFailure.windowFailed("no") }
+            if let error { throw error }
             return EngineOutput(pieces: [TimedPiece(start: 1, end: 2, text: "\(said)\(Int(window.offset))")])
         }
         func endHang() {

@@ -284,7 +284,7 @@ actor ParakeetEngine: TranscriptionEngine {
         // It takes up to a minute and cannot be stopped.
         try Task.checkCancellation()
         do { return try await open(folder) } catch {
-            throw EngineFailure.loadFailed(String(describing: error))
+            throw EngineFailure.stopped(String(describing: error))
         }
     }
 
