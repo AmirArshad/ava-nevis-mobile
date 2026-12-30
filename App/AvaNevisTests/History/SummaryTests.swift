@@ -70,9 +70,10 @@ private actor SummariesDouble: SummaryLibrary, SummaryService {
     private let preferences = AppPreferences(defaults: UserDefaults(suiteName: "summary-\(UUID().uuidString)")!)
     private let spoken = RecordBench.Spoken()
     private let model: RecordingSummaryModel
+    private let services: AppServices
 
     init() {
-        let services = AppServices(
+        services = AppServices(
             recorder: RecorderDouble(), library: library, transcription: TranscriptionDouble(), models: UnusedModels(),
             audioDecoder: NoAudioDecoder(), directories: .temporary(), summaries: double, summaryService: double
         )
@@ -95,6 +96,12 @@ private actor SummariesDouble: SummaryLibrary, SummaryService {
     private func started(_ count: Int) async -> [Request] {
         #expect(await eventually { await double.started.count == count })
         return await double.started
+    }
+
+    /// The job that was asked for last fails.
+    private func fail(_ failure: SummaryFailure = .refused) async {
+        await double.send(.failed(failure), for: id)
+        #expect(await eventually { model.failure == failure })
     }
 
     private func following(_ body: () async throws -> Void) async throws {
@@ -205,10 +212,13 @@ private actor SummariesDouble: SummaryLibrary, SummaryService {
 
     @Test func aPlainTapFollowsTheTagAndAChosenFormatIsForOneSummary() async throws {
         try await tag("meeting")
-        model.askToMake()
-        _ = await started(1)
-        model.askToMake(as: .interview)
-        #expect(await started(2) == [Request(), Request(format: .interview)])
+        try await following {
+            model.askToMake()
+            _ = await started(1)
+            await fail()
+            model.askToMake(as: .interview)
+            #expect(await started(2) == [Request(), Request(format: .interview)])
+        }
         #expect(await library.calls == ["tag 1 meeting"])
         #expect(model.tag == "meeting")
     }
@@ -264,26 +274,62 @@ private actor SummariesDouble: SummaryLibrary, SummaryService {
         #expect(await started(1) == [Request()])
     }
 
-    @Test func tryAgainAsksForTheSameFormat() async throws {
-        model.preferences = preferences
-        model.askToMake(as: .podcast)
-        model.tryAgain()
-        #expect(await started(2) == [Request(format: .podcast), Request(format: .podcast)])
-        #expect(model.question == nil)
-        // A plain tap stays plain, and so follows the tag.
+    @Test func aQuestionFollowsATagThatChangesUnderIt() async throws {
+        await double.set(kept: [summary("own", own: true, format: .meeting)])
+        try await tag("meeting")
         model.askToMake()
-        model.tryAgain()
-        #expect(await started(4).suffix(2) == [Request(), Request()])
+        #expect(model.question == .makeAgain)
+        try await tag("lecture")
+        #expect(model.question == .makeInFormat(.lecture, replacing: .meeting))
+        // One that was picked does not depend on the tag.
+        model.askToMake(as: .interview)
+        try await tag("call")
+        #expect(model.question == .makeInFormat(.interview, replacing: .meeting))
+        // And no question comes back by itself.
+        model.question = nil
+        try await tag("music")
+        #expect(model.question == nil)
+        #expect(await double.calls.isEmpty)
     }
 
-    @Test func anotherModelKeepsTheFormat() async throws {
+    @Test func tryAgainAsksForTheSameFormat() async throws {
+        model.preferences = preferences
+        try await following {
+            model.askToMake(as: .podcast)
+            _ = await started(1)
+            // Too early for an answer of the service. It would not take this one.
+            model.askToMake(as: .music)
+            #expect(model.askedFormat == .podcast)
+            await fail()
+            model.tryAgain()
+            #expect(await started(2) == [Request(format: .podcast), Request(format: .podcast)])
+            #expect(model.question == nil)
+            await fail()
+            // A plain tap stays plain, and so follows the tag.
+            model.askToMake()
+            _ = await started(3)
+            await fail()
+            model.tryAgain()
+            #expect(await started(4).suffix(2) == [Request(), Request()])
+        }
+    }
+
+    @Test func anotherModelKeepsTheFormatAlsoAfterThePageWasLeft() async throws {
         model.preferences = preferences
         let gemma = SummaryWriter.downloaded(ModelCatalogue.summaryGemma)
-        model.askToMake(as: .video)
-        model.askToMake(instead: gemma)
-        model.tryAgain()
+        try await following {
+            model.askToMake(as: .video)
+            _ = await started(1)
+            await fail()
+            model.askToMake(instead: gemma)
+            _ = await started(2)
+            await fail()
+        }
+        let reopened = RecordingSummaryModel(id: id, services: services) { _ in }
+        reopened.preferences = preferences
+        #expect(reopened.askedFormat == .video && reopened.asked == gemma)
+        reopened.tryAgain()
         #expect(await started(3) == [Request(format: .video), Request(writer: gemma, format: .video), Request(writer: gemma, format: .video)])
-        #expect(model.askedFormat == .video)
     }
 
     @Test func formatsHaveTheDesktopsNamesAndGeneral() {

@@ -169,7 +169,11 @@ final class RecordingSummaryModel {
 
     func load() async {
         // What could not be read leaves the tag as it was.
-        if let recording = try? await library.recording(id), tag != recording.tag { tag = recording.tag }
+        var isRetagged = false
+        if let recording = try? await library.recording(id), tag != recording.tag {
+            tag = recording.tag
+            isRetagged = true
+        }
         do {
             let loaded = try await store.summaries(for: id)
             if summaries != loaded { summaries = loaded }
@@ -177,6 +181,13 @@ final class RecordingSummaryModel {
         } catch {
             summaries = []
             problem = HistoryText.message(for: error)
+        }
+        // An open question names the format that will be made.
+        if isRetagged, shown != nil {
+            switch question {
+            case .makeAgain, .makeBeside, .makeInFormat: askToMake(with: pending.once, as: pending.format)
+            case .delete, .problem, nil: break
+            }
         }
     }
 
@@ -249,8 +260,11 @@ final class RecordingSummaryModel {
         let (once, format) = pending
         pending = (nil, nil)
         let writer = once ?? writer
-        // Asking again while one is made changes nothing.
-        if !isWorking { preferences?.askedSummaries[id] = (writer, once != nil, format) }
+        // Asking again while one is made changes nothing, nor does it in the moment before the
+        // service says that it has begun: what is remembered is what it was really asked for.
+        guard !isWorking else { return }
+        job = .preparing
+        preferences?.askedSummaries[id] = (writer, once != nil, format)
         Task { await service.start(id, with: writer, as: format) }
     }
 
