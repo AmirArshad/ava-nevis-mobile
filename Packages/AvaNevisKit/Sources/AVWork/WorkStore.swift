@@ -163,6 +163,13 @@ struct WorkStore: Sendable {
     /// Only their service knows whether they make sense.
     func pieces(of id: WorkJobID) -> Data? { try? DurableFile.contents(of: piecesFile(id)) }
 
+    /// How much of the job they are, as their service wrote it with them.
+    func savedFraction(of id: WorkJobID) -> Double? {
+        struct Progress: Decodable { var fraction: Double }
+        guard let data = pieces(of: id), let read = try? JSONDecoder().decode(Progress.self, from: data) else { return nil }
+        return (0...1).contains(read.fraction) ? read.fraction : nil
+    }
+
     func write(pieces: Data, of id: WorkJobID) throws {
         try DurableFile.createDirectory(root)
         try writeFile(pieces, piecesFile(id))

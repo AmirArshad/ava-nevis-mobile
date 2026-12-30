@@ -187,7 +187,8 @@ public protocol WorkDesk: WorkQueueService, AnyObject {
     /// Of a summary: what is finished of it, as `savePieces` got it. `nil`: nothing, or it cannot be read.
     func pieces(of id: WorkJobID) async -> Data?
     /// Durably, beside the job's own file, in place of what was there. It goes with the job.
-    /// `false`: the disk is full, or the job is over.
+    /// `false`: the disk is full, or the job is over. As JSON with how much is done as `fraction`,
+    /// which is all that the order reads of it, after a restart.
     func savePieces(_ pieces: Data, of id: WorkJobID) async -> Bool
     /// A piece is on disk. Before the service asks whether it may go on.
     func savedPiece(of id: WorkJobID, fraction: Double?) async

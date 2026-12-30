@@ -18,7 +18,8 @@ import Testing
 
         /// Refuses one stretch, and brings three overviews together at a time.
         init(
-            _ root: URL, _ source: SummarySource = speech(500), holdsAfter count: Int = .max, write: (@Sendable (Data, URL) throws -> Void)? = nil
+            _ root: URL, _ source: SummarySource = speech(500), holdsAfter count: Int = .max, isActive: Bool = true,
+            write: (@Sendable (Data, URL) throws -> Void)? = nil
         ) async {
             await model.answer { text throws(SummaryModelError) in
                 if text.contains("line number 300 ") { throw .refused }
@@ -35,7 +36,7 @@ import Testing
                 library: library, gate: gate, device: SummaryDevice(model: "", name: "", osVersion: "", appVersion: ""), model: model, tuning: tuning,
                 sleep: { _ in try Task.checkCancellation() }
             )
-            order = await Order(service, gate, root: root, write: write)
+            order = await Order(service, gate, root: root, isActive: isActive, write: write)
         }
 
         func ends(_ id: RecordingID) async throws -> FinishedSummary {
@@ -163,6 +164,19 @@ import Testing
         #expect(isSame(try await next.ends(id), whole.summary))
         #expect(await next.model.pieces.count == whole.pieces.count - (change == .none ? 2 : 0))
         #expect(next.order.files.isEmpty)
+    }
+
+    /// Before it runs again: a cancel would throw them away, and the person is asked first.
+    @Test func whatIsSavedIsKnownWhileItWaitsAfterAStart() async throws {
+        defer { remove() }
+        let folder = try await interrupted()
+        let next = await Start(folder, isActive: false)
+        let saved = try #require(await next.order.queue.snapshot().jobs.first?.savedFraction)
+        #expect(saved > 0 && saved < 1)
+        #expect(await next.model.pieces.isEmpty)
+        // One that makes no sense says nothing.
+        try Data(#"{"fraction":7}"#.utf8).write(to: try file(folder))
+        #expect(await Start(folder, isActive: false).order.queue.snapshot().jobs.map(\.savedFraction) == [nil])
     }
 
     @Test func anotherTranscriptBeginsAnew() async throws {
