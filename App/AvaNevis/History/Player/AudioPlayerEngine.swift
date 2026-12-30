@@ -59,6 +59,8 @@ actor AudioPlayerEngine {
     /// Buffers of an earlier start still report back; they are told apart by this.
     private var generation = 0
     private var ticker: Task<Void, Never>?
+    /// Looks while a refusal for a recording is shown.
+    private var refusalWatch: Task<Void, Never>?
     private var resumesAfterInterruption = false
     /// Counts everything that stops the sound, so that a start which had to wait
     /// can tell that it is no longer wanted.
@@ -179,6 +181,7 @@ actor AudioPlayerEngine {
     /// Lets go of the file and the hardware.
     func close() async {
         await pause()
+        refusalWatch?.cancel()
         reader?.close()
         reader = nil
         output = nil
@@ -382,7 +385,26 @@ actor AudioPlayerEngine {
         }
     }
 
+    /// The refusal goes when its reason does. The recorder can say that it is idle before the
+    /// microphone has let go of the session, and an older answer can arrive after that; no news
+    /// follows either, so both are asked.
+    private func watchRefusal() {
+        guard state.problem == .recordingInProgress, refusalWatch == nil else { return }
+        refusalWatch = Task {
+            while !Task.isCancelled, state.problem == .recordingInProgress {
+                try? await Task.sleep(for: tick)
+                // While one runs there is nothing to look for: its end is news.
+                guard await recorder.status().phase == .idle else { break }
+                guard !session.isHeldByRecording, state.problem == .recordingInProgress else { continue }
+                state.problem = nil
+                publish()
+            }
+            refusalWatch = nil
+        }
+    }
+
     private func publish() {
+        watchRefusal()
         state.position = timeline.seconds(at: currentFrame())
         listener?.yield(state)
     }

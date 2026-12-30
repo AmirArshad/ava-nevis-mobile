@@ -41,6 +41,7 @@ protocol PlaybackSession: Sendable {
     func activate() throws
     /// Does nothing when a recording has taken the session since.
     func deactivate()
+    var isHeldByRecording: Bool { get }
     func events() -> AsyncStream<PlaybackSessionEvent>
 }
 
@@ -60,6 +61,8 @@ struct SystemPlaybackSession: PlaybackSession {
     func activate() throws {
         guard try gate.ifNotRecording({ try setActive(true) }) else { throw PlaybackFailure.recordingInProgress }
     }
+
+    var isHeldByRecording: Bool { !gate.ifNotRecording {} }
 
     func deactivate() {
         _ = try? gate.ifNotRecording { try setActive(false) }

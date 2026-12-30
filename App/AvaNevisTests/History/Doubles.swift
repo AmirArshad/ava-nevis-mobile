@@ -505,11 +505,16 @@ final class SessionDouble: PlaybackSession, @unchecked Sendable {
     private let lock = NSLock()
     private var _calls: [String] = []
     private var refusal: (any Error)?
+    private var isHeld = false
     var calls: [String] { lock.withLock { _calls } }
+    var isHeldByRecording: Bool { lock.withLock { isHeld } }
+    /// As while the microphone of a recording still has the session.
+    func hold(_ isHeld: Bool) { lock.withLock { self.isHeld = isHeld } }
     func refuse(_ error: any Error) { lock.withLock { refusal = error } }
     func activate() throws {
         try lock.withLock {
             _calls.append("activate")
+            if isHeld { throw PlaybackFailure.recordingInProgress }
             if let refusal { throw refusal }
         }
     }

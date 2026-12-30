@@ -213,6 +213,31 @@ import Testing
         #expect(!output.isRunning)
     }
 
+    @Test func aRefusalGoesWhenTheMicrophoneLetsGoAfterTheRecorderSaidIdle() async throws {
+        let engine = engine()
+        try await engine.load(file)
+        session.hold(true)
+        await engine.perform(.play)
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(await now(engine).problem == .recordingInProgress)
+        session.hold(false)
+        #expect(await eventually { await now(engine).problem == nil })
+        #expect(!output.isRunning)
+    }
+
+    @Test func anAnswerFromBeforeTheRecordingEndedLeavesNoRefusal() async throws {
+        let engine = engine()
+        try await engine.load(file)
+        await recorder.set(.recording)
+        await recorder.holdStatus()
+        let play = Task { await engine.perform(.play) }
+        #expect(await eventually { await recorder.waiting == 1 })
+        await recorder.set(.idle)
+        await recorder.releaseStatus()
+        await play.value
+        #expect(await eventually { await now(engine).problem == nil })
+    }
+
     @Test func interruptionsResumeOnlyWhenAskedTo() async throws {
         let engine = engine()
         try await engine.load(file)
