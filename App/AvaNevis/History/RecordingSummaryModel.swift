@@ -37,7 +37,7 @@ final class RecordingSummaryModel {
     private(set) var readyModels: [ModelID] = []
     var isSettingUp = false
     /// What was tapped for a summary that is still being asked about.
-    @ObservationIgnored private var pending: (once: SummaryWriter?, format: SummaryFormat?) = (nil, nil)
+    @ObservationIgnored private var pending: (once: SummaryWriter?, format: SummaryFormat?)?
     /// The recording's, as the library has it now.
     private(set) var tag: String?
     /// The current one first.
@@ -47,7 +47,9 @@ final class RecordingSummaryModel {
     /// `nil` until it is known.
     private(set) var availability: SummaryAvailability?
     private(set) var job: SummaryJobState?
-    var question: Question?
+    var question: Question? { didSet { askedAbout = ownSummary?.id } }
+    /// The summary of this app that was there when the question came up.
+    @ObservationIgnored private var askedAbout: SummaryID?
     /// The copy to share.
     var shared: URL?
     /// Goes up with every copied summary.
@@ -133,7 +135,7 @@ final class RecordingSummaryModel {
         } else {
             String(localized: "Replaces the summary made in this app once the new one is saved.")
         }
-        let warning = SummaryWording.oftenWrong(pending.once ?? writer, pending.format ?? nextFormat)
+        let warning = SummaryWording.oftenWrong(pending?.once ?? writer, pending?.format ?? nextFormat)
         return [replaces, warning].compactMap(\.self).joined(separator: " ")
     }
 
@@ -216,12 +218,17 @@ final class RecordingSummaryModel {
             summaries = []
             problem = HistoryText.message(for: error)
         }
-        // An open question names the format that will be made.
-        if isRetagged, shown != nil {
-            switch question {
-            case .makeAgain, .makeBeside, .makeInFormat: askToMake(with: pending.once, as: pending.format)
-            case .delete, .problem, nil: break
+        switch question {
+        case .makeAgain, .makeBeside, .makeInFormat:
+            // Another window can have made or deleted one: nobody was asked about that.
+            if ownSummary?.id != askedAbout || question == .makeBeside && !summaries.contains(where: \.isFromDesktop) {
+                question = nil
+                pending = nil
+            } else if isRetagged {
+                // It names the format that will be made.
+                askToMake(with: pending?.once, as: pending?.format)
             }
+        case .delete, .problem, nil: break
         }
     }
 
@@ -297,8 +304,9 @@ final class RecordingSummaryModel {
     }
 
     func make() {
-        let (once, format) = pending
-        pending = (nil, nil)
+        // Nothing where the question went meanwhile.
+        guard let (once, format) = pending else { return }
+        pending = nil
         let writer = once ?? writer
         // Asking again while one is made changes nothing, nor does it in the moment before the
         // service says that it has begun: what is remembered is what it was really asked for.

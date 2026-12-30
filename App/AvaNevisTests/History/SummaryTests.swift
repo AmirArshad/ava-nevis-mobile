@@ -456,6 +456,40 @@ private actor SummariesDouble: SummaryLibrary, SummaryService {
         #expect(!page.replacingMessage(nil).contains("often"))
     }
 
+    @Test func aQuestionGoesWhenItsSummaryIsNoLongerTheCurrentOne() async throws {
+        await double.set(kept: [summary("old", own: true)])
+        await model.load()
+        model.askToMake()
+        // Nothing new: it stays.
+        await model.load()
+        #expect(model.question == .makeAgain)
+        // Another window has made a new one.
+        await double.set(kept: [summary("new", own: true)])
+        await model.load()
+        #expect(model.question == nil)
+        // An answer that was already on its way makes nothing.
+        model.make()
+        #expect(!model.isWorking)
+
+        await double.set(kept: [summary("computer", own: false)])
+        await model.load()
+        model.askToMake()
+        #expect(model.question == .makeBeside)
+        await double.set(kept: [summary("own", own: true), summary("computer", own: false)])
+        await model.load()
+        #expect(model.question == nil)
+
+        model.askToMake()
+        await double.set(kept: [summary("computer", own: false)])
+        await model.load()
+        #expect(model.question == nil)
+        model.askToMake()
+        await double.set(kept: [])
+        await model.load()
+        #expect(model.question == nil)
+        #expect(await double.calls.isEmpty)
+    }
+
     @Test func formatsHaveTheDesktopsNamesAndGeneral() {
         #expect(SummaryFormat.allCases.map(SummaryWording.formatName) == [
             "Meeting", "Appointment", "Phone / Support Call", "Interview", "Lecture / Study", "Podcast", "Video",
