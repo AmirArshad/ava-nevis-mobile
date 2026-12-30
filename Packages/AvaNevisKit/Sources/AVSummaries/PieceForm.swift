@@ -72,7 +72,7 @@ struct PieceForm: Sendable {
             let rule = (format == .other ? Self.generalRules[part.key] : nil) ?? Self.rules[part.key]!
             return List(
                 part: part, name: rule.name ?? Self.camelCase(part.key), kind: rule.kind, most: rule.most, keep: rule.keep,
-                what: rule.what, empty: rule.empty, fields: Self.fields(of: part, rule)
+                what: rule.what, empty: rule.empty, fields: Self.fields(of: part, rule, quote: format == .other ? Self.quote : Self.wholeQuote)
             )
         }
     }
@@ -105,7 +105,11 @@ struct PieceForm: Sendable {
         return words[0] + words.dropFirst().map(\.localizedCapitalized).joined()
     }
 
-    private static func fields(of part: SummaryFormat.Part, _ rule: Rule) -> [Field] {
+    /// For Apple's model outside General. With the other words it noted "order batteries" for a meeting, which nobody
+    /// had said, and nearly every entry was dropped.
+    private static let wholeQuote = "a sentence from the transcript that says it, copied word for word"
+
+    private static func fields(of part: SummaryFormat.Part, _ rule: Rule, quote: String) -> [Field] {
         var fields: [Field] = []
         if rule.kind == .quotation {
             fields.append(Field(name: "words", role: .quote, meaning: rule.text ?? ""))
@@ -150,7 +154,7 @@ struct PieceForm: Sendable {
         var facts: [SummaryFormat.Fact: String] = [:]
     }
 
-    private static let willDo = "the words from the transcript in which someone says they will do it, copied exactly"
+    private static let willDo = "the sentence from the transcript in which someone says they will do it, copied word for word"
     private static let questions = Rule(
         kind: .question, most: 2, what: "only questions that were asked and got no answer, each written as a question", empty: "Empty if there are none."
     )
@@ -167,7 +171,10 @@ struct PieceForm: Sendable {
     private static let generalRules: [String: Rule] = [
         "key_points": Rule(most: 4, keep: 12, what: "main points"),
         "outcomes_and_takeaways": Rule(name: "outcomes", kind: .decision, most: 3, what: "only what was decided or settled", empty: "Empty if nothing was."),
-        "next_steps": steps,
+        "next_steps": Rule(
+            kind: .step, most: 4, what: steps.what, empty: steps.empty,
+            quote: "the words from the transcript in which someone says they will do it, copied exactly", text: steps.text
+        ),
         "open_questions": Rule(kind: .question, most: 2, what: "only questions that were asked and got no answer", empty: "Empty if there are none."),
     ]
 
@@ -234,10 +241,10 @@ struct PieceForm: Sendable {
         "ideas": Rule(most: 3, what: "only ideas for something new", empty: "Empty if there are none."),
         "reminders_and_todos": Rule(
             kind: .step, most: 4, what: "only what has to be done or must not be forgotten", empty: "Empty if nothing was said.",
-            quote: "the words from the transcript in which the person says it has to be done, copied exactly", text: "what has to be done"
+            quote: "the sentence from the transcript in which the person says it has to be done, copied word for word", text: "what has to be done"
         ),
         // Brainstorm
-        "problem_or_goal": Rule(most: 1, keep: 3, what: "the problem or the goal of the talk", empty: "Empty if nobody said it."),
+        "problem_or_goal": Rule(most: 2, keep: 3, what: "the problem or the goal of the talk", empty: "Empty if nobody said it."),
         "ideas_explored": Rule(most: 5, keep: 16, what: "ideas that were proposed"),
         "standout_concepts": Rule(
             most: 2, what: "only ideas that someone called good or best", empty: "Empty if nobody did.", detail: "the reason that was given for it, or none"

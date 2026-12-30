@@ -95,9 +95,11 @@ struct DraftCheck {
         case .question:
             guard hasQuestionMarks else { return true }
             let isAsked = Self.asks(finder.text(of: place))
-            // General is as it was. Elsewhere "I do not know" can be quoted, and what is no question is dropped:
-            // Apple's model told here what somebody had answered.
-            return form.format == .other ? isAsked : Self.asks(draft.text) && (isAsked || finder.neighbour(of: place, after: false).map(Self.asks) ?? false)
+            // General is as it was. Elsewhere "I do not know" can be quoted, the answer to the line before.
+            if form.format == .other { return isAsked }
+            // Where answers have a list of their own, Apple's model told here what somebody had answered.
+            let isTold = form.lists.contains { $0.kind == .answer } && !Self.asks(draft.text)
+            return !isTold && (isAsked || finder.neighbour(of: place, after: false).map(Self.asks) ?? false)
         }
     }
 

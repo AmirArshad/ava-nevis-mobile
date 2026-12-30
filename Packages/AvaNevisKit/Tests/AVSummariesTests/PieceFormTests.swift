@@ -13,6 +13,8 @@ import Testing
         #expect(Set(form.lists.map(\.name)).count == form.lists.count)
         // Many entries make a small model repeat itself, and have to fit into its answer.
         #expect(form.lists.map(\.most).reduce(0, +) <= 16)
+        // Apple's model breaks off with no answer when a list may have one entry at most.
+        #expect(form.lists.allSatisfy { $0.most >= 2 })
         for list in form.lists {
             #expect(Set(list.fields.map(\.name)).count == list.fields.count && list.fields.contains { $0.role == .quote }, "\(list.name)")
             #expect(list.fields.compactMap { if case .fact(let fact) = $0.role { fact } else { nil } } == list.part.facts, "\(list.name)")
@@ -179,6 +181,10 @@ import Testing
         let quote = PieceDraft.Entry(quote: "I will ask the school on Monday", text: "Who takes over the roofs?")
         #expect(try kept(.appointment, ["questions_to_follow_up": [quote]])["questions_to_follow_up"]?.count == 1)
         #expect(try kept(.other, ["open_questions": [quote]]).isEmpty)
+        // Said as a statement it counts too, but not where answers have a list of their own.
+        let told = PieceDraft.Entry(quote: "Who takes over your roofs one day?", text: "It is open who takes over the roofs.")
+        #expect(try kept(.appointment, ["questions_to_follow_up": [told]])["questions_to_follow_up"]?.count == 1)
+        #expect(try kept(.interview, ["follow_up_questions": [told]]).isEmpty)
     }
 
     @Test func aNameCanBeOneWord() throws {
