@@ -62,7 +62,7 @@ struct ShareView: View {
 
     private func waiting(_ title: String, _ hasBanner: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            StatusLine(text: String(localized: "Ready to import"), tone: .success)
+            StatusLine(text: String(localized: "Ready to import"), symbol: "clock")
                 .font(.headline)
             Text(verbatim: title)
                 .font(AvaTheme.recordingName(title))
