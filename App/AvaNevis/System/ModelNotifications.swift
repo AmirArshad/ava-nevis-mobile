@@ -152,6 +152,7 @@ final class ModelNotifications {
     private var saysPaused = false
     /// Notifications about work so far. All of them have one place.
     private var workPosts = 0
+    private var seen: Seen?
     private var followers: [Task<Void, Never>] = []
     private var looking: Task<Void, Never>?
     private var hasNews = false
@@ -223,8 +224,30 @@ final class ModelNotifications {
     }
 
     private func saw(_ snapshot: WorkSnapshot) {
-        workNotices.saw(snapshot, isActive: isAppActive())
+        let isActive = isAppActive()
+        workNotices.saw(snapshot, isActive: isActive)
+        // Progress alone comes again and again and changes nothing that is said. A look costs time
+        // that the system has to grant.
+        let news = Seen(snapshot, isActive: isActive)
+        guard news != seen else { return }
+        seen = news
         lookSoon()
+    }
+
+    /// What can lead to other words: everything about the jobs but how far they are.
+    private struct Seen: Equatable {
+        var isActive: Bool
+        var jobs: [WorkJob]
+
+        init(_ snapshot: WorkSnapshot, isActive: Bool) {
+            self.isActive = isActive
+            jobs = snapshot.jobs.map { job in
+                var job = job
+                if case .running = job.state { job.state = .running(fraction: nil) }
+                job.savedFraction = nil
+                return job
+            }
+        }
     }
 
     private func saw(_ ending: WorkEnding) {

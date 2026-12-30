@@ -31,7 +31,8 @@ import UserNotifications
 
     @MainActor private final class Screen {
         var isActive = false
-        var held = 0
+        var held = 0 { didSet { mostHeld = max(mostHeld, held) } }
+        private(set) var mostHeld = 0
     }
 
     private let sent = Sent()
@@ -126,12 +127,31 @@ import UserNotifications
         withExtendedLifetime(follower) {}
     }
 
+    /// A long transcription tells how far it is hundreds of times.
+    @Test func progressAloneAsksForNoTimeOfTheSystem() async {
+        screen.isActive = true
+        let work = ScriptedWorkQueue(WorkSnapshot(jobs: [running]))
+        let follower = await followed(work)
+        let looks = await sent.looks
+        for step in 1...20 {
+            await work.show(WorkSnapshot(jobs: [ScriptedWorkQueue.Scene.job(1, .transcription, .running(fraction: Double(step) / 20))]))
+        }
+        for _ in 0..<500 { await Task.yield() }
+        #expect(await sent.looks == looks)
+        // The same list once the app is away is news.
+        screen.isActive = false
+        await work.show(WorkSnapshot(jobs: [running]))
+        #expect(await becomesTrue { await sent.looks > looks })
+        withExtendedLifetime(follower) {}
+    }
+
     /// The app can be left before a look that began on screen is over.
     @Test func timeIsHeldForAPendingLookAndGivenBack() async {
         screen.isActive = true
         let follower = follower(work: ScriptedWorkQueue())
-        #expect(await becomesTrue { screen.held == 1 })
-        #expect(await becomesTrue { screen.held == 0 })
+        // It is short, so not caught in the act.
+        #expect(await becomesTrue { screen.mostHeld > 0 && screen.held == 0 })
+        #expect(screen.mostHeld == 1)
         withExtendedLifetime(follower) {}
     }
 
@@ -229,17 +249,17 @@ import UserNotifications
 
     @MainActor private final class Door { var access = RecordingStartAccess.loading }
 
-    @Test func aTapWaitsForTheLockAndIsActedOnOnce() {
+    @Test func aTapWaitsForTheLockAndIsActedOnOnce() async {
         let door = Door()
         let routes = NotificationRoutes { door.access }
         routes.tapped(.queue)
-        #expect(routes.take() == nil)
+        #expect(await routes.takeWhenClear(isCovered: { false }) == nil)
         door.access = .locked
-        #expect(routes.take() == nil)
+        #expect(await routes.takeWhenClear(isCovered: { false }) == nil)
         door.access = .open
         #expect(routes.ready == .queue)
-        #expect(routes.take() == .queue)
-        #expect(routes.take() == nil)
+        #expect(await routes.takeWhenClear(isCovered: { false }) == .queue)
+        #expect(await routes.takeWhenClear(isCovered: { false }) == nil)
     }
 
     @Test func aTapWaitsForWhatIsOpenToBeClosed() async {
