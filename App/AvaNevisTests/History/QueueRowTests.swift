@@ -100,6 +100,16 @@ private let halfway = ModelSetupState.downloading(receivedBytes: 84_000_000, tot
         #expect(model.downloads.count == 1)
     }
 
+    @Test(arguments: [true, false]) func aCheckThatBeganBeforeThePageOpenedIsNotADownload(isCheck: Bool) async {
+        let models = ScriptedModelStore(.verifying)
+        await models.setChecksInstalled(isCheck)
+        let model = QueueModel(work: ScriptedWorkQueue(), models: models, library: LibraryDouble(), device: "iPhone")
+        let task = Task { await model.run() }
+        defer { task.cancel() }
+        #expect(await eventually { model.isLoaded })
+        #expect(model.downloads.isEmpty == isCheck)
+    }
+
     @Test func itFollowsTheOrderTheModelsAndTheNames() async {
         let work = ScriptedWorkQueue(.one)
         let library = LibraryDouble([sample("20261230_120001", title: "Garden")])

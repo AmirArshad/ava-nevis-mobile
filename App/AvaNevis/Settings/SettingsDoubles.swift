@@ -13,6 +13,7 @@ actor ScriptedModelStore: ModelSetupService, ModelSetupDetailsProviding {
     var installError: ModelSetupError?
     var removeError: ModelSetupError?
     var filesAreGood = true
+    var checksInstalled = false
     private(set) var facts: ModelFacts?
     private(set) var details: ModelProgressDetails?
     private(set) var current: ModelSetupState
@@ -74,6 +75,8 @@ actor ScriptedModelStore: ModelSetupService, ModelSetupDetailsProviding {
     func setDetails(_ change: @Sendable (inout ModelProgressDetails) -> Void) { if var details { change(&details); self.details = details } }
     func set(_ state: ModelSetupState) { current = state; broadcaster.send(state) }
 
+    func setChecksInstalled(_ checks: Bool) { checksInstalled = checks }
+    func isCheckingInstalled(_ model: ModelID) -> Bool { checksInstalled }
     func models() -> [ModelDescriptor] { (try? ModelCatalogue.bundled())?.models.map(\.descriptor) ?? [] }
     func state(of model: ModelID) -> ModelSetupState {
         isShared(model) ? current : separate?[model] ?? .notInstalled

@@ -78,7 +78,12 @@ final class QueueModel {
         let changes = await library.changes().dropFirst()
         let snapshots = await work.snapshots()
         let listed = await models.models()
-        for model in listed { apply(await models.state(of: model.id), of: model) }
+        for model in listed {
+            let state = await models.state(of: model.id)
+            // Begun before anybody looked here, a check of installed files looks like a download.
+            if state == .verifying, await models.isCheckingInstalled(model.id) { checking.insert(model.id) }
+            apply(state, of: model)
+        }
         apply(await work.snapshot())
         await readNames(again: true)
         isLoaded = true
