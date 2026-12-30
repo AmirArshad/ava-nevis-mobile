@@ -22,6 +22,8 @@ actor TinyASREngine: TranscriptionEngine {
     nonisolated let id = EngineID.tinyASR
     nonisolated let label = "TinyASR"
     nonisolated let hasWordTimings = true
+    /// It writes nothing for quiet speech that stands in one piece with loud speech.
+    nonisolated let hearsEvenedSound = true
 
     private let setup: any ModelSetupService
     private let offered: [TinyASRLanguage]
@@ -74,7 +76,7 @@ actor TinyASREngine: TranscriptionEngine {
     func identity(language: String?) async -> EngineModelIdentity {
         guard let entry = entry(language) else { return EngineModelIdentity(model: "unknown") }
         let pinned = await setup.models().first { $0.id == entry.model }
-        return EngineModelIdentity(model: entry.model.rawValue, revision: pinned?.revision, variant: "\(entry.code), beam \(TinyASR.beam)")
+        return EngineModelIdentity(model: entry.model.rawValue, revision: pinned?.revision, variant: "\(entry.code), beam \(TinyASR.beam), evened out")
     }
 
     /// With the language: `transcribe` is not told it, also when two share one model.

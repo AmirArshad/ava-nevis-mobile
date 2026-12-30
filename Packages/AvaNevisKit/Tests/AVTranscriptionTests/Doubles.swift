@@ -224,6 +224,8 @@ actor ScriptedEngine: TranscriptionEngine {
     /// How far from its true time a word is heard, in a window with this offset.
     var timing: (@Sendable (SpokenWord, _ offset: Double) -> Double)?
     private(set) var offsets: [Double] = []
+    /// What it was given to hear, by the offset of the window.
+    private(set) var sounds: [Double: [Float]] = [:]
     /// What was returned, by the offset of the window.
     private(set) var heard: [Double: [TimedPiece]] = [:]
     private var calls = 0
@@ -296,6 +298,7 @@ actor ScriptedEngine: TranscriptionEngine {
         let call = calls
         calls += 1
         offsets.append(window.offset)
+        sounds[window.offset] = window.samples
         log.add("window \(id) gate:\(await gate.holder ?? "free")")
         await beforeWindow?(call)
         switch failsAlways ? .fail : behaviours[call] {

@@ -87,18 +87,28 @@ actor AudioWindowSource {
     isolated deinit { reader.close() }
 
     /// The window that starts at `position`, or `nil` at the end.
-    func window(from position: Int64) throws -> PlannedWindow? {
+    ///
+    /// - Parameter evenedOut: with `EvenedSound`. It then also reads the seconds around the
+    ///   window that decide its level. The window itself is the same: the cut is looked for in
+    ///   the recording as it is.
+    func window(from position: Int64, evenedOut: Bool = false) throws -> PlannedWindow? {
         guard position < sampleCount else { return nil }
         let first = max(0, position - Int64(WindowPlan.context))
         let last = min(sampleCount, position + Int64(WindowPlan.owned + WindowPlan.context))
-        var samples = try read(first..<last)
+        let around = evenedOut ? EvenedSound.needed(for: first..<last).clamped(to: 0..<sampleCount) : first..<last
+        let sound = try read(around)
+        let window = Int(first - around.lowerBound)..<Int(last - around.lowerBound)
+        var length = window.count
         var end = sampleCount
         if sampleCount - position > Int64(WindowPlan.owned) {
             let lead = Int(position - first)
-            let cut = WindowPlan.cut(in: samples[lead..<(lead + WindowPlan.owned)])
+            let cut = WindowPlan.cut(in: sound[window][(window.lowerBound + lead)...].prefix(WindowPlan.owned))
             end = position + Int64(cut)
-            samples = Array(samples.prefix(lead + cut + WindowPlan.context))
+            length = min(length, lead + cut + WindowPlan.context)
         }
+        let samples = evenedOut
+            ? EvenedSound.evened(sound, startingAt: around.lowerBound, giving: first..<first + Int64(length))
+            : around == first..<first + Int64(length) ? sound : Array(sound[window].prefix(length))
         return PlannedWindow(
             start: position,
             end: end,
