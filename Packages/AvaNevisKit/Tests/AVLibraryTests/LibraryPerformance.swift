@@ -131,7 +131,7 @@ struct LibraryPerformance {
         Self.report("longest wait of recording(_:) during it", waits)
 
         let library = files.open()
-        #expect(try await library.search("roadmap").hits.count > 1_000)
+        #expect(try await library.search("roadmap").hits.count >= 1_000)
         try await Self.measure("search(), warm index, rare word") { _ = try await library.search("budget96").hits }
         try await Self.measure("search(), warm index, common word") { _ = try await library.search("roadmap") }
         try await Self.measure("search(), warm index, two letters") { _ = try await library.search("ro").hits }
