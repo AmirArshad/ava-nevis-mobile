@@ -47,6 +47,11 @@ import Testing
         }
     }
 
+    @Test func theFirstAndTheLastWordsAreRaisedLikeAllOthers() {
+        #expect(Self.peak(Self.even(Self.tone([(4.5, 0.04), (5, 0.6)])), 0...0.2) > 0.4)
+        #expect(Self.peak(Self.even(Self.tone([(5, 0.6), (4.5, 0.04)])), 9.3...9.5) > 0.4)
+    }
+
     /// Also where a shout comes out of a whisper.
     @Test(arguments: [0.001, 0.05, 1] as [Float]) func nothingGetsNearFullScale(level: Float) {
         var sound = Self.noise(20 * Self.rate, level: level)
@@ -58,6 +63,18 @@ import Testing
         #expect(Self.even([Float](repeating: 0, count: 5 * Self.rate)).allSatisfy { $0 == 0 })
         let noise = Self.noise(10 * Self.rate, level: 0.0005)
         for (before, after) in zip(noise, Self.even(noise)) { #expect(abs(after) <= abs(before) * EvenedSound.mostGain * 1.0001) }
+    }
+
+    /// A fan or far murmuring is no quiet speech: raised, it makes a model write words nobody said.
+    @Test(arguments: [0.0005, 0.02] as [Float]) func steadySoundStaysAsQuietAsItIs(level: Float) {
+        // Also with a last frame of a few samples, which says little about its level.
+        let noise = Self.noise(20 * Self.rate + 3, level: level)
+        #expect(Self.even(noise).map(abs).max()! < level * 1.1)
+    }
+
+    @Test func quietSpeechWithPausesIsRaisedWithoutLoudSpeechNearIt() {
+        let words = Self.tone((0..<20).flatMap { _ in [(0.7, Float(0.02)), (0.55, 0.0001)] })
+        #expect(Self.peak(Self.even(words), 5...20) > 0.2)
     }
 
     @Test func theLevelChangesTooSlowlyToClick() {
@@ -195,7 +212,7 @@ import Testing
     @Test func aWindowReadsLittleMoreThanItself() async throws {
         let talk = Talk(seconds: 130)
         _ = try await Self.windows(AudioWindowSource(url: Self.url, decoding: talk), evenedOut: true)
-        #expect(talk.reads.most <= 38 * 16_000)
+        #expect(talk.reads.most <= 48 * 16_000)
     }
 
     @Test(arguments: [0, 0.0001, 0.2, 29.99, 30, 30.01, 31]) func anyLengthIsCoveredOnce(seconds: Double) async throws {

@@ -5,10 +5,14 @@ import Foundation
 /// reaches a file.
 ///
 /// The recording is divided into frames of a quarter of a second, counted from its start.
-/// The loudest sample of a frame says how much the frame could grow, up to a limit. Each
-/// border between two frames gets the smallest of these gains around it, averaged with the
-/// borders beside it, and the gain of a sample lies on the line between its two borders. So
-/// it changes slowly, and no sample ever gets more than its own frame allows.
+/// The loudest sample of a frame says how much the frame could grow. It never grows by more
+/// than the loudest frame within a few seconds is above the quietest: speech has pauses and
+/// changes, while a fan or far murmuring is steady, and a model writes words that nobody said
+/// when it hears that louder.
+///
+/// Each border between two frames gets the smallest of these gains around it, averaged with
+/// the borders beside it, and the gain of a sample lies on the line between its two borders.
+/// So it changes slowly, and no sample ever gets more than its own frame allows.
 ///
 /// The gain of a sample depends on nothing but its place and the sound within
 /// `reach` frames of it. Whoever gives that much sound around a piece (`needed`) gets the
@@ -21,8 +25,10 @@ enum EvenedSound {
     static let frame = AudioWindow.sampleRate / 4
     /// How many borders on each side are averaged.
     private static let smoothing = 5
+    /// The frames on each side among which the loudest and the quietest are looked for: 5 s.
+    private static let around = 20
     /// How many frames before and after its own have a say in the gain of a sample.
-    static let reach = 2 * smoothing + 1
+    static let reach = 2 * smoothing + 1 + around
     /// A bell curve over the borders, 1 in sum.
     private static let weights: [Float] = {
         let spread = Double(2 * smoothing + 1) / 6
@@ -41,8 +47,7 @@ enum EvenedSound {
     /// The samples of `range`, evened out.
     ///
     /// - Parameters:
-    ///   - sound: 16 kHz mono, at least what `needed` asks for. What is missing counts as silence,
-    ///     as before the start and after the end of a recording.
+    ///   - sound: 16 kHz mono, at least what `needed` asks for, but for what lies outside the recording.
     ///   - first: the place of its first sample in the recording.
     ///   - range: places in the recording, within `sound`.
     static func evened(_ sound: [Float], startingAt first: Int64, giving range: Range<Int64>) -> [Float] {
@@ -50,15 +55,27 @@ enum EvenedSound {
         let size = Int64(frame)
         let frames = Int(range.lowerBound / size)...Int((range.upperBound - 1) / size)
         return sound.withUnsafeBufferPointer { sound in
-            // What each frame allows, from `reach` before the first one.
-            let allowed = (frames.lowerBound - reach...frames.upperBound + reach).map { index -> Float in
-                let start = Int64(index) * size - first
+            // The loudest sample of each frame, from `reach` before the first one, and the same for
+            // the quietest frame: one outside the recording is none, and one that is cut off by its
+            // end says too little.
+            let places = (frames.lowerBound - reach...frames.upperBound + reach).map { Int64($0) * size - first }
+            let peaks = places.map { start -> Float in
                 var peak: Float = 0
                 for place in Int(max(0, start))..<Int(max(0, start, min(Int64(sound.count), start + size))) {
                     let level = abs(sound[place])
                     if level > peak, level.isFinite { peak = level }
                 }
-                return peak * mostGain > target ? target / peak : mostGain
+                return peak
+            }
+            let floors = zip(places, peaks).map { $0 >= 0 && $0 + size <= Int64(sound.count) ? $1 : .infinity }
+            // What each frame allows, from `around` further in.
+            let allowed = (around..<peaks.count - around).map { index -> Float in
+                // Outside the recording: nothing there holds back the words at its ends.
+                guard places[index] + size > 0, places[index] < Int64(sound.count) else { return mostGain }
+                let near = index - around...index + around
+                let loudest = peaks[near].max()!, quietest = floors[near].min()!
+                let most = loudest == 0 ? 1 : min(mostGain, max(1, loudest / quietest))
+                return peaks[index] * most > target ? target / peaks[index] : most
             }
             // Border n is the start of frame n. The smallest gain of the frames whose own
             // borders are averaged with this one.
