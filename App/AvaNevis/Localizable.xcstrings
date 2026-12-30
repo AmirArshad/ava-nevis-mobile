@@ -206,6 +206,9 @@
     "This %@ is too hot. Paused until it cools down." : {
 
     },
+    "This recording has no transcript." : {
+
+    },
     "Transcribing…" : {
 
     },
@@ -2391,9 +2394,6 @@
     "Speaker actions" : {
 
     },
-    "Speaker models aren’t installed." : {
-
-    },
     "Speaker names won’t be carried over: %@." : {
 
     },
@@ -3022,9 +3022,6 @@
 
     },
     "Waiting for the recording to finish" : {
-
-    },
-    "Waiting for this %@ to cool down" : {
 
     },
     "Waiting for transcript" : {
