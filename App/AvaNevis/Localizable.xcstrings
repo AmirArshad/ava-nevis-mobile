@@ -3021,12 +3021,6 @@
     "Summarise with %@" : {
 
     },
-    "Uses this model for this summary only" : {
-
-    },
-    "Uses the model you pick for this summary only" : {
-
-    },
     "Summarise with…" : {
 
     },
@@ -3394,6 +3388,153 @@
 
     },
     "Selected for this recording once it’s downloaded." : {
+
+    },
+    "Make a new summary in %@ format?" : {
+
+    },
+    "Replaces the %@ summary made in this app once the new one is saved." : {
+
+    },
+    "Uses this model for this summary only, in %@ format." : {
+
+    },
+    "Uses the model you pick for this summary only, in %@ format." : {
+
+    },
+    "Summarise as…" : {
+
+    },
+    "Choose a format for this summary only. The recording tag stays the same." : {
+
+    },
+    "Make again in %@ format" : {
+
+    },
+    "Make again, %@" : {
+
+    },
+    "General" : {
+
+    },
+    "%@ format" : {
+
+    },
+    "Default" : {
+
+    },
+    "%@, default" : {
+
+    },
+    "%@, recording tag" : {
+
+    },
+    "Topics" : {
+
+    },
+    "Decisions" : {
+
+    },
+    "Action items" : {
+
+    },
+    "Risks" : {
+
+    },
+    "Key findings" : {
+
+    },
+    "Advice and guidance" : {
+
+    },
+    "Prep and instructions" : {
+
+    },
+    "Questions to follow up" : {
+
+    },
+    "Call details" : {
+
+    },
+    "Outcomes and commitments" : {
+
+    },
+    "Unresolved issues" : {
+
+    },
+    "Background and themes" : {
+
+    },
+    "Notable quotes" : {
+
+    },
+    "Signals and highlights" : {
+
+    },
+    "Follow-up questions" : {
+
+    },
+    "Core concepts" : {
+
+    },
+    "Examples and cases" : {
+
+    },
+    "Key takeaways" : {
+
+    },
+    "Study questions" : {
+
+    },
+    "Chapters and segments" : {
+
+    },
+    "Key insights" : {
+
+    },
+    "References mentioned" : {
+
+    },
+    "Sections" : {
+
+    },
+    "Demos and steps" : {
+
+    },
+    "Key thoughts" : {
+
+    },
+    "Ideas" : {
+
+    },
+    "Reminders and to-dos" : {
+
+    },
+    "Problem or goal" : {
+
+    },
+    "Ideas explored" : {
+
+    },
+    "Standout concepts" : {
+
+    },
+    "Trade-offs and concerns" : {
+
+    },
+    "Next experiments" : {
+
+    },
+    "Musical ideas" : {
+
+    },
+    "Lyrics and themes" : {
+
+    },
+    "Mix and arrangement" : {
+
+    },
+    "Next takes" : {
 
     }
   },
