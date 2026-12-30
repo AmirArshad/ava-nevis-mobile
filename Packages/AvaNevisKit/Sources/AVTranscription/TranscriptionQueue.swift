@@ -262,10 +262,14 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
             store.remove(record.id)
             throw .engineFailed("The library could not be updated.")
         }
+        // What the person asked for stays theirs when the app puts another request in its place.
+        var asked = origin
+        if let existing, origin == .automatic,
+           await desk?.snapshot().jobs.first(where: { $0.id.rawValue == existing.id })?.origin == .person { asked = .person }
         if let existing { await forget(existing) }
         removeEnded(id)
         jobs.append(record)
-        await join(record)
+        await join(record, asked)
         if origin == .person { await wasAskedFor(record) }
         // It needs the ledger lock too, so it comes after this.
         if finished != nil { Task { await finishSaved() } }
@@ -277,14 +281,15 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
     }
 
     /// The order gets it when its own file is on disk.
-    private func join(_ record: JobRecord) async {
+    private func join(_ record: JobRecord, _ origin: WorkOrigin) async {
         setState(.waiting(.queued), for: record)
-        await desk?.transcriptionJoined(saved(record))
+        await desk?.transcriptionJoined(saved(record, origin))
     }
 
-    private func saved(_ job: JobRecord) -> SavedTranscription {
+    /// - Parameter origin: Not in the job file: the order has it in its own. One without that counts as asked for.
+    private func saved(_ job: JobRecord, _ origin: WorkOrigin = .person) -> SavedTranscription {
         SavedTranscription(
-            id: WorkJobID(rawValue: job.id), recordingID: job.recordingID, sequence: job.sequence, savedFraction: savedFractions[job.id]
+            id: WorkJobID(rawValue: job.id), recordingID: job.recordingID, origin: origin, sequence: job.sequence, savedFraction: savedFractions[job.id]
         )
     }
 
@@ -531,7 +536,7 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
                 continue
             }
             jobs.append(record)
-            await join(record)
+            await join(record, .automatic)
         }
         await endUnanswered()
         unlockLedger()
@@ -563,7 +568,7 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
         await lockLedger()
         defer { unlockLedger() }
         guard await restoreJobs() else { return nil }
-        return jobs.map(saved) + unsaved.values.map { job in
+        return jobs.map { saved($0) } + unsaved.values.map { job in
             var saved = saved(job)
             if case .failed(let code, let message)? = job.outcome { saved.failure = failure(of: job, code, message) }
             return saved

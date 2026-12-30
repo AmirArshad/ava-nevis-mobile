@@ -523,6 +523,11 @@ public actor WorkQueue: WorkDesk {
     }
 
     public func wasAskedFor(_ id: WorkJobID) async {
+        if var entry = entries[id], entry.failure == nil, entry.origin == .automatic {
+            entry.origin = .person
+            // Not written: it runs all the same.
+            do { try save(entry) } catch { entries[id] = entry }
+        }
         personActed(on: id)
         await changed()
     }

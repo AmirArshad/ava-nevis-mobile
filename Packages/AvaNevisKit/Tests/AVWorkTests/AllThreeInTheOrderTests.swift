@@ -399,6 +399,25 @@ import Testing
         }
     }
 
+    /// The order file says who asked. What a person asked for stays theirs.
+    @Test func theOriginOfATranscription() async throws {
+        let root = folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = try await App(root, isAutomatic: false)
+        await app.engine.set { $0.isHeld = true }
+        let early = try await app.record("a"), asked = try await app.record("b")
+        _ = try await app.transcription.enqueuePending(early, request: nil, origin: .automatic)
+        #expect(await app.job(.transcription, early)?.origin == .automatic)
+        for origin in [WorkOrigin.person, .automatic] {
+            _ = try await app.transcription.enqueuePending(asked, request: nil, origin: origin)
+            #expect(await app.job(.transcription, asked)?.origin == .person)
+        }
+        _ = try await app.transcription.enqueuePending(early, request: nil, origin: .person)
+        #expect(await app.job(.transcription, early)?.origin == .person)
+        await app.engine.set { $0.isHeld = false }
+        try await app.isDone()
+    }
+
     private func fail(_ app: App, _ trouble: Trouble?) async {
         let system: any Error = NSError(domain: "com.apple.CoreML", code: 0)
         await app.engine.set { $0.error = trouble.map { $0 == .damaged ? EngineFailure.windowFailed("no") as any Error : system } }
