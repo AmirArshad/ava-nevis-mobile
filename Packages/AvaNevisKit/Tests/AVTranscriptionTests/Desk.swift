@@ -87,7 +87,7 @@ actor Desk: WorkDesk {
         hasPiece = true
         await changed()
     }
-    func willLoad(_ id: WorkJobID) -> Bool {
+    func willLoad(_ id: WorkJobID, with engine: WorkEngine?) -> Bool {
         isShortOfMemory = false
         return true
     }

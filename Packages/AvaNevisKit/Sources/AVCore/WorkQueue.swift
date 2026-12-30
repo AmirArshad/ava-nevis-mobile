@@ -41,8 +41,10 @@ public enum WorkWait: Hashable, Sendable {
     /// `nil`: a model of the system.
     case needsModel(ModelID?)
     case lowPower
-    case leftApp
+    /// It went on after the app was left, and the system or the person ended that. It goes on when the
+    /// app is opened again.
     case endedBySystem
+    case leftApp
     /// Its turn has not come.
     case turn
 }
@@ -93,7 +95,8 @@ public struct WorkJob: Identifiable, Hashable, Sendable {
     public var pauseLosesProgress: Bool
     /// What is on disk, also while it waits. A cancel drops it.
     public var savedFraction: Double?
-    /// Whether it goes on after the app is left, by what this device allows now.
+    /// The system has allowed it to go on after the app is left. Never before the system has said so.
+    /// Low Power Mode stops it all the same: that stands in the snapshot.
     public var runsAfterLeaving: Bool
 
     public init(

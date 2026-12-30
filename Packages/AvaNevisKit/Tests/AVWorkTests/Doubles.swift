@@ -198,12 +198,16 @@ actor ScriptedPerformer: WorkPerformer {
     var isWanted = false
     var cannotRead = false
     var refusesDiscard = false
+    /// What it says that it works with, and what it loads in the end if that is another one.
+    var uses: WorkEngine?
+    var loads: WorkEngine?
 
     init(_ kind: WorkKind, _ world: Installation, _ desk: WorkQueue) {
         self.kind = kind
         self.world = world
         self.desk = desk
         count = kind == .speakers ? 1 : 3
+        uses = switch kind { case .transcription: .parakeet; case .speakers: .communityOne; case .summary: .appleSummary }
     }
 
     func set(_ change: @Sendable (isolated ScriptedPerformer) -> Void) { change(self) }
@@ -220,6 +224,8 @@ actor ScriptedPerformer: WorkPerformer {
         if job.origin == .automatic, kind == .speakers, !isWanted { return .notWanted }
         return answer
     }
+
+    func engine(of job: WorkTicket) -> WorkEngine? { uses }
 
     func isWantedUnasked(for id: RecordingID) -> Bool { isWanted && world.state.results(.speakers, of: id).count < world.state.results(.transcription, of: id).count }
 
@@ -279,7 +285,7 @@ actor ScriptedPerformer: WorkPerformer {
         }
         guard await world.gate.mayGoOn(lease) else { return gaveWay() }
         if !hasModel {
-            guard await desk.willLoad(job.id) else { return gaveWay() }
+            guard await desk.willLoad(job.id, with: loads ?? uses) else { return gaveWay() }
             guard await world.gate.mayGoOn(lease) else { return gaveWay() }
             hasModel = true
             world.meter.open(kind)
@@ -299,6 +305,7 @@ actor ScriptedPerformer: WorkPerformer {
                 return WorkTurn(.failed(Self.hung), model: .stuck)
             }
             if let failure {
+                if await desk.isFailureOfLeaving(job.id) { return gaveWay() }
                 // As the real one: the order hears of it before the library does.
                 if kind == .transcription { await end(job, failed: failure) }
                 closeModel()
@@ -370,10 +377,10 @@ struct Launch: Sendable {
 
     var performers: [ScriptedPerformer] { [transcription, speakers, summary] }
 
-    init(_ world: Installation, active: Bool = true, starts: Bool = true, wantsSpeakers: Bool = false) async {
+    init(_ world: Installation, active: Bool = true, starts: Bool = true, wantsSpeakers: Bool = false, scheduler: FakeScheduler? = nil, rules: OffScreenRules = OffScreenRules()) async {
         self.world = world
         queue = WorkQueue(
-            gate: world.gate, store: world.store,
+            gate: world.gate, store: world.store, scheduler: scheduler, rules: rules,
             recording: { [unowned world] id in
                 let state = world.state
                 if !state.recordings.contains(id) { return .gone }
@@ -397,6 +404,13 @@ struct Launch: Sendable {
         let job = world.newTranscription(of: id)
         await queue.transcriptionJoined(job)
         return job.id
+    }
+
+    /// As when the person asks for it: the service says so.
+    func transcribeAsked(_ id: RecordingID) async -> WorkJobID {
+        let job = await transcribe(id)
+        await queue.wasAskedFor(job)
+        return job
     }
 
     func waits(_ id: WorkJobID, _ wait: WorkWait) async throws {

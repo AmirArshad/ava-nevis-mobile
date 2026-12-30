@@ -238,9 +238,11 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
         }
         defer { takenTurns[id] = turn }
         if let existing, existing.request == request {
+            await wasAskedFor(existing)
             await readinessChanged()
         } else if let existing, existing.request.engine == request.engine, existing.request.language == request.language {
             try await take(request.replacement, for: existing)
+            await wasAskedFor(existing)
             await readinessChanged()
         } else {
             try await replace(existing, of: id, with: request)
@@ -264,6 +266,7 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
         removeEnded(id)
         jobs.append(record)
         await join(record)
+        await wasAskedFor(record)
         // It needs the ledger lock too, so it comes after this.
         if finished != nil { Task { await finishSaved() } }
     }
@@ -284,6 +287,8 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
             id: WorkJobID(rawValue: job.id), recordingID: job.recordingID, sequence: job.sequence, savedFraction: savedFractions[job.id]
         )
     }
+
+    private func wasAskedFor(_ job: JobRecord) async { await desk?.wasAskedFor(WorkJobID(rawValue: job.id)) }
 
     private func readinessChanged() async { await desk?.readinessChanged(.transcription) }
 
@@ -316,6 +321,7 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
                 await outstanding?.took(wanted, for: id)
                 return (wanted, true)
             }
+            await wasAskedFor(existing)
             await readinessChanged()
             return (existing.request, true)
         }
@@ -580,6 +586,8 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
         observeSetup(of: engine, language)
         return .missing(await engine.requiredModel(language: language))
     }
+
+    public func engine(of ticket: WorkTicket) -> WorkEngine? { job(ticket).flatMap { WorkEngine($0.request.engine) } }
 
     public func perform(_ ticket: WorkTicket, _ lease: HeavyWorkGate.Lease) async -> WorkTurn {
         (self.lease, isStuck) = (lease, false)
@@ -865,10 +873,18 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
                 try await mayGoOn(job)
                 attempt += 1
                 guard attempt <= tuning.windowAttempts else {
+                    try await pauseIfLeft(job)
                     throw await fail(job, TranscriptionFailureCode.engineFailed, "\(engine.label) could not transcribe this recording.", error)
                 }
             }
         }
+    }
+
+    /// Off screen the system can refuse an engine that it had allowed. That is no failure either.
+    private func pauseIfLeft(_ job: JobRecord) async throws(Stop) {
+        guard await desk?.isFailureOfLeaving(WorkJobID(rawValue: job.id)) == true else { return }
+        notePause(job)
+        throw Stop()
     }
 
     private static func recordingTime(_ pieces: [TimedPiece], of audio: AudioWindow) throws -> [TimedPiece] {
@@ -909,7 +925,7 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
         if loaded?.key == key { return }
         // The old model leaves memory before the new one enters.
         await unloadModel()
-        guard await desk?.willLoad(WorkJobID(rawValue: job.id)) != false else {
+        guard await desk?.willLoad(WorkJobID(rawValue: job.id), with: WorkEngine(engine.id)) != false else {
             notePause(job)
             throw Stop()
         }
@@ -935,6 +951,7 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
             if hung {
                 throw await fail(job, TranscriptionFailureCode.modelLoadFailed, "\(engine.label) took too long to load. \(Self.hungAdvice)")
             }
+            try await pauseIfLeft(job)
             throw await fail(job, TranscriptionFailureCode.modelLoadFailed, "\(engine.label) could not be loaded. Remove the model in Settings and set it up again if this keeps happening.", error)
         }
     }

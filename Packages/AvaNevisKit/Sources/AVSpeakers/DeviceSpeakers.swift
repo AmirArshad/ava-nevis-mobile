@@ -5,7 +5,7 @@ import Foundation
 ///
 /// `WorkQueue` keeps the jobs on disk, says when each has its turn and holds the device for it, so
 /// this never runs beside a transcription or a summary. When a recording starts, the device gets
-/// too hot or the app leaves the screen it stops at once, frees its memory and begins again later:
+/// too hot or the app is left without the system's leave to go on it stops at once, frees its memory and begins again later:
 /// the engine cannot go on in the middle.
 public actor DeviceSpeakers: SpeakerService, WorkPerformer {
     /// The job that has the device.
@@ -90,6 +90,16 @@ public actor DeviceSpeakers: SpeakerService, WorkPerformer {
         guard choice != Choice(model: model) else { return }
         choice = Choice(model: model)
         await desk?.readinessChanged(.speakers)
+    }
+
+    public func engine(of job: WorkTicket) -> WorkEngine? { choice?.model.flatMap(Self.workEngine) }
+
+    private static func workEngine(_ model: ModelID) -> WorkEngine? {
+        switch model {
+        case DownloadedEngine.communityOne: .communityOne
+        case DownloadedEngine.nemotron: .nemotron
+        default: nil
+        }
     }
 
     private var engine: (any SpeakerEngine)? { choice?.model.flatMap { engines[$0] } }
@@ -185,13 +195,14 @@ public actor DeviceSpeakers: SpeakerService, WorkPerformer {
             guard let found = try await library.speakerSource(for: job.recordingID) else { return failed(.noTranscript, job) }
             source = found
         } catch SpeakerSaveError.transcriptChanged { return isToBeReplaced } catch { return failed(error, job) }
-        guard await mayGoOn(lease), await desk.willLoad(job.id), await mayGoOn(lease) else { return .gaveWay(losesProgress: false) }
+        guard await mayGoOn(lease), await desk.willLoad(job.id, with: Self.workEngine(model)), await mayGoOn(lease) else { return .gaveWay(losesProgress: false) }
 
         let began = ContinuousClock.now
         let turns: [SpeakerTurn]
         do { turns = try await step(engine, source, job, desk) } catch {
             if turn?.isStopped != false || error is CancellationError { return .gaveWay(losesProgress: true) }
             guard error as? SpeakerEngineError == .notInstalled else {
+                if await desk.isFailureOfLeaving(job.id) { return .gaveWay(losesProgress: true) }
                 return failed(.engine(ErrorReason.text(error)), job, technical: ErrorReason.technical(error))
             }
             observe(engine, model)

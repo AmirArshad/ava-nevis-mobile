@@ -14,6 +14,10 @@ public enum WorkRecording: Hashable, Sendable {
 ///
 /// The order files are the truth about speakers and summaries, `job.json` about a transcription.
 /// A change is made on disk first. Nothing runs before everything saved could be read.
+///
+/// After the app is left a job runs only as part of a `BackgroundRun` that the system has granted, and
+/// only with an engine that `OffScreenRules` allows. Everything else is held back until the app is
+/// opened again.
 public actor WorkQueue: WorkDesk {
     /// A job the app ended on this many times without a saved piece or an orderly stop is given up.
     static let maximumStarts = 5
@@ -23,6 +27,8 @@ public actor WorkQueue: WorkDesk {
     static let memoryRest = Duration.seconds(10)
     /// How long a model stays loaded after the app is left.
     static let awayModelRetention = Duration.seconds(30)
+    /// How long the end of a run waits for its model to close.
+    static let closingTime = Duration.seconds(5)
 
     private struct Running {
         var id: WorkJobID
@@ -50,6 +56,9 @@ public actor WorkQueue: WorkDesk {
     private let isTooHot: @Sendable () -> Bool
     private let sleep: @Sendable (Duration) async throws -> Void
     private let now: @Sendable () -> Date
+    /// `nil`: nothing ever goes on after the app is left.
+    private let scheduler: (any RunScheduler)?
+    private let rules: OffScreenRules
     private let changes = Broadcaster<WorkSnapshot>()
     private let ended = Broadcaster<WorkEnding>()
 
@@ -62,6 +71,7 @@ public actor WorkQueue: WorkDesk {
     private var questions: [WorkJobID: Int] = [:]
     private var fractions: [WorkJobID: Double] = [:]
     private var transcripts: [RecordingID: Bool] = [:]
+    private var engines: [WorkJobID: WorkEngine] = [:]
 
     private var isRead = false
     /// The last try to read the files failed. Nothing runs, and nothing is thrown away.
@@ -95,6 +105,17 @@ public actor WorkQueue: WorkDesk {
     private var awayPause: Task<Void, Never>?
     private var awayTooLong = false
 
+    private var run: BackgroundRun?
+    /// Over, and completed as soon as no model is in memory any more.
+    private var endedRuns: [BackgroundRun] = []
+    /// What the person acted on, and speakers that follow from the run, until it is known whether they
+    /// can go on after leaving.
+    private var candidates: Set<WorkJobID> = []
+    /// Why jobs that went on after leaving stopped. Until the app is opened again.
+    private var stopped: [WorkJobID: WorkWait] = [:]
+    /// Those that Low Power Mode stopped. "Continue anyway" is meant for them.
+    private var stoppedByLowPower: Set<WorkJobID> = []
+
     private var wantedList = 0
     private var publishedList = 0
     private var isPublishing = false
@@ -102,18 +123,25 @@ public actor WorkQueue: WorkDesk {
     private var lastSnapshot = WorkSnapshot()
 
     /// - Parameter recording: Must not wait for a service.
-    public init(gate: HeavyWorkGate, directories: AppDirectories, recording: @escaping @Sendable (RecordingID) async -> WorkRecording) {
-        self.init(gate: gate, store: WorkStore(root: directories.workQueue), recording: recording)
+    /// - Parameter scheduler: Asks the system for time after the app is left. `nil`: work pauses then.
+    public init(
+        gate: HeavyWorkGate, directories: AppDirectories, scheduler: (any RunScheduler)? = nil, rules: OffScreenRules = OffScreenRules(),
+        recording: @escaping @Sendable (RecordingID) async -> WorkRecording
+    ) {
+        self.init(gate: gate, store: WorkStore(root: directories.workQueue), scheduler: scheduler, rules: rules, recording: recording)
     }
 
     init(
-        gate: HeavyWorkGate, store: WorkStore, recording: @escaping @Sendable (RecordingID) async -> WorkRecording,
+        gate: HeavyWorkGate, store: WorkStore, scheduler: (any RunScheduler)? = nil, rules: OffScreenRules = OffScreenRules(),
+        recording: @escaping @Sendable (RecordingID) async -> WorkRecording,
         isTooHot: @escaping @Sendable () -> Bool = { ProcessInfo.processInfo.thermalState == .critical },
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.gate = gate
         self.store = store
+        self.scheduler = scheduler
+        self.rules = rules
         self.recording = recording
         self.isTooHot = isTooHot
         self.sleep = sleep
@@ -222,12 +250,14 @@ public actor WorkQueue: WorkDesk {
 
     // MARK: - What the app tells
 
-    /// Off screen nothing runs. Coming back also reads again what could not be read.
+    /// Off screen only a granted run goes on. Coming back also reads again what could not be read.
     public func setAppActive(_ active: Bool) async {
         guard active != isActive else { return }
         isActive = active
         awayPause?.cancel()
         (awayPause, awayTooLong) = (nil, false)
+        // Nothing can be asked of the system any more for what the person did before.
+        if active { stopped = [:] } else if run == nil { candidates = [] }
         // A model of the system can have come or gone while the person was in Settings.
         if active { for entry in entries.values where entry.failure == nil && readiness[entry.id] != .ready { ask(entry.id) } }
         await changed()
@@ -250,6 +280,8 @@ public actor WorkQueue: WorkDesk {
     public func continueInLowPower() async {
         guard !allowsLowPower else { return }
         allowsLowPower = true
+        for id in stoppedByLowPower { personActed(on: id) }
+        stoppedByLowPower = []
         await changed()
     }
 
@@ -283,9 +315,13 @@ public actor WorkQueue: WorkDesk {
 
     public func doNext(_ id: WorkJobID) async throws(WorkQueueError) {
         var entry = try unfinished(id)
-        guard running?.id != id, nextID != id else { return }
+        guard running?.id != id, nextID != id else {
+            personActed(on: id)
+            return await changed()
+        }
         entry.position = WorkPlace.front(of: entries.values.filter { $0.failure == nil }.map(\.place))
         try save(entry)
+        personActed(on: id)
         await changed()
     }
 
@@ -302,6 +338,7 @@ public actor WorkQueue: WorkDesk {
         guard entry.isPaused || locked.contains(id) else { return }
         entry.isPaused = false
         try save(entry)
+        personActed(on: id)
         await changed()
     }
 
@@ -330,14 +367,16 @@ public actor WorkQueue: WorkDesk {
             guard await performers[.transcription]?.askAgain(entry.ticket) == true else { throw .notSaved }
             return
         }
-        if job(entry.kind, for: entry.recordingID, failed: false) != nil {
+        if let other = job(entry.kind, for: entry.recordingID, failed: false) {
             // It was asked for in another way since.
+            personActed(on: other)
             return try await dismiss(id)
         }
         (entry.failure, entry.starts, entry.isPaused) = (nil, 0, false)
         entry.request.once = nil
         entry.position = end
         try save(entry)
+        personActed(on: id)
         ask(id)
         await changed()
     }
@@ -378,6 +417,9 @@ public actor WorkQueue: WorkDesk {
                 if running?.id == existing { running?.readinessIsOld = true } else { entry.request = request }
                 do { try save(entry) } catch { entries[existing] = entry }
                 ask(existing)
+            }
+            if origin == .person {
+                personActed(on: existing)
                 await changed()
             }
             return existing
@@ -399,7 +441,10 @@ public actor WorkQueue: WorkDesk {
             ), isWritten: false)
         }
         for old in failed { forget(old.id) }
-        if entries[entry.id]?.failure == nil { ask(entry.id) }
+        if entries[entry.id]?.failure == nil {
+            if origin == .person { personActed(on: entry.id) }
+            ask(entry.id)
+        }
         await lookAt(id)
         await changed()
         return entry.id
@@ -429,7 +474,12 @@ public actor WorkQueue: WorkDesk {
         for entry in entries.values where entry.kind == kind && entry.failure == nil { ask(entry.id) }
     }
 
-    public func willLoad(_ id: WorkJobID) async -> Bool {
+    public func willLoad(_ id: WorkJobID, with engine: WorkEngine?) async -> Bool {
+        // It can have been chosen in this moment, and may not be one that works after leaving.
+        if entries[id] != nil, engines[id] != engine {
+            engines[id] = engine
+            await changed()
+        }
         guard var entry = entries[id], entry.failure == nil else { return false }
         if running?.id == id {
             // This would be the second model of the turn. The gate rests before it, as before any other.
@@ -448,6 +498,19 @@ public actor WorkQueue: WorkDesk {
         // Not written: it runs all the same, and an end of the app is not counted.
         try? save(entry)
         return true
+    }
+
+    public func isFailureOfLeaving(_ id: WorkJobID) async -> Bool {
+        guard !isActive, running?.id == id, entries[id]?.failure == nil, entries[id] != nil else { return false }
+        // The others would only find out the same.
+        for other in run?.unfinished ?? [] where engines[other] == engines[id] { stopped[other] = .endedBySystem }
+        await changed()
+        return true
+    }
+
+    public func wasAskedFor(_ id: WorkJobID) async {
+        personActed(on: id)
+        await changed()
     }
 
     public func isRunning(_ id: WorkJobID, fraction: Double?) async { await report(id, .running(fraction: fraction)) }
@@ -484,6 +547,7 @@ public actor WorkQueue: WorkDesk {
     private func report(_ id: WorkJobID, _ state: WorkState) async {
         guard running?.id == id, running?.state != .saving else { return }
         running?.state = state
+        if case .running(let fraction?) = state { run?.moved(id, to: fraction) }
         await changed()
     }
 
@@ -539,6 +603,9 @@ public actor WorkQueue: WorkDesk {
             let entry = WorkEntry(id: WorkJobID(), recordingID: id, kind: .speakers, origin: .automatic, position: summary?.position ?? end, asked: date)
             do { try store.write(entry) } catch { return false }
             entries[entry.id] = entry
+            if let transcription = job(.transcription, for: id, failed: false), run?.unfinished.contains(transcription) == true {
+                candidates.insert(entry.id)
+            }
             ask(entry.id)
         }
         // What failed for an earlier transcript says nothing about this one.
@@ -598,6 +665,8 @@ public actor WorkQueue: WorkDesk {
         if isWritten, !locked.contains(id) { try? store.write(entry) }
         // Also when it could not be written: this launch does not run it again.
         entries[id] = entry
+        run?.ended(id, isDone: false)
+        candidates.remove(id)
         ended.send(WorkEnding(job: job, result: .failed(failure)))
     }
 
@@ -605,6 +674,7 @@ public actor WorkQueue: WorkDesk {
     private func end(_ id: WorkJobID, _ result: WorkEnding.Result) {
         guard let entry = entries[id] else { return }
         ended.send(WorkEnding(job: shown(entry, state: state(of: entry)), result: result))
+        run?.ended(id, isDone: result == .done)
         forget(id)
     }
 
@@ -614,6 +684,11 @@ public actor WorkQueue: WorkDesk {
         questions[id] = nil
         fractions[id] = nil
         locked.remove(id)
+        engines[id] = nil
+        run?.ended(id, isDone: false)
+        candidates.remove(id)
+        stopped[id] = nil
+        stoppedByLowPower.remove(id)
     }
 
     private func note(_ fact: WorkRecording, for id: RecordingID) {
@@ -637,13 +712,17 @@ public actor WorkQueue: WorkDesk {
         questions[id] = question
         Task { [weak self] in
             let answer = await performer.readiness(of: entry.ticket)
-            await self?.answered(answer, to: question, about: id)
+            // After it: that waits until a choice is settled.
+            let engine = await performer.engine(of: entry.ticket)
+            await self?.answered(answer, engine, to: question, about: id)
         }
     }
 
-    private func answered(_ answer: WorkReadiness, to question: Int, about id: WorkJobID) async {
+    private func answered(_ answer: WorkReadiness, _ engine: WorkEngine?, to question: Int, about id: WorkJobID) async {
         guard questions[id] == question, entries[id] != nil else { return }
         readiness[id] = answer
+        // The running one keeps the engine that it loaded.
+        if running?.id != id { engines[id] = engine }
         await changed()
     }
 
@@ -657,12 +736,18 @@ public actor WorkQueue: WorkDesk {
         if isRecording || gate.recording.isOn { holds.append(.recording) }
         if isHot { holds.append(.tooHot) }
         if isShortOfMemory, running.map({ $0.pieces > 0 }) ?? true { holds.append(.lowMemory) }
-        if !isActive {
-            if isLowPower, !allowsLowPower { holds.append(.lowPower) }
-            holds.append(.leftApp)
-        }
         return holds
     }
+
+    /// What holds back this job because the app was left.
+    private func awayHolds(on id: WorkJobID) -> [WorkWait] {
+        guard !isActive else { return [] }
+        let isStoppedByPower = isLowPower && !allowsLowPower
+        if !isStoppedByPower, let run, run.isGranted, mayGoOn(id, in: run) { return [] }
+        return (isStoppedByPower ? [.lowPower] : []) + (stopped[id].map { [$0] } ?? []) + [.leftApp]
+    }
+
+    private func holds(on entry: WorkEntry) -> [WorkWait] { commonHolds + ownHolds(on: entry) + awayHolds(on: entry.id) }
 
     /// What holds back this job, in the order of `WorkWait`.
     private func ownHolds(on entry: WorkEntry) -> [WorkWait] {
@@ -698,7 +783,7 @@ public actor WorkQueue: WorkDesk {
 
     private var runnable: [WorkEntry] {
         guard isRead, !transcriptionsAreUnreadable, commonHolds.isEmpty else { return [] }
-        return inOrder.filter { ownHolds(on: $0).isEmpty }
+        return inOrder.filter { ownHolds(on: $0).isEmpty && awayHolds(on: $0.id).isEmpty }
     }
 
     /// Where the piece of a running job must not be finished.
@@ -723,16 +808,19 @@ public actor WorkQueue: WorkDesk {
         dropWhatIsOver()
         if isRead, inOrder.isEmpty { allowsLowPower = false }
         lookAtHeat()
+        lookAtRun()
         wake()
         await publish()
         if let job = running, job.state != .saving {
-            let holds = commonHolds + (entries[job.id].map { ownHolds(on: $0) } ?? [])
-            let reason = Self.interruption(of: job.kind, by: holds)
+            // Of one that is gone its service heard already.
+            let reason = Self.interruption(of: job.kind, by: entries[job.id].map(holds(on:)) ?? commonHolds)
             // Told once for each time and each reason: a step may go on after one and not after the
             // next. Told again after a pause that was over before the step noticed.
             running?.interruption = reason
             if let reason, reason != job.interruption { await performers[job.kind]?.interrupt(job.id, for: reason) }
         }
+        completeEndedRuns()
+        if let run { run.report(activity(of: run)) }
         let snapshot = makeSnapshot()
         guard snapshot != lastSnapshot else { return }
         lastSnapshot = snapshot
@@ -746,7 +834,7 @@ public actor WorkQueue: WorkDesk {
             case .saved?: end(entry.id, .done)
             case .notWanted?: forget(entry.id)
             // Its turn would have come, and its model is not there. Nobody asked for it.
-            case .missing? where entry.origin == .automatic && commonHolds.isEmpty && ownHolds(on: entry).count == 1: forget(entry.id)
+            case .missing? where entry.origin == .automatic && holds(on: entry).count == 1: forget(entry.id)
             default: break
             }
         }
@@ -855,6 +943,7 @@ public actor WorkQueue: WorkDesk {
             if job.readinessIsOld { ask(id) } else { readiness[id] = answer }
         case .gaveWay(let losesProgress):
             resetStarts(id)
+            if job.readinessIsOld, entries[id] != nil { ask(id) }
             if losesProgress, var entry = entries[id], entry.failure == nil, !entry.isPaused {
                 // Short visits must not hold up the other recordings with work that begins anew.
                 entry.position = end
@@ -875,6 +964,7 @@ public actor WorkQueue: WorkDesk {
         let isFreed = await performers[holder.kind]?.letGo(holder.lease) != false
         // Not before: a warning can come while the model leaves.
         kept = nil
+        completeEndedRuns()
         if isFreed { await release(holder.lease) } else { await leave(holder.lease) }
     }
 
@@ -889,7 +979,7 @@ public actor WorkQueue: WorkDesk {
     }
 
     /// Nothing but the app's being away holds back the work.
-    private var isOnlyAway: Bool { !isActive && !transcriptionsAreUnreadable && commonHolds.allSatisfy { $0 == .leftApp || $0 == .lowPower } }
+    private var isOnlyAway: Bool { !isActive && !transcriptionsAreUnreadable && commonHolds.isEmpty && endedRuns.isEmpty }
 
     private func startAwayPause() {
         guard awayPause == nil else { return }
@@ -912,14 +1002,176 @@ public actor WorkQueue: WorkDesk {
         isShortOfMemory = false
     }
 
+    // MARK: - After the app is left
+
+    /// What the person does on screen, and nothing else, can begin a run or add to it.
+    private func personActed(on id: WorkJobID) {
+        guard scheduler != nil, isActive, let entry = entries[id], entry.failure == nil else { return }
+        candidates.insert(id)
+    }
+
+    /// Whether the job belongs to the run and has an engine that may work off screen.
+    private func mayGoOn(_ id: WorkJobID, in run: BackgroundRun) -> Bool {
+        guard run.unfinished.contains(id), stopped[id] == nil, let engine = engines[id], let scheduler,
+              case .runs(let needsGraphics) = rules.answer(for: engine, offersGraphics: scheduler.offersGraphics) else { return false }
+        return !needsGraphics || run.hasGraphics
+    }
+
+    /// Whether anything can still come of the job in this run without the person.
+    private func canGoOn(_ id: WorkJobID, in run: BackgroundRun) -> Bool {
+        guard let entry = entries[id], entry.failure == nil, !entry.isPaused, !locked.contains(id) else { return false }
+        // A call that does not come back has the device.
+        if !isActive { guard mayGoOn(id, in: run), running != nil || stuck.isEmpty else { return false } }
+        if running?.id == id { return true }
+        switch readiness[id] {
+        case .missing?, .saved?, .notWanted?: return false
+        case .ready?, .checking?, nil: break
+        }
+        guard let needed = need(of: entry), let earlier = job(needed, for: entry.recordingID, failed: false) else { return true }
+        return canGoOn(earlier, in: run)
+    }
+
+    /// Begins a run, adds to it, or ends it. Every reason for an end is here, but for the one that
+    /// comes from the system.
+    private func lookAtRun() {
+        // First, from its first moment on. Its own activity stays alone, and nothing begins beside it.
+        guard !isRecording, !gate.recording.isOn else { return endRun(nil) }
+        if !isHot { takeCandidates() }
+        guard let run else { return }
+        if !isActive {
+            if isHot { return endRun(.tooHot) }
+            if isLowPower, !allowsLowPower { return endRun(.lowPower) }
+        }
+        if candidates.isEmpty, !run.unfinished.contains(where: { canGoOn($0, in: run) }) { endRun(nil) }
+    }
+
+    private func takeCandidates() {
+        guard let scheduler else { return }
+        var new: [WorkJobID] = [], needsGraphics = false
+        for id in candidates {
+            guard let answer = readiness[id] else { continue }
+            candidates.remove(id)
+            guard answer == .ready || answer == .checking, let engine = engines[id],
+                  case .runs(let needs) = rules.answer(for: engine, offersGraphics: scheduler.offersGraphics) else { continue }
+            // Off screen no other task can be asked for.
+            if needs, run?.hasGraphics != true { if isActive { needsGraphics = true } else { continue } }
+            new.append(id)
+        }
+        guard !new.isEmpty else { return }
+        if run == nil || needsGraphics {
+            guard isActive else { return }
+            new = (run?.unfinished ?? []) + new
+            endRun(nil)
+            run = BackgroundRun(hasGraphics: needsGraphics)
+        }
+        guard let run else { return }
+        for id in new {
+            run.join(id)
+            if let fraction = fractions[id] { run.moved(id, to: fraction) }
+        }
+        if !run.isAskedFor { ask(scheduler, for: run) }
+    }
+
+    private func ask(_ scheduler: any RunScheduler, for run: BackgroundRun) {
+        run.isAskedFor = true
+        guard let activity = activity(of: run) else { return }
+        Task { [weak self, id = run.id, needsGraphics = run.hasGraphics] in
+            // It can have been left or be over by now.
+            guard await self?.isWanted(id) == true else { return }
+            let isTaken = await scheduler.submit(id, activity, needsGraphics: needsGraphics, granted: { [weak self] task in
+                Task { [weak self] in if let self { await self.granted(task, for: id) } else { task.complete(success: false) } }
+            }, expired: { [weak self] in
+                Task { [weak self] in await self?.expired(id) }
+            })
+            if !isTaken { await self?.refused(id) }
+        }
+    }
+
+    private func isWanted(_ id: UUID) async -> Bool {
+        guard run?.id == id else { return false }
+        if !isActive { await refused(id) }
+        return isActive
+    }
+
+    /// Everything pauses when the app is left, as without a system that allows it.
+    private func refused(_ id: UUID) async {
+        guard run?.id == id else { return }
+        run = nil
+        await changed()
+    }
+
+    private func granted(_ task: any RunTask, for id: UUID) async {
+        // It came too late, and starts nothing.
+        guard let run, run.id == id, !run.isGranted else { return task.complete(success: false) }
+        run.begin(task)
+        await changed()
+    }
+
+    /// By the system or by the person in the system's activity: it does not say which. So it is a pause.
+    private func expired(_ id: UUID) async {
+        // It can come before the word that the task has begun.
+        guard run?.id == id else { return }
+        endRun(.endedBySystem)
+        await changed()
+    }
+
+    /// The one end of a run. From here on nothing of it may work off screen.
+    /// - Parameter reason: What its jobs say until the app is opened again, if they cannot go on.
+    private func endRun(_ reason: WorkWait?) {
+        guard let run else { return }
+        if !isActive, let reason {
+            for id in run.unfinished where stopped[id] == nil { stopped[id] = reason }
+            if reason == .lowPower { stoppedByLowPower = Set(run.unfinished) }
+        }
+        run.report(nil)
+        self.run = nil
+        guard run.isGranted else {
+            scheduler?.withdraw(run.id)
+            return
+        }
+        endedRuns.append(run)
+        Task { [weak self, sleep, id = run.id] in
+            try? await sleep(Self.closingTime)
+            await self?.closingTimeIsOver(for: id)
+        }
+        completeEndedRuns()
+    }
+
+    /// The model is gone, or nothing has to go: on screen the work goes on without a task.
+    private func completeEndedRuns() {
+        guard !endedRuns.isEmpty else { return }
+        let isClosed = running == nil && kept == nil && stuck.isEmpty
+        guard isClosed || isActive && !isRecording && !gate.recording.isOn else { return }
+        for run in endedRuns { run.complete() }
+        endedRuns = []
+    }
+
+    private func closingTimeIsOver(for id: UUID) {
+        endedRuns.first { $0.id == id }?.complete()
+        endedRuns.removeAll { $0.id == id }
+    }
+
+    /// `nil`: what is shown stays.
+    private func activity(of run: BackgroundRun) -> RunActivity? {
+        if let running, run.unfinished.contains(running.id) {
+            let stage: RunActivity.Stage = switch running.state {
+            case .running: .working
+            case .saving: .saving
+            case .preparing, .waiting, .failed: .loading
+            }
+            return RunActivity(kind: running.kind, stage: stage, number: run.number, count: run.count)
+        }
+        guard let next = inOrder.first(where: { run.unfinished.contains($0.id) }) else { return nil }
+        return RunActivity(kind: next.kind, stage: .waiting, number: run.number, count: run.count)
+    }
+
     // MARK: - What is shown
 
     private func state(of entry: WorkEntry) -> WorkState {
         if let failure = entry.failure { return .failed(failure) }
         if let running, running.id == entry.id { return running.state }
         if readiness[entry.id] == .saved { return .saving }
-        let holds = commonHolds + ownHolds(on: entry)
-        return .waiting(holds.min { Self.rank($0) < Self.rank($1) } ?? .turn)
+        return .waiting(holds(on: entry).min { Self.rank($0) < Self.rank($1) } ?? .turn)
     }
 
     private static func rank(_ wait: WorkWait) -> Int {
@@ -932,8 +1184,8 @@ public actor WorkQueue: WorkDesk {
         case .checkingModel: 5
         case .needsModel: 6
         case .lowPower: 7
-        case .leftApp: 8
-        case .endedBySystem: 9
+        case .endedBySystem: 8
+        case .leftApp: 9
         case .turn: 10
         }
     }
@@ -946,7 +1198,8 @@ public actor WorkQueue: WorkDesk {
             canPause: !entry.isPaused && !isFinal && !locked.contains(entry.id),
             canDoNext: !isRunning && !isNext && !entry.isPaused && !isFinal && !locked.contains(entry.id) && need(of: entry) == nil,
             pauseLosesProgress: isRunning && entry.kind == .speakers && !isFinal,
-            savedFraction: fractions[entry.id]
+            savedFraction: fractions[entry.id],
+            runsAfterLeaving: run.map { $0.isGranted && !isHot && mayGoOn(entry.id, in: $0) } ?? false
         )
     }
 

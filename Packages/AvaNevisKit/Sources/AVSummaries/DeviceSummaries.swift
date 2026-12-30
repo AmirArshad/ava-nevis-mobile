@@ -6,8 +6,9 @@ import Foundation
 /// `WorkQueue` keeps the jobs on disk, says when each has its turn and holds the device for it, so
 /// this never runs beside a transcription or a search for speakers. When something else goes first
 /// it frees the model. The pieces it has finished are on disk, and in memory too for the next
-/// turn, as the disk can be full. A recording stops the piece in hand at once. Leaving the app lets Apple's model finish it and
-/// stops a downloaded one, which cannot work off screen.
+/// turn, as the disk can be full. A recording stops the piece in hand at once. Leaving the app
+/// without the system's leave to go on lets Apple's model finish it and stops a downloaded one, which
+/// cannot work off screen then.
 ///
 /// A downloaded model is in memory only during a turn.
 public actor DeviceSummaries: SummaryService, WorkPerformer {
@@ -162,6 +163,18 @@ public actor DeviceSummaries: SummaryService, WorkPerformer {
         return answer
     }
 
+    public func engine(of job: WorkTicket) -> WorkEngine? { Self.workEngine(SummaryWriter(stored: job.request.writer).downloadedModel) }
+
+    /// - Parameter model: `nil`: the system's own.
+    private static func workEngine(_ model: ModelID?) -> WorkEngine? {
+        switch model {
+        case nil: .appleSummary
+        case DownloadedModelProfile.bonsai.id: .bonsai
+        case DownloadedModelProfile.gemma.id: .gemma
+        default: nil
+        }
+    }
+
     /// Asks the order to look again each time the model can have become ready. For the system's own
     /// the order does so whenever the app comes back.
     private func observe(_ model: any SummaryModel) {
@@ -281,7 +294,7 @@ public actor DeviceSummaries: SummaryService, WorkPerformer {
 
             let isOpen = await model.isOpen
             if !isOpen || !wasCounted {
-                guard await desk.willLoad(job.id) else { return .gaveWay(losesProgress: false) }
+                guard await desk.willLoad(job.id, with: Self.workEngine(model.id)) else { return .gaveWay(losesProgress: false) }
                 wasCounted = true
             }
             // The first step only splits the transcript.
@@ -305,6 +318,8 @@ public actor DeviceSummaries: SummaryService, WorkPerformer {
             case .interrupted: continue
             case .done(let next):
                 if wasAway, next.troubles > now.work.troubles { continue }
+                // Too much was asked of it, and off screen the system allows less.
+                if next.facts.retries > now.work.facts.retries, await desk.isFailureOfLeaving(job.id) { return .gaveWay(losesProgress: false) }
                 begun?.work = next
                 guard progress != nil else { continue }
                 // With the piece that is finished now: a cancel throws it away.
@@ -319,7 +334,10 @@ public actor DeviceSummaries: SummaryService, WorkPerformer {
             case .failed(let failure):
                 if wasAway { continue }
                 guard await mayGoOn(lease) else { return .gaveWay(losesProgress: false) }
-                guard case .unavailable(let reason) = failure, let missing = reason.missing(model.id) else { return failed(failure, model) }
+                guard case .unavailable(let reason) = failure, let missing = reason.missing(model.id) else {
+                    if await desk.isFailureOfLeaving(job.id) { return .gaveWay(losesProgress: false) }
+                    return failed(failure, model)
+                }
                 observe(model)
                 return .notReady(missing)
             }

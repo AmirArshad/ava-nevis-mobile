@@ -123,6 +123,10 @@ public protocol WorkPerformer: Sendable {
     /// Asked for each new job, and again after `WorkDesk.readinessChanged`. May take its time.
     func readiness(of job: WorkTicket) async -> WorkReadiness
 
+    /// What would do the work now. Asked together with `readiness`. `nil`: nothing that may work
+    /// after the app is left.
+    func engine(of job: WorkTicket) async -> WorkEngine?
+
     /// Works on a job from its last saved piece, until it ends or has to give way. The order asks
     /// for one job at a time and holds the gate for it. After every `await` that comes before a
     /// call into a model, and after each piece, the service asks `HeavyWorkGate.mayGoOn(lease)`.
@@ -156,6 +160,7 @@ public protocol WorkPerformer: Sendable {
 }
 
 public extension WorkPerformer {
+    func engine(of job: WorkTicket) async -> WorkEngine? { nil }
     func letGo(_ lease: HeavyWorkGate.Lease) async -> Bool { true }
     func isWantedUnasked(for id: RecordingID) async -> Bool { false }
     func savedJobs() async -> [SavedTranscription]? { [] }
@@ -187,8 +192,12 @@ public protocol WorkDesk: WorkQueueService, AnyObject {
     /// Before a model loads, with no other one in memory. Counts the start of speakers and a summary.
     /// `false`: nothing may load, and the turn ends. The app ended too often at it and the job has
     /// failed, or memory ran short in this turn and the device rests first. A transcription counts in
-    /// its own file.
-    func willLoad(_ id: WorkJobID) async -> Bool
+    /// its own file. `engine`: the one that loads, whatever was said before.
+    func willLoad(_ id: WorkJobID, with engine: WorkEngine?) async -> Bool
+    /// The engine of the running job failed. `true`: the app is not on screen, where the system can
+    /// take away any engine. Then that says nothing about the job: the turn ends without a failure,
+    /// and the job goes on when the app is opened again.
+    func isFailureOfLeaving(_ id: WorkJobID) async -> Bool
     func isRunning(_ id: WorkJobID, fraction: Double?) async
     /// Of a summary: what is finished of it, as `savePieces` got it. `nil`: nothing, or it cannot be read.
     func pieces(of id: WorkJobID) async -> Data?
@@ -211,10 +220,18 @@ public protocol WorkDesk: WorkQueueService, AnyObject {
     func transcriptionsCanBeRead(_ canBeRead: Bool) async
     /// After its own job file was written.
     func transcriptionJoined(_ job: SavedTranscription) async
+    /// The person has just done something for this transcription: asked for it, stopped its recording,
+    /// imported its file or changed its language. Not when the app finds it again by itself.
+    func wasAskedFor(_ id: WorkJobID) async
     /// Between saving a transcript and removing the job file. `false`: the speakers' job could not
     /// be written; the transcription keeps its files, answers `saved` and asks again later.
     func transcriptWasSaved(for id: RecordingID) async -> Bool
     /// Its job file is gone, or, for a failure, just before the library is told. `nil`: the
     /// recording was deleted, or the job was replaced.
     func transcriptionEnded(_ id: WorkJobID, _ result: WorkEnding.Result?) async
+}
+
+public extension WorkDesk {
+    func isFailureOfLeaving(_ id: WorkJobID) async -> Bool { false }
+    func wasAskedFor(_ id: WorkJobID) async {}
 }
