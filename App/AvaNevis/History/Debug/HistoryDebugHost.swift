@@ -15,6 +15,8 @@ import SwiftUI
 /// or, for Recently Deleted, `deleted|deletednone|deletedunread|deletednow|deletedall`: the list, its
 /// empty state, one entry that cannot be read, and its two questions; `short|onlydeleted`: the way there from a History with two
 /// recordings, and from one with none left.
+/// `transcribemissing` is the sheet for a language whose only model is not there, `transcribenone`
+/// for a language nobody takes; `transcribeagain` has several models.
 /// For "Needs attention", read from real folders by the real recorder and library:
 /// `attentionreal`, `attentionsingle`, `attentiondelete`, `attentionshare` (the system's share
 /// sheet), `attentionentry` and `attentionremove` (an entry of Recently Deleted that cannot be
@@ -42,11 +44,12 @@ struct HistoryDebugHost: View {
         /// The sheet with the language, a recording that waits for a download and one whose
         /// language nobody takes.
         case transcribeagain, needsdownload, unsupported
+        case transcribemissing, transcribenone
 
         var waiting: TranscriptionRequest? {
             switch self {
-            case .needsdownload: TranscriptionRequest(engine: .tinyASR, language: "fa")
-            case .unsupported: TranscriptionRequest(engine: .unassigned, language: "zu")
+            case .needsdownload, .transcribemissing: TranscriptionRequest(engine: .tinyASR, language: "fa")
+            case .unsupported, .transcribenone: TranscriptionRequest(engine: .unassigned, language: "zu")
             default: nil
             }
         }
@@ -182,6 +185,12 @@ struct HistoryDebugHost: View {
             let asking = fixture.actions
             HistoryScreen(selection: fixture.garden.map { HistorySelection($0) }).recordingActions(asking).task {
                 if let recording = fixture.gardenRecording { await asking.startTranscription(recording) }
+            }
+        case .transcribemissing, .transcribenone:
+            let asking = fixture.actions
+            HistoryScreen(selection: fixture.waiting.map { HistorySelection($0) }).recordingActions(asking).task {
+                guard let id = fixture.waiting, let recording = try? await fixture.services.library.recording(id) else { return }
+                asking.sheet = .transcribeAgain(recording)
             }
         case .replace, .replacemany:
             let asking = fixture.actions
@@ -630,7 +639,9 @@ private actor PreviewTranscription: TranscriptionService {
         [EngineDescriptor(id: .appleSpeech, name: "Apple Speech", summary: "", languages: ["en-US"], requiredModel: nil),
          EngineDescriptor(id: .parakeetV3, name: "Parakeet v3", summary: "", languages: [], requiredModel: nil)]
     }
-    func availability(of engine: EngineID, language: String?) -> EngineAvailability { engine == .parakeetV3 ? .needsSetup : .ready }
+    func availability(of engine: EngineID, language: String?) -> EngineAvailability {
+        engine == .parakeetV3 || engine == .tinyASR && language == "fa" ? .needsSetup : .ready
+    }
     func enqueue(_ id: RecordingID, request: TranscriptionRequest) async throws(TranscriptionError) {
         do { try await library.markTranscriptionPending(id, request: request) } catch { throw .engineFailed("\(error)") }
         set(.waiting(.queued), for: id)
