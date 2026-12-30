@@ -42,16 +42,24 @@ final class QueueModel {
 
     private var states: [ModelID: ModelSetupState] = [:]
     private var descriptors: [ModelDescriptor] = []
+    var question: QueueQuestion?
+    /// A change could not be written, so nothing changed.
+    var showsNotSaved = false
     /// Models whose files are being checked or removed. That is not a download, also when
     /// it fails.
     @ObservationIgnored private var checking: Set<ModelID> = []
 
     let device: String
-    @ObservationIgnored private let work: any WorkQueueService
-    @ObservationIgnored private let models: any ModelSetupService
+    @ObservationIgnored let work: any WorkQueueService
+    @ObservationIgnored let models: any ModelSetupService
+    @ObservationIgnored let announce: @MainActor (String) -> Void
     @ObservationIgnored private let library: any RecordingLibrary
 
-    init(work: any WorkQueueService, models: any ModelSetupService, library: any RecordingLibrary, device: String? = nil) {
+    init(
+        work: any WorkQueueService, models: any ModelSetupService, library: any RecordingLibrary, device: String? = nil,
+        announce: @escaping @MainActor (String) -> Void = { AccessibilityNotification.Announcement($0).post() }
+    ) {
+        self.announce = announce
         self.work = work
         self.models = models
         self.library = library
@@ -92,6 +100,7 @@ final class QueueModel {
 
     func apply(_ next: WorkSnapshot) {
         snapshot = next
+        dropSettledQuestion()
     }
 
     func apply(_ state: ModelSetupState, of model: ModelDescriptor) {
@@ -104,6 +113,12 @@ final class QueueModel {
         default: checking.remove(model.id)
         }
         states[model.id] = state
+        dropSettledQuestion()
+    }
+
+    /// A question about something that has moved on is not asked, also not later.
+    private func dropSettledQuestion() {
+        if let question, ask(question) == nil { self.question = nil }
     }
 
     /// - Parameter again: also those that are known, since a name can change.
@@ -177,7 +192,8 @@ final class QueueModel {
         guard let held else {
             return QueueRowLine(text: QueueWording.joined([QueueWording.pausedCount(jobs.count)] + downloadCount))
         }
-        if case .waiting(let wait) = held.state, wait != .turn {
+        // While any job only waits for its turn, the queue as a whole is not held.
+        if case .waiting(let wait) = held.state, !jobs.contains(where: { $0.state == .waiting(.turn) }) {
             return QueueRowLine(text: QueueWording.joined([
                 QueueWording.waiting(wait, isNext: false, device: device),
             ] + downloadCount))
@@ -186,7 +202,7 @@ final class QueueModel {
     }
 
     /// The stage of a job under way.
-    private func stage(of job: WorkJob) -> String {
+    func stage(of job: WorkJob) -> String {
         if job.isPausing { return QueueWording.pausing }
         return switch job.state {
         case .preparing: QueueWording.loadingModel

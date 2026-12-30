@@ -33,6 +33,10 @@ import SwiftUI
 /// `-HistoryScroll <points>` scrolls the page down, for the largest text.
 /// For the queue's row on the list, scripted: `queuerowone` (one job), `queuerowseveral`,
 /// `queuerowdownloads` (with two downloads) and `queuerowfailed` (a failure beside work).
+/// For the queue's page: `queueone`, `queueunmeasured`, `queueseveral` (with two downloads),
+/// `queuewaits`, `queuepausing`, `queuepaused`, `queuefailed` (also a download), `queueonlyfailed`,
+/// `queuelowpower`, `queuelowpowerpaused`, `queuehot`, `queueempty` and `queuenotsaved`.
+/// `-QueueAsk cancel` or `pause` presses that button on the job under way.
 /// For tags: `tagged` (the list, some recordings with a tag) and `taggeddetail` (a page with one).
 /// Add `-HistoryTag meeting`, `none` or another slug to filter the list (`music` matches nothing).
 struct HistoryDebugHost: View {
@@ -154,6 +158,8 @@ struct HistoryDebugHost: View {
             HistoryScreen(selection: (summary.isPersian ? fixture.persian : fixture.garden).map { HistorySelection($0) })
         } else if speakers != nil {
             HistoryScreen(selection: fixture.garden.map { HistorySelection($0) })
+        } else if queue?.isPage == true {
+            HistoryScreen(page: .queue)
         } else { page(fixture) }
     }
 

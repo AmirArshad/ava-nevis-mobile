@@ -74,6 +74,11 @@ private let halfway = ModelSetupState.downloading(receivedBytes: 84_000_000, tot
         #expect(held(.recording) == "Waiting for the recording to finish")
         #expect(held(.needsModel(nil)) == "Waiting for model setup")
         #expect(held(.turn) == "1 waiting")
+        let mixed = WorkSnapshot(jobs: [
+            ScriptedWorkQueue.Scene.job(1, .summary, .waiting(.needsModel(nil))),
+            ScriptedWorkQueue.Scene.job(2, .summary, .waiting(.turn)),
+        ])
+        #expect(queueModelDouble(mixed).row?.text == "2 waiting")
         #expect(line(.hot)?.text == "Paused until this iPhone cools down")
         #expect(line(.lowPowerPaused)?.text == "Paused in Low Power Mode")
     }

@@ -48,7 +48,7 @@ private struct HistoryPageView: View {
         switch page {
         case .recording(let selection): RecordingDetail(id: selection.id, position: selection.position)
         case .recentlyDeleted: RecentlyDeletedScreen()
-        case .queue: EmptyView()
+        case .queue: QueuePage()
         }
     }
 }
