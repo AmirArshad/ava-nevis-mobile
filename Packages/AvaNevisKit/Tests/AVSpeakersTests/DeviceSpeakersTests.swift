@@ -25,6 +25,16 @@ import Testing
         #expect(await engine.asked.isEmpty)
     }
 
+    /// "Check files" in Settings, just while a transcript is saved.
+    @Test func aTranscriptSavedWhileTheModelIsCheckedGetsItsSpeakers() async {
+        await engine.set(checking: true)
+        let saved = Task { await service.transcriptWasSaved(for: id) }
+        await eventually("It does not wait") { await engine.isAskedDuringCheck }
+        await engine.set(checking: false)
+        await saved.value
+        await eventually("Nothing was found") { await library.saved.count == 1 }
+    }
+
     private func reaches(_ state: SpeakerJobState?) async {
         await eventually("The job is not \(String(describing: state))") { await service.jobState(for: id) == state }
     }

@@ -28,6 +28,13 @@ struct DownloadedEngine: SpeakerEngine {
         return true
     }
 
+    func isReadyOnceChecked() async -> Bool {
+        for download in downloads where await setup.state(of: download) == .verifying {
+            for await state in await setup.stateStream(of: download) where state != .verifying { break }
+        }
+        return await isReady()
+    }
+
     func turns(
         in audio: URL, speakers: Int?, phrases: [Range<TimeInterval>], progress: @escaping @Sendable (Double) -> Void
     ) async throws -> [SpeakerTurn] {

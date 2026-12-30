@@ -29,6 +29,16 @@ actor StandInEngine: SpeakerEngine {
 
     func revision() -> String { "rev" }
     func isReady() -> Bool { ready }
+    private var checking = false
+    private(set) var isAskedDuringCheck = false
+    func set(checking: Bool) { (self.checking, ready) = (checking, !checking) }
+    func isReadyOnceChecked() async -> Bool {
+        while checking {
+            isAskedDuringCheck = true
+            await Task.yield()
+        }
+        return ready
+    }
 
     func turns(
         in audio: URL, speakers: Int?, phrases: [Range<TimeInterval>], progress: @escaping @Sendable (Double) -> Void

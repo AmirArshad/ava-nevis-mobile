@@ -21,12 +21,22 @@ import Testing
         func hold(_ held: Bool) { isHeld = held }
 
         func set(_ state: ModelSetupState) { current = state }
-        func set(_ state: ModelSetupState, for model: ModelID) { states[model] = state }
+        func set(_ state: ModelSetupState, for model: ModelID) {
+            states[model] = state
+            for stream in streams[model] ?? [] { stream.yield(state) }
+        }
         /// Its files are not handed out any more.
         func lose(_ model: ModelID) { gone.insert(model) }
         func models() -> [ModelDescriptor] { [] }
         func state(of model: ModelID) -> ModelSetupState { states[model] ?? current }
-        func stateStream(of model: ModelID) -> AsyncStream<ModelSetupState> { AsyncStream { $0.finish() } }
+        private var streams: [ModelID: [AsyncStream<ModelSetupState>.Continuation]] = [:]
+        func followers(of model: ModelID) -> Int { streams[model]?.count ?? 0 }
+        func stateStream(of model: ModelID) -> AsyncStream<ModelSetupState> {
+            let (stream, sender) = AsyncStream.makeStream(of: ModelSetupState.self)
+            sender.yield(state(of: model))
+            streams[model, default: []].append(sender)
+            return stream
+        }
         func install(_ model: ModelID) async throws(ModelSetupError) { Issue.record("The engine must never install") }
         func cancel(_ model: ModelID) {}
         func remove(_ model: ModelID) async throws(ModelSetupError) { Issue.record("The engine must never remove") }
@@ -87,6 +97,16 @@ import Testing
             await setup.set(state)
             #expect(await engine.isReady() == false)
         }
+    }
+
+    /// Files that are checked again are there a moment later. A download that failed is not.
+    @Test(arguments: [ModelSetupState.ready, .notInstalled]) func aCheckOfTheFilesIsWaitedFor(_ outcome: ModelSetupState) async {
+        let setup = FakeSetup(folder: nil), engine = DownloadedEngine.nemotron(setup: setup, decoder: Decoder())
+        await setup.set(.verifying, for: ModelCatalogue.speakers)
+        let answer = Task { await engine.isReadyOnceChecked() }
+        while await setup.followers(of: ModelCatalogue.speakers) == 0 { await Task.yield() }
+        await setup.set(outcome, for: ModelCatalogue.speakers)
+        #expect(await answer.value == (outcome == .ready))
     }
 
     @Test func aLoadThatFailsHoldsNothing() async {

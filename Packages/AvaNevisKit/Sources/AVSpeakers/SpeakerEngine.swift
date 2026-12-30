@@ -9,6 +9,8 @@ protocol SpeakerEngine: Sendable {
     func revision() async -> String
     /// Everything it needs is on the device.
     func isReady() async -> Bool
+    /// The same, after a check of its files that is running now.
+    func isReadyOnceChecked() async -> Bool
 
     /// Loads the model, reads the audio in pieces and lets go of both before it returns. It
     /// stops soon after its task is cancelled. Empty when nobody speaks.

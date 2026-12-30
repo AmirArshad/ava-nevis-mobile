@@ -59,10 +59,13 @@ public actor DeviceSpeakers: SpeakerService {
 
     // MARK: - SpeakerService
 
-    public func availability() async -> SpeakerAvailability {
+    public func availability() async -> SpeakerAvailability { await availability { await $0.isReady() } }
+
+    private func availability(_ ask: (any SpeakerEngine) async -> Bool) async -> SpeakerAvailability {
         while true {
             let asked = chosen
-            let isReady = await engine(asked)?.isReady() == true
+            var isReady = false
+            if let engine = engine(asked) { isReady = await ask(engine) }
             // Another one can have been chosen meanwhile, and this is no answer about that.
             if asked == chosen { return isReady ? .ready : .needsSetup }
         }
@@ -75,7 +78,8 @@ public actor DeviceSpeakers: SpeakerService {
         if jobs[id] == nil, states[id] != nil { clear(id) }
         guard jobs[id] == nil, let speakers = try? await library.speakers(for: id), speakers.speakers.isEmpty, speakers.result == nil, !speakers.lines.isEmpty,
               // Last, so that the choice cannot change between this answer and the start.
-              await availability() == .ready, startsByItself, let engine = engine(chosen)
+              // A check of the model's files says for a moment that it cannot be used.
+              startsByItself, await availability({ await $0.isReadyOnceChecked() }) == .ready, startsByItself, let engine = engine(chosen)
         else { return }
         start(id, SpeakerRequest(), with: engine, isAutomatic: true)
     }
