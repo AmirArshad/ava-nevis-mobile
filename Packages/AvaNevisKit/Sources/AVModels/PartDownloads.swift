@@ -41,14 +41,54 @@ extension PinnedModelStore {
         _ = try? change(model) { if $0.state == .wanted { $0.state = state } }
     }
 
+    private func consent(for model: PinnedModel) -> DownloadRun.Consent {
+        .init(
+            revision: model.revision, manifestDigest: model.manifestDigest,
+            totalBytes: model.totalSizeBytes, allowsCellular: allowsCellular
+        )
+    }
+
+    /// Goes on with every download that is still wanted since an earlier run of the app, and returns
+    /// when they have ended. For the opening of the visible app, after it has told the store the
+    /// choice about cellular data. A run that no longer fits what was agreed to, or that a build
+    /// without `run.json` had its hands in, is cancelled instead: the person may have ended it there,
+    /// and going on is their tap.
+    func continueWanted() async {
+        await performHousekeeping()
+        await withTaskGroup(of: Void.self) { group in
+            for model in catalogue.models {
+                guard operations[model.id] == nil, case .run(let run) = files.run(of: model), isWanted(run, model) else { continue }
+                if run.consent == consent(for: model), !wasChangedElsewhere(run, model) {
+                    group.addTask { try? await self.install(model.id) }
+                } else {
+                    try? await runAlone(model) { await self.endRun(model, as: .cancelled) }
+                }
+            }
+        }
+    }
+
+    /// Whether the files on disk are not as this build left them.
+    private func wasChangedElsewhere(_ run: DownloadRun, _ model: PinnedModel) -> Bool {
+        model.files.contains { file in
+            guard arrivesInParts(file) else { return false }
+            let entry = run.files[files.partialName(file)]
+            // Killed between the move of a finished file and the note about it.
+            if isStaged(file, of: model) { return entry.map { $0.committed != file.download.sizeBytes } ?? false }
+            let here = FileState.of(files.partial(file, of: model)).size ?? 0
+            guard let entry else { return here > 0 }
+            // Killed while a part was copied: as much of it as had been written is there.
+            if entry.isAppending, let part = entry.parts.first, part.offset == entry.committed {
+                return here < entry.committed || here > part.end
+            }
+            return here != entry.committed
+        }
+    }
+
     /// The person agreed: writes that before anything connects. What is on disk counts as begun,
     /// also what a build without `run.json` left.
     func beginRun(_ model: PinnedModel) async throws {
         files.pruneStaged(model)
-        var run = DownloadRun(consent: .init(
-            revision: model.revision, manifestDigest: model.manifestDigest,
-            totalBytes: model.totalSizeBytes, allowsCellular: allowsCellular
-        ))
+        var run = DownloadRun(consent: consent(for: model))
         var old: DownloadRun?
         switch files.run(of: model) {
         case .absent: break

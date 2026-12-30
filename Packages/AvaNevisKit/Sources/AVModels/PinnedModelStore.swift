@@ -324,7 +324,7 @@ public actor PinnedModelStore: ModelSetupService {
 
     /// Works on staged files while no other operation on the model can begin. Beside an installed
     /// set, like an install, and without a state of its own.
-    private func runAlone(_ model: PinnedModel, _ body: @escaping @Sendable () async throws -> Void) async throws(ModelSetupError) {
+    func runAlone(_ model: PinnedModel, _ body: @escaping @Sendable () async throws -> Void) async throws(ModelSetupError) {
         let task = Task { () -> Result<Void, ModelSetupError> in
             defer { self.operations[model.id] = nil }
             do { try await body() } catch { return .failure(SetupFailure(error).error) }

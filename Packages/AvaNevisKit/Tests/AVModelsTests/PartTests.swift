@@ -470,6 +470,87 @@ extension Rig {
     }
 }
 
+/// The next opening of the app after a kill.
+@Suite(.timeLimit(.minutes(1))) struct ContinueTests {
+    /// The files as a kill at `step` leaves them.
+    private func killed(at step: PinnedModelStore.Step) async throws -> (rig: Rig, model: PinnedModel) {
+        let rig = try await Rig()
+        let model = try rig.publish()
+        let copy = Mutex<Rig?>(nil)
+        try await rig.store(model, parts: small, checkpoint: { reached in
+            if reached == step { try copy.withLock { if $0 == nil { $0 = try Rig(killed: rig) } } }
+        }).install(Rig.id)
+        rig.server.clearLog()
+        return (try #require(copy.withLock { $0 }), model)
+    }
+
+    @Test(arguments: [
+        PinnedModelStore.Step.runWritten, .partsWritten, .partStarted(600_000), .partArrived(600_000),
+        .partAppended(600_000), .partCommitted(600_000), .staged(Rig.big), .allVerified,
+    ]) func aWantedDownloadGoesOn(step: PinnedModelStore.Step) async throws {
+        let (rig, model) = try await killed(at: step)
+        let store = try rig.store(model, parts: small)
+        await store.continueWanted()
+        try await rig.expectInstalled(store, model)
+        // Once is enough, and afterwards nothing is wanted.
+        rig.server.clearLog()
+        await store.continueWanted()
+        #expect(rig.server.requests.isEmpty)
+    }
+
+    /// Killed between the move of the finished file and the note about it.
+    @Test func aFinishedFileIsNotTakenForAnothersWork() async throws {
+        let (rig, model) = try await killed(at: .partCommitted(1_800_000))
+        let target = rig.files.stagedFiles(model).appendingPathComponent(Rig.big)
+        try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: rig.partialFile(model, Rig.big), to: target)
+        let store = try rig.store(model, parts: small)
+        await store.continueWanted()
+        try await rig.expectInstalled(store, model)
+        #expect(rig.ranges(Rig.big).isEmpty)
+    }
+
+    /// Build 7 cannot write a cancel into `run.json`. Whatever it changed ends the run.
+    @Test(arguments: [0, 599_999, 600_001, 1_300_000]) func aChangeByBuild7WaitsForATap(length: Int) async throws {
+        let (rig, model) = try await killed(at: .partArrived(600_000))
+        #expect(rig.partial(model, Rig.big) == 600_000)
+        if length == 0 {
+            try FileManager.default.removeItem(at: rig.partialFile(model, Rig.big))
+        } else {
+            try Rig.contents()[1].data.prefix(length).write(to: rig.partialFile(model, Rig.big))
+        }
+        try await expectATapIsNeeded(rig, model, allowsCellular: false)
+    }
+
+    @Test func anotherCellularChoiceWaitsForATap() async throws {
+        let (rig, model) = try await killed(at: .partArrived(600_000))
+        try await expectATapIsNeeded(rig, model, allowsCellular: true)
+    }
+
+    private func expectATapIsNeeded(_ rig: Rig, _ model: PinnedModel, allowsCellular: Bool) async throws {
+        let connections = rig.server.connectionCount
+        let store = try rig.store(model, parts: small, allowsCellular: allowsCellular)
+        await store.continueWanted()
+        #expect(await store.state(of: Rig.id) == .notInstalled)
+        #expect(rig.server.connectionCount == connections)
+        await rig.expectNoRun(model)
+        try await store.install(Rig.id)
+        try await rig.expectInstalled(store, model)
+    }
+
+    @Test func nothingGoesOnThatHasEnded() async throws {
+        let rig = try await Rig()
+        let model = try rig.publish()
+        rig.server.plan([.normal, .hangUp(after: 10)], for: Rig.address(Rig.big))
+        await #expect(throws: ModelSetupError.self) { try await rig.store(model, parts: small).install(Rig.id) }
+        let connections = rig.server.connectionCount
+        let store = try rig.store(model, parts: small)
+        await store.continueWanted()
+        #expect(rig.server.connectionCount == connections)
+        #expect(await store.details(of: Rig.id)?.stagedBytes == 600_010 + 6_234)
+    }
+}
+
 /// With tasks that go on by themselves, as those of the system will.
 @Suite(.timeLimit(.minutes(1))) struct OutstandingPartTests {
     private let data = Rig.contents()[1].data
