@@ -95,7 +95,10 @@ final class FakeTransfer: PartTransfer {
     func deliver(_ part: PartRequest, of data: Data) throws {
         let start = data.startIndex + Int(part.id.offset)
         try? FileManager.default.createDirectory(at: part.place.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try data[start..<start + Int(part.length)].write(to: part.place)
+        // Moved there whole, as the system does. Half a part would be thrown away and asked for again.
+        let whole = part.place.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
+        try data[start..<start + Int(part.length)].write(to: whole)
+        #expect(rename(whole.path, part.place.path) == 0)
         state.withLock { $0.tasks[part.id] = nil }
         report(.arrived(part.id))
     }
