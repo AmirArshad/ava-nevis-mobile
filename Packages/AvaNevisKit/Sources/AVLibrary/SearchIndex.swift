@@ -68,9 +68,13 @@ final class SearchIndex {
 
     /// Raise when the tables or what goes into them change.
     private static let version = 1
+    /// The most lines a search gives. A word like "the" is in tens of thousands of them.
+    static let mostHits = 1_000
     private static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
     private var database: OpaquePointer?
+    /// Those of `change`, by their SQL.
+    private var statements: [String: OpaquePointer] = [:]
 
     init(url: URL) throws {
         let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX
@@ -88,7 +92,10 @@ final class SearchIndex {
         }
     }
 
-    deinit { sqlite3_close_v2(database) }
+    deinit {
+        for statement in statements.values { sqlite3_finalize(statement) }
+        sqlite3_close_v2(database)
+    }
 
     private func error() -> Failure {
         Failure(
@@ -102,15 +109,15 @@ final class SearchIndex {
     }
 
     private func query(_ sql: String, _ values: [Any?] = [], row: (OpaquePointer) -> Void = { _ in }) throws {
-        try prepared(sql) { try run($0, values, row: row) }
+        let statement = try compiled(sql)
+        defer { sqlite3_finalize(statement) }
+        try run(statement, values, row: row)
     }
 
-    /// For a statement that runs many times: it is compiled once.
-    private func prepared(_ sql: String, _ body: (OpaquePointer) throws -> Void) throws {
+    private func compiled(_ sql: String) throws -> OpaquePointer {
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK, let statement else { throw error() }
-        defer { sqlite3_finalize(statement) }
-        try body(statement)
+        return statement
     }
 
     /// `values` has one entry for each parameter, so nothing of an earlier run is left.
@@ -189,12 +196,8 @@ final class SearchIndex {
         let changed = signatures.filter { known[$0.key] != $0.value }
         guard !gone.isEmpty || !changed.isEmpty else { return }
         try transaction {
-            try withStatements { statements in
-                for id in gone { try removeRows(id, statements) }
-                for (id, signature) in changed {
-                    try replaceRows(id, signature, lines(id), statements)
-                }
-            }
+            for id in gone { try removeRows(id) }
+            for (id, signature) in changed { try replaceRows(id, signature, lines(id)) }
         }
     }
 
@@ -209,46 +212,40 @@ final class SearchIndex {
     func begin() throws { try execute("BEGIN IMMEDIATE") }
 
     func add(_ id: String, _ signature: String, _ lines: [SearchableLine]) throws {
-        try withStatements { try replaceRows(id, signature, lines, $0) }
+        try replaceRows(id, signature, lines)
     }
 
     func commit() throws { try execute("COMMIT") }
 
     func remove(_ id: String) throws {
-        try transaction { try withStatements { try removeRows(id, $0) } }
+        try transaction { try removeRows(id) }
     }
 
-    private struct Statements {
-        var removeLines, removeRecording, addLine, addRecording: OpaquePointer
+    /// For what changes rows. Each statement is compiled once for as long as the index is open:
+    /// a first index has thousands of lines, and hundreds of recordings come one by one.
+    private func change(_ sql: String, _ values: [Any?]) throws {
+        if let statement = statements[sql] { return try run(statement, values) }
+        let statement = try compiled(sql)
+        statements[sql] = statement
+        try run(statement, values)
     }
 
-    /// All that changes rows, compiled once for as many recordings as `body` has.
-    private func withStatements(_ body: (Statements) throws -> Void) throws {
-        try prepared("DELETE FROM lines WHERE recording = ?") { removeLines in
-            try prepared("DELETE FROM recordings WHERE id = ?") { removeRecording in
-                try prepared("INSERT INTO lines(recording, position, text, folded) VALUES (?, ?, ?, ?)") { addLine in
-                    try prepared("INSERT INTO recordings(id, signature) VALUES (?, ?)") { addRecording in
-                        try body(Statements(
-                            removeLines: removeLines, removeRecording: removeRecording, addLine: addLine, addRecording: addRecording
-                        ))
-                    }
-                }
-            }
+    private func replaceRows(_ id: String, _ signature: String, _ lines: [SearchableLine]) throws {
+        try removeRows(id)
+        for line in lines {
+            try change("INSERT INTO lines(recording, position, text, folded) VALUES (?, ?, ?, ?)", [id, line.position, line.text, SearchText.folded(line.text)])
         }
+        try change("INSERT INTO recordings(id, signature) VALUES (?, ?)", [id, signature])
     }
 
-    private func replaceRows(_ id: String, _ signature: String, _ lines: [SearchableLine], _ statements: Statements) throws {
-        try removeRows(id, statements)
-        for line in lines { try run(statements.addLine, [id, line.position, line.text, SearchText.folded(line.text)]) }
-        try run(statements.addRecording, [id, signature])
+    private func removeRows(_ id: String) throws {
+        try change("DELETE FROM lines WHERE recording = ?", [id])
+        try change("DELETE FROM recordings WHERE id = ?", [id])
     }
 
-    private func removeRows(_ id: String, _ statements: Statements) throws {
-        try run(statements.removeLines, [id])
-        try run(statements.removeRecording, [id])
-    }
-
-    /// Lines with every word, the title first and then by position.
+    /// Lines with every word, the title first and then by position. When there are more than
+    /// `mostHits`, every recording gives its first one before any gives its second, so that none
+    /// is missing because of the others.
     func search(_ words: [String]) throws -> [String: [SearchableLine]] {
         // Three characters are the shortest piece the trigram index knows.
         let indexed = words.filter { $0.unicodeScalars.count >= 3 }
@@ -265,7 +262,12 @@ final class SearchIndex {
         }
         var hits: [String: [SearchableLine]] = [:]
         try query(
-            "SELECT recording, position, text FROM lines WHERE \(conditions.joined(separator: " AND ")) ORDER BY position IS NOT NULL, position, line",
+            """
+            SELECT lines.recording, lines.position, lines.text FROM (
+                SELECT line, ROW_NUMBER() OVER (PARTITION BY recording ORDER BY position IS NOT NULL, position, line) AS place
+                FROM lines WHERE \(conditions.joined(separator: " AND ")) ORDER BY place, recording DESC LIMIT \(Self.mostHits)
+            ) AS first JOIN lines ON lines.line = first.line ORDER BY first.place
+            """,
             values
         ) { row in
             let position = sqlite3_column_type(row, 1) == SQLITE_NULL ? nil : sqlite3_column_double(row, 1)

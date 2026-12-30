@@ -352,7 +352,7 @@ public protocol RecordingLibrary: FinishedCaptureSink {
     /// Marks the recording `failed`. Audio and any earlier transcript stay.
     func markTranscriptionFailed(_ id: RecordingID, code: String, message: String?) async throws
 
-    /// Titles and transcript lines.
+    /// Titles and transcript lines. Of a very common word only the first lines.
     func search(_ query: String) async throws -> [SearchHit]
 
     /// Writes the transcript in `format` into the Exports folder (visible in

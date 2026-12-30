@@ -389,6 +389,45 @@ import Testing
         #expect(tries.items.count == (isFull ? 0 : 1))
     }
 
+    /// One recording with more lines than a search gives does not hide the others.
+    @Test func aCommonWordGivesTheFirstLinesOfEveryRecording() throws {
+        let files = try TestLibrary()
+        let index = try SearchIndex(url: files.base.appendingPathComponent("index.sqlite"))
+        let long = (0..<2 * SearchIndex.mostHits).map { SearchableLine(position: Double($0), text: "the line \($0)") }
+        try index.update(signatures: ["a": "1", "b": "1", "c": "1"]) { id in
+            switch id {
+            case "a": long.reversed()
+            case "b": [SearchableLine(position: 90_000, text: "the last word"), SearchableLine(position: nil, text: "The title")]
+            default: [SearchableLine(position: 1, text: "zero")]
+            }
+        }
+        for word in ["the", "th"] {
+            let hits = try index.search([word])
+            #expect(hits["b"]?.map(\.position) == [nil, 90_000])
+            #expect(hits["a"] == Array(long.prefix(SearchIndex.mostHits - 2)))
+            #expect(hits["c"] == nil)
+        }
+        #expect(try index.search(["line", "1999"])["a"]?.map(\.position) == [1999])
+    }
+
+    /// Without an index too there is an end, and then the newest recordings count.
+    @Test func withoutAnIndexTheSearchEndsWithEnoughLines() async throws {
+        let files = try TestLibrary()
+        let library = files.open()
+        var ids: [RecordingID] = []
+        for index in 0..<3 {
+            let id = try await library.commit(files.capture("s\(index)", at: TestLibrary.clock + Double(index) * 100))
+            try await library.saveTranscript(transcript((0..<600).map { (Double($0), Double($0) + 1, "the line \($0)") }), for: id)
+            ids.append(id)
+        }
+        try? FileManager.default.removeItem(at: files.directories.search)
+        try Data().write(to: files.directories.search)
+        let hits = try await library.search("the")
+        #expect(hits.count == SearchIndex.mostHits)
+        #expect(hits.filter { $0.recordingID == ids[2] }.count == 600 && hits.last?.recordingID == ids[1])
+        #expect(try await library.search("line 599").count == 3)
+    }
+
     @Test func aFullIndexSaysSo() throws {
         let files = try TestLibrary()
         let index = try SearchIndex(url: files.base.appendingPathComponent("index.sqlite"))
