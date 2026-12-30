@@ -7,6 +7,8 @@ import Observation
 @Observable
 final class AssetStates {
     private(set) var states: [SpeechAsset: ModelSetupState] = [:]
+    /// Models of which a part has arrived and nothing downloads it.
+    private(set) var partly: Set<SpeechAsset> = []
     /// Apple does not say how large its packs are.
     private(set) var sizes: [ModelID: Int64] = [:]
 
@@ -25,25 +27,49 @@ final class AssetStates {
         if case .downloading(_, _, let fraction)? = states[asset] { fraction } else { nil }
     }
 
+    /// What tells the state of `asset`, starting with the current one. `nil`: nothing does.
+    static func stream(
+        of asset: SpeechAsset, services: AppServices, speech: (any SpeechLanguageSetup)?
+    ) async -> AsyncStream<ModelSetupState>? {
+        if let model = model(of: asset) { return await services.models.stateStream(of: model) }
+        guard case .appleSpeech(let language) = asset, let speech else { return nil }
+        return await speech.stateStream(for: language)
+    }
+
     /// Follows each asset until the task is cancelled.
-    func follow(_ assets: [SpeechAsset], services: AppServices, speech: (any SpeechLanguageSetup)?) async {
+    /// - Parameter details: asked about a model that is not installed, to tell whether a part
+    ///   of it is here.
+    func follow(
+        _ assets: [SpeechAsset], services: AppServices, speech: (any SpeechLanguageSetup)?,
+        details: (any ModelSetupDetailsProviding)? = nil
+    ) async {
         for model in await services.models.models() { sizes[model.id] = model.downloadSize }
         await withTaskGroup(of: Void.self) { group in
             for asset in Set(assets) {
                 group.addTask { [self] in
-                    let updates: AsyncStream<ModelSetupState>
-                    if let model = await Self.model(of: asset) {
-                        updates = await services.models.stateStream(of: model)
-                    } else if case .appleSpeech(let language) = asset, let speech {
-                        updates = await speech.stateStream(for: language)
-                    } else {
-                        return
+                    guard let updates = await Self.stream(of: asset, services: services, speech: speech) else { return }
+                    for await state in updates {
+                        var staged: Int64 = 0
+                        if state == .notInstalled, let model = await Self.model(of: asset) {
+                            staged = await details?.progressDetails(of: model)?.stagedBytes ?? 0
+                        }
+                        await set(state, isPartly: staged > 0, of: asset)
                     }
-                    for await state in updates { await set(state, of: asset) }
                 }
             }
         }
     }
 
-    private func set(_ state: ModelSetupState, of asset: SpeechAsset) { states[asset] = state }
+    /// A part that was deleted leaves the state as it was, so nothing says so by itself.
+    func recheckParts(_ details: any ModelSetupDetailsProviding) async {
+        for asset in partly {
+            guard let model = Self.model(of: asset) else { continue }
+            if await details.progressDetails(of: model)?.stagedBytes ?? 0 == 0 { partly.remove(asset) }
+        }
+    }
+
+    private func set(_ state: ModelSetupState, isPartly: Bool, of asset: SpeechAsset) {
+        states[asset] = state
+        if isPartly { partly.insert(asset) } else { partly.remove(asset) }
+    }
 }

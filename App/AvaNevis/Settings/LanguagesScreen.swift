@@ -1,25 +1,26 @@
 import AVCore
 import SwiftUI
 
-/// The languages the person speaks, what each needs and who takes it.
+/// The languages the person speaks, and the way to every model.
 struct LanguagesScreen: View {
     @Environment(AppPreferences.self) private var preferences
     @Environment(AppServices.self) private var services
     @Environment(SettingsDependencies.self) private var dependencies
     @State private var assets = AssetStates()
-    /// Packs from Apple that the app has and nothing on this page asks for.
-    @State private var claimed: [String] = []
 
     var body: some View {
         @Bindable var preferences = preferences
         let table = preferences.table
+        let needed = LanguageDownloads.needed(preferences.languages, table: table).map(\.asset)
         Form {
             Group {
                 LanguageSections(
-                    settings: $preferences.languages, table: table, title: String(localized: "Languages you speak"),
+                    settings: $preferences.languages, assets: assets, title: String(localized: "Languages you speak"),
                     facts: [startLine, keptLine(table)].compactMap(\.self)
                 )
-                downloads(table)
+                Section {
+                    NavigationLink("All models") { AllModelsScreen() }
+                }
             }
             .listRowBackground(AvaTheme.surface)
         }
@@ -27,53 +28,11 @@ struct LanguagesScreen: View {
         .navigationTitle("Languages")
         .centredTitleWhenWide()
         .task { await preferences.readSystemLanguages(services.transcription) }
-        .task(id: listedPacks(table)) { claimed = await LanguageDownloads.claimed(besides: listedPacks(table), speech: dependencies.speech) }
-        .task(id: known(table)) { await assets.follow(known(table), services: services, speech: dependencies.speech) }
-    }
-
-    /// Needed, or installed before and still there to be removed.
-    private func known(_ table: EngineTable) -> [SpeechAsset] {
-        var assets = needed(table).map(\.asset) + [.parakeet]
-        assets += table.tiny.map { .tinyASR($0.model) }
-        assets += (preferences.speechPackLanguages + claimed).map(SpeechAsset.appleSpeech)
-        var seen: Set<SpeechAsset> = []
-        return assets.filter { seen.insert($0).inserted }
-    }
-
-    private func listedPacks(_ table: EngineTable) -> [String] {
-        needed(table).compactMap { if case .appleSpeech(let language) = $0.asset { language } else { nil } }
-            + preferences.speechPackLanguages
+        .task(id: needed) { await assets.follow(needed, services: services, speech: dependencies.speech) }
     }
 
     private var startLine: String? {
         preferences.startPick.map { String(localized: "New recordings start on \(LanguageNames.name($0)).") }
-    }
-
-    private func needed(_ table: EngineTable) -> [(asset: SpeechAsset, languages: [String])] {
-        LanguageDownloads.needed(preferences.languages, table: table)
-    }
-
-    @ViewBuilder private func downloads(_ table: EngineTable) -> some View {
-        let needed = needed(table)
-        let others = known(table).filter { asset in
-            !needed.contains { $0.asset == asset } && assets.states[asset] != nil && assets.states[asset] != .notInstalled
-        }
-        let rows = needed + others.map { asset in
-            (asset: asset, languages: table.tiny.filter { .tinyASR($0.model) == asset }.map(\.language))
-        }
-        if !rows.isEmpty {
-            Section {
-                ForEach(rows, id: \.asset) { row in
-                    NavigationLink { SpeechAssetScreen(asset: row.asset, languages: row.languages) } label: {
-                        AssetRow(asset: row.asset, languages: row.languages, assets: assets)
-                    }
-                }
-            } header: {
-                Text("Downloads").foregroundStyle(AvaTheme.secondary)
-            } footer: {
-                Text("Nothing is downloaded until you agree to it.").foregroundStyle(AvaTheme.secondary)
-            }
-        }
     }
 
     /// The one line where an earlier choice goes against what the app would do now.
@@ -108,46 +67,35 @@ enum LanguageDownloads {
     }
 }
 
-/// A download with its size and what it is doing.
-struct AssetRow: View {
-    let asset: SpeechAsset
-    let languages: [String]
-    let assets: AssetStates
-
-    var body: some View {
-        ModelRow(name: LanguageNames.asset(asset, languages: languages), detail: detail) {
-            if let state = assets.states[asset] {
-                ModelStatus(state: state)
-            } else {
-                StatusLine(text: String(localized: "Checking"), symbol: "hourglass").font(AvaTheme.metadata)
-            }
-        }
-    }
-
-    private var detail: String {
-        let size = assets.bytes(of: asset).map { ImportWording.size($0) } ?? String(localized: "Size unavailable")
-        // The name says the language already, except Parakeet's.
-        guard asset == .parakeet, !languages.isEmpty else { return size }
-        return size + " · " + languages.map(LanguageNames.name).formatted(.list(type: .and))
-    }
-}
-
-/// The checked languages, the way to more and the usual one. In Settings and at first launch.
+/// The chosen languages and the way to more. A tap opens a language's page, a swipe deletes
+/// it. In Settings and at first launch.
 struct LanguageSections: View {
     @Binding var settings: LanguageSettings
-    let table: EngineTable
+    /// Of what the languages need. Who shows the sections follows it.
+    let assets: AssetStates
     let title: String
     /// Directly under the title.
     var introduction: String?
-    /// Under the last of the sections.
+    /// Under the list.
     var facts: [String] = []
+    /// Called when a download the person agreed to starts.
+    var onAgree: () -> Void = {}
+    /// Called when a model has been taken for a language.
+    var onUse: (EngineID, String) -> Void = { _, _ in }
+    @Environment(AppServices.self) private var services
+    @Environment(SettingsDependencies.self) private var dependencies
+    @Environment(AppPreferences.self) private var preferences
+    @Environment(\.layoutDirection) private var direction
+    @State private var deletion = LanguageDeletion()
     @State private var isAdding = false
 
-    private var hasSeveral: Bool { settings.languages.count > 1 }
+    private var context: LanguageDeletion.Context {
+        LanguageDeletion.Context(settings: $settings, services: services, dependencies: dependencies, preferences: preferences)
+    }
 
     var body: some View {
         Section {
-            ForEach(settings.languages, id: \.self) { language in row(language) }
+            ForEach(LanguageRows.ordered(settings), id: \.self) { language in row(language) }
             Button("Add language…", systemImage: "plus") { isAdding = true }
                 .languageSheet(isPresented: $isAdding, selection: nil) { settings.add($0) }
         } header: {
@@ -157,53 +105,52 @@ struct LanguageSections: View {
             }
             .foregroundStyle(AvaTheme.secondary)
         } footer: {
-            if hasSeveral {
-                Text("Change your usual language before removing it.").foregroundStyle(AvaTheme.secondary)
-            } else {
-                factLines
-            }
-        }
-        if hasSeveral {
-            Section {
-                Picker("Usual language", selection: Binding { settings.usual } set: { if let language = $0 { settings.setUsual(language) } }) {
-                    ForEach(settings.languages, id: \.self) { Text(verbatim: LanguageNames.name($0)).tag(String?.some($0)) }
-                }
-            } footer: { factLines }
-        }
-    }
-
-    @ViewBuilder private var factLines: some View {
-        if !facts.isEmpty {
             VStack(alignment: .leading, spacing: AvaTheme.gap) {
+                if let notice = deletion.notice { StatusLine(text: notice, tone: .warning) }
+                if !settings.languages.isEmpty {
+                    Text(direction == .rightToLeft
+                        ? "Tap a language to change its model. Swipe right to delete."
+                        : "Tap a language to change its model. Swipe left to delete.")
+                }
                 ForEach(facts, id: \.self) { Text(verbatim: $0) }
             }
             .foregroundStyle(AvaTheme.secondary)
         }
     }
 
-    /// The usual one of several cannot be removed, so it is no button.
-    @ViewBuilder private func row(_ language: String) -> some View {
-        if hasSeveral, language == settings.usual {
-            label(language, isUsual: true)
-                .accessibilityElement(children: .combine)
-                .accessibilityValue("Usual")
-                .accessibilityAddTraits(.isSelected)
-        } else {
-            Button { settings.remove(language) } label: { label(language, isUsual: false) }
-                .accessibilityElement(children: .combine)
-                .accessibilityHint("Removes this language")
-                .accessibilityAddTraits(.isSelected)
+    private func row(_ language: String) -> some View {
+        let name = LanguageNames.name(language)
+        let isUsual = settings.languages.count > 1 && language == settings.usual
+        return NavigationLink {
+            LanguagePage(
+                language: language, settings: $settings, onAgree: onAgree, onUse: { onUse($0, language) }
+            )
+        } label: {
+            label(language, isUsual: isUsual)
         }
+        .accessibilityValue(isUsual ? String(localized: "Usual") : "")
+        // Not destructive by role: the row would go before a question about it is answered.
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            Button("Delete \(name)", systemImage: "trash") { Task { await deletion.delete(language, context) } }
+                .tint(AvaTheme.recording)
+        }
+        .deletionQuestion(deletion, for: language, context)
     }
 
     private func label(_ language: String, isUsual: Bool) -> some View {
-        let engine = settings.request(for: .language(language), table: table)?.engine
+        var table = preferences.table
+        // A draft has choices of its own.
+        table.chosen = settings.chosen
+        let used = LanguageModels(language, settings: settings, table: table).current
+        let line = LanguageRows.line(
+            used?.engine, state: used.flatMap { assets.states[$0.asset] }, bytes: used.flatMap { assets.bytes(of: $0.asset) }
+        )
         return HStack(spacing: AvaTheme.gap) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: LanguageNames.name(language)).foregroundStyle(AvaTheme.ink)
                 Group {
-                    if let engine, engine != .unassigned {
-                        Text(verbatim: LanguageNames.engine(engine))
+                    if let line {
+                        Text(verbatim: line)
                     } else if table.isUnsupported(language) {
                         Text("Can’t be transcribed on this \(SettingsDependencies.deviceName).")
                     }
@@ -216,9 +163,7 @@ struct LanguageSections: View {
             Spacer(minLength: AvaTheme.gap)
             // The value says it to VoiceOver.
             if isUsual { Text("Usual").foregroundStyle(AvaTheme.secondary).accessibilityHidden(true) }
-            Image(systemName: "checkmark").foregroundStyle(AvaTheme.accent).accessibilityHidden(true)
         }
         .frame(minHeight: AvaTheme.target)
-        .contentShape(.rect)
     }
 }

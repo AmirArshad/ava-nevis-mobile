@@ -12,6 +12,8 @@ struct SettingsDebugHost: View {
         case languagesmany, languageskept
         /// The consent for the download of one language.
         case tinyasr
+        /// One language's page, and the list of every model.
+        case languagepage, allmodels
         /// Settings further down.
         case settingsmiddle, settingsend
         /// The end, with everything unfolded.
@@ -76,6 +78,9 @@ struct SettingsDebugHost: View {
             NavigationStack {
                 SpeechAssetScreen(asset: .tinyASR(TinyASRLanguage.entry(for: "fa")?.model ?? ModelCatalogue.parakeetV3), languages: ["fa"])
             }
+        case .languagepage:
+            NavigationStack { LanguagePage(language: "de", settings: Bindable(script.preferences).languages) }
+        case .allmodels: NavigationStack { AllModelsScreen() }
         case .licences: NavigationStack { LicencesScreen() }
         case .speech, .speechlanguage, .speechprogress, .speechready:
             NavigationStack { SpeechSetupScreen(language: "en-GB") }
@@ -119,6 +124,10 @@ struct SettingsDebugHost: View {
         case .settings, .settingsmiddle, .settingsend, .settingsopen, .languages, .licences, .firstlaunch, .firstbackup, .firstchoice,
              .tinyasr:
             return SettingsScript()
+        case .languagepage, .allmodels:
+            return SettingsScript(models: ScriptedModelStore(.ready)) {
+                for language in ["de", "fa"] { $0.languages.add(language) }
+            }
         case .persian:
             return SettingsScript(models: ScriptedModelStore(.ready)) {
                 $0.languages.add("fa")

@@ -41,7 +41,7 @@ enum AssetUse {
         return await speech.isSamePack(first, second)
     }
 
-    private static func isInstalled(_ asset: SpeechAsset, services: AppServices, speech: (any SpeechLanguageSetup)?) async -> Bool {
+    static func isInstalled(_ asset: SpeechAsset, services: AppServices, speech: (any SpeechLanguageSetup)?) async -> Bool {
         var state: ModelSetupState?
         if let model = AssetStates.model(of: asset) {
             state = await services.models.state(of: model)

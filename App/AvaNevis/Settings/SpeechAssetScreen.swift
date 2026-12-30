@@ -7,6 +7,8 @@ struct SpeechAssetScreen: View {
     let asset: SpeechAsset
     /// The chosen languages it is for.
     var languages: [String] = []
+    /// What else must be read here: what uses the model, or what agreeing also does.
+    var note: String?
     /// Called when a download the user agreed to starts.
     var onAgree: () -> Void = {}
     @Environment(AppServices.self) private var services
@@ -16,9 +18,17 @@ struct SpeechAssetScreen: View {
     var body: some View {
         if case .appleSpeech(let language) = asset {
             SpeechSetupScreen(language: language, onAgree: onAgree)
+                .safeAreaInset(edge: .top) {
+                    if let note {
+                        noteLine(note).frame(maxWidth: AvaTheme.columnWidth, alignment: .leading)
+                            .padding(.horizontal).padding(.vertical, AvaTheme.gap)
+                            .frame(maxWidth: .infinity).background(AvaTheme.background)
+                    }
+                }
         } else if let model = AssetStates.model(of: asset) {
             let name = LanguageNames.asset(asset, languages: languages)
             SetupPage {
+                if let note { noteLine(note) }
                 DownloadSetup(
                     model: ModelSetupModel(model: model, services: services, dependencies: dependencies, preferences: preferences),
                     title: asset == .parakeet ? nil : name, summary: summary, onAgree: onAgree
@@ -28,6 +38,8 @@ struct SpeechAssetScreen: View {
             .navigationBarTitleDisplayMode(.inline)
         }
     }
+
+    private func noteLine(_ note: String) -> some View { StatusLine(text: note) }
 
     private var summary: String? {
         guard asset != .parakeet, !languages.isEmpty else { return nil }
