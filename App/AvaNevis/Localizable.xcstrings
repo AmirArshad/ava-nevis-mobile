@@ -1332,6 +1332,36 @@
     "Include recordings" : {
 
     },
+    "Runs on this %@. May continue when you leave AvaNevis." : {
+
+    },
+    "Runs on this %@. Pauses when you leave AvaNevis." : {
+
+    },
+    "May continue when you leave AvaNevis." : {
+
+    },
+    "Pauses when you leave AvaNevis and resumes when you return." : {
+
+    },
+    "May continue when you leave AvaNevis. Starts over if paused or if you record." : {
+
+    },
+    "Starts over if you leave AvaNevis or record." : {
+
+    },
+    "Allow transcription and summaries in background" : {
+
+    },
+    "Allow in background" : {
+
+    },
+    "Transcription and summaries" : {
+
+    },
+    "Transcription, finding speakers and Apple Intelligence summaries may continue when you leave AvaNevis or lock this %@, though the system can still pause them. When off, they pause until you return." : {
+
+    },
     "Include recordings in device backup" : {
 
     },
@@ -1964,9 +1994,6 @@
     "Paused, storage is low" : {
 
     },
-    "Pauses when you leave the app and continues when you return." : {
-
-    },
     "Permanently deletes the summary made in this app. The recording and transcript stay." : {
 
     },
@@ -2277,9 +2304,6 @@
     "Revision" : {
 
     },
-    "Runs on this %@. Keep AvaNevis on screen." : {
-
-    },
     "Save" : {
 
     },
@@ -2440,9 +2464,6 @@
 
     },
     "Starting a recording" : {
-
-    },
-    "Starts over if you leave the app or record." : {
 
     },
     "Starts over when you return to AvaNevis." : {

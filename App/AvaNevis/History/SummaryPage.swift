@@ -99,6 +99,7 @@ struct SummaryPage<Header: View>: View {
 private struct SummaryStatus: View {
     let model: RecordingSummaryModel
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.mayGoOnAway) private var mayGoOnAway
 
     var body: some View {
         if let job = model.job, model.isWorking {
@@ -136,7 +137,8 @@ private struct SummaryStatus: View {
                     SettingsButton()
                 }
             } else if job != .saving, job != .waiting(.paused) {
-                Text("Pauses when you leave the app and continues when you return.")
+                Text(mayGoOnAway.contains(.summary)
+                    ? "May continue when you leave AvaNevis." : "Pauses when you leave AvaNevis and resumes when you return.")
                     .font(.subheadline).foregroundStyle(AvaTheme.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }

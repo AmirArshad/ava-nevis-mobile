@@ -174,6 +174,7 @@ private struct RecordingDetailContent: View {
     let id: RecordingID
     let position: TimeInterval?
     private let library: any RecordingLibrary
+    private let work: any WorkQueueService
     #if DEBUG
     private let debugSummaries: SummaryFixture?
     private let debugSpeakers: SpeakerFixture?
@@ -189,6 +190,7 @@ private struct RecordingDetailContent: View {
     /// That place. Taken once: with every line that plays the reader would be moved again.
     @State private var returnsTo: TimeInterval?
     @State private var titleHidden = false
+    @State private var mayGoOnAway: Set<WorkKind> = []
     @FocusState private var editingTitle: Bool
     @Environment(SettingsDependencies.self) private var settings: SettingsDependencies?
     @Environment(\.dismiss) private var dismiss
@@ -198,6 +200,7 @@ private struct RecordingDetailContent: View {
         self.id = id
         self.position = position
         library = services.library
+        work = services.work
         let model = RecordingDetailModel(
             id: id, library: services.library, transcription: services.transcription, speakers: services.speakers
         )
@@ -238,6 +241,13 @@ private struct RecordingDetailContent: View {
         .navigationTitle(model.recording?.title ?? "")
         .navigationBarTitleDisplayMode(.inline)
         .task { await model.run() }
+        .environment(\.mayGoOnAway, mayGoOnAway)
+        .task {
+            for await snapshot in await work.snapshots() {
+                let kinds = Set(snapshot.jobs.filter { $0.recordingID == id && $0.runsAfterLeaving }.map(\.kind))
+                if kinds != mayGoOnAway { mayGoOnAway = kinds }
+            }
+        }
         .task {
             summary.isLocked = { [settings] in settings?.appLock.isLocked ?? false }
             summary.copier.isLocked = { [settings] in settings?.appLock.isClosed ?? false }
@@ -551,6 +561,7 @@ private struct TranscriptStatus: View {
     @Environment(AppPreferences.self) private var preferences
     @Environment(AppServices.self) private var services
     @Environment(SettingsDependencies.self) private var dependencies: SettingsDependencies?
+    @Environment(\.mayGoOnAway) private var mayGoOnAway
     /// What the waiting recording needs, as found out.
     @State private var need = AssetStates()
 
@@ -613,7 +624,7 @@ private struct TranscriptStatus: View {
         if case .unsupported(let language) = state {
             return String(localized: "Recording saved. \(LanguageNames.waits(language, device: device))")
         }
-        guard state == .needsSetup, let request, let asset = request.asset else { return state.note(hasTranscript: transcript != nil) }
+        guard state == .needsSetup, let request, let asset = request.asset else { return state.note(hasTranscript: transcript != nil, mayGoOnAway: mayGoOnAway.contains(.transcription)) }
         let name = LanguageNames.asset(asset, languages: [])
         let size = need.bytes(of: asset).map { ImportWording.size($0) } ?? String(localized: "Size unavailable")
         guard let language = request.language else {
@@ -714,7 +725,7 @@ enum TranscriptState: Hashable {
     ]
 
     /// A sentence under the state. An earlier transcript stays readable below a new attempt.
-    @MainActor func note(hasTranscript: Bool) -> String? {
+    @MainActor func note(hasTranscript: Bool, mayGoOnAway: Bool = false) -> String? {
         let earlier = hasTranscript ? String(localized: "The earlier transcript is shown below.") : nil
         return switch self {
         case .complete, .noSpeech, .notStarted, .deviceBusy: earlier.flatMap { self == .complete || self == .noSpeech ? nil : $0 }
@@ -723,12 +734,20 @@ enum TranscriptState: Hashable {
         case .paused: String(localized: "Continues when AvaNevis is open.")
         case .needsSetup, .unsupported: nil
         case .preparing: String(localized: "Loading model. First time can take over a minute.")
-        case .running: earlier ?? String(localized: "Runs on this \(HistoryText.device). Keep AvaNevis on screen.")
+        case .running:
+            earlier ?? (mayGoOnAway
+                ? String(localized: "Runs on this \(HistoryText.device). May continue when you leave AvaNevis.")
+                : String(localized: "Runs on this \(HistoryText.device). Pauses when you leave AvaNevis."))
         case .failed(let message, _): [message, earlier].compactMap(\.self).joined(separator: "\n").nilIfEmpty
         case .needsAnswer: String(localized: "Your edits were kept and no new transcript was saved. Retry to keep or replace the old one.")
         case .unreadable(let message): message
         }
     }
+}
+
+extension EnvironmentValues {
+    /// The work on the recording that is shown which may go on after the app is left, as the queue says.
+    @Entry var mayGoOnAway: Set<WorkKind> = []
 }
 
 extension Transcript {

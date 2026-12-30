@@ -125,6 +125,7 @@ private struct SettingsForm: View {
             Group {
                 transcription
                 models
+                if dependencies.canWorkInBackground { backgroundWork }
                 deviceBackup
                 storage
                 privacy
@@ -272,6 +273,19 @@ private struct SettingsForm: View {
 
     private func statusRow(_ name: String, _ status: String, symbol: String) -> some View {
         ModelRow(name: name) { StatusLine(text: status, symbol: symbol).font(AvaTheme.metadata) }
+    }
+
+    // MARK: Background work
+
+    private var backgroundWork: some View {
+        @Bindable var preferences = preferences
+        return Section {
+            Toggle("Allow in background", isOn: $preferences.allowsBackgroundWork).tint(AvaTheme.deep)
+                .accessibilityLabel("Allow transcription and summaries in background")
+        } header: { Text("Transcription and summaries").foregroundStyle(AvaTheme.secondary) } footer: {
+            Text("Transcription, finding speakers and Apple Intelligence summaries may continue when you leave AvaNevis or lock this \(device), though the system can still pause them. When off, they pause until you return.")
+                .foregroundStyle(AvaTheme.secondary)
+        }
     }
 
     // MARK: Device backup

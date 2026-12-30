@@ -23,6 +23,7 @@ final class AppPreferences {
         static let audioOnly = "recordAudioOnly"
         static let appLock = "appLockEnabled"
         static let look = "appearance"
+        static let worksAway = "allowBackgroundWork"
         static let cellularDownloads = "allowCellularModelDownloads"
         static let speakerOfferDismissed = "speakerOfferDismissed"
         static let speakersAutomatic = "findSpeakersAutomatically"
@@ -69,6 +70,9 @@ final class AppPreferences {
 
     /// Light, dark or as the system.
     var look: AppLook { didSet { defaults.set(look.rawValue, forKey: Key.look) } }
+
+    /// Model work may go on after the app is left, where the system allows it. On by default.
+    var allowsBackgroundWork: Bool { didSet { defaults.set(allowsBackgroundWork, forKey: Key.worksAway) } }
 
     /// Model downloads may use mobile data. Off by default.
     var allowCellularModelDownloads: Bool { didSet { defaults.set(allowCellularModelDownloads, forKey: Key.cellularDownloads) } }
@@ -120,6 +124,7 @@ final class AppPreferences {
         recordAudioOnly = defaults.bool(forKey: Key.audioOnly)
         appLockEnabled = defaults.bool(forKey: Key.appLock)
         look = defaults.string(forKey: Key.look).flatMap(AppLook.init) ?? .system
+        allowsBackgroundWork = defaults.object(forKey: Key.worksAway) as? Bool ?? true
         allowCellularModelDownloads = defaults.bool(forKey: Key.cellularDownloads)
         speakerOfferDismissed = defaults.bool(forKey: Key.speakerOfferDismissed)
         findsSpeakersAutomatically = defaults.object(forKey: Key.speakersAutomatic) as? Bool ?? true
@@ -183,6 +188,11 @@ final class AppPreferences {
     /// whenever one of them changes, until the task is cancelled.
     func followLanguages(_ transcription: any TranscriptionService) async {
         for await _ in Observations({ (self.languages, self.systemLanguages) }) { await transcription.resumePending() }
+    }
+
+    /// Tells the queue of the switch whenever it is moved, until the task is cancelled.
+    func followBackgroundWork(_ tell: (Bool) async -> Void) async {
+        for await isOn in Observations({ self.allowsBackgroundWork }) { await tell(isOn) }
     }
 
     /// What a new recording starts on. `nil` without a chosen language.

@@ -3,6 +3,7 @@ import AVLibrary
 import AVModels
 import AVSharedFiles
 import AVTranscription
+import AVWork
 import os
 import SwiftUI
 
@@ -285,19 +286,23 @@ final class SettingsDependencies {
     /// One for the whole app, shared by all its windows.
     let appLock: AppLockController
     let downloadProblems = ModelDownloadProblems()
+    /// Whether any model may work after the app is left. Without it the switch would do nothing.
+    let canWorkInBackground: Bool
 
     init(
         modelDetails: any ModelSetupDetailsProviding,
         speech: any SpeechLanguageSetup,
         backup: any BackupSettingApplying,
         storage: any StorageReporting,
-        appLock: AppLockController
+        appLock: AppLockController,
+        canWorkInBackground: Bool = OffScreenRules().allowsAny
     ) {
         self.modelDetails = modelDetails
         self.speech = speech
         self.backup = backup
         self.storage = storage
         self.appLock = appLock
+        self.canWorkInBackground = canWorkInBackground
     }
 
     /// `iPhone` or `iPad`, for sentences that say where something happens.

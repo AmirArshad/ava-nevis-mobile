@@ -8,6 +8,7 @@ struct SpeakersSection: View {
     /// Of each speaker, the same as in the lines.
     let color: (String) -> Color
     @Environment(AppPreferences.self) private var preferences: AppPreferences?
+    @Environment(\.mayGoOnAway) private var mayGoOnAway
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -69,7 +70,10 @@ struct SpeakersSection: View {
         switch job {
         case .waiting(.appNotActive): String(localized: "Starts over when you return to AvaNevis.")
         case .waiting, .saving: nil
-        default: String(localized: "Starts over if you leave the app or record.")
+        default:
+            mayGoOnAway.contains(.speakers)
+                ? String(localized: "May continue when you leave AvaNevis. Starts over if paused or if you record.")
+                : String(localized: "Starts over if you leave AvaNevis or record.")
         }
     }
 

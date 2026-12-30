@@ -109,7 +109,7 @@ final class LiveServices {
             parakeetEncoder: parakeetEncoder,
             outstanding: LateLanguages(preferences: preferences, library: library)
         )
-        let work = WorkQueue(gate: gate, directories: directories, scheduler: ModelWorkScheduler.live) { id in
+        let work = WorkQueue(gate: gate, directories: directories, scheduler: ModelWorkScheduler.live, mayWorkAway: preferences.allowsBackgroundWork) { id in
             do {
                 guard let recording = try await library.recording(id) else { return .gone }
                 if recording.transcription == .completed { return .withTranscript }
@@ -259,6 +259,7 @@ final class LiveServices {
         await work.connect(summaryService, for: .summary)
         await summaryService.follow(work)
         followPowerMode()
+        Task { [preferences, work] in await preferences.followBackgroundWork { await work.setMayWorkAway($0) } }
         await launchSequence.run(LaunchSequence.Steps(
             startLibrary: { self.libraryReport = try? await self.library.start() },
             applyBackupChoice: { await self.backup.applyAtLaunch(self.preferences.includeRecordingsInDeviceBackup) },

@@ -94,6 +94,13 @@ private func line(_ start: Double, _ end: Double, _ text: String = "x", speaker:
         #expect(TranscriptState.complete.note(hasTranscript: true) == nil)
     }
 
+    /// Never that it goes on: the system can pause it at any time.
+    @Test func aRunningTranscriptionSaysWhatLeavingDoes() {
+        let state = TranscriptState.running(0.2)
+        #expect(state.note(hasTranscript: false, mayGoOnAway: true)?.hasSuffix("May continue when you leave AvaNevis.") == true)
+        #expect(state.note(hasTranscript: false)?.hasSuffix("Pauses when you leave AvaNevis.") == true)
+    }
+
     @Test func theDetailsAreForFailuresThatNeedThem() {
         let broken = TranscriptState.failed("Why", code: "MODEL_LOAD_FAILED")
         #expect(broken.technical("com.apple.CoreML 6") == "MODEL_LOAD_FAILED\ncom.apple.CoreML 6")
