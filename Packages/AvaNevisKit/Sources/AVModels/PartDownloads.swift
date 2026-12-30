@@ -88,7 +88,7 @@ extension PinnedModelStore {
     /// choice about cellular data. A run that no longer fits what was agreed to, or that a build
     /// without `run.json` had its hands in, is cancelled instead: the person may have ended it there,
     /// and going on is their tap.
-    func continueWanted() async {
+    public func continueWanted() async {
         await performHousekeeping()
         await withTaskGroup(of: Void.self) { group in
             for model in catalogue.models {

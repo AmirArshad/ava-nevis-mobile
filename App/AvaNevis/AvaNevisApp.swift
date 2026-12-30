@@ -1,5 +1,6 @@
 import AVCore
 import AVIntents
+import AVModels
 import SwiftUI
 import os
 
@@ -38,6 +39,7 @@ struct AvaNevisApp: App {
                         #endif
                     }
                     .onChange(of: scenePhase, initial: true) { _, phase in
+                        live.downloads.phaseChanged(to: phase)
                         Task { await live.sceneBecameActive(phase == .active) }
                     }
             case .failure(let error):
@@ -51,7 +53,17 @@ struct AvaNevisApp: App {
                 .onAppear { FirstFrame.end() }
             }
         }
-        // What the system reports about background downloads is received here.
+        // What has arrived of a download while the app was not on screen. Cancelled when the time is over.
+        .backgroundTask(.urlSession(Self.downloadSessions[0])) { await Self.takeDeliveries(of: Self.downloadSessions[0]) }
+        .backgroundTask(.urlSession(Self.downloadSessions[1])) { await Self.takeDeliveries(of: Self.downloadSessions[1]) }
+    }
+
+    /// One for Wi-Fi only and one that may use cellular data.
+    private static let downloadSessions = PinnedModelStore.sessions(LiveServices.downloadSession)
+
+    private static func takeDeliveries(of session: String) async {
+        guard case .success(let live) = LiveServices.shared else { return }
+        await live.models.takeDeliveries(of: session)
     }
 }
 

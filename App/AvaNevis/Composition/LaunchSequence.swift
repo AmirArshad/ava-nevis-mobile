@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// Start-up work, once per process and in the order that keeps recordings safe.
-/// Nothing in it opens a network connection.
+/// Nothing in it opens a network connection, unless a model download is to go on that a person
+/// began and nobody ended.
 @MainActor
 @Observable
 final class LaunchSequence {

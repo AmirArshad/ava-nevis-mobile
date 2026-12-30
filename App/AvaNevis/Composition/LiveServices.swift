@@ -68,8 +68,12 @@ final class LiveServices {
     /// What works long and may only do so on screen.
     private let screenState: AppActivity
     private let launchSequence: LaunchSequence
+    let downloads: DownloadsWhileAway
     private let launchedAt = Date()
     private let memoryWarnings: MemoryWarnings
+
+    /// The name of the sessions in which the system fetches models for the app.
+    static let downloadSession = "\(Bundle.main.bundleIdentifier ?? "com.avanevis.app").models"
 
     private init() throws {
         let directories = try AppDirectories.standard()
@@ -77,8 +81,15 @@ final class LiveServices {
         let decoder = AudioFileDecoder()
         let catalogue = try ModelCatalogue.bundled()
         let parakeetEncoder = try Self.parakeetEncoder(forVariant: catalogue[ModelCatalogue.parakeetV3]?.variant)
-        let models = PinnedModelStore(directories: directories, catalogue: catalogue)
-        // Downloads that go on in the background are taken up here, also at a launch without a window.
+        let preferences = AppPreferences()
+        // Also at a launch without a window: the system may have started the app for a download.
+        let models = PinnedModelStore(
+            directories: directories,
+            catalogue: catalogue,
+            allowsCellular: preferences.allowCellularModelDownloads,
+            backgroundSession: Self.downloadSession
+        )
+        downloads = DownloadsWhileAway(models: models)
 
         let speechAssets = AppleSpeechAssets()
         let recorder = CaptureRecorder(
@@ -87,7 +98,6 @@ final class LiveServices {
             library: library,
             makeSource: Self.makeAudioSource
         )
-        let preferences = AppPreferences()
         let transcription = TranscriptionQueue(
             library: library,
             decoder: decoder,
@@ -289,6 +299,7 @@ final class LiveServices {
                 // A raw copy can be very large.
                 ShareModel.removeLeftoversInBackground(in: ShareModel.defaultRoot, launchedAt: self.launchedAt)
                 await self.models.performHousekeeping()
+                self.downloads.launchIsSettled()
             },
             resumeTranscriptions: {
                 // Nobody waits for the system's answer: what depends on it starts once it is there.
