@@ -176,7 +176,7 @@ import Testing
         let (next, order) = await reopened()
         await isDone(order)
         #expect(await engine.asked == [4])
-        #expect(await next.jobState(for: id) == nil)
+        await reaches(nil, next)
     }
 
     /// The app ended after the save and before the job's file went.
