@@ -73,4 +73,7 @@ public struct FailureReason: Hashable, Sendable, ExpressibleByStringInterpolatio
     }
 
     public init(stringLiteral text: String) { self.init(text) }
+
+    /// Of a Discard that worked: the recording is gone, and what stays is not listed anywhere.
+    public static let onlyLibraryCopyStayed: FailureReason = "The temporary recording was removed, but not its copy in the library."
 }

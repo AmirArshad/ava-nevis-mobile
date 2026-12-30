@@ -574,7 +574,7 @@ public actor CaptureRecorder: Recorder {
             log.error("Capture not discarded: \(error)")
             return Self.notDiscarded(error)
         }
-        return isForgotten ? .success(()) : .failure(.saveFailed("The temporary recording was removed, but not its copy in the library."))
+        return isForgotten ? .success(()) : .failure(.saveFailed(.onlyLibraryCopyStayed))
     }
 
     /// For people. The log has the error itself.

@@ -277,10 +277,8 @@ import os
         #expect(bench.model.display.controls == .start)
     }
 
-    @Test func aFailedDiscardSaysTheAudioIsStillThere() async throws {
+    @Test func aFailedDiscardSaysTheAudioIsStillThere() async {
         let bench = await RecordBench.recording()
-        let session = try #require(await bench.recorder.status().sessionID)
-        await bench.recorder.leave([RecoverableCapture(id: session, startedAt: .now, recoverableDuration: 12, audioOnly: false)])
         await bench.recorder.fail(commands: .saveFailed("Disk."))
         await bench.model.discard()
         #expect(bench.problem?.title == "Recording not discarded")
@@ -288,8 +286,7 @@ import os
 
     @Test func aDiscardThatRemovedTheAudioIsNotCalledFailed() async {
         let bench = await RecordBench.recording()
-        // The recorder keeps nothing of it, and still has something to report.
-        await bench.recorder.fail(commands: .saveFailed("The temporary recording was removed, but not its copy in the library."))
+        await bench.recorder.fail(commands: .saveFailed(.onlyLibraryCopyStayed))
         await bench.model.discard()
         #expect(bench.problem?.title == "Recording discarded")
         #expect(bench.problem?.detail == "The temporary recording was removed, but not its copy in the library.")

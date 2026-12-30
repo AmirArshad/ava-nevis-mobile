@@ -677,9 +677,8 @@ final class RecordModel {
             forgetDiscarded(session)
             announce(String(localized: "Recording discarded"))
         } catch {
-            // Also an error where the audio went and only the library's copy of it stayed.
-            // What the recorder still keeps says which.
-            if case .saveFailed(let why) = error, let session, await !recorder.keptCaptures().captures.contains(where: { $0.id == session }) {
+            // The audio went, and only the library's copy of it stayed.
+            if case .saveFailed(let why) = error, why == .onlyLibraryCopyStayed {
                 forgetDiscarded(session)
                 pulse(.warning)
                 show(.init(title: String(localized: "Recording discarded"), detail: why.text, remedy: .none, technical: error.technical))
