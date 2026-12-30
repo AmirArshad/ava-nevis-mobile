@@ -631,6 +631,7 @@ public actor TranscriptionQueue: TranscriptionService {
             askedAbout = job.id
             let availability = await engine.availability(language: job.request.language)
             askedAbout = nil
+            guard !hasNoAccess else { return nil }
             switch availability {
             case .ready:
                 // Every other answer above and below needs no model.
@@ -689,7 +690,7 @@ public actor TranscriptionQueue: TranscriptionService {
 
     /// Nothing can run now: keep the model for a short pause, otherwise free it.
     private func settleModel() async {
-        if loaded != nil, isPaused, !unloadRequested, jobs.contains(where: { !parked.contains($0.id) }) {
+        if loaded != nil, isPaused, !hasNoAccess, !unloadRequested, jobs.contains(where: { !parked.contains($0.id) }) {
             guard pausedUnload == nil else { return }
             pausedUnload = Task { [weak self, sleep, delay = tuning.pausedModelRetention] in
                 guard (try? await sleep(delay)) != nil else { return }
@@ -759,20 +760,15 @@ public actor TranscriptionQueue: TranscriptionService {
 
         var finishedWindows = 0
         if checkpoint.position < total {
-            // The app may have left the screen since the job was chosen.
-            if isPaused { return pause(job) }
-            guard await holdGate(for: job) else { return }
+            // Much may have happened since the job was chosen.
+            guard mayGoOn(job), await holdGate(for: job) else { return }
             guard await countStart(job, atWindow: checkpoint.windows.count) else { return }
             guard await load(engine, for: job) else { return }
         }
 
         let limit = Self.timeLimitSeconds(audioDuration: source.duration)
         while checkpoint.position < total {
-            guard isLive(job) else { return }
-            if isPaused {
-                pause(job)
-                return
-            }
+            guard mayGoOn(job) else { return }
             // Never before one window is done, or repeated warnings would leave a
             // job loading its model forever.
             if unloadRequested, finishedWindows > 0 {
@@ -792,9 +788,8 @@ public actor TranscriptionQueue: TranscriptionService {
             } catch {
                 return await failAudio(job, error)
             }
-            // Reading takes a moment, and nothing may be handed to the model for a job that is gone or off screen.
-            guard isLive(job) else { return }
-            if isPaused { return pause(job) }
+            // Reading takes a moment, and nothing may be handed to the model for a job that is gone or has to wait.
+            guard mayGoOn(job) else { return }
             guard let heard = await transcribe(window, job: job, engine: engine, limit: limit) else { return }
             guard isLive(job) else { return }
 
@@ -876,10 +871,7 @@ public actor TranscriptionQueue: TranscriptionService {
                 }
                 // iOS takes the neural engine away from an app that leaves the
                 // screen. That is a pause, not a failure.
-                if isPaused {
-                    pause(job)
-                    return nil
-                }
+                guard mayGoOn(job) else { return nil }
                 attempt += 1
                 guard attempt <= tuning.windowAttempts else {
                     await fail(job, TranscriptionFailureCode.engineFailed, "\(engine.label) could not transcribe this recording.", error)
@@ -928,7 +920,7 @@ public actor TranscriptionQueue: TranscriptionService {
         if lease != nil { return true }
         lease = await gate.tryAcquire(owner: "transcription")
         if lease != nil { return isLive(job) }
-        if isLive(job) { waitForGate() }
+        if mayGoOn(job) { waitForGate() }
         return false
     }
 
@@ -952,6 +944,9 @@ public actor TranscriptionQueue: TranscriptionService {
     }
 
     var isInLine: Bool { gateWaiter != nil }
+
+    /// Nothing is under way, and nothing starts before the next change.
+    var isAtRest: Bool { pump == nil }
 
     private func stopWaitingForGate() {
         gateWaiter?.task.cancel()
@@ -988,11 +983,8 @@ public actor TranscriptionQueue: TranscriptionService {
             return false
         }
         // Nothing may come between this check and the call: a model must not start
-        // to load off screen.
-        if isPaused {
-            pause(job)
-            return false
-        }
+        // to load off screen, or while saved jobs cannot be read.
+        guard mayGoOn(job) else { return false }
         // Nothing is loaded, so an earlier memory warning is dealt with.
         (unloadRequested, isShortOfMemory) = (false, false)
         setState(.preparing, for: job)
@@ -1009,8 +1001,8 @@ public actor TranscriptionQueue: TranscriptionService {
             if error as? EngineFailure == .modelNotInstalled {
                 notePause(job)
                 await park(job, engine: engine, seen: setupGeneration)
-            } else if isPaused {
-                pause(job)
+            } else if !mayGoOn(job) {
+                return false
             } else if hung {
                 await fail(job, TranscriptionFailureCode.modelLoadFailed, "\(engine.label) took too long to load. \(Self.hungAdvice)")
             } else {
@@ -1106,9 +1098,14 @@ public actor TranscriptionQueue: TranscriptionService {
         try? store.save(jobs[index])
     }
 
-    private func pause(_ job: JobRecord) {
+    /// Asked after every wait and right before every call of a model. `false`: the job is gone, or
+    /// it waits from now on with what it has done.
+    private func mayGoOn(_ job: JobRecord) -> Bool {
+        guard isLive(job) else { return false }
+        guard hasNoAccess || isPaused else { return true }
         notePause(job)
-        setState(.waiting(.appNotActive), for: job)
+        setState(.waiting(isPaused ? .appNotActive : .queued), for: job)
+        return false
     }
 
     // MARK: - Ends
@@ -1278,8 +1275,13 @@ public actor TranscriptionQueue: TranscriptionService {
         "Unfinished transcriptions could not be read, so nothing was changed. Leave AvaNevis and open it again."
     )
 
-    /// Nothing starts from here on. The next opening reads everything again.
-    private func lostAccess() { hasNoAccess = true }
+    /// Nothing starts from here on, and what runs stops at the end of its window. The next opening
+    /// reads everything again.
+    private func lostAccess() {
+        hasNoAccess = true
+        giveUpTurn()
+        wake()
+    }
 
     /// Reads the job files once, and again after they could not be read. `false`: they cannot be
     /// read now, and nothing was changed. Needs the ledger lock.
