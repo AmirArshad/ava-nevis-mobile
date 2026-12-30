@@ -76,14 +76,14 @@ final class ModelWorkScheduler: RunScheduler {
 enum ModelWorkWording {
     static func title(of activity: RunActivity) -> String { QueueWording.running(activity.kind) }
 
+    /// One task alone says what it is doing; of several, which one it is.
     static func subtitle(of activity: RunActivity) -> String {
-        let stage = switch activity.stage {
+        if activity.count > 1 { return String(localized: "Task \(activity.number) of \(activity.count)") }
+        return switch activity.stage {
         case .waiting: QueueWording.waitingSection
         case .loading: QueueWording.loadingModel
         case .working: QueueWording.inProgress
         case .saving: QueueWording.saving
         }
-        guard activity.count > 1 else { return stage }
-        return QueueWording.joined([stage, String(localized: "\(activity.number) of \(activity.count)")])
     }
 }

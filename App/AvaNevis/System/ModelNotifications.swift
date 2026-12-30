@@ -42,12 +42,11 @@ struct ModelAlert: Equatable, Sendable {
             }
             return ModelAlert(kind: .work, title: title, destination: failed == 0 ? .library : .queue)
         case .paused(let reason):
-            let body = switch reason {
-            case .lowPower: String(localized: "Paused in Low Power Mode. Open AvaNevis to continue.")
-            case .tooHot: String(localized: "This \(device) is too hot. Open AvaNevis to continue.")
-            case .other: String(localized: "Open AvaNevis to continue.")
-            }
-            return ModelAlert(kind: .work, title: String(localized: "Work paused"), body: body, destination: .queue, isPause: true)
+            let title = reason == .lowPower ? QueueWording.lowPowerPaused : String(localized: "Work paused")
+            let body = reason == .tooHot
+                ? String(localized: "This \(device) is too hot. Open AvaNevis when it cools down.")
+                : String(localized: "Open AvaNevis to continue.")
+            return ModelAlert(kind: .work, title: title, body: body, destination: .queue, isPause: true)
         }
     }
 

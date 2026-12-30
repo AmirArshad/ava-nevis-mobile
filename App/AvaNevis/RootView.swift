@@ -33,6 +33,7 @@ struct RootView: View {
     /// The model a tap on "Download ready" opens.
     @State private var notifiedModel: NotifiedModel?
     private let routes = NotificationRoutes.shared
+    @Environment(\.scenePhase) private var scenePhase
 
     /// Not earlier: asked for in the app's own `init`, UIKit starts without the accent colour
     /// and the tab bar turns blue.
@@ -96,7 +97,9 @@ struct RootView: View {
             if id != nil, let id = imports?.takeRecordingToOpen(), tab == .importing { open(id) }
         }
         // A tap on a notification. A running recording goes on, as with a tap on a shared file's.
-        .task(id: routes.ready) {
+        // Only in the window in use: another one in the background may have a sheet open.
+        .task(id: scenePhase == .active ? routes.ready : nil) {
+            guard scenePhase == .active else { return }
             // On a task of its own: taking the tap changes the id and ends this one.
             if let destination = await routes.takeWhenClear() { Task { await show(destination) } }
         }

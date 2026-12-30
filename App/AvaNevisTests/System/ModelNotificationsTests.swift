@@ -2,6 +2,7 @@ import AVCore
 import AVModels
 import AVWork
 import Foundation
+import SwiftUI
 import Testing
 import UserNotifications
 @testable import AvaNevis
@@ -161,12 +162,27 @@ import UserNotifications
     }
 
     @Test(arguments: [
-        (WorkNotices.Reason.other, "Open AvaNevis to continue."),
-        (.lowPower, "Paused in Low Power Mode. Open AvaNevis to continue."),
-        (.tooHot, "This iPhone is too hot. Open AvaNevis to continue."),
+        (WorkNotices.Reason.other, "Work paused", "Open AvaNevis to continue."),
+        (.lowPower, "Paused in Low Power Mode", "Open AvaNevis to continue."),
+        (.tooHot, "Work paused", "This iPhone is too hot. Open AvaNevis when it cools down."),
     ])
-    func aPauseSaysItsReason(_ reason: WorkNotices.Reason, _ body: String) {
-        #expect(ModelAlert.work(.paused(reason), device: "iPhone").body == body)
+    func aPauseSaysItsReason(_ reason: WorkNotices.Reason, _ title: String, _ body: String) {
+        let alert = ModelAlert.work(.paused(reason), device: "iPhone")
+        #expect(alert.title == title && alert.body == body)
+    }
+
+    @Test func oneTaskIsNotSaidAsSeveral() {
+        #expect(ModelAlert.work(.several(done: 1, failed: 0), device: "iPhone").title == "1 task finished")
+        #expect(ModelAlert.work(.several(done: 0, failed: 1), device: "iPhone").title == "1 task failed")
+        #expect(ModelAlert.downloads(.several(ready: [ModelCatalogue.speakers], failed: 0, queueShows: false)).title == "1 download ready")
+        #expect(ModelAlert.downloads(.several(ready: [], failed: 1, queueShows: false)).title == "1 download failed")
+    }
+
+    @Test func theSystemsActivitySaysWhichOfSeveralTasksRuns() {
+        let one = RunActivity(kind: .summary, stage: .working, number: 1, count: 1)
+        #expect(ModelWorkWording.title(of: one) == "Making summary" && ModelWorkWording.subtitle(of: one) == "In progress")
+        let second = RunActivity(kind: .summary, stage: .loading, number: 2, count: 3)
+        #expect(ModelWorkWording.subtitle(of: second) == "Task 2 of 3")
     }
 
     @Test(arguments: [
@@ -212,6 +228,40 @@ import UserNotifications
         routes.tapped(.library)
         #expect(await routes.takeWhenClear(isCovered: { true }, pause: { throw CancellationError() }) == nil)
         #expect(routes.ready == .library)
+    }
+
+    @Observable final class Page {
+        var hasSheet = false
+        var hasAlert = false
+    }
+
+    private struct Deep: View {
+        @Bindable var page: Page
+        var body: some View {
+            TabView {
+                Tab("One", systemImage: "gearshape") {
+                    NavigationStack {
+                        Text(verbatim: "Page")
+                            .sheet(isPresented: $page.hasSheet) { Text(verbatim: "Sheet") }
+                            .alert(Text(verbatim: "Question"), isPresented: $page.hasAlert) {}
+                    }
+                }
+            }
+        }
+    }
+
+    /// As the app has them: a sheet or a question of a page deep in a tab.
+    @Test(.oneAtATimeOnScreen, arguments: [true, false])
+    func whatIsOpenOverAPageIsSeen(asASheet: Bool) async throws {
+        let page = Page()
+        let hosted = try Hosted(Deep(page: page))
+        hosted.window.windowLevel = .normal
+        #expect(await eventually { !NotificationRoutes.isSomethingOpen() })
+        if asASheet { page.hasSheet = true } else { page.hasAlert = true }
+        #expect(await eventually { NotificationRoutes.isSomethingOpen() })
+        (page.hasSheet, page.hasAlert) = (false, false)
+        #expect(await eventually(within: .seconds(3)) { !NotificationRoutes.isSomethingOpen() })
+        withExtendedLifetime(hosted) {}
     }
 
     @Test func whatIsGoneLeadsToLibrary() async {

@@ -3616,6 +3616,104 @@
     "%@, recording tag" : {
 
     },
+    "%lld downloads failed" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld download failed"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld downloads failed"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld downloads ready" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld download ready"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld downloads ready"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld finished · %lld failed" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$lld finished · %2$lld failed"
+          }
+        }
+      }
+    },
+    "%lld tasks failed" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld task failed"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld tasks failed"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld tasks finished" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld task finished"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld tasks finished"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "Topics" : {
 
     },
@@ -3688,6 +3786,9 @@
     "Demos and steps" : {
 
     },
+    "Download ready" : {
+
+    },
     "Key thoughts" : {
 
     },
@@ -3722,6 +3823,28 @@
 
     },
     "Next takes" : {
+
+    },
+    "Open AvaNevis to continue." : {
+
+    },
+    "Speakers found" : {
+
+    },
+    "Task %lld of %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Task %1$lld of %2$lld"
+          }
+        }
+      }
+    },
+    "This %@ is too hot. Open AvaNevis when it cools down." : {
+
+    },
+    "Work paused" : {
 
     }
   },

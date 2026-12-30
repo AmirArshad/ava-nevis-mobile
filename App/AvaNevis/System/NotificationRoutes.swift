@@ -80,9 +80,11 @@ final class NotificationRoutes {
         return nil
     }
 
-    /// A sheet, an alert, a dialog or a picker of the system. The lock's own window is above.
+    /// A sheet, an alert, a dialog or a picker of the system, in a window on screen. The lock's
+    /// own window is above.
     static func isSomethingOpen() -> Bool {
-        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .filter { [.foregroundActive, .foregroundInactive].contains($0.activationState) }.flatMap(\.windows)
             .contains { !$0.isHidden && $0.windowLevel == .normal && $0.rootViewController?.presentedViewController != nil }
     }
 }
