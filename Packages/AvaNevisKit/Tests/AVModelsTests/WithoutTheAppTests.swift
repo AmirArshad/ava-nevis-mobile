@@ -30,9 +30,13 @@ import Testing
         }
 
         func store(
-            _ transfer: FakeTransfer, freeBytes: Int64? = nil, allowsCellular: Bool = true, beforeUseCheck: @escaping @Sendable () async -> Void = {}
+            _ transfer: FakeTransfer, freeBytes: Int64? = nil, allowsCellular: Bool = true,
+            checkpoint: (@Sendable (PinnedModelStore.Step) throws -> Void)? = nil, beforeUseCheck: @escaping @Sendable () async -> Void = {}
         ) throws -> PinnedModelStore {
-            try rig.store(model, freeBytes: freeBytes, parts: size, transfer: transfer, allowsCellular: allowsCellular, beforeUseCheck: beforeUseCheck)
+            try rig.store(
+                model, freeBytes: freeBytes, parts: size, transfer: transfer, allowsCellular: allowsCellular,
+                checkpoint: checkpoint, beforeUseCheck: beforeUseCheck
+            )
         }
         var committed: Int64? { rig.entry(model, Rig.big)?.committed }
     }
@@ -246,6 +250,30 @@ import Testing
         #expect(await system.waitForStarts(8).allSatisfy { !$0.allowsCellular })
         await store.cancel(Rig.id)
         await going.value
+    }
+
+    /// On a full disk the choice cannot be written. Cellular data stops all the same, and nothing is
+    /// asked for in its place. Wi-Fi tasks may go on when cellular data becomes allowed.
+    @Test(arguments: [false, true]) func aChoiceThatCannotBeWrittenStillStopsCellular(allowed: Bool) async throws {
+        let killed = try await killed()
+        if allowed {
+            var run = try #require(killed.rig.run(killed.model))
+            run.consent.allowsCellular = false
+            try killed.rig.files.write(run, of: killed.model)
+        }
+        let system = FakeTransfer(limit: 8, outlivesApp: true, tasks: killed.ids)
+        let store = try killed.store(system, allowsCellular: !allowed, checkpoint: { step in
+            if case .writingRun = step { throw POSIXError(.ENOSPC) }
+        })
+        await store.setAllowsCellular(allowed)
+        if allowed {
+            for _ in 0..<50 { await Task.yield() }
+            #expect(await system.tasks().count == 8)
+        } else {
+            #expect(await eventually { await system.tasks().isEmpty })
+        }
+        await store.takeDeliveries(of: "s")
+        #expect(system.started.isEmpty && killed.rig.run(killed.model)?.consent.allowsCellular == !allowed)
     }
 
     // MARK: Leaving the app

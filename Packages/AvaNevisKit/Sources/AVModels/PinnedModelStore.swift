@@ -168,7 +168,10 @@ public actor PinnedModelStore: ModelSetupService {
         // Written first. Where that fails, the download tries again before it fetches anything more.
         // Also for a download nobody is at: the tasks of the system run without anyone.
         for model in catalogue.models {
-            guard case .run(let old) = files.run(of: model), let new = try? renew(model), new.generation != old.generation else { continue }
+            guard case .run(let old) = files.run(of: model), old.state == .wanted, old.consent.allowsCellular != allowed else { continue }
+            // Cellular data stops also when that could not be written, for example on a full disk.
+            // Nothing is asked for under a choice that is not the present one.
+            guard (try? renew(model)) != nil || !allowed else { continue }
             Task { [transfer] in await transfer.end { $0.model == model.id && $0.generation == old.generation } }
         }
         for tell in followers.values { tell(.newChoice) }
