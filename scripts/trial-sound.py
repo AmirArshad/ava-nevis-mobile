@@ -17,7 +17,14 @@ LINES = [
 samples = array.array("h")
 for number, (voice, text) in enumerate(LINES):
     piece = f"{work}/{number}.wav"
-    subprocess.run(["say", "-v", voice, "--file-format=WAVE", "--data-format=LEI16@16000", "-o", piece, text], check=True, timeout=60)
+    for attempt in range(3):
+        # It hung once for no visible reason and worked right after.
+        try:
+            subprocess.run(["say", "-v", voice, "--file-format=WAVE", "--data-format=LEI16@16000", "-o", piece, text], check=True, timeout=20)
+            break
+        except subprocess.TimeoutExpired:
+            if attempt == 2:
+                sys.exit("trial-sound: the Mac's voices do not answer; try again")
     with wave.open(piece) as file:
         samples.frombytes(file.readframes(file.getnframes()))
     samples.extend([0] * 6400)
