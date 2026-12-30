@@ -107,7 +107,7 @@ Before the first public release, which goes out together with private sync on th
 - Recording tags. Built.
 - Persian and about 40 more languages, and the language picks the engine: you choose the languages you speak, and can change the model of each. Built; Persian was tried on a real iPhone.
 - Quiet speech is evened out for transcription, in memory only; the recording stays as it is. Built; still to be tested on a real iPhone.
-- A summary format for each kind of recording, as on the desktop.
+- A summary format for each kind of recording, as on the desktop: it follows the tag, or you pick one. Built; still to be tested on a real iPhone.
 - Private sync, off until it is turned on.
 
 Later:
