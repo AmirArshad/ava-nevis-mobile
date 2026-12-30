@@ -158,13 +158,13 @@ public actor WorkQueue: WorkDesk {
         let contents: WorkStore.Contents
         do throws(NoAccess) { contents = try store.read() } catch { return false }
         (joinedMeanwhile, endedMeanwhile, failedMeanwhile) = ([], [], [:])
-        var saved: [SavedTranscription] = []
+        var saved: [SavedTranscription] = [], kept: [SavedTranscription] = []
         if let transcription = performers[.transcription] {
             guard let jobs = await transcription.savedJobs() else { return false }
-            saved = jobs
+            (saved, kept) = (jobs.filter { $0.failure == nil }, jobs.filter { $0.failure != nil })
         }
         var facts: [RecordingID: WorkRecording] = [:]
-        for id in Set(contents.entries.map(\.recordingID) + saved.map(\.recordingID)) { facts[id] = await recording(id) }
+        for id in Set(contents.entries.map(\.recordingID) + (saved + kept).map(\.recordingID)) { facts[id] = await recording(id) }
 
         // No more waiting from here to the end.
         for job in joinedMeanwhile where !saved.contains(where: { $0.id == job.id }) { saved.append(job) }
@@ -193,6 +193,13 @@ public actor WorkQueue: WorkDesk {
                 continue
             }
             entries[entry.id] = entry
+        }
+        // The app ended in the middle of a dismissal, or the disk was too full for a file.
+        for job in kept where entries[job.id] == nil && !contents.newer.contains(job.id) && facts[job.recordingID] != .gone {
+            var entry = WorkEntry(id: job.id, recordingID: job.recordingID, kind: .transcription, origin: job.origin, position: end, asked: date)
+            entry.failure = job.failure
+            entries[job.id] = entry
+            try? store.write(entry)
         }
         locked = live.intersection(contents.newer)
         // Which kind a damaged file is of cannot be told without the transcriptions.
@@ -337,14 +344,11 @@ public actor WorkQueue: WorkDesk {
 
     public func dismiss(_ id: WorkJobID) async throws(WorkQueueError) {
         guard let entry = entries[id], entry.failure != nil else { throw .notThere }
-        if entry.kind == .transcription {
-            // Its service can still have the finished text. First, so that an end of the app in
-            // between leaves a row and not a text that nobody can remove.
-            _ = await performers[.transcription]?.discard(entry.ticket)
-            guard entries[id]?.failure != nil else { throw .notThere }
-        }
         do { try store.remove(id) } catch { throw .notSaved }
         forget(id)
+        // Its service can still have the finished text. Not before: a row that stays could then not
+        // save it any more. An end of the app in between brings the row back.
+        if entry.kind == .transcription { _ = await performers[.transcription]?.discard(entry.ticket) }
         await changed()
     }
 

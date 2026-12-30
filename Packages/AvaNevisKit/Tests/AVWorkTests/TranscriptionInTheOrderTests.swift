@@ -86,12 +86,18 @@ import Testing
         let queue: WorkQueue
         let transcription: TranscriptionQueue
         private let lock = NSLock()
-        private var hot = false, full = false, refuses = false
+        private var hot = false, full = false, refuses = false, keeps = false
+        private var whenRefused: (@Sendable () -> Void)?
         var isHot: Bool { get { lock.withLock { hot } } set { lock.withLock { hot = newValue } } }
         var isFull: Bool { get { lock.withLock { full } } set { lock.withLock { full = newValue } } }
 
         /// The library has no space for a transcript, and enough for everything that is small.
         var refusesTranscripts: Bool { get { lock.withLock { refuses } } set { lock.withLock { refuses = newValue } } }
+
+        /// Runs right before the library says that it has no space.
+        var onRefusal: (@Sendable () -> Void)? { get { lock.withLock { whenRefused } } set { lock.withLock { whenRefused = newValue } } }
+        /// No order file can be removed.
+        var keepsOrderFiles: Bool { get { lock.withLock { keeps } } set { lock.withLock { keeps = newValue } } }
 
         /// As the app does.
         func setActive(_ isActive: Bool) async {
@@ -107,7 +113,11 @@ import Testing
             }
             let box = Box()
             var hooks = LibraryHooks()
-            hooks.willWrite = { if $0.contains(".transcript-"), box.app?.refusesTranscripts == true { throw POSIXError(.ENOSPC) } }
+            hooks.willWrite = {
+                guard $0.contains(".transcript-"), let app = box.app, app.refusesTranscripts else { return }
+                app.onRefusal?()
+                throw POSIXError(.ENOSPC)
+            }
             let library = FileRecordingLibrary(directories: directories, hooks: hooks)
             _ = try await library.start()
             self.library = library
@@ -125,6 +135,9 @@ import Testing
                     onWrite?()
                     try data.write(to: url, options: .atomic)
                     onWrite?()
+                }, removeFile: { url in
+                    if box.app?.keepsOrderFiles == true { throw POSIXError(.EIO) }
+                    unlink(url.path)
                 }),
                 recording: { id in
                     guard let recording = try? await library.recording(id) else { return .gone }
@@ -504,6 +517,73 @@ import Testing
             #expect(await next.jobs(.transcription).isEmpty && next.jobFolders.isEmpty)
             #expect(next.meter.events.isEmpty)
         }
+    }
+
+    /// A recording whose finished transcript the library did not take.
+    private func unsaved(_ app: App) async throws -> (recording: RecordingID, job: WorkJobID) {
+        app.refusesTranscripts = true
+        let id = try await app.record("a")
+        await app.transcription.resumePending()
+        try await eventually("it failed, and the library knows") {
+            guard case .failed? = await app.jobs(.transcription).first?.state else { return false }
+            return try await app.library.recording(id)?.transcription.failureCode == TranscriptionFailureCode.saveFailed
+        }
+        return (id, try #require(await app.jobs(.transcription).first?.id))
+    }
+
+    /// The finished transcript cannot be read at the moment in which its job fails. It is there all the same.
+    @Test func aFinishedTranscriptThatCannotBeReadIsNotTakenForNone() async throws {
+        let root = folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = try await App(root)
+        let jobs = app.directories.transcriptionJobs
+        @Sendable func setReadable(_ isReadable: Bool) {
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: jobs.path)) ?? [] {
+                let file = jobs.appendingPathComponent(name).appendingPathComponent("result.json").path
+                try? FileManager.default.setAttributes([.posixPermissions: isReadable ? 0o644 : 0], ofItemAtPath: file)
+            }
+        }
+        app.onRefusal = { setReadable(false) }
+        let (id, job) = try await unsaved(app)
+        #expect(app.jobFolders.count == 1)
+        setReadable(true)
+        (app.onRefusal, app.refusesTranscripts) = (nil, false)
+        try await app.queue.retry(job)
+        try await app.isTranscribed(id)
+        #expect(await app.engine.windows.count == 3)
+    }
+
+    /// The row stays because its file could not go. Then its transcript stays too.
+    @Test func aDismissalThatFailsLosesNothing() async throws {
+        let root = folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = try await App(root)
+        let (id, job) = try await unsaved(app)
+        app.keepsOrderFiles = true
+        await #expect(throws: WorkQueueError.notSaved) { try await app.queue.dismiss(job) }
+        #expect(app.jobFolders.count == 1)
+        (app.keepsOrderFiles, app.refusesTranscripts) = (false, false)
+        try await app.queue.retry(job)
+        try await app.isTranscribed(id)
+        #expect(await app.engine.windows.count == 3)
+    }
+
+    /// The app ended between the two halves of a dismissal, or the row could never be written. The
+    /// transcript is not left where nobody sees it.
+    @Test func aFinishedTranscriptWithoutARowGetsOneAtTheStart() async throws {
+        let root = folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = try await App(root)
+        let (_, job) = try await unsaved(first)
+        try FileManager.default.removeItem(at: first.directories.workQueue.appendingPathComponent("\(job.rawValue.uuidString).json"))
+        for _ in 0..<2 {
+            let app = try await App(root)
+            #expect(await app.jobs(.transcription).map(\.id) == [job])
+        }
+        let app = try await App(root)
+        try await app.queue.dismiss(job)
+        #expect(app.jobFolders.isEmpty)
+        #expect(await (try App(root)).jobs(.transcription).isEmpty)
     }
 
     @Test func aFailureStaysOnTheListOverARestartAndCanBeTriedAgain() async throws {

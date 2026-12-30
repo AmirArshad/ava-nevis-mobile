@@ -53,7 +53,7 @@ actor Desk: WorkDesk {
         guard let saved = await service.savedJobs() else { return false }
         if isRead { return true }
         isRead = true
-        for job in saved { join(job) }
+        for job in saved where job.failure == nil { join(job) }
         await changed()
         return true
     }

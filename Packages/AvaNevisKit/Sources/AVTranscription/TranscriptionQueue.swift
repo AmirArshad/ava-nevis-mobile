@@ -557,7 +557,11 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
         await lockLedger()
         defer { unlockLedger() }
         guard await restoreJobs() else { return nil }
-        return jobs.map(saved)
+        return jobs.map(saved) + unsaved.values.map { job in
+            var saved = saved(job)
+            if case .failed(let code, let message)? = job.outcome { saved.failure = failure(of: job, code, message) }
+            return saved
+        }
     }
 
     public func readiness(of ticket: WorkTicket) async -> WorkReadiness {
@@ -1039,7 +1043,7 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
         } catch {
             // A save that failed in doubt may be in place all the same. Then it is not reported as lost.
             guard await isSaved(transcript, for: job) else {
-                await end(job, code: TranscriptionFailureCode.saveFailed, message: "The transcript could not be saved. Check your free storage.", error)
+                await end(job, code: TranscriptionFailureCode.saveFailed, message: "The transcript could not be saved. Check your free storage.", error, isFinished: true)
                 return over
             }
         }
@@ -1121,7 +1125,9 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
     }
 
     /// Ends a job as failed. Needs the ledger lock.
-    private func end(_ job: JobRecord, code: String, message: String, _ error: (any Error)? = nil) async {
+    /// - Parameter isFinished: Its transcript is on disk and only has to be saved. Whoever knows says so:
+    ///   at this moment it may not be readable.
+    private func end(_ job: JobRecord, code: String, message: String, _ error: (any Error)? = nil, isFinished: Bool = false) async {
         // Before the state is sent: whoever hears of it asks for this.
         technical[job.recordingID] = error.map(ErrorReason.technical)
         // Before anything is stored: a stored failure would be told to a restored recording.
@@ -1131,11 +1137,10 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
             await forget(job, .done)
             return setState(.completed, for: job)
         }
-        let hasResult = (try? store.result(for: job.id)) != nil
         var record = job
         record.outcome = .failed(code: code, message: message)
         let kept = (try? store.save(record)) != nil
-        if code == TranscriptionFailureCode.saveFailed, hasResult { unsaved[job.recordingID] = record }
+        if isFinished { unsaved[job.recordingID] = record }
         // The job leaves the queue first, so the pump cannot go on with it.
         withdraw(job)
         await tellOrder(job, code, message)
@@ -1151,9 +1156,11 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
     }
 
     private func tellOrder(_ job: JobRecord, _ code: String, _ message: String?) async {
-        await desk?.transcriptionEnded(WorkJobID(rawValue: job.id), code == TranscriptionFailureCode.cancelled ? .cancelled : .failed(WorkFailure(
-            code: code, message: message, technical: technical[job.recordingID], remedy: Self.cannotSucceed.contains(code) ? .none : .retry
-        )))
+        await desk?.transcriptionEnded(WorkJobID(rawValue: job.id), code == TranscriptionFailureCode.cancelled ? .cancelled : .failed(failure(of: job, code, message)))
+    }
+
+    private func failure(of job: JobRecord, _ code: String, _ message: String?) -> WorkFailure {
+        WorkFailure(code: code, message: message, technical: technical[job.recordingID], remedy: Self.cannotSucceed.contains(code) ? .none : .retry)
     }
 
     /// Tells the library how a job ended. When the library cannot be written the job

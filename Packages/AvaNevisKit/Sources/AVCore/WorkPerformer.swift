@@ -57,13 +57,19 @@ public struct SavedTranscription: Hashable, Sendable {
     /// Its place among those that the order has no file of.
     public var sequence: Int
     public var savedFraction: Double?
+    /// It failed, and its finished transcript is kept, because only saving it did not work. It does not
+    /// run. The order lists it, so that nobody has a text left that they cannot see.
+    public var failure: WorkFailure?
 
-    public init(id: WorkJobID, recordingID: RecordingID, origin: WorkOrigin = .person, sequence: Int, savedFraction: Double? = nil) {
+    public init(
+        id: WorkJobID, recordingID: RecordingID, origin: WorkOrigin = .person, sequence: Int, savedFraction: Double? = nil, failure: WorkFailure? = nil
+    ) {
         self.id = id
         self.recordingID = recordingID
         self.origin = origin
         self.sequence = sequence
         self.savedFraction = savedFraction
+        self.failure = failure
     }
 }
 
