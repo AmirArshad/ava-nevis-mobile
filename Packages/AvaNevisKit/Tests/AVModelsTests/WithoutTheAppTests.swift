@@ -121,6 +121,53 @@ import Testing
         #expect(killed.committed == 700_000 && system.started.count == 7)
     }
 
+    /// Build 7 went on or deleted the file, so the person may have ended the download there. What
+    /// has arrived must not cover that up.
+    @Test(arguments: [0, 150_000, 250_000]) func aChangeByAnotherBuildIsNotCoveredUp(length: Int) async throws {
+        let killed = try await killed()
+        let system = FakeTransfer(limit: 8, outlivesApp: true, tasks: [killed.ids[7]], fates: try killed.arrive(2..<7))
+        var run = try #require(killed.rig.run(killed.model))
+        let name = killed.rig.files.partialName(killed.model.files[0])
+        run.files[name]?.committed = 200_000
+        run.files[name]?.parts.removeFirst(2)
+        try killed.rig.files.write(run, of: killed.model)
+        try Self.data.prefix(length).write(to: killed.rig.partialFile(killed.model, Rig.big))
+        let connections = killed.rig.server.connectionCount
+        let store = try killed.store(system)
+        await store.takeDeliveries(of: "s")
+        #expect(system.started.isEmpty)
+        await killed.rig.expectNoRun(killed.model, system)
+        await store.continueWanted()
+        #expect(system.started.isEmpty && killed.rig.server.connectionCount == connections)
+        #expect(await store.state(of: Rig.id) == .notInstalled)
+    }
+
+    /// A kill of this build in the middle of an append is no change by another one.
+    @Test(arguments: [0, 50_000, 100_000]) func aKillWhileAppendingIsNoChange(length: Int) async throws {
+        let killed = try await killed()
+        let system = FakeTransfer(limit: 8, outlivesApp: true, tasks: [killed.ids[7]], fates: try killed.arrive(0..<7))
+        var run = try #require(killed.rig.run(killed.model))
+        run.files[killed.rig.files.partialName(killed.model.files[0])]?.isAppending = true
+        try killed.rig.files.write(run, of: killed.model)
+        try Data(count: length).write(to: killed.rig.partialFile(killed.model, Rig.big))
+        await (try killed.store(system)).takeDeliveries(of: "s")
+        #expect(killed.committed == 700_000 && system.started.count == 7)
+        #expect(try Data(contentsOf: killed.rig.partialFile(killed.model, Rig.big)) == Self.data.prefix(700_000))
+    }
+
+    @Test func aPartialFileThatCannotBeSeenIsLeftAlone() async throws {
+        let killed = try await killed()
+        let system = FakeTransfer(limit: 8, outlivesApp: true, tasks: [killed.ids[7]], fates: try killed.arrive(0..<7))
+        let folder = killed.rig.files.partialFolder(killed.model).path
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: folder)
+        let store = try killed.store(system)
+        await store.takeDeliveries(of: "s")
+        #expect(killed.rig.run(killed.model)?.state == .wanted && system.started.isEmpty)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder)
+        await store.takeDeliveries(of: "s")
+        #expect(killed.committed == 700_000 && system.started.count == 7)
+    }
+
     @Test func aFileThatIsWholeIsHashedAndTheRestWaitsForTheOpening() async throws {
         let killed = try await killed()
         let system = FakeTransfer(limit: 8, outlivesApp: true, fates: try killed.arrive(0..<8))

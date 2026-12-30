@@ -101,8 +101,7 @@ extension PinnedModelStore {
                 }
                 guard operations[model.id] == nil, case .run(let run) = files.run(of: model), isWanted(run, model) else { continue }
                 // What cannot be read now is left alone.
-                if files.cannotTell(model.files, in: files.stagedFiles(model))
-                    || model.files.contains(where: { FileState.of(files.partial($0, of: model)).kind == .unknown }) { continue }
+                if cannotTell(model) { continue }
                 if run.consent == consent(for: model), !wasChangedElsewhere(run, model) {
                     // Begun before anything else can run here, so that a cancel finds it.
                     guard let task = try? begin(.install, model.id, { try await self.performInstall(model, continuing: run.generation) })
@@ -129,6 +128,11 @@ extension PinnedModelStore {
     /// Those with a task that outlives the app.
     private func handedOver(_ run: DownloadRun, of model: PinnedModel) -> Set<PartID> {
         ids(run, of: model).filter { id in run.files[id.file]?.parts.first { $0.offset == id.offset }?.isHandedOver == true }
+    }
+
+    private func cannotTell(_ model: PinnedModel) -> Bool {
+        files.cannotTell(model.files, in: files.stagedFiles(model))
+            || model.files.contains { FileState.of(files.partial($0, of: model)).kind == .unknown }
     }
 
     /// Whether the files on disk are not as this build left them.
@@ -528,6 +532,10 @@ extension PinnedModelStore {
     }
 
     private func takeDelivered(_ model: PinnedModel) async throws {
+        guard case .run(let run) = files.run(of: model), isWanted(run, model), !cannotTell(model) else { return }
+        // Before anything is appended: that would cover up what another build did, and the person may
+        // have ended the download there. Another choice about cellular data stays in the record.
+        if wasChangedElsewhere(run, model) { return await endRun(model, as: .cancelled) }
         try await takeIn(model)
         try await refill(model)
         for file in model.files where file.packed == nil && !isStaged(file, of: model) {
