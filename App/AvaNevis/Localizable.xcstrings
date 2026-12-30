@@ -2063,9 +2063,6 @@
     "Renames this speaker" : {
 
     },
-    "Replaces the current transcript once saved. Audio is transcribed on this %@ and stays here." : {
-
-    },
     "Replaces the summary made in this app once the new one is saved." : {
 
     },
@@ -2916,19 +2913,10 @@
     "Better for Persian" : {
 
     },
-    "No download" : {
-
-    },
     "This %@ doesn’t have enough memory to run downloaded summary models." : {
 
     },
     "Couldn’t check this %@’s memory, so downloaded summary models aren’t offered." : {
-
-    },
-    "Nemotron 3 (trial)" : {
-
-    },
-    "Up to 8 speakers" : {
 
     },
     "%@ including Community-1" : {
@@ -2944,9 +2932,6 @@
 
     },
     "Choose Community-1 before removing Nemotron 3." : {
-
-    },
-    "Finding speakers goes back to Community-1." : {
 
     },
     "Nemotron 3 needs Community-1. Remove Nemotron 3 first." : {
@@ -3004,12 +2989,6 @@
 
     },
     "%@ The recording is not affected." : {
-
-    },
-    "Chosen" : {
-
-    },
-    "Chosen, not set up" : {
 
     },
     "Not set up" : {
@@ -3084,12 +3063,6 @@
     "Makes summaries on this %@." : {
 
     },
-    "Chosen for summaries" : {
-
-    },
-    "Chosen to find speakers" : {
-
-    },
     "Use for summaries" : {
 
     },
@@ -3135,16 +3108,7 @@
     "Not transcribing yet. Recordings are saved and wait until you change your languages." : {
 
     },
-    "Preferred engine" : {
-
-    },
-    "Used when a language can use either engine." : {
-
-    },
     "New recordings start on %@." : {
-
-    },
-    "Downloads" : {
 
     },
     "Size unavailable" : {
@@ -3154,15 +3118,6 @@
 
     },
     "Usual" : {
-
-    },
-    "Removes this language" : {
-
-    },
-    "Change your usual language before removing it." : {
-
-    },
-    "Usual language" : {
 
     },
     "Can’t be transcribed on this %@." : {
@@ -3244,6 +3199,186 @@
 
     },
     "Language · %@" : {
+
+    },
+    "All models" : {
+
+    },
+    "Tap a language for its model. Swipe right to delete." : {
+
+    },
+    "Tap a language for its model. Swipe left to delete." : {
+
+    },
+    "Delete %@" : {
+
+    },
+    "Smaller than Gemma" : {
+
+    },
+    "No download needed" : {
+
+    },
+    "Best in our tests, up to 8 speakers" : {
+
+    },
+    "Small, no speaker limit" : {
+
+    },
+    "No set limit on speakers. In our tests with real meetings of 5 to 7 people, Nemotron 3 counted them correctly more often." : {
+
+    },
+    "Tells up to 8 speakers apart. With more, it merges some without warning." : {
+
+    },
+    "In our tests it did about as well as Gemma in English. Its Persian often read unnaturally." : {
+
+    },
+    "In our tests its Persian was clearly better than Bonsai’s. It needs more memory." : {
+
+    },
+    "In use" : {
+
+    },
+    "Selected" : {
+
+    },
+    "On device" : {
+
+    },
+    "Not downloaded" : {
+
+    },
+    "Download needed" : {
+
+    },
+    "Installed on this %@" : {
+
+    },
+    "Recordings are saved and wait." : {
+
+    },
+    "%@ isn’t available for %@ on this %@, so %@ is used." : {
+
+    },
+    "Your usual language" : {
+
+    },
+    "Make usual language" : {
+
+    },
+    "%@ will use %@ once it’s downloaded." : {
+
+    },
+    "Other models" : {
+
+    },
+    "Use for %@" : {
+
+    },
+    "Use for %@ once downloaded" : {
+
+    },
+    "Download and use for %@" : {
+
+    },
+    "Apple doesn’t report the download size." : {
+
+    },
+    "Replaces the current transcript once saved." : {
+
+    },
+    "The system keeps these language packs up to date. Apple doesn’t report their size." : {
+
+    },
+    "Small models, each made for a few languages." : {
+
+    },
+    "Covers %lld languages" : {
+
+    },
+    "Updated by the system" : {
+
+    },
+    "Small, for a few languages" : {
+
+    },
+    "Installed on this %@, not in use" : {
+
+    },
+    "Remove the %@ language pack too?" : {
+
+    },
+    "Remove %@ too?" : {
+
+    },
+    "No other language needs this language pack. Apple doesn’t report its size. The system removes it once no other app needs it. Recordings and transcripts stay." : {
+
+    },
+    "No other language needs this model. Recordings and transcripts stay." : {
+
+    },
+    "Delete language, remove model (%@)" : {
+
+    },
+    "Delete language, remove pack" : {
+
+    },
+    "Delete language, remove model" : {
+
+    },
+    "Delete language, keep pack" : {
+
+    },
+    "Delete language, keep model" : {
+
+    },
+    "%@ is needed again. The language was kept." : {
+
+    },
+    "The model couldn’t be removed." : {
+
+    },
+    "The language was kept." : {
+
+    },
+    "The language pack couldn’t be removed." : {
+
+    },
+    "Downloading %@" : {
+
+    },
+    "Waiting for Wi-Fi" : {
+
+    },
+    "Waiting for a connection" : {
+
+    },
+    "Verifying download" : {
+
+    },
+    "Removing model" : {
+
+    },
+    "Download %@" : {
+
+    },
+    "Choose a model" : {
+
+    },
+    "Search models or languages" : {
+
+    },
+    "No model is on this %@." : {
+
+    },
+    "No models found." : {
+
+    },
+    "All" : {
+
+    },
+    "Used for %@. If you remove it, download it again before transcribing." : {
 
     }
   },

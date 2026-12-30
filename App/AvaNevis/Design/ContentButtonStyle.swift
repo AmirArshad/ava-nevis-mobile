@@ -49,7 +49,6 @@ struct ContentButtonStyle: PrimitiveButtonStyle {
 private struct DisabledPrimaryStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .foregroundStyle(AvaTheme.secondary)
             .padding(.horizontal, ContentButtonLabel.insets.width / 2)
             .padding(.vertical, ContentButtonLabel.insets.height / 2)
             .background(AvaTheme.elevated, in: .rect(cornerRadius: AvaTheme.buttonRadius))
@@ -92,12 +91,17 @@ private struct ContentButtonLabel: ViewModifier {
     /// What the system's bordered styles add around a label at the regular size.
     static let insets = CGSize(width: 24, height: 14)
 
+    /// A disabled button keeps the system's own ink, but where its fill is the app's.
+    private var ink: AnyShapeStyle {
+        if isEnabled { return AnyShapeStyle(role.ink) }
+        return role == .primary ? AnyShapeStyle(AvaTheme.secondary) : AnyShapeStyle(.foreground)
+    }
+
     func body(content: Content) -> some View {
         let insets = role.isQuiet ? .zero : Self.insets
         content
             .fontWeight(role.isFilled ? .semibold : .medium)
-            // A disabled button keeps the system's own ink.
-            .foregroundStyle(isEnabled ? AnyShapeStyle(role.ink) : AnyShapeStyle(.foreground))
+            .foregroundStyle(ink)
             .underline(role == .quiet && withoutColor)
             .frame(minWidth: max(0, minSize.width - insets.width), maxWidth: maxWidth,
                    minHeight: minSize.height - insets.height)
