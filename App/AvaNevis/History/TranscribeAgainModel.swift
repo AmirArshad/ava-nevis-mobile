@@ -133,10 +133,11 @@ final class TranscribeAgainModel {
 
     var offeredAsset: SpeechAsset? { offered.flatMap { asset(of: $0.engine) } }
 
-    /// The state of the offered download changed.
+    /// The state of the offered download changed. After one that ended early it takes another
+    /// agreement, for which the offer stays.
     func heard(_ state: ModelSetupState?) {
         switch state {
-        case .notInstalled, .failed, .updateRequired: if offered?.isComing == true { offered = nil }
+        case .notInstalled, .failed, .updateRequired: offered?.isComing = false
         default: break
         }
     }

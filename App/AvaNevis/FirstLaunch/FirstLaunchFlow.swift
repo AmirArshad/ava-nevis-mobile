@@ -12,16 +12,22 @@ final class FirstLaunchModel {
     /// The languages on the last step. Nothing is kept before "Done" or a download. From the
     /// download on, every change is.
     var draft: LanguageSettings {
-        didSet { if isKept, !preferences.firstLaunchDone, preferences.languages != draft { preferences.languages = draft } }
+        didSet {
+            isEdited = true
+            if isKept, !preferences.firstLaunchDone, preferences.languages != draft { preferences.languages = draft }
+        }
     }
     private var hasProposed = false
-    private var isKept = false
+    private var isEdited = false
+    private var isKept: Bool
     private let preferences: AppPreferences
     private let onFinished: @MainActor () -> Void
 
     init(preferences: AppPreferences, path: [Step] = [], onFinished: @escaping @MainActor () -> Void) {
         self.path = path
         self.preferences = preferences
+        // Saved before this flow ended: a download was agreed to in an earlier launch.
+        isKept = preferences.languages != LanguageSettings()
         draft = preferences.languages
         self.onFinished = onFinished
     }
@@ -41,12 +47,14 @@ final class FirstLaunchModel {
     func propose(_ preferred: [String] = Locale.preferredLanguages) {
         guard !hasProposed else { return }
         hasProposed = true
-        guard draft == LanguageSettings() else { return }
+        guard !isEdited, draft == LanguageSettings() else { return }
         for language in LanguageNames.ofPhone(preferred, table: preferences.table) { draft.add(language) }
     }
 
-    /// Keeps the languages on the screen.
+    /// Keeps the languages on the screen. A download's checks can end after the flow was left:
+    /// then only where Settings has none yet.
     func keepLanguages() {
+        guard !preferences.firstLaunchDone || preferences.languages == LanguageSettings() else { return }
         isKept = true
         if draft != preferences.languages { preferences.languages = draft }
     }

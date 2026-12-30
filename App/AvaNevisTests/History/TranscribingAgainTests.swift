@@ -323,6 +323,11 @@ private let audioOnly = sample("a", status: .failed(code: TranscriptionStatus.au
             await jobs.set(.ready, of: .appleSpeech)
             await model.check()
             #expect(model.selected == .parakeetV3)
+            // Tried again on the same page.
+            model.agreed(to: .appleSpeech)
+            await model.check()
+            #expect(model.selected == .appleSpeech)
+            await jobs.set(.needsSetup, of: .appleSpeech)
         }
     }
 

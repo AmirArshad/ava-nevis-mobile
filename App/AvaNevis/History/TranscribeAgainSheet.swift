@@ -85,7 +85,10 @@ private struct TranscribeAgainForm: View {
             Task { await model.check() }
         }) {
             if let settingUp {
-                SpeechAssetSetupSheet(asset: settingUp.asset, language: settingUp.language) { model.agreed(to: settingUp.engine) }
+                SpeechAssetSetupSheet(
+                    asset: settingUp.asset, language: settingUp.language,
+                    note: String(localized: "Selected for this recording once it’s downloaded.")
+                ) { model.agreed(to: settingUp.engine) }
             }
         }
     }

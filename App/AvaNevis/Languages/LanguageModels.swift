@@ -91,7 +91,9 @@ final class LanguageSwitches {
                 case .failed:
                     // The first state can be what an earlier attempt came to.
                     if !isFirst { return }
-                case .notInstalled, .updateRequired, .removing:
+                case .updateRequired:
+                    if hasStarted || !isFirst { return }
+                case .notInstalled, .removing:
                     if hasStarted { return }
                 }
                 isFirst = false

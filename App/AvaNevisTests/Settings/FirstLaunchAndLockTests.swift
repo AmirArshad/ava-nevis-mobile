@@ -216,9 +216,17 @@ import Testing
         model.keepLanguages()
         model.draft.remove("fa")
         #expect(script.preferences.languages.languages == ["de"])
+        // The app was quit and opened again: still every change.
+        let again = FirstLaunchModel(preferences: script.preferences) {}
+        again.draft.add("fr")
+        again.draft.remove("fr")
+        again.draft.remove("de")
+        #expect(script.preferences.languages.languages.isEmpty)
+        again.draft.add("de")
         model.finish()
         // Edited in Settings since: a download that ends now changes only its own language.
         script.preferences.languages.add("tr")
+        model.keepLanguages()
         model.use(.appleSpeech, for: "de")
         #expect(script.preferences.languages.languages == ["de", "tr"])
         #expect(script.preferences.languages.chosen == ["de": .appleSpeech])
@@ -239,6 +247,11 @@ import Testing
         model.draft.add("fa")
         model.propose(["de"])
         #expect(model.draft.languages == ["fa"])
+        let changed = FirstLaunchModel(preferences: script.preferences) {}
+        changed.draft.add("de")
+        changed.draft.remove("de")
+        changed.propose(["de"])
+        #expect(changed.draft.languages.isEmpty, "taken away stays away")
         let early = FirstLaunchModel(preferences: script.preferences) {}
         early.draft.add("tr")
         early.keepLanguages()

@@ -3380,6 +3380,9 @@
     },
     "Used for %@. If you remove it, download it again before transcribing." : {
 
+    },
+    "Selected for this recording once it’s downloaded." : {
+
     }
   },
   "version" : "1.0"
