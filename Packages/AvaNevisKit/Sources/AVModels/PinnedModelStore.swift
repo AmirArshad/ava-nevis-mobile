@@ -31,11 +31,18 @@ public actor PinnedModelStore: ModelSetupService {
     let board = ModelStateBoard()
     private(set) var allowsCellular: Bool
     /// How often `allowsCellular` has changed. A download that began with an older count connects anew.
-    private var cellularChanges = 0
+    private(set) var cellularChanges = 0
     /// The attempts at a file that are under way.
-    private var attempts: [ModelID: Task<TransferFailure?, Never>] = [:]
-    /// Told of a new `allowsCellular`: the downloads that fetch parts.
-    var choiceFollowers: [ModelID: () -> Void] = [:]
+    private(set) var attempts: [ModelID: Task<TransferFailure?, Never>] = [:]
+    /// The downloads that fetch parts, with a way to tell them something.
+    var followers: [ModelID: (Signal) -> Void] = [:]
+    /// Who waits until a download has dealt with all news.
+    var idleWaiters: [ModelID: [CheckedContinuation<Void, Never>]] = [:]
+    /// The downloads that fetch a small file, which needs the app.
+    var smallFetches: Set<ModelID> = []
+    /// See `setAppLeft`.
+    var isLeft = false
+    var lastAppChange = 0
     private(set) var operations: [ModelID: Operation] = [:]
     /// Models whose last check or removal failed. Counts while that failure is
     /// the state shown.
@@ -49,10 +56,12 @@ public actor PinnedModelStore: ModelSetupService {
 
     struct Operation {
         /// An install works beside what is installed. A check or a removal is
-        /// about the installed files themselves.
-        enum Kind { case install, check, remove }
+        /// about the installed files themselves. `takeIn` is what happens to a download
+        /// without the app on screen, and works beside what is installed too.
+        enum Kind { case install, takeIn, check, remove }
         var kind: Kind
         var task: Task<Result<Void, ModelSetupError>, Never>
+        var isBesideInstalled: Bool { kind == .install || kind == .takeIn }
     }
 
     private enum UseCheck { case good, failed, goneMeanwhile }
@@ -93,6 +102,8 @@ public actor PinnedModelStore: ModelSetupService {
         /// The parts to ask for next are in `run.json`, and not all of them have a task.
         case partsWritten
         case partStarted(Int64)
+        /// `run.json` says which parts have a task that outlives the app.
+        case handedOver
         /// These name the part by its place in the file.
         case partArrived(Int64)
         case partAppended(Int64)
@@ -112,8 +123,24 @@ public actor PinnedModelStore: ModelSetupService {
 
     /// - Parameter allowsCellular: Off, a download waits for Wi-Fi that is
     ///   neither a personal hotspot nor in Low Data Mode.
-    public init(directories: AppDirectories, catalogue: ModelCatalogue, allowsCellular: Bool = false) {
-        self.init(directories: directories, catalogue: catalogue, allowsCellular: allowsCellular, environment: .live)
+    /// - Parameter backgroundSession: The name of the system's sessions that fetch large files, also
+    ///   while the app is suspended: `sessions(_:)` has the names it uses. Only one store may have
+    ///   it. `nil`: downloads stop when the app does. Making the store opens no connection either way.
+    public init(directories: AppDirectories, catalogue: ModelCatalogue, allowsCellular: Bool = false, backgroundSession: String? = nil) {
+        var environment = Environment.live
+        if let backgroundSession {
+            let files = ModelFiles(directories: directories)
+            environment.transfer = BackgroundTransfer(identifier: backgroundSession, policy: environment.policy) { id in
+                files.placeOfDelivery(id, in: catalogue)
+            }
+        }
+        self.init(directories: directories, catalogue: catalogue, allowsCellular: allowsCellular, environment: environment)
+    }
+
+    /// The names under which the system reports about `backgroundSession`.
+    public static func sessions(_ backgroundSession: String) -> [String] {
+        let names = BackgroundTransfer.identifiers(backgroundSession)
+        return [names.wifiOnly, names.cellular]
     }
 
     init(directories: AppDirectories, catalogue: ModelCatalogue, allowsCellular: Bool = false, environment: Environment) {
@@ -139,10 +166,12 @@ public actor PinnedModelStore: ModelSetupService {
         allowsCellular = allowed
         cellularChanges += 1
         // Written first. Where that fails, the download tries again before it fetches anything more.
-        for (id, operation) in operations where operation.kind == .install {
-            if let model = catalogue[id] { _ = try? renew(model) }
+        // Also for a download nobody is at: the tasks of the system run without anyone.
+        for model in catalogue.models {
+            guard case .run(let old) = files.run(of: model), let new = try? renew(model), new.generation != old.generation else { continue }
+            Task { [transfer] in await transfer.end { $0.model == model.id && $0.generation == old.generation } }
         }
-        for tell in choiceFollowers.values { tell() }
+        for tell in followers.values { tell(.newChoice) }
         for attempt in attempts.values { attempt.cancel() }
     }
 
@@ -212,7 +241,7 @@ public actor PinnedModelStore: ModelSetupService {
     }
 
     /// What the task ends with, or `nil` as soon as the caller is cancelled. The task itself goes on.
-    private static func result<Value: Sendable>(of task: Task<Value, Never>) async -> Value? {
+    static func result<Value: Sendable>(of task: Task<Value, Never>) async -> Value? {
         let (results, continuation) = AsyncStream<Value>.makeStream()
         Task {
             continuation.yield(await task.value)
@@ -223,7 +252,7 @@ public actor PinnedModelStore: ModelSetupService {
     }
 
     private func availableSet(_ model: PinnedModel) -> InstalledSet? {
-        if let operation = operations[model.id], operation.kind != .install { return nil }
+        if let operation = operations[model.id], !operation.isBesideInstalled { return nil }
         if doubted.contains(model.id), case .failed = board.live(model.id) { return nil }
         return files.currentSet(model)
     }
@@ -265,7 +294,7 @@ public actor PinnedModelStore: ModelSetupService {
     public func reserve(_ model: ModelID) async -> ModelReservation? {
         guard let pinned = catalogue[model], await Self.result(of: startHousekeeping()) != nil else { return nil }
         // Not an install beside an older set: that can take hours, and nothing is loaded meanwhile.
-        while let operation = operations[model], operation.kind != .install || files.currentSet(pinned) != nil {
+        while let operation = operations[model], !operation.isBesideInstalled || files.currentSet(pinned) != nil {
             guard await Self.result(of: operation.task) != nil else { return nil }
         }
         guard operations[model] == nil, let installed = availableSet(pinned) else { return nil }
@@ -304,6 +333,7 @@ public actor PinnedModelStore: ModelSetupService {
     public func install(_ model: ModelID) async throws(ModelSetupError) {
         guard let pinned = catalogue[model] else { throw .unknownModel(model) }
         await performHousekeeping()
+        await afterTakingIn(model)
         if operations[model] == nil, files.currentSet(pinned) != nil {
             if board.live(model) != .preparing { board.clear(model, onDisk: .ready) }
             return
@@ -315,6 +345,10 @@ public actor PinnedModelStore: ModelSetupService {
     /// From the moment the whole set is verified and being moved into place it is
     /// too late to cancel: the install then finishes, without the network.
     public func cancel(_ model: ModelID) async {
+        if let operation = operations[model], operation.kind == .takeIn {
+            operation.task.cancel()
+            _ = await operation.task.value
+        }
         guard let operation = operations[model] else {
             // Still wanted since an earlier run of the app, and nobody is at it.
             guard let pinned = catalogue[model], case .run = files.run(of: pinned) else { return }
@@ -343,7 +377,10 @@ public actor PinnedModelStore: ModelSetupService {
     /// set, like an install, and without a state of its own.
     func runAlone(_ model: PinnedModel, _ body: @escaping @Sendable () async throws -> Void) async throws(ModelSetupError) {
         let task = Task { () -> Result<Void, ModelSetupError> in
-            defer { self.operations[model.id] = nil }
+            defer {
+                self.operations[model.id] = nil
+                self.tellIdle(model.id)
+            }
             do { try await body() } catch { return .failure(SetupFailure(error).error) }
             return .success(())
         }
@@ -381,6 +418,11 @@ public actor PinnedModelStore: ModelSetupService {
         _ kind: Operation.Kind, _ model: ModelID, _ failure: SetupFailure?
     ) -> Result<Void, ModelSetupError> {
         operations[model] = nil
+        tellIdle(model)
+        // Nobody asked for it, and nobody is told of it but for a file that was wrong.
+        if kind == .takeIn {
+            guard case .verificationFailed = failure?.error else { return .success(()) }
+        }
         guard let failure else {
             board.clear(model, onDisk: stateOnDisk(model))
             return .success(())
@@ -388,10 +430,10 @@ public actor PinnedModelStore: ModelSetupService {
         let onDisk = stateOnDisk(model)
         // A failed update leaves the older set, and that is the state; one that failed after
         // the new set was in place leaves that. Why it failed is in the error `install` throws.
-        if failure.error == .cancelled || (kind == .install && (onDisk == .updateRequired || onDisk == .ready)) {
+        if failure.error == .cancelled || ((kind == .install || kind == .takeIn) && (onDisk == .updateRequired || onDisk == .ready)) {
             board.clear(model, onDisk: onDisk)
         } else {
-            fail(model, failure, isDoubted: kind != .install)
+            fail(model, failure, isDoubted: kind == .check || kind == .remove)
         }
         return .failure(failure.error)
     }
@@ -471,23 +513,37 @@ public actor PinnedModelStore: ModelSetupService {
         try files.createFolder(files.partialFolder(model))
 
         var sources = model.sources
-        let small = missing.filter { !arrivesInParts($0) }
         // Before anything large is asked for, and also before the small files: a source that cannot
         // serve is then known at once.
         var checked: [ModelSource] = []
+        var ahead: Set<PartID> = []
+        var isAnyInParts = false
         do {
             var connection = connect(for: model.id)
             defer { connection.downloader.shutDown() }
             if let file = firstToAskFor(of: model) {
                 checked = try await preflight(file, of: model, with: &connection)
+                if transfer.outlivesApp { ahead = try await handOverAhead(model, from: checked) }
             }
+            guard case .run(let run) = files.run(of: model) else { throw SetupFailure.storageProblem }
+            let small = missing.filter { !arrivesInParts($0) && run.files[files.partialName($0)] == nil }
+            isAnyInParts = small.count < missing.count
+            defer { smallFetches.remove(model.id) }
             for file in small {
                 try Task.checkCancellation()
-                try await fetch(file, of: model, from: &sources, with: &connection)
+                do {
+                    smallFetches.insert(model.id)
+                    guard !isHandingOver else { throw AppWasLeft() }
+                    try await fetch(file, of: model, from: &sources, with: &connection)
+                } catch is AppWasLeft {
+                    try handOverSmallFiles(model)
+                    isAnyInParts = true
+                    break
+                }
                 try await finish(file, of: model)
             }
         }
-        if small.count < missing.count { try await fetchParts(of: model, from: checked) }
+        if isAnyInParts { try await fetchParts(of: model, from: checked, ahead: ahead) }
     }
 
     /// Checks a file that has arrived as a whole and moves it to the staged set.
@@ -511,6 +567,9 @@ public actor PinnedModelStore: ModelSetupService {
         }
         try environment.checkpoint(.staged(file.path))
     }
+
+    /// A small file is not fetched any more: the system does that now.
+    private struct AppWasLeft: Error {}
 
     struct Connection {
         let downloader: FileDownloader
@@ -592,6 +651,7 @@ public actor PinnedModelStore: ModelSetupService {
         var delays = delays[...]
         while true {
             try Task.checkCancellation()
+            if isHandingOver, smallFetches.contains(model.id) { throw AppWasLeft() }
             if connection.changes != cellularChanges {
                 connection.downloader.shutDown()
                 connection = connect(for: model.id)
@@ -611,6 +671,7 @@ public actor PinnedModelStore: ModelSetupService {
             guard let failure else { return }
             if failure == .cancelled {
                 try Task.checkCancellation()
+                if isHandingOver, smallFetches.contains(model.id) { continue }
                 guard connection.changes != cellularChanges else { throw CancellationError() }
                 // Not a failed attempt.
                 continue
@@ -783,6 +844,7 @@ public actor PinnedModelStore: ModelSetupService {
     public func verifyInstalled(_ model: ModelID) async throws(ModelSetupError) -> Bool {
         guard let pinned = catalogue[model] else { throw .unknownModel(model) }
         await performHousekeeping()
+        await afterTakingIn(model)
         guard operations[model] == nil else { throw .busy }
         guard let installed = files.currentSet(pinned) else { return false }
         try await run(.check, model) { try await self.performVerify(installed, of: pinned) }
@@ -823,6 +885,7 @@ public actor PinnedModelStore: ModelSetupService {
     public func discardPartial(_ model: ModelID) async throws(ModelSetupError) {
         guard let pinned = catalogue[model] else { throw .unknownModel(model) }
         await performHousekeeping()
+        await afterTakingIn(model)
         guard operations[model] == nil else { throw .busy }
         try await runAlone(pinned) {
             await self.endRun(pinned, as: .cancelled)
@@ -852,6 +915,7 @@ public actor PinnedModelStore: ModelSetupService {
     public func remove(_ model: ModelID) async throws(ModelSetupError) {
         guard let pinned = catalogue[model] else { throw .unknownModel(model) }
         await performHousekeeping()
+        await afterTakingIn(model)
         try await run(.remove, model) { try await self.performRemove(pinned) }
     }
 
@@ -920,7 +984,7 @@ public actor PinnedModelStore: ModelSetupService {
 
     // MARK: Storage
 
-    private func neededBytes(for model: PinnedModel, staged: Int64) -> Int64 {
+    func neededBytes(for model: PinnedModel, staged: Int64) -> Int64 {
         // A part and its copy in the partial file are both there while it is appended.
         let part = model.files.filter { arrivesInParts($0) && FileState.of(files.stagedFiles(model).appendingPathComponent($0.path)).kind == .nothing }
             .map { min($0.download.sizeBytes, environment.partSize) }.max() ?? 0

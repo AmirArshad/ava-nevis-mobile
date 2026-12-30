@@ -144,8 +144,31 @@ import Testing
             #expect(await eventually { bench.server.requests.count == index + 1 })
         }
         let unknown = bench.request(50).id
-        let fates = await transfer.fates(of: Set(parts.map(\.id) + [unknown]))
+        let fates = await transfer.fates(of: Set(parts.map(\.id) + [unknown]), owed: Set(parts.map(\.id)))
         #expect(fates == [parts[0].id: .arrived, parts[1].id: .failed(.server(404)), parts[2].id: .underWay])
+    }
+
+    /// The whole way of a download, with the sessions of the system in it.
+    @Test func aModelIsInstalledThroughTheSystem() async throws {
+        let rig = try await Rig()
+        let model = try await rig.publishWithMirror()
+        let files = rig.files, catalogue = try ModelCatalogue(models: [model])
+        let transfer = BackgroundTransfer(
+            identifier: "com.avanevis.tests.\(UUID().uuidString)",
+            policy: DownloadPolicy(scheme: "http", hosts: ["127.0.0.1"], ports: [Int(rig.server.port), Int(rig.mirrorServer.port)]),
+            patience: .milliseconds(500)
+        ) { files.placeOfDelivery($0, in: catalogue) }
+        defer { transfer.shutDown() }
+        let store = try rig.store(model, retries: 1, parts: (600_000, 100_000), transfer: transfer, allowsCellular: true)
+        await store.performHousekeeping()
+        #expect(await store.details(of: Rig.id)?.stagedBytes == 0)
+        #expect(rig.server.connectionCount + rig.mirrorServer.connectionCount == 0)
+        // The mirror fails in the middle, so one part has to come from the original.
+        rig.mirrorServer.plan([.normal, .status(404)], for: Rig.mirrorAddress(Rig.big))
+        try await store.install(Rig.id)
+        try await rig.expectInstalled(store, model)
+        #expect(!rig.server.requests(for: Rig.address(Rig.big)).isEmpty)
+        #expect(await transfer.tasks().isEmpty)
     }
 
     /// A part that must not use cellular data is in a session that cannot.

@@ -1,0 +1,343 @@
+import AVCore
+@testable import AVModels
+import Foundation
+import Synchronization
+import Testing
+
+/// What happens to a download when the app is left, ended by the system or swiped away. The tasks of
+/// the system are a stand-in here; the session itself is in `BackgroundTransferTests`.
+@Suite(.timeLimit(.minutes(1))) struct WithoutTheAppTests {
+    private static let data = Rig.contents()[1].data
+    private static let size: (size: Int64, above: Int64) = (100_000, 1)
+
+    /// Eight parts of 100 kB of one file of 2 MB are with the system, and the app was killed.
+    private struct Killed {
+        var rig: Rig
+        var model: PinnedModel
+        var parts: [PartRequest]
+        var ids: [PartID] { parts.map(\.id) }
+
+        /// Puts whole parts where the system's deliveries go.
+        func arrive(_ indices: some Sequence<Int>, damaged: Bool = false) throws -> [PartID: PartFate] {
+            var fates: [PartID: PartFate] = [:]
+            for index in indices {
+                let id = parts[index].id, start = data.startIndex + Int(id.offset)
+                let bytes = damaged ? Data(count: 100_000) : data[start..<start + 100_000]
+                try bytes.write(to: rig.files.part(id, of: model))
+                fates[id] = .arrived
+            }
+            return fates
+        }
+
+        func store(
+            _ transfer: FakeTransfer, freeBytes: Int64? = nil, allowsCellular: Bool = true, beforeUseCheck: @escaping @Sendable () async -> Void = {}
+        ) throws -> PinnedModelStore {
+            try rig.store(model, freeBytes: freeBytes, parts: size, transfer: transfer, allowsCellular: allowsCellular, beforeUseCheck: beforeUseCheck)
+        }
+        var committed: Int64? { rig.entry(model, Rig.big)?.committed }
+    }
+
+    private func killed(mirror: Bool = false) async throws -> Killed {
+        let rig = try await Rig()
+        let contents = [Rig.contents()[1]]
+        if mirror {
+            try await rig.mirrorServer.start()
+            rig.mirrorServer.serve(Self.data, at: Rig.mirrorAddress(Rig.big))
+        }
+        let model = try rig.publish(contents: contents, mirror: mirror ? Rig.mirror : nil)
+        let transfer = FakeTransfer(limit: 8, outlivesApp: true)
+        let store = try rig.store(model, parts: Self.size, transfer: transfer, allowsCellular: true)
+        let install = Task { try await store.install(Rig.id) }
+        let parts = await transfer.waitForStarts(8)
+        #expect(await eventually { rig.entry(model, Rig.big)?.parts.allSatisfy { $0.isHandedOver == true } == true })
+        let copy = try Rig(killed: rig)
+        await store.cancel(Rig.id)
+        _ = await install.result
+        rig.server.clearLog()
+        rig.mirrorServer.clearLog()
+        return Killed(rig: copy, model: model, parts: parts)
+    }
+
+    // MARK: A launch for deliveries
+
+    @Test func deliveriesAreAppendedAndTheNextPartsAskedFor() async throws {
+        let killed = try await killed(mirror: true)
+        let connections = killed.rig.server.connectionCount + killed.rig.mirrorServer.connectionCount
+        let system = FakeTransfer(limit: 8, outlivesApp: true, tasks: [killed.ids[7]], fates: try killed.arrive(0..<7))
+        let store = try killed.store(system, beforeUseCheck: { Issue.record("a model was checked") })
+        await store.takeDeliveries(of: "s")
+        #expect(system.state.withLock { $0.delivered } == ["s"])
+        #expect(killed.committed == 700_000)
+        // Seven more, from the source that passed the check, and the one under way is left alone.
+        #expect(system.started.map(\.id.offset) == (8..<15).map { $0 * 100_000 })
+        #expect(system.started.allSatisfy { $0.url.path == Rig.mirrorAddress(Rig.big) && $0.allowsCellular })
+        #expect(killed.rig.entry(killed.model, Rig.big)?.parts.allSatisfy { $0.isHandedOver == true } == true)
+        #expect(killed.rig.files.contents(killed.rig.files.partsFolder(killed.model)).isEmpty)
+        #expect(killed.rig.server.connectionCount + killed.rig.mirrorServer.connectionCount == connections)
+    }
+
+    @Test(arguments: 0..<6) func anyDoubtWaitsForTheOpening(doubt: Int) async throws {
+        let killed = try await killed()
+        var fates = try killed.arrive(0..<7)
+        switch doubt {
+        case 0: fates[killed.ids[7]] = .failed(.server(403))
+        case 1: fates[killed.ids[7]] = .failed(.userQuit)
+        // Nothing is known of the last one.
+        case 2: break
+        default: fates[killed.ids[7]] = .arrived
+        }
+        if doubt >= 3 { _ = try killed.arrive([7]) }
+        if doubt == 3 {
+            var run = try #require(killed.rig.run(killed.model))
+            run.checked = nil
+            try killed.rig.files.write(run, of: killed.model)
+        }
+        let system = FakeTransfer(limit: 8, outlivesApp: true, fates: fates)
+        let store = try killed.store(system, freeBytes: doubt == 4 ? 1_000 : nil, allowsCellular: doubt != 5)
+        await store.takeDeliveries(of: "s")
+        // What came is kept in any case.
+        #expect(killed.committed == (doubt >= 3 ? 800_000 : 700_000))
+        #expect(system.started.isEmpty && killed.rig.run(killed.model)?.state == .wanted)
+    }
+
+    /// Before the first unlock after a restart nothing can be read.
+    @Test func whatCannotBeReadIsLeftAlone() async throws {
+        let killed = try await killed()
+        let system = FakeTransfer(limit: 8, outlivesApp: true, tasks: [killed.ids[7]], fates: try killed.arrive(0..<7))
+        let url = killed.rig.files.runFile(killed.model)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: url.path)
+        let store = try killed.store(system)
+        await store.takeDeliveries(of: "s")
+        #expect(await system.tasks().count == 1 && system.started.isEmpty)
+        #expect(killed.rig.files.contents(killed.rig.files.partsFolder(killed.model)).count == 7)
+        #expect(killed.rig.partial(killed.model, Rig.big) == 0)
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        await store.takeDeliveries(of: "s")
+        #expect(killed.committed == 700_000 && system.started.count == 7)
+    }
+
+    @Test func aFileThatIsWholeIsHashedAndTheRestWaitsForTheOpening() async throws {
+        let killed = try await killed()
+        let system = FakeTransfer(limit: 8, outlivesApp: true, fates: try killed.arrive(0..<8))
+        let store = try killed.store(system)
+        await store.takeDeliveries(of: "s")
+        for count in [16, 20] {
+            for part in system.started.suffix(count == 16 ? 8 : 4) {
+                try system.deliver(part, of: Self.data)
+                system.state.withLock { $0.fates[part.id] = .arrived }
+            }
+            await store.takeDeliveries(of: "s")
+        }
+        #expect(system.started.count == 12)
+        let staged = killed.rig.files.stagedFiles(killed.model).appendingPathComponent(Rig.big)
+        #expect(try Data(contentsOf: staged) == Self.data)
+        #expect(await store.state(of: Rig.id) == .notInstalled)
+        let connections = killed.rig.server.connectionCount
+        await store.continueWanted()
+        try await killed.rig.expectInstalled(store, killed.model, contents: [Rig.contents()[1]])
+        #expect(killed.rig.server.connectionCount == connections)
+    }
+
+    @Test func aWrongFileEndsTheRun() async throws {
+        let killed = try await killed()
+        // The rest of it is here, and one part has other bytes.
+        try (Self.data.prefix(1_900_000)).write(to: killed.rig.partialFile(killed.model, Rig.big))
+        var run = try #require(killed.rig.run(killed.model))
+        let name = killed.rig.files.partialName(killed.model.files[0])
+        run.files[name] = .init(committed: 1_900_000, parts: [.init(offset: 1_900_000, length: 100_000, source: Rig.original, isHandedOver: true)])
+        try killed.rig.files.write(run, of: killed.model)
+        var last = killed.ids[0]
+        last.offset = 1_900_000
+        try Data(count: 100_000).write(to: killed.rig.files.part(last, of: killed.model))
+        let system = FakeTransfer(limit: 8, outlivesApp: true, fates: [last: .arrived])
+        let store = try killed.store(system)
+        await store.takeDeliveries(of: "s")
+        #expect(await store.state(of: Rig.id).failureCode == "MODEL_VERIFICATION_FAILED")
+        await killed.rig.expectNoRun(killed.model, system)
+        #expect(!killed.rig.exists(killed.rig.partialFile(killed.model, Rig.big)))
+    }
+
+    /// The system's time is over: nothing ends, and nothing is lost.
+    @Test func whenTheTimeIsOverTheRestWaits() async throws {
+        let killed = try await killed()
+        let system = FakeTransfer(limit: 8, outlivesApp: true, fates: try killed.arrive(0..<8))
+        let store = try killed.store(system)
+        let work = Task {
+            while !Task.isCancelled { await Task.yield() }
+            await store.takeDeliveries(of: "s")
+        }
+        work.cancel()
+        await work.value
+        #expect(killed.rig.run(killed.model)?.state == .wanted && system.started.isEmpty)
+        await store.takeDeliveries(of: "s")
+        #expect(killed.committed == 800_000)
+    }
+
+    /// The app was only suspended: the download itself deals with the news before the time is given back.
+    @Test func aSuspendedDownloadDealsWithItItself() async throws {
+        let rig = try await Rig()
+        let model = try rig.publish(contents: [Rig.contents()[1]])
+        let transfer = FakeTransfer(limit: 8, outlivesApp: true)
+        let store = try rig.store(model, parts: Self.size, transfer: transfer)
+        let install = Task { try await store.install(Rig.id) }
+        for part in await transfer.waitForStarts(8) { try transfer.deliver(part, of: Self.data) }
+        await store.takeDeliveries(of: "s")
+        #expect(rig.entry(model, Rig.big)?.committed == 800_000 && transfer.started.count == 16)
+        for part in transfer.started.suffix(8) { try transfer.deliver(part, of: Self.data) }
+        await store.takeDeliveries(of: "s")
+        #expect(transfer.started.count == 20)
+        for part in transfer.started.suffix(4) { try transfer.deliver(part, of: Self.data) }
+        // Returns also when the download ends meanwhile.
+        await store.takeDeliveries(of: "s")
+        try await install.value
+        try await rig.expectInstalled(store, model, contents: [Rig.contents()[1]])
+    }
+
+    // MARK: The next opening
+
+    /// Ended by the system: what has a task goes on, what failed is asked for again, and the
+    /// foreground check comes before that.
+    @Test func afterTheSystemEndedTheAppOnlyWhatIsMissingIsAskedFor() async throws {
+        let killed = try await killed()
+        var fates = try killed.arrive(0..<2)
+        fates[killed.ids[4]] = .failed(.connection("x"))
+        let system = FakeTransfer(limit: 8, outlivesApp: true, tasks: [2, 3, 5, 6, 7].map { killed.ids[$0] }, fates: fates)
+        let store = try killed.store(system)
+        let going = Task { await store.continueWanted() }
+        #expect(await system.waitForStarts(3).map(\.id.offset) == [400_000, 800_000, 900_000])
+        #expect(killed.rig.server.probes.count == 1 && killed.rig.server.requests.isEmpty)
+        #expect(killed.committed == 200_000)
+        await store.cancel(Rig.id)
+        await going.value
+        await killed.rig.expectNoRun(killed.model, system)
+    }
+
+    /// Swiped away: iOS says so of each task, or nothing is known of a part that had one.
+    @Test(arguments: [true, false]) func afterASwipeNothingGoesOnBeforeATap(isTold: Bool) async throws {
+        let killed = try await killed()
+        var fates = try killed.arrive(0..<2)
+        if isTold { for id in killed.ids[2...] { fates[id] = .failed(.userQuit) } }
+        let connections = killed.rig.server.connectionCount
+        let system = FakeTransfer(limit: 8, outlivesApp: true, fates: fates)
+        let store = try killed.store(system)
+        await store.continueWanted()
+        #expect(killed.rig.server.connectionCount == connections && system.started.isEmpty)
+        #expect(await store.state(of: Rig.id) == .notInstalled)
+        await killed.rig.expectNoRun(killed.model, system)
+        #expect(killed.rig.partial(killed.model, Rig.big) == 200_000)
+
+        let install = Task { try await store.install(Rig.id) }
+        #expect(await system.waitForStarts(8).first?.id.offset == 200_000)
+        await store.cancel(Rig.id)
+        _ = await install.result
+    }
+
+    /// The system keeps its tasks while nobody is at the download, so the choice has to reach them.
+    @Test func anotherChoiceReachesTasksNobodyFollows() async throws {
+        let killed = try await killed()
+        let rig = killed.rig, model = killed.model
+        let system = FakeTransfer(limit: 8, outlivesApp: true, tasks: killed.ids, readRun: { rig.run(model) })
+        let store = try killed.store(system)
+        await store.setAllowsCellular(false)
+        #expect(await eventually { await system.tasks().isEmpty })
+        #expect(system.ended.map { $0?.consent.allowsCellular } == [false])
+        let going = Task { await store.continueWanted() }
+        #expect(await system.waitForStarts(8).allSatisfy { !$0.allowsCellular })
+        await store.cancel(Rig.id)
+        await going.value
+    }
+
+    // MARK: Leaving the app
+
+    @Test func whatIsMissingOfTheSmallFilesIsHandedOver() async throws {
+        let rig = try await Rig()
+        let model = try rig.publish()
+        let contents = Dictionary(uniqueKeysWithValues: Rig.contents().map { ($0.path, $0.data) })
+        let byName = Dictionary(uniqueKeysWithValues: model.files.map { (rig.files.partialName($0), contents[$0.path]!) })
+        // The encoder is large, and the decoder stops in the middle.
+        rig.server.plan([.stall(after: 100_000)], for: Rig.address("Decoder.mlmodelc/weights/weight.bin"))
+        let transfer = FakeTransfer(limit: 8, outlivesApp: true)
+        let store = try rig.store(model, parts: (600_000, 1_000_000), transfer: transfer)
+        let install = Task { try await store.install(Rig.id) }
+        #expect(await eventually { rig.hasArrived(100_000) })
+        // The large one was handed over before any small file was fetched.
+        #expect(transfer.started.map(\.id.offset) == [0, 600_000, 1_200_000, 1_800_000])
+
+        await store.setAppLeft(true, order: 1)
+        let new = transfer.started.dropFirst(4)
+        #expect(new.map(\.id.offset) == [100_000, 0] && new.map(\.length) == [200_000, 1_234])
+        let requests = rig.server.requests.count
+        for part in transfer.started { try transfer.deliver(part, of: try #require(byName[part.id.file])) }
+        try await install.value
+        try await rig.expectInstalled(store, model)
+        #expect(rig.server.requests.count == requests)
+    }
+
+    /// Nobody hears of the parts while the small files are fetched, and a source that failed then
+    /// is not asked again.
+    @Test func aPartThatFailedMeanwhileComesFromTheOtherSource() async throws {
+        let rig = try await Rig()
+        let model = try await rig.publishWithMirror()
+        rig.mirrorServer.plan([.stall(after: 100_000)], for: Rig.mirrorAddress("Decoder.mlmodelc/weights/weight.bin"))
+        let transfer = FakeTransfer(limit: 8, outlivesApp: true)
+        let store = try rig.store(model, parts: (600_000, 1_000_000), transfer: transfer)
+        let install = Task { try await store.install(Rig.id) }
+        #expect(await eventually { rig.hasArrived(100_000) })
+        let failed = transfer.started[1].id
+        transfer.state.withLock { state in
+            state.tasks[failed] = nil
+            state.fates[failed] = .failed(.server(404))
+        }
+        await store.setAppLeft(true, order: 1)
+        #expect(await eventually { transfer.started.count { $0.id == failed } == 2 })
+        #expect(transfer.started.last { $0.id == failed }?.url.path == Rig.address(Rig.big))
+        await store.cancel(Rig.id)
+        _ = await install.result
+    }
+
+    /// The news of leaving can come after that of the return.
+    @Test func aLateDepartureChangesNothing() async throws {
+        let rig = try await Rig()
+        let model = try rig.publish()
+        let transfer = FakeTransfer(limit: 8, outlivesApp: true)
+        let store = try rig.store(model, transfer: transfer)
+        await store.setAppLeft(false, order: 2)
+        await store.setAppLeft(true, order: 1)
+        try await store.install(Rig.id)
+        try await rig.expectInstalled(store, model)
+        #expect(transfer.started.isEmpty)
+    }
+
+    /// Killed while small files were with the system: they stay with it.
+    @Test func smallFilesWithTheSystemStayThereAfterAKill() async throws {
+        let rig = try await Rig()
+        let model = try rig.publish()
+        rig.server.plan([.stall(after: 100_000)], for: Rig.address("Decoder.mlmodelc/weights/weight.bin"))
+        let transfer = FakeTransfer(limit: 8, outlivesApp: true)
+        let first = try rig.store(model, parts: (600_000, 1_000_000), transfer: transfer)
+        let install = Task { try await first.install(Rig.id) }
+        #expect(await eventually { rig.hasArrived(100_000) })
+        await first.setAppLeft(true, order: 1)
+        let killed = try Rig(killed: rig)
+        let parts = transfer.started
+        await first.cancel(Rig.id)
+        _ = await install.result
+        rig.server.clearLog()
+
+        let system = FakeTransfer(limit: 8, outlivesApp: true, tasks: parts.map(\.id))
+        let store = try killed.store(model, parts: (600_000, 1_000_000), transfer: system)
+        let going = Task { await store.continueWanted() }
+        #expect(await eventually { rig.server.probes.count == 1 })
+        let contents = Dictionary(uniqueKeysWithValues: Rig.contents().map { ($0.path, $0.data) })
+        for part in parts {
+            var here = part
+            here.place = killed.files.part(part.id, of: model)
+            let file = model.files.first { killed.files.partialName($0) == part.id.file }!
+            try system.deliver(here, of: contents[file.path]!)
+        }
+        await going.value
+        try await killed.expectInstalled(store, model)
+        #expect(system.started.isEmpty && rig.server.requests.isEmpty)
+    }
+}

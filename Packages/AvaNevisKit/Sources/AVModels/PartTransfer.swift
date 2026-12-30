@@ -62,9 +62,9 @@ protocol PartTransfer: Sendable {
     @discardableResult
     func end(_ matches: @escaping @Sendable (PartID) -> Bool) async -> Bool
 
-    /// Waits a moment for news that is still on its way. A part that is not in the answer is one
-    /// that nothing is known of.
-    func fates(of parts: Set<PartID>) async -> [PartID: PartFate]
+    /// What is known of `parts`. Waits a moment for news of those in `owed`, which had a task. A part
+    /// that is not in the answer is one that nothing is known of.
+    func fates(of parts: Set<PartID>, owed: Set<PartID>) async -> [PartID: PartFate]
 
     /// Returns when the system has told everything about a session it started the app for.
     func delivered(_ session: String) async
@@ -72,7 +72,7 @@ protocol PartTransfer: Sendable {
 
 extension PartTransfer {
     var outlivesApp: Bool { false }
-    func fates(of parts: Set<PartID>) async -> [PartID: PartFate] { [:] }
+    func fates(of parts: Set<PartID>, owed: Set<PartID>) async -> [PartID: PartFate] { [:] }
     func delivered(_ session: String) async {}
 }
 

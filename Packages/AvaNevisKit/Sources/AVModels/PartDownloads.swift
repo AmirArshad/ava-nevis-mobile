@@ -6,12 +6,14 @@ import Foundation
 /// reservation excludes it.
 extension PinnedModelStore {
     /// Parts of one model that may be asked for and not appended yet: 2 GB. A change of mind loses
-    /// no more than that, and nothing that is committed.
+    /// no more than that, and nothing that is committed. All small files together count as one.
     static let mostParts = 8
     static let preflightBytes: Int64 = 16
     /// Tries for one part at one source.
     static let triesPerPart = 5
 
+    /// The others arrive whole, through the app itself. Only when the app is left are they handed
+    /// over too, each as one part: then `run.json` has an entry for them.
     func arrivesInParts(_ file: PinnedFile) -> Bool { file.download.sizeBytes > environment.smallFileLimit }
 
     private func isStaged(_ file: PinnedFile, of model: PinnedModel) -> Bool {
@@ -90,6 +92,13 @@ extension PinnedModelStore {
         await performHousekeeping()
         await withTaskGroup(of: Void.self) { group in
             for model in catalogue.models {
+                await afterTakingIn(model.id)
+                // While the system still owes news, the person may tap: then this is theirs.
+                if case .run(let run) = files.run(of: model), operations[model.id] == nil, isWanted(run, model),
+                   await wasSwipedAway(run, model), operations[model.id] == nil,
+                   case .run(let now) = files.run(of: model), now.generation == run.generation {
+                    try? await runAlone(model) { await self.endRun(model, as: .cancelled, takingIn: true) }
+                }
                 guard operations[model.id] == nil, case .run(let run) = files.run(of: model), isWanted(run, model) else { continue }
                 // What cannot be read now is left alone.
                 if files.cannotTell(model.files, in: files.stagedFiles(model))
@@ -106,12 +115,28 @@ extension PinnedModelStore {
         }
     }
 
+    /// Swiping the app away cancels its tasks for good. The system says so of each, or nothing is
+    /// known any more of a part that had a task. Nothing goes on then before a tap.
+    private func wasSwipedAway(_ run: DownloadRun, _ model: PinnedModel) async -> Bool {
+        guard transfer.outlivesApp else { return false }
+        let parts = ids(run, of: model)
+        guard !parts.isEmpty else { return false }
+        let owed = handedOver(run, of: model)
+        let fates = await transfer.fates(of: parts, owed: owed)
+        return fates.values.contains(.failed(.userQuit)) || owed.contains { fates[$0] == nil }
+    }
+
+    /// Those with a task that outlives the app.
+    private func handedOver(_ run: DownloadRun, of model: PinnedModel) -> Set<PartID> {
+        ids(run, of: model).filter { id in run.files[id.file]?.parts.first { $0.offset == id.offset }?.isHandedOver == true }
+    }
+
     /// Whether the files on disk are not as this build left them.
     ///
     /// One thing leaves no trace: another build that went on with the very small file at which this
     /// one was killed, and was stopped in it. A kill of this build looks the same.
     private func wasChangedElsewhere(_ run: DownloadRun, _ model: PinnedModel) -> Bool {
-        let whole = model.files.filter { !arrivesInParts($0) }
+        let whole = model.files.filter { !arrivesInParts($0) && run.files[files.partialName($0)] == nil }
         if let known = run.staged {
             let here = whole.filter { isStaged($0, of: model) }.map { files.partialName($0) }
             let missing = whole.filter { !known.contains(files.partialName($0)) }
@@ -123,8 +148,8 @@ extension PinnedModelStore {
             if begun.contains(where: { FileState.of(files.partial($0, of: model)).kind != .nothing }) { return true }
         }
         return model.files.contains { file in
-            guard arrivesInParts(file) else { return false }
             let entry = run.files[files.partialName(file)]
+            guard arrivesInParts(file) || entry != nil else { return false }
             // Killed between the move of a finished file and the note about it.
             if isStaged(file, of: model) { return entry.map { $0.committed != file.download.sizeBytes } ?? false }
             let here = FileState.of(files.partial(file, of: model)).size ?? 0
@@ -155,12 +180,13 @@ extension PinnedModelStore {
         let goesOn = old?.state == .wanted && old?.consent == run.consent
         if goesOn, let old { run.generation = old.generation }
         if let continuing, !goesOn || run.generation != continuing { throw CancellationError() }
-        for file in model.files where arrivesInParts(file) && !isStaged(file, of: model) {
+        for file in model.files where !isStaged(file, of: model) {
             let name = files.partialName(file)
-            var entry = old?.files[name]
-            entry = try settle(file, of: model, entry)
-            if !goesOn { entry?.parts = [] }
-            run.files[name] = entry
+            guard arrivesInParts(file) || old?.files[name] != nil else { continue }
+            var entry = try settle(file, of: model, old?.files[name])
+            if !goesOn { entry.parts = [] }
+            // A new run begins small files the usual way.
+            if arrivesInParts(file) || goesOn { run.files[name] = entry }
         }
         run.staged = stagedWhole(model)
         try Task.checkCancellation()
@@ -263,12 +289,15 @@ extension PinnedModelStore {
 
     // MARK: Preflight
 
-    /// The first large file that is not here as a whole. `nil`: no part has to be asked for.
+    /// The file to ask each source about. `nil`: nothing has to be asked for in parts.
     func firstToAskFor(of model: PinnedModel) -> PinnedFile? {
         guard case .run(let run) = files.run(of: model) else { return nil }
-        return model.files.first { file in
-            guard arrivesInParts(file), !isStaged(file, of: model) else { return false }
+        // A large one if there is any: those are sent on to another address.
+        return (model.files.filter(arrivesInParts) + model.files.filter { !arrivesInParts($0) }).first { file in
+            guard !isStaged(file, of: model) else { return false }
             let name = files.partialName(file)
+            // It may have to be handed over when the app is left.
+            guard arrivesInParts(file) || run.files[name] != nil else { return transfer.outlivesApp }
             guard let entry = run.files[name], entry.nextGap(size: file.download.sizeBytes, partSize: environment.partSize) == nil else { return true }
             return entry.parts.contains { part in
                 FileState.of(files.part(PartID(generation: run.generation, model: model.id, file: name, offset: part.offset), of: model)).size != part.length
@@ -304,8 +333,9 @@ extension PinnedModelStore {
                 last = failure
             }
         }
-        guard let last, good.isEmpty else { return good }
-        throw last
+        if good.isEmpty, let last { throw last }
+        try change(model) { $0.checked = good }
+        return good
     }
 
     // MARK: Parts
@@ -317,6 +347,8 @@ extension PinnedModelStore {
             let name = files.partialName(file)
             while case .run(let run) = files.run(of: model), let entry = run.files[name],
                   let part = entry.parts.first, part.offset == entry.committed {
+                // At the end of a run everything that is here is kept, also after a cancel.
+                if !alsoUnfinished { try Task.checkCancellation() }
                 let whole = files.part(PartID(generation: run.generation, model: model.id, file: name, offset: part.offset), of: model)
                 if let size = FileState.of(whole).size {
                     guard size == part.length else { try files.discard(whole); break }
@@ -360,14 +392,16 @@ extension PinnedModelStore {
            run.files[name]?.committed == part.offset {
             try await append(arriving, min(size, part.length), part, to: file, of: model)
         }
-        try change(model) { $0.files[name]?.parts.removeAll { $0 == part } }
+        try change(model) { $0.files[name]?.parts.removeAll { $0.offset == part.offset } }
         for left in [url, arriving] { try files.discard(left) }
     }
 
-    private enum Signal: Sendable {
+    enum Signal: Sendable {
         case part(PartEvent)
         case rested(PartID)
         case newChoice
+        /// Somebody waits until everything before this was dealt with.
+        case flush
     }
 
     /// Which source is asked next: our copy first, and none again that could not serve.
@@ -388,25 +422,223 @@ extension PinnedModelStore {
         }
     }
 
-    /// Fetches every large file that is missing. `sources`: those that may be asked, in order.
-    func fetchParts(of model: PinnedModel, from sources: [ModelSource]) async throws {
+    /// Writes down what is asked for next, then starts it. Nothing else can run in this actor
+    /// meanwhile. Call it only while the run is wanted.
+    private func handOver(
+        _ model: PinnedModel, from choice: SourceChoice, active: inout [PartID: Int64], resting: Set<PartID> = []
+    ) throws -> DownloadRun {
+        let limit = min(Self.mostParts, transfer.limit)
+        let missing = model.files.filter { !isStaged($0, of: model) }
+        let large = Set(missing.filter(arrivesInParts).map { files.partialName($0) })
+        /// All small files together count as one.
+        func count(_ names: [String]) -> Int {
+            let ofLarge = names.count { large.contains($0) }
+            return ofLarge + (ofLarge < names.count ? 1 : 0)
+        }
+        var run = try change(model) { run in
+            for file in missing {
+                let name = files.partialName(file)
+                while let entry = run.files[name],
+                      let gap = entry.nextGap(size: file.download.sizeBytes, partSize: environment.partSize),
+                      // The next piece to append is always asked for: the others wait for it.
+                      !large.contains(name) || gap.offset == entry.committed
+                        || count(run.files.flatMap { name, file in file.parts.map { _ in name } }) < limit,
+                      let source = choice.usable(for: name).first {
+                    run.files[name]?.add(.init(offset: gap.offset, length: gap.length, source: source))
+                }
+            }
+        }
+        try environment.checkpoint(.partsWritten)
+        var started: Set<PartID> = []
+        for file in missing {
+            let name = files.partialName(file)
+            for part in run.files[name]?.parts ?? [] where !large.contains(name) || count(active.keys.map(\.file)) < limit {
+                let id = PartID(generation: run.generation, model: model.id, file: name, offset: part.offset)
+                guard active[id] == nil, !resting.contains(id) else { continue }
+                let place = files.part(id, of: model)
+                if let size = FileState.of(place).size {
+                    if size == part.length { continue }
+                    try files.discard(place)
+                }
+                guard choice.usable(for: name).contains(part.source) else { continue }
+                transfer.start(PartRequest(
+                    id: id, url: try address(of: file, at: part.source), length: part.length,
+                    total: file.download.sizeBytes, allowsCellular: run.consent.allowsCellular, place: place
+                ))
+                active[id] = 0
+                started.insert(id)
+                try environment.checkpoint(.partStarted(part.offset))
+            }
+        }
+        if transfer.outlivesApp, !started.isEmpty {
+            run = try change(model) { run in
+                for id in started {
+                    guard let index = run.files[id.file]?.parts.firstIndex(where: { $0.offset == id.offset }) else { continue }
+                    run.files[id.file]?.parts[index].isHandedOver = true
+                }
+            }
+            try environment.checkpoint(.handedOver)
+        }
+        return run
+    }
+
+    /// Before the small files are fetched, so that the system is at work whenever the app is left.
+    /// Returns the parts that are with the system then.
+    func handOverAhead(_ model: PinnedModel, from sources: [ModelSource]) async throws -> Set<PartID> {
+        try files.createFolder(files.partsFolder(model))
+        var active = await transfer.tasks().filter { $0.key.model == model.id }
+        try Task.checkCancellation()
+        guard try renew(model).state == .wanted else { throw CancellationError() }
+        _ = try handOver(model, from: SourceChoice(sources: sources), active: &active)
+        return Set(active.keys)
+    }
+
+    /// The app was left: what is still missing of the small files becomes parts too.
+    func handOverSmallFiles(_ model: PinnedModel) throws {
+        try change(model) { run in
+            for file in model.files where !arrivesInParts(file) && !isStaged(file, of: model) {
+                let name = files.partialName(file)
+                if run.files[name] == nil { run.files[name] = try settle(file, of: model, nil) }
+            }
+        }
+    }
+
+    // MARK: Without the app on screen
+
+    /// The app was started or woken because the system has something for `session`. Takes in what
+    /// has arrived, asks for what comes next and hashes what is whole, as far as the time allows.
+    /// What is left waits for the next opening of the app. It checks no installed model, and reads
+    /// nothing but the files of downloads.
+    ///
+    /// Cancel it when the time is over. Before the first unlock after a restart nothing can be read,
+    /// and then nothing is done.
+    public func takeDeliveries(of session: String) async {
+        await transfer.delivered(session)
+        if operations.isEmpty { await endUnwantedTasks() }
+        for model in catalogue.models {
+            guard !Task.isCancelled else { return }
+            if operations[model.id] != nil {
+                // The app was only suspended, and the download itself deals with it.
+                await waitUntilIdle(model.id)
+            } else if case .run(let run) = files.run(of: model), isWanted(run, model),
+                      let task = try? begin(.takeIn, model.id, { try await self.takeDelivered(model) }) {
+                await withTaskCancellationHandler { _ = await task.value } onCancel: { task.cancel() }
+            }
+        }
+    }
+
+    private func takeDelivered(_ model: PinnedModel) async throws {
+        try await takeIn(model)
+        try await refill(model)
+        for file in model.files where file.packed == nil && !isStaged(file, of: model) {
+            guard case .run(let run) = files.run(of: model),
+                  run.files[files.partialName(file)]?.committed == file.download.sizeBytes else { continue }
+            do {
+                try await finish(file, of: model)
+            } catch let failure as SetupFailure {
+                guard case .verificationFailed = failure.error else { throw failure }
+                await endRun(model, as: .failed, takingIn: true)
+                throw failure
+            }
+        }
+    }
+
+    private func forgetTask(of id: PartID, in run: inout DownloadRun) {
+        guard let index = run.files[id.file]?.parts.firstIndex(where: { $0.offset == id.offset }) else { return }
+        run.files[id.file]?.parts[index].isHandedOver = nil
+    }
+
+    /// Asks for the next parts without the app on screen: only when everything that was asked for is
+    /// accounted for, only from sources that passed the check in the foreground, and only under the
+    /// choice that holds now. Any doubt is left to the next opening.
+    private func refill(_ model: PinnedModel) async throws {
+        guard transfer.outlivesApp, case .run(let before) = files.run(of: model) else { return }
+        let owed = handedOver(before, of: model)
+        let fates = await transfer.fates(of: ids(before, of: model), owed: owed)
+        var active = await transfer.tasks().filter { $0.key.model == model.id }
+        try Task.checkCancellation()
+        guard case .run(let run) = files.run(of: model), run == before, isWanted(run, model) else { return }
+        let failed = fates.compactMap { id, fate in
+            switch fate {
+            case .underWay, .arrived, .failed(.userQuit): nil as PartID?
+            case .failed: id
+            }
+        }
+        if !failed.isEmpty {
+            // Told only once, so it is written down: this part has no task any more, and that was
+            // not the person's doing.
+            try change(model) { run in for id in failed { forgetTask(of: id, in: &run) } }
+            return
+        }
+        guard run.consent.allowsCellular == allowsCellular, let checked = run.checked, !checked.isEmpty,
+              !fates.values.contains(.failed(.userQuit)), owed.allSatisfy({ fates[$0] != nil })
+        else { return }
+        if let free = environment.freeBytes(files.staging), free < neededBytes(for: model, staged: files.stagedBytes(model, receiving: active)) { return }
+        try files.createFolder(files.partsFolder(model))
+        _ = try handOver(model, from: SourceChoice(sources: checked), active: &active)
+    }
+
+    /// Whether the app is on screen. Without it nothing is fetched that needs it, so what is missing
+    /// is handed over to the system. Returns when that is done.
+    ///
+    /// - Parameter order: Grows with each change, so that one that comes late changes nothing.
+    public func setAppLeft(_ left: Bool, order: Int) async {
+        guard order > lastAppChange else { return }
+        (lastAppChange, isLeft) = (order, left)
+        guard isHandingOver else { return }
+        for id in smallFetches { attempts[id]?.cancel() }
+        for (id, operation) in operations where operation.kind == .install { await waitUntilIdle(id) }
+    }
+
+    var isHandingOver: Bool { isLeft && transfer.outlivesApp }
+
+    /// Until the operation waits for news or has ended, or the caller is cancelled.
+    private func waitUntilIdle(_ model: ModelID) async {
+        _ = await Self.result(of: Task { await self.idle(model) })
+    }
+
+    private func idle(_ model: ModelID) async {
+        await withCheckedContinuation { continuation in
+            guard operations[model] != nil else { return continuation.resume() }
+            idleWaiters[model, default: []].append(continuation)
+            followers[model]?(.flush)
+        }
+    }
+
+    func tellIdle(_ model: ModelID) {
+        for waiter in idleWaiters.removeValue(forKey: model) ?? [] { waiter.resume() }
+    }
+
+    /// What takes in deliveries is short, and nobody asked for it: whoever comes meanwhile waits.
+    func afterTakingIn(_ model: ModelID) async {
+        while let operation = operations[model], operation.kind == .takeIn { _ = await operation.task.value }
+    }
+
+    /// Fetches every file that `run.json` has an entry for. `sources`: those that may be asked, in order.
+    func fetchParts(of model: PinnedModel, from sources: [ModelSource], ahead: Set<PartID>) async throws {
         let (signals, continuation) = AsyncStream<Signal>.makeStream()
         transfer.follow(model.id) { continuation.yield(.part($0)) }
-        choiceFollowers[model.id] = { continuation.yield(.newChoice) }
+        followers[model.id] = { continuation.yield($0) }
         var resting: [PartID: Task<Void, Never>] = [:]
         defer {
             transfer.unfollow(model.id)
-            choiceFollowers[model.id] = nil
+            followers[model.id] = nil
             for rest in resting.values { rest.cancel() }
         }
         try files.createFolder(files.partsFolder(model))
 
         /// The parts that have a task, with what each has received.
         var active = await transfer.tasks().filter { $0.key.model == model.id }
+        // What failed while the small files were fetched was told to nobody.
+        for case (let id, .failed(let failure)) in await transfer.fates(of: ahead.subtracting(active.keys), owed: []) {
+            active[id] = 0
+            continuation.yield(.part(.failed(id, failure)))
+        }
         var tries: [PartID: Int] = [:]
         var choice = SourceChoice(sources: sources)
-        let limit = min(Self.mostParts, transfer.limit)
         var known = try renew(model)
+        // Whoever began to wait before this was heard has no `flush` in the stream.
+        var mayTellIdle = true
         var iterator = signals.makeAsyncIterator()
 
         while true {
@@ -428,7 +660,8 @@ extension PinnedModelStore {
             }
 
             try await takeIn(model)
-            let missing = model.files.filter { arrivesInParts($0) && !isStaged($0, of: model) }
+            guard case .run(let now) = files.run(of: model) else { throw SetupFailure.storageProblem }
+            let missing = model.files.filter { !isStaged($0, of: model) && (arrivesInParts($0) || now.files[files.partialName($0)] != nil) }
             guard !missing.isEmpty else { return }
             var isAnyFinished = false
             for file in missing {
@@ -451,44 +684,14 @@ extension PinnedModelStore {
                 }
             }
 
-            // From here to the last `start` nothing else can run in this actor.
             run = try renew(model)
             guard run.state == .wanted, run.generation == known.generation, !Task.isCancelled else { continue }
-            run = try change(model) { run in
-                for file in missing {
-                    let name = files.partialName(file)
-                    while let entry = run.files[name],
-                          let gap = entry.nextGap(size: file.download.sizeBytes, partSize: environment.partSize),
-                          // The next piece to append is always asked for: the others wait for it.
-                          run.outstanding < limit || gap.offset == entry.committed,
-                          let source = choice.usable(for: name).first {
-                        run.files[name]?.add(.init(offset: gap.offset, length: gap.length, source: source))
-                    }
-                }
-            }
-            known = run
-            try environment.checkpoint(.partsWritten)
-            for file in missing {
-                let name = files.partialName(file)
-                for part in run.files[name]?.parts ?? [] where active.count < limit {
-                    let id = PartID(generation: run.generation, model: model.id, file: name, offset: part.offset)
-                    guard active[id] == nil, resting[id] == nil else { continue }
-                    let place = files.part(id, of: model)
-                    if let size = FileState.of(place).size {
-                        if size == part.length { continue }
-                        try files.discard(place)
-                    }
-                    transfer.start(PartRequest(
-                        id: id, url: try address(of: file, at: part.source), length: part.length,
-                        total: file.download.sizeBytes, allowsCellular: run.consent.allowsCellular, place: place
-                    ))
-                    active[id] = 0
-                    try environment.checkpoint(.partStarted(part.offset))
-                }
-            }
+            known = try handOver(model, from: choice, active: &active, resting: Set(resting.keys))
             // Nothing would ever wake this up again.
             guard !active.isEmpty || !resting.isEmpty else { throw SetupFailure.storageProblem }
 
+            if mayTellIdle { tellIdle(model.id) }
+            mayTellIdle = false
             var isNews = false
             while !isNews {
                 guard let signal = await iterator.next() else { throw CancellationError() }
@@ -512,6 +715,7 @@ extension PinnedModelStore {
                           let file = missing.first(where: { files.partialName($0) == id.file }),
                           let part = run.files[id.file]?.parts.first(where: { $0.offset == id.offset })
                     else { continue }
+                    if part.isHandedOver == true, failure != .userQuit { try change(model) { forgetTask(of: id, in: &$0) } }
                     let count = tries[id, default: 0] + 1
                     let mayTryAgain = count < Self.triesPerPart && count <= environment.retryDelays.count
                     do {
@@ -533,6 +737,13 @@ extension PinnedModelStore {
                     isNews = resting.removeValue(forKey: id) != nil
                 case .newChoice:
                     isNews = true
+                case .flush:
+                    (isNews, mayTellIdle) = (true, true)
+                    // The app may be suspended before the pause is over.
+                    if isLeft {
+                        for rest in resting.values { rest.cancel() }
+                        resting = [:]
+                    }
                 }
             }
         }
@@ -542,7 +753,8 @@ extension PinnedModelStore {
     func forgetParts(of file: PinnedFile, _ model: PinnedModel) throws {
         let name = files.partialName(file)
         try change(model) { run in
-            if arrivesInParts(file) { run.files[name] = nil } else if isStaged(file, of: model) { run.staged?.insert(name) }
+            run.files[name] = nil
+            if !arrivesInParts(file), isStaged(file, of: model) { run.staged?.insert(name) }
         }
     }
 }

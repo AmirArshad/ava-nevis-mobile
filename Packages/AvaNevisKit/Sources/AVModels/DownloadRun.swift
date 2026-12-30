@@ -33,6 +33,8 @@ struct DownloadRun: Codable, Hashable, Sendable {
         var offset: Int64
         var length: Int64
         var source: ModelSource
+        /// A task was made for it that outlives the app. `nil` until all of a hand-over have one.
+        var isHandedOver: Bool?
         var end: Int64 { offset + length }
     }
 
@@ -69,8 +71,8 @@ struct DownloadRun: Codable, Hashable, Sendable {
     /// The files that arrive whole and are verified, by the same names. It shows what another build
     /// did in between; what is on disk decides about everything else.
     var staged: Set<String>?
-
-    var outstanding: Int { files.values.reduce(0) { $0 + $1.parts.count } }
+    /// The sources that passed the last check in the foreground. In the background only they are asked.
+    var checked: [ModelSource]?
 
     fileprivate var isSound: Bool {
         version == Self.currentVersion && files.values.allSatisfy { file in
@@ -95,6 +97,15 @@ extension ModelFiles {
     /// Where a whole part lies until it is appended.
     func part(_ id: PartID, of model: PinnedModel) -> URL {
         partsFolder(model).appendingPathComponent(id.fileName, isDirectory: false)
+    }
+
+    /// Where the system's delivery of a part belongs. `nil` when no run is there that it could belong
+    /// to: the folder goes with the run.
+    func placeOfDelivery(_ id: PartID, in catalogue: ModelCatalogue) -> URL? {
+        guard let model = catalogue[id.model], model.files.contains(where: { partialName($0) == id.file }), id.offset >= 0 else { return nil }
+        let place = part(id, of: model)
+        guard FileState.of(partsFolder(model)).kind == .folder, (try? requireInside(place)) != nil else { return nil }
+        return place
     }
 
     /// Where the app itself writes a part that is still arriving.

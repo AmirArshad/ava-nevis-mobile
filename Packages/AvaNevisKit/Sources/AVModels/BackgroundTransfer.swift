@@ -173,7 +173,7 @@ final class BackgroundTransfer: NSObject, PartTransfer, URLSessionDownloadDelega
         return true
     }
 
-    func fates(of parts: Set<PartID>) async -> [PartID: PartFate] {
+    func fates(of parts: Set<PartID>, owed: Set<PartID>) async -> [PartID: PartFate] {
         let deadline = ContinuousClock.now + patience
         while true {
             let running = await tasks()
@@ -187,7 +187,7 @@ final class BackgroundTransfer: NSObject, PartTransfer, URLSessionDownloadDelega
                     fates[id] = .failed(failure)
                 }
             }
-            if fates.count == parts.count || ContinuousClock.now >= deadline { return fates }
+            if owed.allSatisfy({ fates[$0] != nil }) || ContinuousClock.now >= deadline { return fates }
             await Self.pause()
         }
     }

@@ -17,15 +17,23 @@ final class FakeTransfer: PartTransfer {
         var followers: [ModelID: @Sendable (PartEvent) -> Void] = [:]
         /// What `run.json` said at each call of `end` that had something to end.
         var ended: [DownloadRun?] = []
+        /// What it answers about parts without a task.
+        var fates: [PartID: PartFate] = [:]
+        var delivered: [String] = []
     }
+    let outlivesApp: Bool
     let state = Mutex(State())
     let limit: Int
     private let readRun: @Sendable () -> DownloadRun?
 
-    init(limit: Int = .max, tasks: [PartID] = [], readRun: @escaping @Sendable () -> DownloadRun? = { nil }) {
+    init(limit: Int = .max, outlivesApp: Bool = false, tasks: [PartID] = [], fates: [PartID: PartFate] = [:], readRun: @escaping @Sendable () -> DownloadRun? = { nil }) {
         self.limit = limit
+        self.outlivesApp = outlivesApp
         self.readRun = readRun
-        state.withLock { for id in tasks { $0.tasks[id] = 0 } }
+        state.withLock {
+            for id in tasks { $0.tasks[id] = 0 }
+            $0.fates = fates
+        }
     }
 
     var started: [PartRequest] { state.withLock { $0.started } }
@@ -48,6 +56,15 @@ final class FakeTransfer: PartTransfer {
         }
         return true
     }
+
+    func fates(of parts: Set<PartID>, owed: Set<PartID>) async -> [PartID: PartFate] {
+        state.withLock { state in
+            Dictionary(uniqueKeysWithValues: parts.compactMap { id in
+                (state.tasks[id] != nil ? .underWay : state.fates[id]).map { (id, $0) }
+            })
+        }
+    }
+    func delivered(_ session: String) async { state.withLock { $0.delivered.append(session) } }
 
     func report(_ event: PartEvent, for model: ModelID = Rig.id) { state.withLock { $0.followers[model] }?(event) }
 
