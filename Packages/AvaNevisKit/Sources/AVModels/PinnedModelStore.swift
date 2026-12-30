@@ -780,9 +780,21 @@ public actor PinnedModelStore: ModelSetupService {
             try self.files.restoreReplaced(pinned)
             try self.files.discardDownloaded(pinned)
         }
+        clearFailure(of: pinned)
+    }
+
+    /// Takes a failure off the list. What had arrived stays, and nothing connects.
+    public func dismissFailure(of model: ModelID) async {
+        guard let pinned = catalogue[model] else { return }
+        await performHousekeeping()
+        guard operations[model] == nil else { return }
+        clearFailure(of: pinned)
+    }
+
+    private func clearFailure(of model: PinnedModel) {
         // A failed check of files that are still installed stays in sight.
-        guard case .failed = board.live(model), !doubted.contains(model) || files.currentSet(pinned) == nil else { return }
-        board.clear(model, onDisk: stateOnDisk(model))
+        guard case .failed = board.live(model.id), !doubted.contains(model.id) || files.currentSet(model) == nil else { return }
+        board.clear(model.id, onDisk: stateOnDisk(model.id))
     }
 
     /// Deletes the installed model, older sets included, and anything staged for

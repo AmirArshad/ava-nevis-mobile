@@ -277,6 +277,46 @@ import Testing
         try await rig.store(model, freeBytes: needed).install(Rig.id)
     }
 
+    @Test func aDismissedFailureKeepsWhatArrived() async throws {
+        let rig = try await Rig()
+        let model = try rig.publish()
+        rig.server.plan([.hangUp(after: 500_000), .stall(after: 10)], for: Rig.address(Rig.big))
+        let store = try rig.store(model)
+        await #expect(throws: ModelSetupError.self) { try await store.install(Rig.id) }
+        let log = await StateLog(store)
+        let connections = rig.server.connectionCount
+        // As the app calls it.
+        let service: any ModelSetupService = store
+        await service.dismissFailure(of: Rig.id)
+        #expect(await store.state(of: Rig.id) == .notInstalled)
+        #expect(await log.wait { $0 == .notInstalled })
+        #expect(await store.details(of: Rig.id)?.stagedBytes == 505_000)
+        #expect(rig.server.connectionCount == connections)
+
+        // Not a way to hide a download that runs.
+        let install = Task { try await store.install(Rig.id) }
+        while FileState.of(rig.partialFile(model, Rig.big)).size != 500_010 { try await Task.sleep(for: .milliseconds(5)) }
+        await store.dismissFailure(of: Rig.id)
+        #expect(await store.state(of: Rig.id).received != nil)
+        await store.cancel(Rig.id)
+        _ = await install.result
+        try await store.install(Rig.id)
+        await store.dismissFailure(of: Rig.id)
+        try await rig.expectInstalled(store, model)
+    }
+
+    @Test func aFailedCheckOfInstalledFilesIsNotDismissed() async throws {
+        let rig = try await Rig()
+        let store = try rig.store(try rig.publish())
+        try await store.install(Rig.id)
+        let file = rig.installFolder().appendingPathComponent("vocab.json").path
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file)
+        await #expect(throws: ModelSetupError.self) { try await store.verifyInstalled(Rig.id) }
+        await store.dismissFailure(of: Rig.id)
+        #expect(await store.state(of: Rig.id).failureCode == "MODEL_FILE_ERROR")
+        #expect(await store.installedLocation(of: Rig.id) == nil)
+    }
+
     @Test func unknownModel() async throws {
         let rig = try await Rig()
         let store = try rig.store(try rig.publish())
