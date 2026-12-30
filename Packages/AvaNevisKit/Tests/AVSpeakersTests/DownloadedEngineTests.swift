@@ -92,21 +92,23 @@ import Testing
         let setup = FakeSetup(folder: nil)
         let engine = DownloadedEngine.communityOne(setup: setup, decoder: Decoder())
         await setup.set(.preparing)
-        #expect(await engine.isReady())
-        for state in [ModelSetupState.updateRequired, .notInstalled, .verifying] {
+        #expect(await engine.readiness() == .ready)
+        for state in [ModelSetupState.updateRequired, .notInstalled] {
             await setup.set(state)
-            #expect(await engine.isReady() == false)
+            #expect(await engine.readiness() == .missing(ModelCatalogue.speakers))
         }
+        await setup.set(.verifying)
+        #expect(await engine.readiness() == .checking)
     }
 
     /// Files that are checked again are there a moment later. A download that failed is not.
-    @Test(arguments: [ModelSetupState.ready, .notInstalled]) func aCheckOfTheFilesIsWaitedFor(_ outcome: ModelSetupState) async {
+    @Test(arguments: [ModelSetupState.ready, .notInstalled]) func theEndOfACheckIsTold(_ outcome: ModelSetupState) async {
         let setup = FakeSetup(folder: nil), engine = DownloadedEngine.nemotron(setup: setup, decoder: Decoder())
         await setup.set(.verifying, for: ModelCatalogue.speakers)
-        let answer = Task { await engine.isReadyOnceChecked() }
+        let answer = Task { await engine.changes().first { $0 != .checking } }
         while await setup.followers(of: ModelCatalogue.speakers) == 0 { await Task.yield() }
         await setup.set(outcome, for: ModelCatalogue.speakers)
-        #expect(await answer.value == (outcome == .ready))
+        #expect(await answer.value == (outcome == .ready ? .ready : .missing(ModelCatalogue.speakersNemotron)))
     }
 
     @Test func aLoadThatFailsHoldsNothing() async {
@@ -167,9 +169,9 @@ import Testing
 
     @Test(arguments: both) func nemotronIsReadyOnlyWithBothDownloads(_ missing: ModelID) async {
         let setup = FakeSetup(folder: nil), engine = DownloadedEngine.nemotron(setup: setup, decoder: Decoder())
-        #expect(await engine.isReady())
+        #expect(await engine.readiness() == .ready)
         await setup.set(.notInstalled, for: missing)
-        #expect(await engine.isReady() == false)
+        #expect(await engine.readiness() == .missing(ModelCatalogue.speakersNemotron))
     }
 
     private func nemotronTurns(_ setup: FakeSetup, _ open: @escaping @Sendable ([URL]) throws -> any LoadedSpeakerModel) async throws -> [SpeakerTurn] {
@@ -208,20 +210,5 @@ import Testing
             }
         }
         #expect(await setup.held.isEmpty)
-    }
-
-    /// The app can have been launched in the background, and a finished transcript is saved there too.
-    @Test func theAppsOwnServiceWaitsUntilTheAppIsOnScreen() async {
-        let setup = FakeSetup(folder: nil), id = RecordingID("one")
-        let service = DeviceSpeakers(
-            library: StandInLibrary(), gate: HeavyWorkGate(), models: setup, decoder: Decoder(),
-            device: SummaryDevice(model: "m", name: "iPhone", osVersion: "", appVersion: "")
-        )
-        await service.setModel(DownloadedEngine.communityOne)
-        await service.start(id, SpeakerRequest())
-        await eventually("It does not wait") { await service.jobState(for: id) == .waiting(.appNotActive) }
-        #expect(await setup.calls.isEmpty)
-        await service.setAppActive(true)
-        await eventually("It did not go on") { await service.jobState(for: id) != .waiting(.appNotActive) }
     }
 }

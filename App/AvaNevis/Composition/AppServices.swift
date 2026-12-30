@@ -74,6 +74,7 @@ struct NoSpeakers: SpeakerLibrary, SpeakerService {
     func saveSpeakers(_ found: FoundSpeakers, for id: RecordingID, replacing answer: ReplacementAnswer?) async throws {
         throw SpeakerSaveError.notLabelable
     }
+    func speakersAreSaved(by job: WorkJobID, for id: RecordingID) async throws -> Bool { false }
     func nameSpeaker(_ label: String, _ name: String, transcriptHash hash: String, for id: RecordingID) async throws {
         throw SpeakerSaveError.noSuchSpeaker
     }
@@ -82,10 +83,7 @@ struct NoSpeakers: SpeakerLibrary, SpeakerService {
     func start(_ id: RecordingID, _ request: SpeakerRequest) async {}
     func setAutomatic(_ isOn: Bool) async {}
     func setModel(_ model: ModelID?) async {}
-    func transcriptWasSaved(for id: RecordingID) async {}
     func cancel(_ id: RecordingID) async {}
-    func setAppActive(_ active: Bool) async {}
-    func setRecording(_ isRecording: Bool) async {}
     func jobState(for id: RecordingID) async -> SpeakerJobState? { nil }
     func jobStates() async -> [RecordingID: SpeakerJobState] { [:] }
     func jobUpdates() async -> AsyncStream<SpeakerJobUpdate> { AsyncStream { _ in } }

@@ -138,7 +138,7 @@ extension FileRecordingLibrary {
 
     // MARK: Files that nothing needs any more
 
-    private static func speakersName(_ row: JSONObject) -> String? {
+    static func speakersName(_ row: JSONObject) -> String? {
         row["ai"]?.objectValue?["diarization"]?.objectValue.flatMap { RecordMapping.fileName($0, "segmentsPath") }
     }
 

@@ -309,6 +309,7 @@ public actor WorkQueue: WorkDesk {
             return try await dismiss(id)
         }
         (entry.failure, entry.starts, entry.isPaused) = (nil, 0, false)
+        entry.request.once = nil
         entry.position = end
         try save(entry)
         ask(id)
@@ -345,7 +346,7 @@ public actor WorkQueue: WorkDesk {
             if origin == .person, var entry = entries[existing], entry.origin == .automatic {
                 // One that nobody asked for may go without a word, and this one may not any more.
                 entry.origin = .person
-                if running?.id != existing { entry.request = request }
+                if running?.id == existing { running?.readinessIsOld = true } else { entry.request = request }
                 do { try save(entry) } catch { entries[existing] = entry }
                 ask(existing)
                 await changed()

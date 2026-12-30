@@ -47,6 +47,9 @@ struct SpeakersSection: View {
         return VStack(alignment: .leading, spacing: AvaTheme.gap) {
             layout {
                 line(job).frame(maxWidth: .infinity, alignment: .leading)
+                if job == .waiting(.needsSetup) {
+                    Button("Set up") { model.isSettingUp = true }.contentButton(.secondary, maxWidth: typeSize.isAccessibilitySize ? .infinity : nil)
+                }
                 if job != .saving {
                     Button("Cancel") { model.cancel() }.contentButton(.secondary, maxWidth: typeSize.isAccessibilitySize ? .infinity : nil)
                         .accessibilityLabel("Cancel finding speakers")
@@ -73,7 +76,7 @@ struct SpeakersSection: View {
     @ViewBuilder private func line(_ job: SpeakerJobState) -> some View {
         switch job {
         case .waiting(let reason):
-            StatusLine(text: SpeakerWording.waiting(reason), symbol: reason == .appNotActive ? "pause.circle" : "clock")
+            StatusLine(text: SpeakerWording.waiting(reason), symbol: reason == .appNotActive || reason == .paused ? "pause.circle" : "clock")
         case .preparing: StatusLine(text: String(localized: "Preparing to find speakers"), symbol: "hourglass")
         case .running(let fraction): FractionProgress(title: String(localized: "Finding speakers"), fraction: fraction)
         case .saving: StatusLine(text: String(localized: "Saving speakers"), symbol: "hourglass")
@@ -87,9 +90,7 @@ struct SpeakersSection: View {
                      ? SpeakerWording.failure(failure)
                      : SpeakerWording.failure(failure) + "\n" + String(localized: "Your transcript hasn’t changed."),
                  tone: .error) {
-            if failure == .needsSetup {
-                Button("Set up", systemImage: "arrow.down.circle") { model.isSettingUp = true }.contentButton(.secondary)
-            } else if model.page.canFindSpeakers {
+            if model.page.canFindSpeakers {
                 Button("Try again", systemImage: "arrow.clockwise") { model.find() }.contentButton(.secondary)
             }
         }

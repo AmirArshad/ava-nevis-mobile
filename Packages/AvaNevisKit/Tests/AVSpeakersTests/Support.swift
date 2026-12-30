@@ -1,5 +1,6 @@
 import AVCore
 @testable import AVSpeakers
+@testable import AVWork
 import Foundation
 import Testing
 
@@ -17,7 +18,6 @@ actor StandInEngine: SpeakerEngine {
 
     init(model: String = SpeakerEngineName.model) { self.model = model }
 
-    func set(ready: Bool) { self.ready = ready }
     func set(answer: [SpeakerTurn]) { self.answer = answer }
     /// Runs after this many are held again.
     private var free = Int.max
@@ -28,17 +28,18 @@ actor StandInEngine: SpeakerEngine {
     func fail(_ error: (any Error)?) { failure = error }
 
     func revision() -> String { "rev" }
-    func isReady() -> Bool { ready }
     private var checking = false
-    private(set) var isAskedDuringCheck = false
-    func set(checking: Bool) { (self.checking, ready) = (checking, !checking) }
-    func isReadyOnceChecked() async -> Bool {
-        while checking {
-            isAskedDuringCheck = true
-            await Task.yield()
-        }
-        return ready
+    private let states = Broadcaster<WorkReadiness>()
+    func set(ready: Bool) {
+        self.ready = ready
+        states.send(readiness())
     }
+    func set(checking: Bool) {
+        self.checking = checking
+        states.send(readiness())
+    }
+    func readiness() -> WorkReadiness { checking ? .checking : ready ? .ready : .missing(ModelID(rawValue: model)) }
+    func changes() -> AsyncStream<WorkReadiness> { states.stream(initial: readiness()) }
 
     func turns(
         in audio: URL, speakers: Int?, phrases: [Range<TimeInterval>], progress: @escaping @Sendable (Double) -> Void
@@ -60,31 +61,39 @@ actor StandInEngine: SpeakerEngine {
 
 /// One transcript and what is saved for it.
 actor StandInLibrary: SpeakerLibrary {
-    var hash = "sha256:1"
+    private var hash: String? = "sha256:1"
     private(set) var saved: [FoundSpeakers] = []
     private(set) var answers: [ReplacementAnswer?] = []
+    private var isBeingReplaced = false
+    /// Somebody asked for another transcript, which is not there yet.
+    func set(beingReplaced: Bool) { isBeingReplaced = beingReplaced }
     private var refusal: (any Error)?
     private var sourceError: (any Error)?
     private var result: RecordingSpeakers.Result?
 
     private var changesLeft = 0
-    func set(hash: String) { self.hash = hash }
+    func set(hash: String?) { self.hash = hash }
     /// The next saves each find that the transcript is another one.
     func changeAtSaves(_ count: Int) { changesLeft = count }
     func refuse(_ error: (any Error)?) { refusal = error }
     func refuseSource(_ error: (any Error)?) { sourceError = error }
 
-    /// Something that happens while it looks.
-    private var meanwhile: (@Sendable () async -> Void)?
-    func meanwhile(_ work: @escaping @Sendable () async -> Void) { meanwhile = work }
+    /// Something that happens while it looks, once.
+    private var beforeSource: (@Sendable () async -> Void)?
+    func beforeSource(_ work: (@Sendable () async -> Void)?) { beforeSource = work }
 
-    func speakers(for id: RecordingID) async -> RecordingSpeakers? {
-        await meanwhile?()
+    func speakers(for id: RecordingID) -> RecordingSpeakers? {
+        guard let hash else { return nil }
         return RecordingSpeakers(speakers: [], lines: [nil], hash: hash, handwork: TranscriptHandwork(speakerNames: [], textEdited: false, stamp: hash), result: result)
     }
 
-    func speakerSource(for id: RecordingID) throws -> SpeakerSource? {
+    func speakerSource(for id: RecordingID) async throws -> SpeakerSource? {
+        let work = beforeSource
+        beforeSource = nil
+        await work?()
+        guard let hash else { return nil }
         if let sourceError { throw sourceError }
+        if isBeingReplaced { throw SpeakerSaveError.transcriptChanged }
         return SpeakerSource(audio: URL(filePath: "/nowhere"), hash: hash, phrases: [1..<2])
     }
 
@@ -92,13 +101,23 @@ actor StandInLibrary: SpeakerLibrary {
         if let refusal { throw refusal }
         if changesLeft > 0 {
             changesLeft -= 1
-            hash += "+"
+            hash? += "+"
         }
-        guard found.sourceHash == hash else { throw SpeakerSaveError.transcriptChanged }
+        guard found.sourceHash == hash, !isBeingReplaced else { throw SpeakerSaveError.transcriptChanged }
         saved.append(found)
         answers.append(answer)
         result = .init(model: found.facts.model, speakerCount: 2, completedAt: nil)
     }
+
+    /// Saved by an app that ended right after it.
+    func put(_ job: WorkJobID) {
+        saved.append(FoundSpeakers(job: job, turns: [], sourceHash: "", facts: SpeakerRunFacts(
+            model: "", modelRevision: "", requestedCompute: "", requestedSpeakers: nil,
+            device: SummaryDevice(model: "", name: "", osVersion: "", appVersion: ""), seconds: 0, completedAt: Date(timeIntervalSince1970: 0)
+        )))
+    }
+
+    func speakersAreSaved(by job: WorkJobID, for id: RecordingID) -> Bool { saved.contains { $0.job == job } }
 
     func nameSpeaker(_ label: String, _ name: String, transcriptHash hash: String, for id: RecordingID) {}
     func removeSpeakers(from id: RecordingID, stamp: String) {}
@@ -111,4 +130,22 @@ func eventually(_ what: Comment, _ isTrue: () async -> Bool) async {
         try? await Task.sleep(for: .milliseconds(3))
     }
     Issue.record(what)
+}
+
+/// The real order on a folder of its own, with nothing but speakers in it.
+struct Order: Sendable {
+    let queue: WorkQueue
+    let root: URL
+
+    init(_ service: DeviceSpeakers, _ gate: HeavyWorkGate, root: URL? = nil, isActive: Bool = true) async {
+        self.root = root ?? FileManager.default.temporaryDirectory.appending(path: "speakers-\(UUID().uuidString)")
+        queue = WorkQueue(gate: gate, store: WorkStore(root: self.root), recording: { _ in .withTranscript }, isTooHot: { false })
+        await queue.connect(service, for: .speakers)
+        await service.follow(queue)
+        await queue.setAppActive(isActive)
+        await queue.start()
+    }
+
+    var files: [String] { ((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []).filter { $0.hasSuffix(".json") } }
+    func remove() { try? FileManager.default.removeItem(at: root) }
 }

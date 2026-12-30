@@ -126,10 +126,7 @@ import Testing
             func setModel(_ model: ModelID?) {}
             func availability() -> SpeakerAvailability { .ready }
             func start(_ id: RecordingID, _ request: SpeakerRequest) {}
-            func transcriptWasSaved(for id: RecordingID) {}
             func cancel(_ id: RecordingID) {}
-            func setAppActive(_ active: Bool) {}
-            func setRecording(_ isRecording: Bool) {}
             func jobState(for id: RecordingID) -> SpeakerJobState? { nil }
             func jobStates() -> [RecordingID: SpeakerJobState] { [:] }
             func jobUpdates() -> AsyncStream<SpeakerJobUpdate> { AsyncStream { $0.finish() } }

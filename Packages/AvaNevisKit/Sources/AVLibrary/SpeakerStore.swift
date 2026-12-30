@@ -151,29 +151,38 @@ extension FileRecordingLibrary: SpeakerLibrary {
     // MARK: Saving
 
     public func saveSpeakers(_ found: FoundSpeakers, for id: RecordingID, replacing answer: ReplacementAnswer?) async throws {
-        try relabel(id, hash: found.sourceHash, turns: found.turns, facts: found.facts) { handwork in
+        try relabel(id, hash: found.sourceHash, turns: found.turns, made: (found.facts, found.job)) { handwork in
             // The words stay, so only names can be lost.
             guard handwork.speakerNames.isEmpty || answer?.stamp == handwork.stamp else { throw LibraryError.replacementNotAnswered(id) }
             return !handwork.speakerNames.isEmpty && answer?.choice == .keepAlongside
         }
     }
 
+    public func speakersAreSaved(by job: WorkJobID, for id: RecordingID) async throws -> Bool { try isMade(row(id), by: job) }
+
+    /// Only the file that the record names counts. The hash of the transcript proves nothing: labels change it.
+    private func isMade(_ row: JSONObject, by job: WorkJobID) throws -> Bool {
+        guard let name = Self.speakersName(row), folder.info(name) != nil else { return false }
+        return SpeakersFile.job(try folder.contents(name)) == job
+    }
+
     public func removeSpeakers(from id: RecordingID, stamp: String) async throws {
-        try relabel(id, hash: nil, turns: [], facts: nil) { handwork in
+        try relabel(id, hash: nil, turns: [], made: nil) { handwork in
             guard handwork.stamp == stamp else { throw SpeakerSaveError.transcriptChanged }
             return false
         }
     }
 
-    /// - Parameter facts: `nil` when nobody looked for speakers and the labels are only taken off.
+    /// - Parameter made: how, and by which job. `nil` when nobody looked for speakers and the labels are only taken off.
     /// - Parameter keepsOld: whether the transcript as it was becomes an older version.
     private func relabel(
-        _ id: RecordingID, hash: String?, turns: [SpeakerTurn], facts: SpeakerRunFacts?, keepsOld: (TranscriptHandwork) throws -> Bool
+        _ id: RecordingID, hash: String?, turns: [SpeakerTurn], made: (facts: SpeakerRunFacts, job: WorkJobID)?, keepsOld: (TranscriptHandwork) throws -> Bool
     ) throws {
         try start()
         var rows = try load()
         guard let index = rows.firstIndex(where: { RecordMapping.id($0) == id.rawValue }) else { throw LibraryError.notFound(id) }
         let before = rows[index]
+        if let made, (try? isMade(before, by: made.job)) == true { return }
         guard let audioName = RecordMapping.fileName(before, "audioPath") else { throw LibraryError.audioMissing(id) }
         guard let markdown = transcriptText(before), let handwork = try handwork(before) else { throw SpeakerSaveError.transcriptChanged }
         let oldHash = TextRules.transcriptHash(markdown)
@@ -210,11 +219,11 @@ extension FileRecordingLibrary: SpeakerLibrary {
         }
 
         var ai = before["ai"]?.objectValue ?? JSONObject()
-        if let facts {
+        if let (facts, job) = made {
             let name = SpeakersFile.name(audioName: audioName, attemptID: attempt)
             let completedAt = naming.isoUTC(facts.completedAt)
             files.append((name, SpeakersFile.json(
-                new.labelled, turns: turns, facts: facts, completedAt: completedAt, audioPath: folder[audioName].path, transcriptHash: newHash
+                new.labelled, turns: turns, facts: facts, job: job, completedAt: completedAt, audioPath: folder[audioName].path, transcriptHash: newHash
             )))
             var stored = ai["diarization"]?.objectValue ?? JSONObject()
             for (key, value) in [
@@ -262,14 +271,18 @@ extension FileRecordingLibrary: SpeakerLibrary {
 
 /// `<recording>.transcript-<attempt>.speakers.json`: the desktop's file, which its summaries
 /// read. The key `mobile` is only written here: `device`, `modelRevision`, `requestedCompute`,
-/// `requestedSpeakers` and `seconds`. What a voice sounds like is in neither.
+/// `requestedSpeakers`, `seconds`, and `job` with the id of the job that found them. What a voice sounds like is in neither.
 enum SpeakersFile {
     static func name(audioName: String, attemptID: String) -> String {
         "\(DesktopNaming.stem(audioName)).transcript-\(attemptID).speakers.json"
     }
 
+    static func job(_ data: Data) -> WorkJobID? {
+        (try? JSONValue.parse(data))?.value.objectValue?["mobile"]?.objectValue?["job"]?.stringValue.flatMap(UUID.init).map(WorkJobID.init)
+    }
+
     static func json(
-        _ labelled: SpeakerLabelling.Labelled, turns: [SpeakerTurn], facts: SpeakerRunFacts, completedAt: String, audioPath: String,
+        _ labelled: SpeakerLabelling.Labelled, turns: [SpeakerTurn], facts: SpeakerRunFacts, job: WorkJobID, completedAt: String, audioPath: String,
         transcriptHash: String
     ) -> Data {
         func time(_ seconds: TimeInterval) -> JSONValue { .double((TextRules.seconds(seconds) * 1000).rounded() / 1000) }
@@ -303,6 +316,7 @@ enum SpeakersFile {
                 ("requestedCompute", .string(facts.requestedCompute)),
                 ("requestedSpeakers", facts.requestedSpeakers.map(JSONValue.int) ?? .null),
                 ("seconds", time(facts.seconds)),
+                ("job", .string(job.rawValue.uuidString)),
             ]))),
         ])
         return JSONValue.object(object).serialized() + Data("\n".utf8)

@@ -23,16 +23,28 @@ struct DownloadedEngine: SpeakerEngine {
 
     func revision() async -> String { await setup.models().first { $0.id == downloads[0] }?.revision ?? "" }
 
-    func isReady() async -> Bool {
-        for download in downloads { guard await setup.state(of: download).isUsable else { return false } }
-        return true
+    func readiness() async -> WorkReadiness {
+        var isChecking = false
+        for download in downloads {
+            let state = await setup.state(of: download)
+            if state == .verifying { isChecking = true } else if !state.isUsable { return .missing(downloads[0]) }
+        }
+        return isChecking ? .checking : .ready
     }
 
-    func isReadyOnceChecked() async -> Bool {
-        for download in downloads where await setup.state(of: download) == .verifying {
-            for await state in await setup.stateStream(of: download) where state != .verifying { break }
+    func changes() async -> AsyncStream<WorkReadiness> {
+        let (changes, sender) = AsyncStream.makeStream(of: WorkReadiness.self)
+        let task = Task {
+            await withTaskGroup(of: Void.self) { group in
+                for download in downloads {
+                    let states = await setup.stateStream(of: download)
+                    group.addTask { for await _ in states { sender.yield(await readiness()) } }
+                }
+            }
+            sender.finish()
         }
-        return await isReady()
+        sender.onTermination = { _ in task.cancel() }
+        return changes
     }
 
     func turns(

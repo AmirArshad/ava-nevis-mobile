@@ -27,9 +27,11 @@ import Testing
     // MARK: One at a time, in order
 
     @Test func allThreeKindsOneAfterTheOther() async throws {
-        let launch = await Launch(world, wantsSpeakers: true)
+        // All are asked for before the first can end.
+        let launch = await Launch(world, active: false, wantsSpeakers: true)
         let first = await launch.transcribe(a), second = await launch.transcribe(b)
         let summary = await add(.summary, a, launch)
+        await launch.queue.setAppActive(true)
         try await launch.isDone()
         let state = world.state
         #expect(state.results(.transcription, of: a).map(\.job) == [first] && state.results(.transcription, of: b).map(\.job) == [second])

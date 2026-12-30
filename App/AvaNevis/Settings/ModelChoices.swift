@@ -236,7 +236,7 @@ enum ModelChoices {
         }
     }
 
-    /// Before the first transcript of a launch is given to `service`: it starts with the
+    /// `service` starts nothing in a launch before it was told here: it begins with the
     /// model a finished "Download and use" asked for, not with the one before.
     @MainActor
     static func prepare(_ service: any SpeakerService, _ preferences: AppPreferences, models: any ModelSetupService) async {

@@ -135,10 +135,9 @@ final class LiveServices {
         )
         summaryService = DeviceSummaries(library: library, gate: gate, models: models, device: device)
         speakerService = DeviceSpeakers(library: library, gate: gate, models: models, decoder: decoder, device: device)
-        screenState = AppActivity { [work, transcription, summaryService, speakerService] isActive in
-            // An empty order gives the device to whoever waits outside it, so those hear it first.
+        screenState = AppActivity { [work, transcription, summaryService] isActive in
+            // An empty order gives the device to whoever waits outside it, so that one hears it first.
             await summaryService.setAppActive(isActive)
-            await speakerService.setAppActive(isActive)
             await work.setAppActive(isActive)
             await transcription.setAppActive(isActive)
         }
@@ -249,9 +248,11 @@ final class LiveServices {
         // Every window calls this.
         guard !hasLaunched else { return }
         hasLaunched = true
-        // Before anything can ask for a transcription. Nothing runs until the order has been read.
+        // Before anything can ask for work. Nothing runs until the order has been read.
         await work.connect(transcription, for: .transcription)
         await transcription.follow(work)
+        await work.connect(speakerService, for: .speakers)
+        await speakerService.follow(work)
         followPowerMode()
         await launchSequence.run(LaunchSequence.Steps(
             startLibrary: { self.libraryReport = try? await self.library.start() },
@@ -264,26 +265,19 @@ final class LiveServices {
                 self.alerts = alerts
                 self.needsAttention.follow()
                 self.imports.follow()
-                Task { [recorder = self.recorder, work = self.work, summaryService = self.summaryService, speakerService = self.speakerService] in
+                Task { [recorder = self.recorder, work = self.work, summaryService = self.summaryService] in
                     // A recording goes first, from its first moment to the last.
                     for await status in await recorder.statusStream() {
                         await summaryService.setRecording(status.phase != .idle)
-                        await speakerService.setRecording(status.phase != .idle)
                         await work.setRecording(status.phase != .idle)
                     }
                 }
-                // Listens before the first transcript of this launch can be saved.
-                let updates = await self.transcription.jobUpdates()
                 Task { [preferences = self.preferences, models = self.models, speakerService = self.speakerService] in
                     // Can take long after a download whose files are still to be checked, and a
-                    // recording must not wait for that. A transcript saved meanwhile waits in the stream.
+                    // recording must not wait for that. What finds speakers waits until it is told.
                     await ModelChoices.prepare(speakerService, preferences, models: models)
                     Task { await preferences.followSpeakerSwitch(speakerService) }
                     Task { await preferences.followSpeakerModel(speakerService) }
-                    // The transcript is saved and shown first; its speakers follow when they are set up.
-                    for await update in updates where update.state == .completed {
-                        await speakerService.transcriptWasSaved(for: update.recordingID)
-                    }
                 }
             },
             settleImports: {

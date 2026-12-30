@@ -33,6 +33,7 @@ private actor SpeakersDouble: SpeakerLibrary, SpeakerService {
         return SpeakerSource(audio: URL(filePath: "/a.opus"), hash: hash)
     }
     func saveSpeakers(_ found: FoundSpeakers, for id: RecordingID, replacing answer: ReplacementAnswer?) {}
+    func speakersAreSaved(by job: WorkJobID, for id: RecordingID) -> Bool { false }
     func nameSpeaker(_ label: String, _ name: String, transcriptHash hash: String, for id: RecordingID) throws {
         calls.append("name \(label) \(name) \(hash)")
         if let failure { throw failure }
@@ -45,10 +46,7 @@ private actor SpeakersDouble: SpeakerLibrary, SpeakerService {
     func start(_ id: RecordingID, _ request: SpeakerRequest) { requests.append(request) }
     func setAutomatic(_ isOn: Bool) async {}
     func setModel(_ model: ModelID?) async {}
-    func transcriptWasSaved(for id: RecordingID) {}
     func cancel(_ id: RecordingID) { calls.append("cancel") }
-    func setAppActive(_ active: Bool) {}
-    func setRecording(_ isRecording: Bool) {}
     func jobState(for id: RecordingID) -> SpeakerJobState? { job }
     func jobStates() -> [RecordingID: SpeakerJobState] { job.map { [RecordingID("job"): $0] } ?? [:] }
     func jobUpdates() -> AsyncStream<SpeakerJobUpdate> {
@@ -214,13 +212,15 @@ private func speakers(_ names: [String?], lines: [String?], count: Int? = nil, m
         #expect(model.isSettingUp)
     }
 
-    @Test(arguments: [false, true]) func deletingStopsTheWork(isKept: Bool) async throws {
-        let speakers = SpeakersDouble()
-        let library = LibraryDouble([sample("a")])
-        let actions = RecordingActions(library: library, transcription: TranscriptionDouble(), speakers: speakers)
-        if isKept { await library.set(failure: .writeFailed("Full")) }
-        await actions.delete(sample("a"))
-        #expect(await speakers.calls == (isKept ? [] : ["cancel"]))
+    /// The model was removed while it waited: the way to the setup is there, and the job stays.
+    @Test func waitingForTheModelIsWork() async throws {
+        let id = page.id
+        let following = Task { await model.run() }
+        defer { following.cancel() }
+        #expect(await eventually { model.availability != nil })
+        await double.send(.waiting(.needsSetup), for: id)
+        #expect(await eventually { model.job == .waiting(.needsSetup) })
+        #expect(model.isWorking && model.failure == nil)
     }
 
     @Test func aNameIsForTheTranscriptItWasGivenIn() async throws {
@@ -248,9 +248,11 @@ private func speakers(_ names: [String?], lines: [String?], count: Int? = nil, m
     }
 
     @Test func everyReasonHasItsWords() {
-        let failures: [SpeakerFailure] = [.needsSetup, .transcriptChanged, .notLabelable, .engine("Broken."), .storage("Full.")]
+        let failures: [SpeakerFailure] = [.noTranscript, .transcriptChanged, .notLabelable, .engine("Broken."), .storage("Full.")]
         #expect(Set(failures.map(SpeakerWording.failure)).count == failures.count)
-        let reasons: [SpeakerWaitReason] = [.transcription, .summary, .speakers, .recording, .appNotActive]
+        let reasons: [SpeakerWaitReason] = [
+            .transcript, .transcription, .summary, .speakers, .recording, .appNotActive, .needsSetup, .deviceTooHot, .lowMemory, .paused,
+        ]
         #expect(Set(reasons.map(SpeakerWording.waiting)).count == reasons.count)
         // A result of the app and one of the desktop are told apart, and both say they can be wrong.
         let own = SpeakerWording.source(.init(model: SpeakerEngineName.model, speakerCount: 2, completedAt: nil))

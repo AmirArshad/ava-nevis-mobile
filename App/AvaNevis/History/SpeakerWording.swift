@@ -32,7 +32,7 @@ enum SpeakerWording {
 
     static func failure(_ failure: SpeakerFailure) -> String {
         switch failure {
-        case .needsSetup: String(localized: "Speaker models aren’t installed.")
+        case .noTranscript: String(localized: "This recording has no transcript.")
         case .transcriptChanged: String(localized: "The transcript or speaker names changed while finding speakers.")
         case .notLabelable: String(localized: "Speakers can’t be added to this transcript. It has no timestamps or uses a different format.")
         case .engine(let reason), .storage(let reason): reason
@@ -41,6 +41,11 @@ enum SpeakerWording {
 
     static func waiting(_ reason: SpeakerWaitReason) -> String {
         switch reason {
+        case .transcript: QueueWording.waiting(.needs(.transcription), isNext: false, device: HistoryText.device)
+        case .needsSetup: QueueWording.waiting(.needsModel(nil), isNext: false, device: HistoryText.device)
+        case .deviceTooHot: QueueWording.waiting(.tooHot, isNext: false, device: HistoryText.device)
+        case .lowMemory: QueueWording.waiting(.lowMemory, isNext: false, device: HistoryText.device)
+        case .paused: QueueWording.waiting(.paused, isNext: false, device: HistoryText.device)
         case .transcription: String(localized: "Waiting for another transcription")
         case .summary: String(localized: "Waiting for a summary")
         case .speakers: String(localized: "Waiting for speakers on another recording")

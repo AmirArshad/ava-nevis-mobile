@@ -7,10 +7,10 @@ protocol SpeakerEngine: Sendable {
     var model: String { get }
     var requestedCompute: String { get }
     func revision() async -> String
-    /// Everything it needs is on the device.
-    func isReady() async -> Bool
-    /// The same, after a check of its files that is running now.
-    func isReadyOnceChecked() async -> Bool
+    /// Whether everything it needs is on the device: `ready`, `checking` or `missing`. Never waits for a check.
+    func readiness() async -> WorkReadiness
+    /// The present one first, and then each that can be another.
+    func changes() async -> AsyncStream<WorkReadiness>
 
     /// Loads the model, reads the audio in pieces and lets go of both before it returns. It
     /// stops soon after its task is cancelled. Empty when nobody speaks.

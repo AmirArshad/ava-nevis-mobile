@@ -3,6 +3,7 @@ import AVEncoding
 import AVLibrary
 import AVModels
 import AVSpeakers
+import AVWork
 import Darwin
 import Foundation
 import Testing
@@ -110,10 +111,16 @@ struct RealTinyASRTrial {
 
         var speakers = "-"
         if name.hasPrefix("two-") {
+            // The transcription is over: another order on a gate of its own.
+            let gate = HeavyWorkGate()
+            let order = WorkQueue(gate: gate, directories: directories) { _ in .withTranscript }
             let service = DeviceSpeakers(
                 library: library, gate: gate, models: models, decoder: decoder, device: SummaryDevice(model: "Mac", name: "Mac", osVersion: "", appVersion: "")
             )
-            await service.setAppActive(true)
+            await order.connect(service, for: .speakers)
+            await service.follow(order)
+            await order.setAppActive(true)
+            await order.start()
             await service.setModel(ModelCatalogue.speakers)
             await service.start(id, SpeakerRequest(speakers: nil))
             for await update in await service.jobUpdates() {

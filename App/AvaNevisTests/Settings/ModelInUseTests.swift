@@ -106,7 +106,7 @@ import Testing
             recorder: base.recorder, library: library, transcription: TranscriptionDouble(), models: models ?? base.models,
             audioDecoder: base.audioDecoder, directories: base.directories,
             summaryService: Summaries(states: summary.map { [RecordingID("a"): .failed(.busy), RecordingID("b"): $0] } ?? [:]),
-            speakerService: Speakers(states: speakers.map { [RecordingID("a"): .failed(.needsSetup), RecordingID("b"): $0] } ?? [:])
+            speakerService: Speakers(states: speakers.map { [RecordingID("a"): .waiting(.needsSetup), RecordingID("b"): $0] } ?? [:])
         )
     }
 
@@ -163,10 +163,7 @@ private struct Speakers: SpeakerService {
     func start(_ id: RecordingID, _ request: SpeakerRequest) async {}
     func setAutomatic(_ isOn: Bool) async {}
     func setModel(_ model: ModelID?) async {}
-    func transcriptWasSaved(for id: RecordingID) async {}
     func cancel(_ id: RecordingID) async {}
-    func setAppActive(_ active: Bool) async {}
-    func setRecording(_ isRecording: Bool) async {}
     func jobState(for id: RecordingID) async -> SpeakerJobState? { states[id] }
     func jobStates() async -> [RecordingID: SpeakerJobState] { states }
     func jobUpdates() async -> AsyncStream<SpeakerJobUpdate> { AsyncStream { $0.finish() } }

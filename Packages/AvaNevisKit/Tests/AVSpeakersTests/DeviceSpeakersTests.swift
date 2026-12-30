@@ -1,56 +1,76 @@
 import AVCore
 import AVEncoding
 @testable import AVSpeakers
+import AVWork
 import Foundation
 import Testing
 
-@Suite(.timeLimit(.minutes(1))) struct DeviceSpeakersTests {
+/// The service with the real order. Only the engine and the library are made up.
+@Suite(.timeLimit(.minutes(1))) final class DeviceSpeakersTests {
     private let id = RecordingID("one"), other = RecordingID("two")
     private let engine = StandInEngine(), second = StandInEngine(model: "second"), library = StandInLibrary(), gate = HeavyWorkGate()
     private let service: DeviceSpeakers
+    private var order: Order
+
+    private static func service(_ library: StandInLibrary, _ gate: HeavyWorkGate, _ engine: StandInEngine, _ second: StandInEngine) -> DeviceSpeakers {
+        DeviceSpeakers(
+            library: library, gate: gate, engines: [DownloadedEngine.communityOne: engine, DownloadedEngine.nemotron: second],
+            device: SummaryDevice(model: "m", name: "iPhone", osVersion: "", appVersion: "")
+        )
+    }
 
     init() async {
-        service = DeviceSpeakers(library: library, gate: gate, engines: [DownloadedEngine.communityOne: engine, DownloadedEngine.nemotron: second], device: SummaryDevice(model: "m", name: "iPhone", osVersion: "", appVersion: ""))
+        service = Self.service(library, gate, engine, second)
+        order = await Order(service, gate)
         await service.setModel(DownloadedEngine.communityOne)
+        await service.setAutomatic(true)
     }
 
-    @Test func withoutAChosenModelNothingIsFound() async {
-        await service.setModel(nil)
-        #expect(await service.availability() == .needsSetup)
-        await service.transcriptWasSaved(for: id)
-        #expect(await service.jobState(for: id) == nil)
-        await service.start(id, SpeakerRequest())
-        await reaches(.failed(.needsSetup))
-        #expect(await library.saved.isEmpty)
-        #expect(await engine.asked.isEmpty)
+    deinit { order.remove() }
+
+    /// The app is opened anew on the same files. What was in memory is gone.
+    private func reopened(isOn: Bool? = true, isActive: Bool = true) async -> (DeviceSpeakers, Order) {
+        // The one before does nothing more.
+        await self.order.queue.setRecording(true)
+        let gate = HeavyWorkGate(), next = Self.service(library, gate, engine, second)
+        let order = await Order(next, gate, root: order.root, isActive: isActive)
+        await next.setModel(DownloadedEngine.communityOne)
+        if let isOn { await next.setAutomatic(isOn) }
+        return (next, order)
     }
 
-    /// "Check files" in Settings, just while a transcript is saved.
-    @Test func aTranscriptSavedWhileTheModelIsCheckedGetsItsSpeakers() async {
-        await engine.set(checking: true)
-        let saved = Task { await service.transcriptWasSaved(for: id) }
-        await eventually("It does not wait") { await engine.isAskedDuringCheck }
-        await engine.set(checking: false)
-        await saved.value
-        await eventually("Nothing was found") { await library.saved.count == 1 }
-    }
-
-    private func reaches(_ state: SpeakerJobState?) async {
+    private func reaches(_ state: SpeakerJobState?, _ service: DeviceSpeakers? = nil) async {
+        let service = service ?? self.service
         await eventually("The job is not \(String(describing: state))") { await service.jobState(for: id) == state }
     }
 
+    /// It is over, on disk too, and nothing holds the device.
+    private func isDone(_ order: Order? = nil) async {
+        let order = order ?? self.order
+        await eventually("Something is left: \(await order.queue.snapshot().jobs)") { await order.queue.snapshot().jobs.isEmpty && order.files.isEmpty }
+        await eventually("The gate stays taken") { await gate.holder == nil }
+    }
+
+    private func job(_ id: RecordingID) async throws -> WorkJobID { try #require(await order.queue.job(.speakers, for: id)) }
+
     @Test func findsAndSaves() async throws {
         var updates = await service.jobUpdates().makeAsyncIterator()
+        await engine.hold(true)
         await service.start(id, SpeakerRequest(speakers: 3))
+        let job = try await job(id)
+        #expect(order.files.count == 1)
+        await reaches(.running(fraction: 0.42))
+        await engine.hold(false)
+        await isDone()
         await reaches(nil)
         let found = try #require(await library.saved.first)
         #expect(found.turns.count == 2 && found.sourceHash == "sha256:1" && found.facts.requestedSpeakers == 3 && found.facts.modelRevision == "rev")
+        #expect(found.job == job)
         #expect(await engine.asked == [3])
         #expect(await engine.phrases == [[1..<2]])
-        #expect(await gate.holder == nil)
         var seen: [SpeakerJobState?] = []
         while seen.last != .completed { seen.append(await updates.next()?.state) }
-        #expect(seen.filter { $0 != .running(fraction: 0.42) } == [.preparing, .saving, .completed])
+        #expect(seen.first == .preparing && seen.contains(.running(fraction: 0.42)) && !seen.contains(nil))
     }
 
     @Test func aCancelSavesNothingAndFreesTheDevice() async {
@@ -59,23 +79,31 @@ import Testing
         await reaches(.running(fraction: 0.42))
         await service.cancel(id)
         #expect(await service.jobState(for: id) == nil)
-        await eventually("The gate stays taken") { await gate.holder == nil }
+        await isDone()
         #expect(await engine.running == 0)
         #expect(await library.saved.isEmpty)
+        await reaches(nil)
+    }
+
+    /// No job runs that a restart would forget.
+    @Test func aFullDiskRunsNothingAndSaysSo() async throws {
+        try FileManager.default.createDirectory(at: order.root, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: order.root.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: order.root.path) }
+        await service.start(id, SpeakerRequest())
+        guard case .failed(.storage(let text))? = await service.jobState(for: id) else {
+            Issue.record("It is not said")
+            return
+        }
+        #expect(text.contains("free storage"))
+        #expect(await engine.asked.isEmpty)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: order.root.path)
+        await service.start(id, SpeakerRequest())
+        await isDone()
+        #expect(await library.saved.count == 1)
     }
 
     // MARK: Waiting
-
-    @Test(arguments: [("transcription", SpeakerWaitReason.transcription), ("summary", .summary)])
-    func waitsForOtherWork(_ owner: String, _ reason: SpeakerWaitReason) async throws {
-        let lease = try await gate.acquire(owner: owner)
-        await service.start(id, SpeakerRequest())
-        await reaches(.waiting(reason))
-        #expect(await engine.asked.isEmpty)
-        await gate.release(lease)
-        await reaches(nil)
-        #expect(await library.saved.count == 1)
-    }
 
     @Test func oneAfterTheOther() async {
         await engine.hold(true)
@@ -85,56 +113,101 @@ import Testing
         await eventually("The second does not wait") { await service.jobState(for: other) == .waiting(.speakers) }
         await service.cancel(other)
         await engine.hold(false)
-        await reaches(nil)
+        await isDone()
         #expect(await engine.asked.count == 1)
-        await eventually("The gate stays taken") { await gate.holder == nil }
     }
 
-    @Test func aRecordingGoesFirstAndTheWorkBeginsAgainAfterwards() async {
+    enum Stop: CaseIterable { case recording, leaving, pause }
+
+    @Test(arguments: Stop.allCases) func itStopsAtOnceAndBeginsAgainAfterwards(_ stop: Stop) async throws {
         await engine.hold(true)
         await service.start(id, SpeakerRequest())
         await reaches(.running(fraction: 0.42))
-        await service.setRecording(true)
-        await reaches(.waiting(.recording))
+        let job = try await job(id)
+        switch stop {
+        case .recording: await order.queue.setRecording(true)
+        case .leaving: await order.queue.setAppActive(false)
+        case .pause: try await order.queue.pause(job)
+        }
+        await reaches(.waiting(stop == .recording ? .recording : stop == .leaving ? .appNotActive : .paused))
         await eventually("The gate stays taken") { await gate.holder == nil }
         #expect(await engine.running == 0)
         await engine.hold(false)
-        await service.setRecording(false)
-        await reaches(nil)
+        switch stop {
+        case .recording: await order.queue.setRecording(false)
+        case .leaving: await order.queue.setAppActive(true)
+        case .pause: try await order.queue.resume(job)
+        }
+        await isDone()
         #expect(await engine.asked.count == 2)
         #expect(await library.saved.count == 1)
     }
 
-    @Test func offScreenItStopsAndBeginsAgain() async {
-        await engine.hold(true)
+    /// Between the look at the transcript and the engine: nothing is loaded.
+    @Test func aRecordingDuringThePreparationsLoadsNothing() async {
+        await library.beforeSource { [queue = order.queue] in await queue.setRecording(true) }
         await service.start(id, SpeakerRequest())
-        await reaches(.running(fraction: 0.42))
-        await service.setAppActive(false)
-        await reaches(.waiting(.appNotActive))
+        await reaches(.waiting(.recording))
         await eventually("The gate stays taken") { await gate.holder == nil }
-        await engine.hold(false)
-        await service.setAppActive(true)
-        await reaches(nil)
+        #expect(await engine.asked.isEmpty)
+        await library.beforeSource(nil)
+        await order.queue.setRecording(false)
+        await isDone()
         #expect(await library.saved.count == 1)
     }
 
     @Test func aCancelWhileItWaitsEndsIt() async {
-        await service.setRecording(true)
+        await order.queue.setRecording(true)
         await service.start(id, SpeakerRequest())
         await reaches(.waiting(.recording))
         await service.cancel(id)
-        await service.setRecording(false)
+        await order.queue.setRecording(false)
         #expect(await service.jobState(for: id) == nil)
-        await eventually("The gate stays taken") { await gate.holder == nil }
+        await isDone()
         #expect(await engine.asked.isEmpty)
     }
 
-    // MARK: The chosen model
+    // MARK: Over the end of the app
+
+    @Test func whatWaitsIsDoneAfterARestart() async throws {
+        await order.queue.setRecording(true)
+        await service.start(id, SpeakerRequest(speakers: 4))
+        let (next, order) = await reopened()
+        await isDone(order)
+        #expect(await engine.asked == [4])
+        #expect(await next.jobState(for: id) == nil)
+    }
+
+    /// The app ended after the save and before the job's file went.
+    @Test func whatIsSavedNeverRunsAgain() async throws {
+        await order.queue.setRecording(true)
+        await service.start(id, SpeakerRequest())
+        let job = try await job(id)
+        await library.put(job)
+        let (_, order) = await reopened()
+        await isDone(order)
+        #expect(await engine.asked.isEmpty)
+        #expect(await library.saved.count == 1)
+    }
+
+    // MARK: The model
+
+    @Test func withoutAChosenModelNothingIsFoundAndWhatWasAskedForWaits() async {
+        await service.setModel(nil)
+        #expect(await service.availability() == .needsSetup)
+        #expect(await service.isWantedUnasked(for: id) == false)
+        await service.start(id, SpeakerRequest())
+        await reaches(.waiting(.needsSetup))
+        #expect(await engine.asked.isEmpty)
+        await service.setModel(DownloadedEngine.communityOne)
+        await isDone()
+        #expect(await library.saved.count == 1)
+    }
 
     @Test func theChosenModelFindsTheSpeakersAndIsNamed() async throws {
         await service.setModel(DownloadedEngine.nemotron)
         await service.start(id, SpeakerRequest())
-        await reaches(nil)
+        await isDone()
         #expect(await engine.asked.isEmpty)
         #expect(await library.saved.map(\.facts.model) == ["second"])
         await service.setModel(DownloadedEngine.communityOne)
@@ -142,105 +215,160 @@ import Testing
         await eventually("The first is not used again") { await library.saved.map(\.facts.model) == ["second", SpeakerEngineName.model] }
     }
 
-    /// Also when it had to stop and begin again meanwhile.
-    @Test func whatHasBegunEndsWithItsOwnModel() async {
+    @Test func aRunEndsWithItsOwnModel() async {
         await engine.hold(true)
         await service.start(id, SpeakerRequest())
         await reaches(.running(fraction: 0.42))
         await service.setModel(DownloadedEngine.nemotron)
-        await service.setRecording(true)
-        await reaches(.waiting(.recording))
         await engine.hold(false)
-        await service.setRecording(false)
-        await reaches(nil)
+        await isDone()
         #expect(await library.saved.map(\.facts.model) == [SpeakerEngineName.model])
         #expect(await second.asked.isEmpty)
     }
 
-    @Test(arguments: [DownloadedEngine.nemotron, ModelID(rawValue: "unknown")]) func aModelThatIsNotThereIsNeverReplacedByTheOther(_ model: ModelID) async {
+    @Test(arguments: [DownloadedEngine.nemotron, ModelID(rawValue: "unknown")]) func aModelThatIsNotThereIsNeverReplacedByTheOther(_ model: ModelID) async throws {
         await second.set(ready: false)
         #expect(await service.availability() == .ready)
         await service.setModel(model)
         #expect(await service.availability() == .needsSetup)
-        await service.transcriptWasSaved(for: id)
-        #expect(await service.jobState(for: id) == nil)
+        #expect(await service.isWantedUnasked(for: id) == false)
         await service.start(id, SpeakerRequest())
-        await reaches(.failed(.needsSetup))
+        await reaches(.waiting(.needsSetup))
+        #expect(await order.queue.snapshot().jobs.map(\.state) == [.waiting(.needsModel(model == DownloadedEngine.nemotron ? ModelID(rawValue: "second") : model))])
         #expect(await engine.asked.isEmpty)
         #expect(await gate.holder == nil)
+        guard model == DownloadedEngine.nemotron else { return }
+        await second.set(ready: true)
+        await isDone()
+        #expect(await library.saved.map(\.facts.model) == ["second"])
     }
 
-    /// The choice changes to one that is not set up while the transcript is looked at.
-    @Test func aChoiceMadeMeanwhileCountsForWhatStartsByItself() async {
-        await second.set(ready: false)
-        await library.meanwhile { [service] in await service.setModel(DownloadedEngine.nemotron) }
-        await service.transcriptWasSaved(for: id)
-        #expect(await service.jobState(for: id) == nil)
-        #expect(await engine.asked.isEmpty)
+    /// It was there when the turn came, and its files turn out not to be.
+    @Test func aModelThatIsGoneAtTheLoadIsWaitedFor() async {
+        await engine.fail(SpeakerEngineError.notInstalled)
+        await service.start(id, SpeakerRequest())
+        await reaches(.waiting(.needsSetup))
+        await engine.fail(nil)
+        await engine.set(ready: false)
+        await engine.set(ready: true)
+        await isDone()
+        #expect(await library.saved.count == 1)
     }
 
     // MARK: By itself
 
+    /// As the transcription does between saving a transcript and removing its own job.
+    private func transcriptWasSaved() async { #expect(await order.queue.transcriptWasSaved(for: id)) }
+
     @Test func startsByItselfOnlyWhenSetUpAndOnlyOnce() async {
         await engine.set(ready: false)
-        await service.transcriptWasSaved(for: id)
-        #expect(await service.jobState(for: id) == nil)
+        await transcriptWasSaved()
+        await isDone()
         await engine.set(ready: true)
-        await service.transcriptWasSaved(for: id)
-        await eventually("Nothing was saved") { await library.saved.count == 1 }
-        await reaches(nil)
-        await service.transcriptWasSaved(for: id)
-        #expect(await service.jobState(for: id) == nil)
+        await transcriptWasSaved()
+        await transcriptWasSaved()
+        await isDone()
+        #expect(await library.saved.count == 1)
+        await transcriptWasSaved()
+        await isDone()
         #expect(await engine.asked.count == 1)
+    }
+
+    /// "Check files" in Settings, just while a transcript is saved, also when the app ends meanwhile.
+    @Test(arguments: [false, true]) func aTranscriptSavedWhileTheModelIsCheckedGetsItsSpeakers(restarts: Bool) async {
+        await engine.set(checking: true)
+        await transcriptWasSaved()
+        #expect(order.files.count == 1)
+        var order = order
+        if restarts { (_, order) = await reopened() }
+        #expect(await engine.asked.isEmpty)
+        await engine.set(checking: false)
+        await isDone(order)
+        #expect(await library.saved.count == 1)
+    }
+
+    /// The check says that the model is not there: nobody asked, so nobody hears of it.
+    @Test func aCheckThatFindsNoModelEndsWhatNobodyAskedFor() async {
+        await engine.set(checking: true)
+        await transcriptWasSaved()
+        await engine.set(ready: false)
+        await engine.set(checking: false)
+        await isDone()
+        #expect(await engine.asked.isEmpty)
+        await reaches(nil)
+    }
+
+    /// The app reads its settings after the order.
+    @Test func beforeTheSettingsAreKnownNothingStartsAndNothingIsDropped() async {
+        await order.queue.setRecording(true)
+        await transcriptWasSaved()
+        let (next, order) = await reopened(isOn: nil)
+        await reaches(.preparing, next)
+        #expect(await next.isWantedUnasked(for: other))
+        #expect(await engine.asked.isEmpty)
+        await next.setAutomatic(true)
+        await isDone(order)
+        #expect(await library.saved.count == 1)
     }
 
     @Test func switchedOffOnlyATapStartsIt() async {
         await service.setAutomatic(false)
-        await service.transcriptWasSaved(for: id)
-        #expect(await service.jobState(for: id) == nil)
+        await transcriptWasSaved()
+        await isDone()
         #expect(await engine.asked.isEmpty)
         await service.start(id, SpeakerRequest())
-        await eventually("The tap found nothing") { await library.saved.count == 1 }
+        await isDone()
+        #expect(await library.saved.count == 1)
     }
 
-    @Test func switchedOnAgainItStartsByItself() async {
-        await service.setAutomatic(false)
-        await service.setAutomatic(true)
-        await service.transcriptWasSaved(for: id)
-        await eventually("Nothing was saved") { await library.saved.count == 1 }
-    }
-
-    @Test func switchingOffDropsWhatWaitsUnaskedAndNothingElse() async {
-        await service.setRecording(true)
-        await service.transcriptWasSaved(for: id)
+    @Test(arguments: [false, true]) func switchingOffDropsWhatWaitsUnaskedAndNothingElse(afterARestart: Bool) async {
+        await order.queue.setRecording(true)
+        await transcriptWasSaved()
         await service.start(other, SpeakerRequest())
         await reaches(.waiting(.recording))
-        await service.setAutomatic(false)
-        #expect(await service.jobState(for: id) == nil)
-        #expect(await service.jobState(for: other) == .waiting(.recording))
-        await service.setRecording(false)
-        await eventually("What was asked for is not done") { await library.saved.count == 1 }
+        if afterARestart {
+            let (_, order) = await reopened(isOn: false)
+            await isDone(order)
+        } else {
+            await service.setAutomatic(false)
+            await reaches(nil)
+            #expect(await service.jobState(for: other) == .waiting(.recording))
+            await order.queue.setRecording(false)
+            await isDone()
+        }
         #expect(await engine.asked.count == 1)
     }
 
     @Test func switchingOffLetsTheRunningOneFinish() async {
         await engine.hold(true)
-        await service.transcriptWasSaved(for: id)
+        await transcriptWasSaved()
         await reaches(.running(fraction: 0.42))
         await service.setAutomatic(false)
         await engine.hold(false)
+        await isDone()
+        #expect(await library.saved.count == 1)
+    }
+
+    /// Somebody asks for what began unasked: from then on it does not go without a word.
+    @Test func whatIsAskedForWhileItRunsUnaskedStays() async {
+        await library.beforeSource { [service, id] in
+            await service.start(id, SpeakerRequest())
+            await service.setAutomatic(false)
+        }
+        await transcriptWasSaved()
         await eventually("Nothing was saved") { await library.saved.count == 1 }
+        await isDone()
     }
 
     @Test func aTranscriptThatGoesAwayIsNoNewsForWorkNobodyAskedFor() async {
-        await library.refuseSource(SpeakerSaveError.transcriptChanged)
-        await service.transcriptWasSaved(for: id)
-        await eventually("The gate stays taken") { await gate.holder == nil }
-        await reaches(nil)
+        await library.set(beingReplaced: true)
+        await transcriptWasSaved()
+        await isDone()
         await service.start(id, SpeakerRequest())
         await reaches(.failed(.transcriptChanged))
         await service.cancel(id)
         #expect(await service.jobState(for: id) == nil)
+        await isDone()
     }
 
     // MARK: Changes and failures
@@ -251,19 +379,43 @@ import Testing
         await reaches(.running(fraction: 0.42))
         await library.set(hash: "sha256:2")
         await engine.hold(false)
-        await eventually("Nothing was saved") { await library.saved.map(\.sourceHash) == ["sha256:2"] }
+        await isDone()
+        #expect(await library.saved.map(\.sourceHash) == ["sha256:2"])
     }
 
     /// Twice and no more, or a transcript that is changed again and again keeps the engine busy.
     @Test(arguments: [false, true]) func everNewTranscriptsEndIt(_ isAutomatic: Bool) async {
         await library.changeAtSaves(5)
-        if isAutomatic { await service.transcriptWasSaved(for: id) } else { await service.start(id, SpeakerRequest()) }
+        if isAutomatic { await transcriptWasSaved() } else { await service.start(id, SpeakerRequest()) }
         // Nobody asked for the other one, so it ends without a word.
-        await eventually("It did not run") { await !engine.asked.isEmpty }
+        await eventually("It did not run") { await engine.asked.count == 2 }
         await reaches(isAutomatic ? nil : .failed(.transcriptChanged))
         await eventually("The gate stays taken") { await gate.holder == nil }
         #expect(await engine.asked.count == 2)
         #expect(await library.saved.isEmpty)
+        // A failure stays on the list, over a restart too.
+        #expect(order.files.count == (isAutomatic ? 0 : 1))
+        let (next, _) = await reopened()
+        await reaches(isAutomatic ? nil : .failed(.transcriptChanged), next)
+    }
+
+    /// A transcription that somebody asked for meanwhile does not count as a change.
+    @Test func aTranscriptThatIsBeingMadeIsNotCounted() async throws {
+        await engine.hold(true)
+        await service.start(id, SpeakerRequest())
+        await reaches(.running(fraction: 0.42))
+        let transcription = SavedTranscription(id: WorkJobID(), recordingID: id, sequence: 1)
+        await library.set(beingReplaced: true)
+        await order.queue.transcriptionJoined(transcription)
+        await engine.hold(false)
+        await reaches(.waiting(.transcript))
+        #expect(await engine.asked.count == 1)
+        await library.set(beingReplaced: false)
+        await library.changeAtSaves(1)
+        await order.queue.transcriptionEnded(transcription.id, .done)
+        await isDone()
+        #expect(await library.saved.count == 1)
+        #expect(await engine.asked.count == 3)
     }
 
     @Test func theSecondRunCanBeCancelled() async {
@@ -275,7 +427,7 @@ import Testing
         await eventually("It does not run again") { await engine.asked.count == 2 }
         await service.cancel(id)
         #expect(await service.jobState(for: id) == nil)
-        await eventually("The gate stays taken") { await gate.holder == nil }
+        await isDone()
         #expect(await library.saved.isEmpty)
     }
 
@@ -287,12 +439,12 @@ import Testing
         await engine.hold(false)
         await reaches(.failed(.transcriptChanged))
         #expect(await library.saved.isEmpty)
+        #expect(await engine.asked.count == 1)
     }
 
     @Test func failuresAreSaidInWords() async {
         for (error, failure) in [
-            (SpeakerEngineError.notInstalled as any Error, SpeakerFailure.needsSetup),
-            (SpeakerEngineError.failed("It stopped."), .engine("It stopped.")),
+            (SpeakerEngineError.failed("It stopped.") as any Error, SpeakerFailure.engine("It stopped.")),
             (CocoaError(.coderInvalidValue), .engine(ErrorReason.text(CocoaError(.coderInvalidValue)))),
         ] {
             await engine.fail(error)
@@ -309,11 +461,18 @@ import Testing
         await library.refuseSource(SpeakerSaveError.notLabelable)
         await service.start(id, SpeakerRequest())
         await reaches(.failed(.notLabelable))
-        await engine.set(ready: false)
         await library.refuseSource(nil)
+        await library.set(hash: nil)
         await service.start(id, SpeakerRequest())
-        await reaches(.failed(.needsSetup))
+        await reaches(.failed(.noTranscript))
         #expect(await gate.holder == nil)
+        #expect(await order.queue.snapshot().jobs.count == 1 && order.files.count == 1)
+    }
+
+    @Test func everyFailureIsTheSameAfterItWasKept() {
+        for failure in [SpeakerFailure.noTranscript, .transcriptChanged, .notLabelable, .engine("a"), .storage("b")] {
+            #expect(SpeakerFailure(failure.kept()) == failure)
+        }
     }
 }
 

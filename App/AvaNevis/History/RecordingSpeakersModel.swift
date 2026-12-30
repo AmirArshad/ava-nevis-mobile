@@ -108,8 +108,6 @@ final class RecordingSpeakersModel {
         await sizing.ask(missing) { missingBytes = $0 }
         let current = await service.availability()
         if availability != current { availability = current }
-        // What was missing is there now.
-        if current == .ready, failure == .needsSetup { job = nil }
     }
 
     private func missing() async -> Int64? {

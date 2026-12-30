@@ -24,8 +24,8 @@ private let phone = SummaryDevice(model: "iPhone18,2", name: "iPhone", osVersion
         return (files, library)
     }
 
-    private func found(_ library: FileRecordingLibrary, _ turns: [SpeakerTurn] = two, _ id: RecordingID? = nil) async throws -> FoundSpeakers {
-        FoundSpeakers(turns: turns, sourceHash: try #require(await library.speakerSource(for: id ?? self.id)).hash, facts: SpeakerRunFacts(
+    private func found(_ library: FileRecordingLibrary, _ turns: [SpeakerTurn] = two, _ id: RecordingID? = nil, job: WorkJobID = WorkJobID()) async throws -> FoundSpeakers {
+        FoundSpeakers(job: job, turns: turns, sourceHash: try #require(await library.speakerSource(for: id ?? self.id)).hash, facts: SpeakerRunFacts(
             model: SpeakerEngineName.model, modelRevision: "rev", requestedCompute: "cpuAndNeuralEngine", requestedSpeakers: nil, device: phone,
             seconds: 3.25, completedAt: TestLibrary.clock
         ))
@@ -349,6 +349,27 @@ private let phone = SummaryDevice(model: "iPhone18,2", name: "iPhone", osVersion
         #expect(try await library.exportTranscript(desktopID, as: .srt).lastPathComponent.hasSuffix(".srt"))
         #expect(try await library.transcriptHandwork(for: desktopID)?.isEmpty == true)
         #expect(try await library.transcript(for: desktopID)?.engineRun.engineLabel == "Diarization-guided Parakeet v3")
+    }
+
+    // MARK: The job that found them
+
+    /// The app ended between the save and the removal of the job: a second save changes nothing.
+    @Test func theResultNamesItsJob() async throws {
+        let (files, library) = try await made()
+        let job = WorkJobID(), result = try await found(library, job: job)
+        #expect(try await library.speakersAreSaved(by: job, for: id) == false)
+        try await library.saveSpeakers(result, for: id, replacing: nil)
+        try await library.nameSpeaker("Speaker 1", "Zoë", transcriptHash: try #require(await library.speakers(for: id)).hash, for: id)
+        let before = try files.names(), reopened = files.open()
+        // Though the labels have changed the hash of the transcript, and there is a name now.
+        #expect(try await reopened.speakersAreSaved(by: job, for: id))
+        #expect(try await reopened.speakersAreSaved(by: WorkJobID(), for: id) == false)
+        try await reopened.saveSpeakers(result, for: id, replacing: nil)
+        #expect(try files.names() == before)
+        #expect(try await reopened.speakers(for: id)?.speakers.first?.name == "Zoë")
+        // A new transcript has no speakers, whoever found those of the one before.
+        try await reopened.saveTranscript(Self.spoken, for: id, replacing: ReplacementAnswer(choice: .replace, stamp: try #require(await reopened.speakers(for: id)).handwork.stamp))
+        #expect(try await reopened.speakersAreSaved(by: job, for: id) == false)
     }
 
     // MARK: All or nothing

@@ -55,8 +55,11 @@ public struct FoundSpeakers: Hashable, Sendable {
     /// `SpeakerSource.hash` of the transcript the run was started for.
     public var sourceHash: String
     public var facts: SpeakerRunFacts
+    /// The job that found them. Kept with the result, so that it is known to be done.
+    public var job: WorkJobID
 
-    public init(turns: [SpeakerTurn], sourceHash: String, facts: SpeakerRunFacts) {
+    public init(job: WorkJobID, turns: [SpeakerTurn], sourceHash: String, facts: SpeakerRunFacts) {
+        self.job = job
         self.turns = turns
         self.sourceHash = sourceHash
         self.facts = facts
@@ -184,7 +187,11 @@ public protocol SpeakerLibrary: Sendable {
     /// stays as an older version.
     ///
     /// Throws `transcriptChanged` when the transcript is no longer the one the run was started for.
+    /// Saving the result of the same job again changes nothing.
     func saveSpeakers(_ found: FoundSpeakers, for id: RecordingID, replacing answer: ReplacementAnswer?) async throws
+
+    /// Whether the speakers that the recording has now are the ones this job found.
+    func speakersAreSaved(by job: WorkJobID, for id: RecordingID) async throws -> Bool
 
     /// An empty name takes the name away. Two speakers can have the same name.
     /// - Parameter hash: of the transcript the user was looking at.
@@ -204,7 +211,7 @@ public enum SpeakerAvailability: Hashable, Sendable {
 }
 
 public enum SpeakerFailure: Error, Hashable, Sendable {
-    case needsSetup
+    case noTranscript
     /// The transcript was changed or replaced while the speakers were looked for.
     case transcriptChanged
     case notLabelable
@@ -215,6 +222,9 @@ public enum SpeakerFailure: Error, Hashable, Sendable {
 }
 
 public enum SpeakerWaitReason: Hashable, Sendable {
+    /// The transcription of the same recording.
+    case transcript
+    /// The transcription of another recording.
     case transcription
     case summary
     /// The speakers of another recording.
@@ -223,6 +233,12 @@ public enum SpeakerWaitReason: Hashable, Sendable {
     case recording
     /// The app left the screen. The work starts again when the user returns.
     case appNotActive
+    /// The model is not on this device. The work starts once it is.
+    case needsSetup
+    case deviceTooHot
+    case lowMemory
+    /// By hand. Only the person goes on with it.
+    case paused
 }
 
 public enum SpeakerJobState: Hashable, Sendable {
@@ -237,7 +253,7 @@ public enum SpeakerJobState: Hashable, Sendable {
 
 public struct SpeakerJobUpdate: Hashable, Sendable {
     public var recordingID: RecordingID
-    /// `nil` when there is no job any more, because it was cancelled.
+    /// `nil` when there is no job any more, because it was cancelled or nobody wants it.
     public var state: SpeakerJobState?
 
     public init(recordingID: RecordingID, state: SpeakerJobState?) {
@@ -261,29 +277,85 @@ public struct SpeakerRequest: Hashable, Sendable {
     }
 }
 
-/// Finds speakers on this device, one recording at a time. A job that has not finished does
-/// not outlive the app.
+/// Finds speakers on this device, one recording at a time. A job is on disk before anything is
+/// done, and goes on after the app was closed.
 public protocol SpeakerService: Sendable {
     func availability() async -> SpeakerAvailability
-    /// Asking again for a recording whose speakers are being found changes nothing.
+    /// Asking again for a recording whose speakers are being found changes nothing. Without the
+    /// model the job waits until there is one.
     func start(_ id: RecordingID, _ request: SpeakerRequest) async
-    /// A new transcript was saved. Starts without being asked when the model is set up, the
-    /// transcript has no speakers yet and nobody switched it off; otherwise it does nothing.
-    func transcriptWasSaved(for id: RecordingID) async
-    /// Whether `transcriptWasSaved` may start anything. Switched off, what waits unasked is
-    /// dropped and what runs is finished. What somebody asked for goes on.
+    /// Whether a new transcript without speakers gets them unasked, when the model is set up.
+    /// Switched off, what waits unasked is dropped and what runs is finished. What somebody asked
+    /// for goes on. Until it is told, nothing starts by itself and nothing is dropped.
     func setAutomatic(_ isOn: Bool) async
-    /// The model for what starts from now on, by the ID of its download. A run that has
-    /// begun ends with the one it began with. `nil`: nobody has chosen one, and nothing starts.
+    /// The model for every run from now on, by the ID of its download. One that is under way ends
+    /// with the one it began with. `nil`: nobody has chosen one, and nothing starts. Until it is
+    /// told, everything waits.
     func setModel(_ model: ModelID?) async
     /// Nothing is saved. The transcript stays as it was.
     func cancel(_ id: RecordingID) async
-    func setAppActive(_ active: Bool) async
-    func setRecording(_ isRecording: Bool) async
     func jobState(for id: RecordingID) async -> SpeakerJobState?
     /// The state of every job the service knows, read in one step, also of a recording that
     /// the library cannot read now. One without a job is not in it.
     func jobStates() async -> [RecordingID: SpeakerJobState]
     /// A new stream for each caller.
     func jobUpdates() async -> AsyncStream<SpeakerJobUpdate>
+}
+
+// MARK: - In the order of all model work
+
+public extension SpeakerFailure {
+    /// As it is kept with the job.
+    func kept(technical: String? = nil) -> WorkFailure {
+        let (code, message) = switch self {
+        case .noTranscript: ("SPEAKERS_NO_TRANSCRIPT", "This recording has no transcript.")
+        case .transcriptChanged: ("SPEAKERS_TRANSCRIPT_CHANGED", "The transcript or speaker names changed while finding speakers.")
+        case .notLabelable:
+            ("SPEAKERS_NOT_LABELABLE", "Speakers can’t be added to this transcript. It has no timestamps or uses a different format.")
+        case .engine(let reason): ("SPEAKERS_ENGINE", reason)
+        case .storage(let reason): ("SPEAKERS_STORAGE", reason)
+        }
+        return WorkFailure(code: code, message: message, technical: technical, remedy: .retry)
+    }
+
+    init(_ kept: WorkFailure) {
+        self = switch kept.code {
+        case "SPEAKERS_NO_TRANSCRIPT": .noTranscript
+        case "SPEAKERS_TRANSCRIPT_CHANGED": .transcriptChanged
+        case "SPEAKERS_NOT_LABELABLE": .notLabelable
+        case "SPEAKERS_ENGINE": .engine(kept.message ?? "")
+        // Also what the order itself says.
+        default: .storage(kept.message ?? "")
+        }
+    }
+}
+
+public extension SpeakerJobState {
+    /// - Parameter runs: the kind of the job that has the device now.
+    init(_ job: WorkJob, runs: WorkKind?) {
+        self = switch job.state {
+        case .preparing: .preparing
+        case .running(let fraction): .running(fraction: fraction ?? 0)
+        case .saving: .saving
+        case .failed(let failure): .failed(SpeakerFailure(failure))
+        case .waiting(let wait):
+            switch wait {
+            case .recording: .waiting(.recording)
+            case .tooHot: .waiting(.deviceTooHot)
+            case .lowMemory: .waiting(.lowMemory)
+            case .paused: .waiting(.paused)
+            case .needs: .waiting(.transcript)
+            case .needsModel: .waiting(.needsSetup)
+            case .lowPower, .leftApp, .endedBySystem: .waiting(.appNotActive)
+            case .checkingModel: .preparing
+            case .turn:
+                switch runs {
+                case .transcription?: .waiting(.transcription)
+                case .speakers?: .waiting(.speakers)
+                case .summary?: .waiting(.summary)
+                case nil: .preparing
+                }
+            }
+        }
+    }
 }

@@ -43,7 +43,7 @@ actor SpeakerFixture: SpeakerService {
         case .speakerspaused: .waiting(.appNotActive)
         case .speakerssaving: .saving
         case .speakersfailed: .failed(.transcriptChanged)
-        case .speakersbroken: .failed(.needsSetup)
+        case .speakersbroken: .waiting(.needsSetup)
         default: nil
         }
     }
@@ -93,7 +93,7 @@ actor SpeakerFixture: SpeakerService {
                 turns.append(SpeakerTurn(start: segment.start, end: end, voice: index % voices))
             }
         }
-        try await library.saveSpeakers(FoundSpeakers(turns: turns, sourceHash: hash, facts: SpeakerRunFacts(
+        try await library.saveSpeakers(FoundSpeakers(job: WorkJobID(), turns: turns, sourceHash: hash, facts: SpeakerRunFacts(
             model: model, modelRevision: "preview", requestedCompute: "cpuAndNeuralEngine", requestedSpeakers: nil,
             device: SummaryDevice(model: "Simulator", name: "iPhone", osVersion: "27.3", appVersion: "0.1.0"), seconds: 2, completedAt: .now
         )), for: id, replacing: answer)
@@ -136,14 +136,11 @@ actor SpeakerFixture: SpeakerService {
     }
     func setAutomatic(_ isOn: Bool) async {}
     func setModel(_ model: ModelID?) async {}
-    func transcriptWasSaved(for id: RecordingID) {}
     func cancel(_ id: RecordingID) {
         work?.cancel()
         work = nil
         set(nil, id)
     }
-    func setAppActive(_ active: Bool) {}
-    func setRecording(_ isRecording: Bool) {}
     func jobState(for id: RecordingID) -> SpeakerJobState? { job }
     func jobStates() -> [RecordingID: SpeakerJobState] { job.map { [RecordingID("job"): $0] } ?? [:] }
     func jobUpdates() -> AsyncStream<SpeakerJobUpdate> {

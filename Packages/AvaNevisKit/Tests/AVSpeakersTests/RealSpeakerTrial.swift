@@ -68,11 +68,13 @@ struct RealSpeakerTrial {
             engine: .parakeetV3, engineLabel: "Trial", model: "Trial", deviceModel: "", osVersion: "", appVersion: "", completedAt: Date()
         )), for: id)
 
+        let gate = HeavyWorkGate()
         let service = DeviceSpeakers(
-            library: library, gate: HeavyWorkGate(), models: models, decoder: decoder,
+            library: library, gate: gate, models: models, decoder: decoder,
             device: SummaryDevice(model: "Mac", name: "Mac", osVersion: "", appVersion: "")
         )
-        await service.setAppActive(true)
+        let order = await Order(service, gate)
+        defer { order.remove() }
         await service.setModel(Self.model)
         let request = SpeakerRequest(speakers: Self.count)
         // Once it is at work, stop it and begin again.
