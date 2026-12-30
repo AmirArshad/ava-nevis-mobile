@@ -316,7 +316,7 @@ private let nemotron = ModelCatalogue.speakersNemotron
         let catalogue = try ModelCatalogue.bundled()
         let own = try #require(catalogue[nemotron]).totalSizeBytes
         let other = try #require(catalogue[community]).totalSizeBytes
-        let why = " · Best in our meeting tests, up to 8 speakers"
+        let why = " · Best in our tests, up to 8 speakers"
         let setup = await model(nemotron)
         #expect(setup.speakerDetail == ModelSetupPresentation.bytes(own + other) + " including Community-1" + why)
         await store.set(.ready, of: community)
@@ -332,9 +332,9 @@ private let nemotron = ModelCatalogue.speakersNemotron
         func size(_ id: ModelID) throws -> String { ModelSetupPresentation.bytes(try #require(catalogue[id]).totalSizeBytes) }
         #expect(SpeakerModels.name(nemotron) == "Nemotron 3")
         let setup = await model(community)
-        #expect(setup.speakerDetail == (try size(community)) + " · Small, works with more than 8 speakers")
+        #expect(setup.speakerDetail == (try size(community)) + " · Small, no speaker limit")
         #expect(SummaryModels.detail(.apple) == "No download needed")
-        #expect(SummaryModels.detail(.downloaded(bonsai)) == (try size(bonsai)) + " · Smaller download than Gemma")
+        #expect(SummaryModels.detail(.downloaded(bonsai)) == (try size(bonsai)) + " · Smaller than Gemma")
         #expect(SummaryModels.detail(.downloaded(gemma)) == (try size(gemma)) + " · Better for Persian")
         // The model's page says more.
         for id in [community, nemotron, bonsai, gemma] { #expect(ModelChoices.about(id) != nil) }

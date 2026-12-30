@@ -84,7 +84,7 @@ enum AllModels {
     static func about(_ engine: EngineID) -> String? {
         switch engine {
         case .appleSpeech:
-            String(localized: "The system keeps these packs up to date. Apple doesn’t report their size.")
+            String(localized: "The system keeps these language packs up to date. Apple doesn’t report their size.")
         case .tinyASR: String(localized: "Small models, each made for a few languages.")
         default: nil
         }
@@ -103,9 +103,9 @@ enum AllModels {
     /// Why one would take it.
     static func reason(_ engine: EngineID) -> String {
         switch engine {
-        case .parakeetV3: String(localized: "One download covers \(EngineTable.parakeetLanguages.count) languages")
-        case .appleSpeech: String(localized: "The system keeps this pack up to date")
-        default: String(localized: "Small, made for a few languages")
+        case .parakeetV3: String(localized: "Covers \(EngineTable.parakeetLanguages.count) languages")
+        case .appleSpeech: String(localized: "Updated by the system")
+        default: String(localized: "Small, for a few languages")
         }
     }
 }

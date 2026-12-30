@@ -76,9 +76,9 @@ import Testing
     @Test func aRowSaysItsSizeAndWhyOneWouldTakeIt() async throws {
         let all = await entries()
         let parakeet = try #require(all.first { $0.asset == .parakeet })
-        #expect(AllModels.detail(parakeet.engine, bytes: 500_000_000) == "\(ImportWording.size(500_000_000)) · One download covers 25 languages")
-        #expect(AllModels.detail(.appleSpeech, bytes: nil) == "Size unavailable · The system keeps this pack up to date")
-        #expect(AllModels.detail(.tinyASR, bytes: 1_000_000) == "\(ImportWording.size(1_000_000)) · Small, made for a few languages")
+        #expect(AllModels.detail(parakeet.engine, bytes: 500_000_000) == "\(ImportWording.size(500_000_000)) · Covers 25 languages")
+        #expect(AllModels.detail(.appleSpeech, bytes: nil) == "Size unavailable · Updated by the system")
+        #expect(AllModels.detail(.tinyASR, bytes: 1_000_000) == "\(ImportWording.size(1_000_000)) · Small, for a few languages")
         // In the long lists the section says it once.
         #expect(AllModels.rowDetail(.tinyASR, bytes: 1_000_000) == ImportWording.size(1_000_000) && AllModels.about(.tinyASR) != nil)
         #expect(AllModels.rowDetail(.appleSpeech, bytes: nil) == nil && AllModels.about(.appleSpeech) != nil)

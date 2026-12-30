@@ -22,7 +22,7 @@ enum SummaryModels {
     static func detail(_ writer: SummaryWriter) -> String {
         guard let id = writer.downloadedModel else { return String(localized: "No download needed") }
         let reason = id == ModelCatalogue.summaryGemma
-            ? String(localized: "Better for Persian") : String(localized: "Smaller download than Gemma")
+            ? String(localized: "Better for Persian") : String(localized: "Smaller than Gemma")
         return ModelChoices.line(size(id), reason)
     }
 
@@ -65,8 +65,8 @@ enum SpeakerModels {
     /// Why one would take it.
     static func reason(_ id: ModelID) -> String {
         id == ModelCatalogue.speakersNemotron
-            ? String(localized: "Best in our meeting tests, up to 8 speakers")
-            : String(localized: "Small, works with more than 8 speakers")
+            ? String(localized: "Best in our tests, up to 8 speakers")
+            : String(localized: "Small, no speaker limit")
     }
 
     /// The size says what it includes: both models, what is still missing, or itself.
@@ -192,9 +192,9 @@ enum ModelChoices {
     static func about(_ id: ModelID) -> String? {
         switch id {
         case ModelCatalogue.speakers:
-            String(localized: "It has no set limit on speakers. In our tests with real meetings of 5 to 7 people, Nemotron 3 counted them right more often.")
+            String(localized: "No set limit on speakers. In our tests with real meetings of 5 to 7 people, Nemotron 3 counted them correctly more often.")
         case ModelCatalogue.speakersNemotron:
-            String(localized: "It tells up to 8 people apart. With more, it merges some without saying so.")
+            String(localized: "Tells up to 8 speakers apart. With more, it merges some without warning.")
         case ModelCatalogue.summaryBonsai:
             String(localized: "In our tests it did about as well as Gemma in English. Its Persian often read unnaturally.")
         case ModelCatalogue.summaryGemma:

@@ -24,13 +24,17 @@ struct ContentButtonStyle: PrimitiveButtonStyle {
     var maxWidth: CGFloat?
 
     static let leastSize = CGSize(width: AvaTheme.target, height: AvaTheme.target)
+    @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         let button = Button(role: configuration.role, action: configuration.trigger) {
             configuration.label.modifier(ContentButtonLabel(role: role, minSize: minSize, maxWidth: maxWidth))
         }
         Group {
-            if role.isFilled {
+            if role == .primary, !isEnabled {
+                // The system's fill for this can look enabled in one sheet and vanish in another.
+                button.buttonStyle(DisabledPrimaryStyle())
+            } else if role.isFilled {
                 button.buttonStyle(.borderedProminent)
             } else if role.isQuiet {
                 button.buttonStyle(.borderless)
@@ -39,6 +43,16 @@ struct ContentButtonStyle: PrimitiveButtonStyle {
             }
         }
         .modifier(ContentButtonShape(role: role))
+    }
+}
+
+private struct DisabledPrimaryStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(AvaTheme.secondary)
+            .padding(.horizontal, ContentButtonLabel.insets.width / 2)
+            .padding(.vertical, ContentButtonLabel.insets.height / 2)
+            .background(AvaTheme.elevated, in: .rect(cornerRadius: AvaTheme.buttonRadius))
     }
 }
 
@@ -76,7 +90,7 @@ private struct ContentButtonLabel: ViewModifier {
     @Environment(\.accessibilityDifferentiateWithoutColor) private var withoutColor
 
     /// What the system's bordered styles add around a label at the regular size.
-    private static let insets = CGSize(width: 24, height: 14)
+    static let insets = CGSize(width: 24, height: 14)
 
     func body(content: Content) -> some View {
         let insets = role.isQuiet ? .zero : Self.insets

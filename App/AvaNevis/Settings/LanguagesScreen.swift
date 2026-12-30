@@ -86,6 +86,7 @@ struct LanguageSections: View {
     @Environment(SettingsDependencies.self) private var dependencies
     @Environment(AppPreferences.self) private var preferences
     @Environment(\.layoutDirection) private var direction
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var deletion = LanguageDeletion()
     @State private var isAdding = false
 
@@ -109,8 +110,8 @@ struct LanguageSections: View {
                 if let notice = deletion.notice { StatusLine(text: notice, tone: .warning) }
                 if !settings.languages.isEmpty {
                     Text(direction == .rightToLeft
-                        ? "Tap a language to change its model. Swipe right to delete."
-                        : "Tap a language to change its model. Swipe left to delete.")
+                        ? "Tap a language for its model. Swipe right to delete."
+                        : "Tap a language for its model. Swipe left to delete.")
                 }
                 ForEach(facts, id: \.self) { Text(verbatim: $0) }
             }
@@ -137,6 +138,9 @@ struct LanguageSections: View {
         .deletionQuestion(deletion, for: language, context)
     }
 
+    /// The value says it to VoiceOver.
+    private var usual: some View { Text("Usual").foregroundStyle(AvaTheme.secondary).accessibilityHidden(true) }
+
     private func label(_ language: String, isUsual: Bool) -> some View {
         var table = preferences.table
         // A draft has choices of its own.
@@ -148,6 +152,7 @@ struct LanguageSections: View {
         return HStack(spacing: AvaTheme.gap) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: LanguageNames.name(language)).foregroundStyle(AvaTheme.ink)
+                if isUsual, typeSize.isAccessibilitySize { usual }
                 Group {
                     if let line {
                         Text(verbatim: line)
@@ -161,8 +166,7 @@ struct LanguageSections: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: AvaTheme.gap)
-            // The value says it to VoiceOver.
-            if isUsual { Text("Usual").foregroundStyle(AvaTheme.secondary).accessibilityHidden(true) }
+            if isUsual, !typeSize.isAccessibilitySize { usual }
         }
         .frame(minHeight: AvaTheme.target)
     }

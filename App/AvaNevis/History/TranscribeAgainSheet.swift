@@ -26,7 +26,9 @@ private struct TranscribeAgainDetents: ViewModifier {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     func body(content: Content) -> some View {
-        content.presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
+        content
+            .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
+            .presentationBackground(AvaTheme.background)
     }
 }
 
@@ -102,7 +104,7 @@ private struct TranscribeAgainForm: View {
         let row = TranscribeAgainRow(availability: model.availability(of: engine), state: state, isSelected: isSelected)
         return Button {
             switch row {
-            case .inUse, .onDevice: model.choose(engine)
+            case .selected, .onDevice: model.choose(engine)
             case .download, .setup: setUp(engine)
             case .checking, .unavailable: break
             }
@@ -113,7 +115,7 @@ private struct TranscribeAgainForm: View {
             .contentShape(.rect)
         }
         .disabled(row == .checking || isUnavailable(row))
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityAddTraits(row == .selected ? .isSelected : [])
     }
 
     private func isTall(_ row: TranscribeAgainRow) -> Bool {
@@ -137,16 +139,14 @@ private struct TranscribeAgainForm: View {
     @ViewBuilder private func status(_ row: TranscribeAgainRow, bytes: Int64?) -> some View {
         switch row {
         case .checking: ChoiceStatusLine(status: .checking)
-        case .inUse: ChoiceStatusLine(status: .chosen)
+        case .selected: MarkLine.selected
         case .onDevice: ChoiceStatusLine(status: .ready)
-        case .download(let isNeeded):
-            let words = isNeeded ? String(localized: "Download needed") : String(localized: "Download")
-            let text = bytes.map { words + " · " + ModelSetupPresentation.bytes($0) } ?? words
-            if isNeeded {
-                MarkLine(symbol: "arrow.down", text: text)
-            } else {
-                MarkLine(symbol: "arrow.down.circle", text: text, symbolColor: AvaTheme.accent, textColor: AvaTheme.accent)
-            }
+        case .download:
+            let words = String(localized: "Download")
+            MarkLine(
+                symbol: "arrow.down.circle", text: bytes.map { words + " · " + ModelSetupPresentation.bytes($0) } ?? words,
+                symbolColor: AvaTheme.accent, textColor: AvaTheme.accent
+            )
         case .setup(let state): ModelStatus(state: state)
         case .unavailable(let reason):
             StatusLine(text: reason ?? String(localized: "Not available on this \(HistoryText.device)"), tone: .warning)
@@ -154,11 +154,11 @@ private struct TranscribeAgainForm: View {
     }
 
     private var buttons: some View {
-        VStack(spacing: AvaTheme.groupGap) {
-            if let engine = model.onlyMissing, let asset = model.asset(of: engine) {
-                SetUpButton(name: LanguageNames.asset(asset, languages: model.pick?.language.map { [$0] } ?? [])) {
-                    setUp(engine)
-                }
+        VStack(spacing: AvaTheme.gap) {
+            if hasTranscript {
+                // In sight whatever the list above is scrolled to. True with and without hand-made
+                // changes: with them, the next question offers to keep the old one.
+                Text("Replaces the current transcript once saved.").font(.footnote).foregroundStyle(AvaTheme.secondary)
             }
             Button(hasTranscript ? "Transcribe again" : "Transcribe") {
                 Task { await model.start(actions) }
@@ -181,10 +181,7 @@ private struct TranscribeAgainForm: View {
                 notes.append(LanguageNames.weak)
             }
         }
-        if hasTranscript {
-            // True with and without hand-made changes: with them, the next question offers to keep the old one.
-            notes.append(String(localized: "Replaces the current transcript once saved. Audio is transcribed on this \(device) and stays here."))
-        } else if recording.audioOnly {
+        if !hasTranscript, recording.audioOnly {
             notes.append(String(localized: "Saved as audio only. Audio is transcribed on this \(device) and stays here."))
         } else {
             notes.append(String(localized: "Audio is transcribed on this \(device) and stays here."))

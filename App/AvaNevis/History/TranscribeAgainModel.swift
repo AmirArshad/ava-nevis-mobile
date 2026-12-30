@@ -4,11 +4,10 @@ import Observation
 /// What a model's row in the sheet says.
 enum TranscribeAgainRow: Hashable {
     case checking
-    /// Selected and usable.
-    case inUse
+    /// Usable, and taken for this run.
+    case selected
     case onDevice
-    /// `isNeeded`: it is the selected one.
-    case download(isNeeded: Bool)
+    case download
     /// On its way, out of date or failed.
     case setup(ModelSetupState)
     case unavailable(String?)
@@ -16,10 +15,10 @@ enum TranscribeAgainRow: Hashable {
     init(availability: EngineAvailability?, state: ModelSetupState?, isSelected: Bool) {
         self = switch availability {
         case nil: .checking
-        case .ready: isSelected ? .inUse : .onDevice
+        case .ready: isSelected ? .selected : .onDevice
         case .needsSetup:
             switch state {
-            case nil, .notInstalled: .download(isNeeded: isSelected)
+            case nil, .notInstalled: .download
             // The answer is older than the state: it is asked again.
             case .ready: .checking
             case let state?: .setup(state)
@@ -106,12 +105,6 @@ final class TranscribeAgainModel {
     func availability(of engine: EngineID) -> EngineAvailability? { request(of: engine).flatMap { answers[$0] } }
 
     var canStart: Bool { !isStarting && selected.flatMap(availability(of:)) == .ready }
-
-    /// The only model for the language, when it is not there: its set-up stands at the bottom too.
-    var onlyMissing: EngineID? {
-        let engines = engines
-        return engines.count == 1 && availability(of: engines[0]) == .needsSetup ? engines[0] : nil
-    }
 
     func choose(_ pick: LanguagePick) {
         isChosen = true

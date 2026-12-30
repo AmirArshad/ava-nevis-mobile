@@ -25,19 +25,27 @@ final class LanguageDeletion {
 
         private var isPack: Bool { if case .appleSpeech = asset { true } else { false } }
 
-        private var model: String { LanguageDeletion.name(asset) }
-
-        var title: String { String(localized: "Delete \(model) for \(LanguageNames.name(language)) too?") }
+        var title: String {
+            isPack
+                ? String(localized: "Remove the \(LanguageNames.name(language)) language pack too?")
+                : String(localized: "Remove \(LanguageDeletion.name(asset)) too?")
+        }
 
         var message: String {
             isPack
-                ? String(localized: "No other language needs this pack. Size unavailable. The system deletes it once no other app needs it. Your recordings and transcripts will stay.")
-                : String(localized: "No other language needs this model. Your recordings and transcripts will stay.")
+                ? String(localized: "No other language needs this language pack. Apple doesn’t report its size. The system removes it once no other app needs it. Recordings and transcripts stay.")
+                : String(localized: "No other language needs this model. Recordings and transcripts stay.")
         }
 
         var both: String {
-            guard let bytes else { return String(localized: "Delete language and model") }
-            return String(localized: "Delete language and model (\(ImportWording.size(bytes)))")
+            guard let bytes else {
+                return isPack ? String(localized: "Delete language, remove pack") : String(localized: "Delete language, remove model")
+            }
+            return String(localized: "Delete language, remove model (\(ImportWording.size(bytes)))")
+        }
+
+        var keep: String {
+            isPack ? String(localized: "Delete language, keep pack") : String(localized: "Delete language, keep model")
         }
     }
 
@@ -86,7 +94,7 @@ final class LanguageDeletion {
             question = await ask(asked.language, now, context)
             return
         } else if await AssetUse.isInstalled(asked.asset, services: context.services, speech: speech) {
-            notice = String(localized: "\(Self.name(asked.asset)) is needed again. Nothing was deleted.")
+            notice = String(localized: "\(Self.name(asked.asset)) is needed again. The language was kept.")
             return
         }
         remove(asked.language, context)
@@ -119,7 +127,7 @@ final class LanguageDeletion {
             )
             await setup.perform(.remove)
             if await context.services.models.state(of: model) == .notInstalled { return nil }
-            return nothingDeleted(setup.notice ?? String(localized: "The model couldn’t be removed."))
+            return languageKept(setup.notice ?? String(localized: "The model couldn’t be removed."))
         }
         guard case .appleSpeech(let language) = asset else { return nil }
         let watch = ReleaseWatch(context.dependencies.speech)
@@ -129,10 +137,10 @@ final class LanguageDeletion {
         for await hasLoaded in Observations({ pack.hasLoaded }) where hasLoaded { break }
         await pack.perform(.release)
         if await watch.hasReleased { return nil }
-        return nothingDeleted(pack.notice ?? String(localized: "The language pack couldn’t be removed."))
+        return languageKept(pack.notice ?? String(localized: "The language pack couldn’t be removed."))
     }
 
-    private func nothingDeleted(_ why: String) -> String { why + " " + String(localized: "Nothing was deleted.") }
+    private func languageKept(_ why: String) -> String { why + " " + String(localized: "The language was kept.") }
 }
 
 /// Tells whether the release that was asked for reached the system: its guard can hold it back.
@@ -166,7 +174,7 @@ extension View {
             titleVisibility: .visible, presenting: asked
         ) { question in
             Button(question.both, role: .destructive) { Task { await deletion.deleteBoth(question, context) } }
-            Button("Delete language, keep model") { deletion.keepModel(question, context) }
+            Button(question.keep) { deletion.keepModel(question, context) }
             Button("Cancel", role: .cancel) { deletion.cancel() }
         } message: { question in
             Text(question.message)

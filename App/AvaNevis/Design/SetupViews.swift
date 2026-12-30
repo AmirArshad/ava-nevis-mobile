@@ -139,6 +139,11 @@ struct MarkLine: View {
         MarkLine(symbol: "checkmark", text: String(localized: "In use"), symbolColor: AvaTheme.accent, textColor: AvaTheme.ink)
     }
 
+    /// For one run. What Settings use is `inUse`.
+    static var selected: MarkLine {
+        MarkLine(symbol: "checkmark", text: String(localized: "Selected"), symbolColor: AvaTheme.accent, textColor: AvaTheme.ink)
+    }
+
     /// - Parameter spoken: for a list that knows whether it is in use.
     static func onDevice(spoken: String) -> MarkLine {
         MarkLine(

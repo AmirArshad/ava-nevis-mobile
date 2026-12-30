@@ -62,16 +62,19 @@ private struct SummaryModelList: View {
 
     @ViewBuilder private var apple: some View {
         let status = ChoiceStatus.apple(isKnown: isAppleKnown, problem: appleProblem, isChosen: preferences.summaryWriter == .apple)
-        Button { ModelChoices.choose(.apple, preferences) } label: {
-            ModelRow(name: SummaryModels.name(.apple), detail: SummaryModels.detail(.apple)) {
-                if let status { ChoiceStatusLine(status: status) }
-            }
-        }
-        .disabled(!isAppleKnown || appleProblem != nil)
-        .accessibilityAddTraits(status == .chosen ? .isSelected : [])
         if let appleProblem, let reason = SummaryWording.unavailable(appleProblem) {
-            StatusLine(text: reason, tone: .warning)
+            ModelRow(name: SummaryModels.name(.apple), isTall: true) {
+                StatusLine(text: reason, tone: .warning).font(AvaTheme.metadata)
+            }
             if appleProblem == .turnedOff { SettingsButton() }
+        } else {
+            Button { ModelChoices.choose(.apple, preferences) } label: {
+                ModelRow(name: SummaryModels.name(.apple), detail: SummaryModels.detail(.apple)) {
+                    if let status { ChoiceStatusLine(status: status) }
+                }
+            }
+            .disabled(!isAppleKnown || appleProblem != nil)
+            .accessibilityAddTraits(status == .chosen ? .isSelected : [])
         }
     }
 }

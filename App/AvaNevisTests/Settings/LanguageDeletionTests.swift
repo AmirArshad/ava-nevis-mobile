@@ -75,7 +75,7 @@ import Testing
         await store.setRemoveError(error)
         await deletion.deleteBoth(try #require(deletion.question), context(script))
         #expect(script.preferences.languages.languages == ["fa", "tr"])
-        #expect(deletion.notice?.contains("Nothing was deleted") == true)
+        #expect(deletion.notice?.contains("The language was kept") == true)
         #expect(await store.removed.isEmpty)
     }
 
@@ -87,7 +87,7 @@ import Testing
         script.preferences.lateLanguages = ["session": TranscriptionRequest(engine: .tinyASR, language: "fa")]
         await deletion.deleteBoth(question, context(script))
         #expect(script.preferences.languages.languages == ["fa", "tr"])
-        #expect(deletion.notice?.contains("Nothing was deleted") == true)
+        #expect(deletion.notice?.contains("The language was kept") == true)
         #expect(await store.removeCalls == 0)
     }
 
@@ -118,10 +118,10 @@ import Testing
 
     @Test func theQuestionNamesTheModelTheLanguageAndTheSize() {
         let question = LanguageDeletion.Question(language: "fa", asset: .tinyASR(persian), bytes: 37_800_000)
-        #expect(question.title == "Delete TinyASR for \(LanguageNames.name("fa")) too?")
-        #expect(question.both == "Delete language and model (\(ImportWording.size(37_800_000)))")
+        #expect(question.title == "Remove TinyASR too?")
+        #expect(question.both == "Delete language, remove model (\(ImportWording.size(37_800_000)))")
         let apple = LanguageDeletion.Question(language: "ja-JP", asset: .appleSpeech("ja-JP"), bytes: nil)
-        #expect(apple.both == "Delete language and model")
-        #expect(apple.message.contains("Size unavailable"))
+        #expect(apple.both == "Delete language, remove pack")
+        #expect(apple.message.contains("Apple doesn’t report its size"))
     }
 }

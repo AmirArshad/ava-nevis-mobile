@@ -411,27 +411,15 @@ private let audioOnly = sample("a", status: .failed(code: TranscriptionStatus.au
         #expect(await started(model, closing: true).isEmpty)
     }
 
-    @Test func theOnlyModelThatIsMissingIsSetUpFromTheBottom() async {
-        await jobs.set(.needsSetup, of: .tinyASR)
-        await jobs.set(.needsSetup, of: .appleSpeech)
-        let model = model()
-        model.choose(.language("fa"))
-        await model.check()
-        #expect(model.onlyMissing == .tinyASR)
-        model.choose(.language("fr"))
-        await model.check()
-        #expect(model.onlyMissing == nil)
-    }
-
     @Test func whatARowSays() {
         func row(_ availability: EngineAvailability?, _ state: ModelSetupState? = nil, selected: Bool = false) -> TranscribeAgainRow {
             TranscribeAgainRow(availability: availability, state: state, isSelected: selected)
         }
         #expect(row(nil) == .checking)
-        #expect(row(.ready, selected: true) == .inUse)
+        #expect(row(.ready, selected: true) == .selected)
         #expect(row(.ready) == .onDevice)
-        #expect(row(.needsSetup, .notInstalled) == .download(isNeeded: false))
-        #expect(row(.needsSetup, nil, selected: true) == .download(isNeeded: true))
+        #expect(row(.needsSetup, .notInstalled) == .download)
+        #expect(row(.needsSetup, nil, selected: true) == .download)
         let failed = ModelSetupState.failed(code: "X", message: "No")
         for state in [.verifying, .updateRequired, failed] { #expect(row(.needsSetup, state, selected: true) == .setup(state)) }
         #expect(row(.unsupportedDevice(reason: "Too old.")) == .unavailable("Too old."))
