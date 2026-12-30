@@ -85,16 +85,16 @@ final class QueueModel {
             apply(state, of: model)
         }
         apply(await work.snapshot())
-        await readNames(again: true)
+        await readAllNames()
         isLoaded = true
         await withTaskGroup(of: Void.self) { group in
             group.addTask {
                 for await next in snapshots {
                     await self.apply(next)
-                    await self.readNames(again: false)
+                    await self.readNewNames()
                 }
             }
-            group.addTask { for await _ in changes { await self.readNames(again: true) } }
+            group.addTask { for await change in changes { await self.apply(change) } }
             for model in listed {
                 group.addTask {
                     for await state in await self.models.stateStream(of: model.id) { await self.apply(state, of: model) }
@@ -126,11 +126,31 @@ final class QueueModel {
         if let question, ask(question) == nil { self.question = nil }
     }
 
-    /// - Parameter again: also those that are known, since a name can change.
-    private func readNames(again: Bool) async {
-        for id in Set(snapshot.jobs.map(\.recordingID)) where again || names[id] == nil {
-            if let recording = try? await library.recording(id) { names[id] = recording.title }
+    /// A name is read again only for the recording that changed.
+    private func apply(_ change: LibraryChange) async {
+        switch change {
+        case .added(let id), .updated(let id):
+            // Without a job the old name is only forgotten, and read when a job comes.
+            if snapshot.jobs.contains(where: { $0.recordingID == id }) { await readName(id) } else { names[id] = nil }
+        case .reloaded: await readAllNames()
+        // A job whose recording has gone keeps its name, and goes with it.
+        case .deleted, .recentlyDeletedChanged: break
         }
+    }
+
+    /// For when any name may have changed unheard.
+    private func readAllNames() async {
+        let withJobs = Set(snapshot.jobs.map(\.recordingID))
+        names = names.filter { withJobs.contains($0.key) }
+        for id in withJobs { await readName(id) }
+    }
+
+    private func readNewNames() async {
+        for id in Set(snapshot.jobs.map(\.recordingID)) where names[id] == nil { await readName(id) }
+    }
+
+    private func readName(_ id: RecordingID) async {
+        if let recording = try? await library.recording(id) { names[id] = recording.title }
     }
 
     // MARK: - What there is

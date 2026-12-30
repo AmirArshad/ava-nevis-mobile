@@ -168,6 +168,43 @@ private let halfway = ModelSetupState.downloading(receivedBytes: 84_000_000, tot
         #expect(model.row == nil)
     }
 
+    @Test func aChangeInTheLibraryReadsOnlyTheNameThatChanged() async {
+        let first = RecordingID("a"), second = RecordingID("b"), other = RecordingID("c")
+        var jobs = [Scene.job(1, .transcription, .waiting(.turn)), Scene.job(2, .summary, .waiting(.turn))]
+        jobs[0].recordingID = first
+        jobs[1].recordingID = second
+        let work = ScriptedWorkQueue(WorkSnapshot(jobs: jobs))
+        let library = LibraryDouble([sample("a", title: "Garden"), sample("b", title: "Kitchen"), sample("c", title: "Old")])
+        let model = QueueModel(work: work, models: ScriptedModelStore(), library: library, device: "iPhone")
+        let task = Task { await model.run() }
+        defer { task.cancel() }
+        #expect(await eventually { model.isLoaded })
+        func reads(_ id: RecordingID) async -> Int { await library.readOne.count { $0 == id } }
+        #expect(await reads(first) == 1)
+
+        await library.set(items: [sample("a", title: "Yard"), sample("b", title: "Kitchen"), sample("c", title: "Old")])
+        await library.send(.recentlyDeletedChanged)
+        await library.send(.deleted(other))
+        await library.send(.updated(other))
+        await library.send(.updated(first))
+        #expect(await eventually { model.names[first] == "Yard" })
+        #expect(await reads(first) == 2)
+        #expect(await reads(second) == 1)
+        #expect(await reads(other) == 0)
+
+        await library.send(.reloaded)
+        #expect(await eventually { await reads(second) == 2 })
+
+        // A recording renamed while it had no job has its new name when a job comes back.
+        await work.show(WorkSnapshot(jobs: [jobs[0]]))
+        #expect(await eventually { model.snapshot.jobs.count == 1 })
+        await library.set(items: [sample("a", title: "Yard"), sample("b", title: "Attic")])
+        await library.send(.updated(second))
+        #expect(await eventually { model.names[second] == nil })
+        await work.show(WorkSnapshot(jobs: jobs))
+        #expect(await eventually { model.names[second] == "Attic" })
+    }
+
     @Test func itFollowsTheOrderTheModelsAndTheNames() async {
         let work = ScriptedWorkQueue(.one)
         let library = LibraryDouble([sample("20261230_120001", title: "Garden")])

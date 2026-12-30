@@ -121,7 +121,10 @@ actor LibraryDouble: RecordingLibrary {
         }
         return try answer.get()
     }
+    /// Every recording asked for by itself, in order.
+    private(set) var readOne: [RecordingID] = []
     func recording(_ id: RecordingID) async throws -> Recording? {
+        readOne.append(id)
         try check()
         let answer = items.first { $0.id == id }
         if let hold = recordingHold {
