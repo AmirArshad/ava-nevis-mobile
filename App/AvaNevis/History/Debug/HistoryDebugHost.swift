@@ -144,7 +144,7 @@ struct HistoryDebugHost: View {
 
     @ViewBuilder private func screen(_ fixture: HistoryFixture) -> some View {
         if let summary {
-            HistoryScreen(selection: (summary == .summaryfa ? fixture.persian : fixture.garden).map { HistorySelection($0) })
+            HistoryScreen(selection: (summary.isPersian ? fixture.persian : fixture.garden).map { HistorySelection($0) })
         } else if speakers != nil {
             HistoryScreen(selection: fixture.garden.map { HistorySelection($0) })
         } else { page(fixture) }
@@ -335,6 +335,10 @@ struct HistoryFixture {
             TranscriptSegment(start: 22, end: 30, text: "پس از ناهار درباره‌ی بودجه و زمان‌بندی نسخه‌ی iPhone صحبت می‌کنیم و بعد تصمیم می‌گیریم."),
         ], language: "fa", duration: 30, engineRun: run), for: persian)
         fixture.persian = persian
+        if let tag = summary?.tag, let id = summary?.isPersian == true ? fixture.persian : garden {
+            try await library.setTag(tag, for: id)
+            fixture.gardenRecording = try await library.recording(garden)
+        }
         if tags {
             try await library.setTag("interview", for: garden)
             try await library.setTag("meeting", for: persian)

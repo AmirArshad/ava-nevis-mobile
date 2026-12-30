@@ -12,6 +12,9 @@ actor SummaryFixture: SummaryLibrary, SummaryService {
         case summarypreparing, summaryrunning, summarybusy, summaryrecording, summarypaused, summarysaving, summaryfailed
         case summaryold, summarydesktop, summaryboth, summaryunread, summaryfa
         case summarydelete, summarybeside, summaryagain
+        /// Formats: none yet and a tag, a tag to open "Summarise as…" on, a meeting's five parts, a tag
+        /// that changed since, the question then, and a Persian meeting.
+        case summarytagged, summarymenu, summarymeeting, summaryretagged, summaryretaggedagain, summaryfameeting
         /// Apple's model declined: one or two downloaded models ready.
         case summaryrefused, summaryrefusedtwo
         /// A downloaded model is chosen: ready, or gone.
@@ -22,6 +25,17 @@ actor SummaryFixture: SummaryLibrary, SummaryService {
             case .summaryrefused, .summarydownloaded: [ModelCatalogue.summaryGemma]
             case .summaryrefusedtwo: ModelCatalogue.summaryModels
             default: []
+            }
+        }
+        /// Shown on the Persian recording.
+        var isPersian: Bool { self == .summaryfa || self == .summaryfameeting }
+        /// The recording's.
+        var tag: String? {
+            switch self {
+            case .summarytagged, .summaryretagged, .summaryretaggedagain: "interview"
+            case .summarymenu: "lecture"
+            case .summarymeeting, .summaryfameeting: "meeting"
+            default: nil
             }
         }
         var writer: SummaryWriter {
@@ -41,14 +55,21 @@ actor SummaryFixture: SummaryLibrary, SummaryService {
         let own = RecordingSummary(
             id: SummaryID("own"), text: Self.garden, model: "Apple on-device model", device: device, madeAt: .now.addingTimeInterval(-600),
             isOutdated: state == .summaryold, missing: state == .summary ? [SummaryRange(start: 26, end: 33), SummaryRange(start: 52, end: 61)] : [],
-            languageIsUnsure: false
+            languageIsUnsure: false, format: .other
         )
+        var minutes = own
+        minutes.text = Self.fullMeeting
+        minutes.format = .meeting
         var desktop = RecordingSummary(
             id: SummaryID("desktop"), text: Self.meeting, model: "Gemma 4 E4B", device: nil, madeAt: .now.addingTimeInterval(-86_400),
-            isOutdated: false, missing: [], languageIsUnsure: false
+            isOutdated: false, missing: [], languageIsUnsure: false, format: .meeting
         )
         switch state {
         case .summary, .summaryold, .summarydelete, .summaryagain, .summaryfailed: kept = [own]
+        case .summarymeeting, .summaryretagged, .summaryretaggedagain: kept = [minutes]
+        case .summaryfameeting:
+            minutes.text = Self.persianMeeting
+            kept = [minutes]
         case .summarydesktop, .summarybeside: kept = [desktop]
         case .summaryboth: kept = [own, desktop]
         case .summaryunread:
@@ -56,6 +77,7 @@ actor SummaryFixture: SummaryLibrary, SummaryService {
             kept = [desktop]
         case .summaryfa:
             desktop.text = Self.persian
+            desktop.format = .other
             kept = [desktop]
         default: kept = []
         }
@@ -76,6 +98,7 @@ actor SummaryFixture: SummaryLibrary, SummaryService {
         case .summarydelete: summary.map { .delete($0) }
         case .summarybeside: .makeBeside
         case .summaryagain: .makeAgain
+        case .summaryretaggedagain: .makeInFormat(.interview, replacing: .meeting)
         default: nil
         }
     }
@@ -142,6 +165,23 @@ actor SummaryFixture: SummaryLibrary, SummaryService {
             SummarySection(key: "topics", items: [SummaryItem(title: "Open garden", text: "It is on the first Sunday in June.", times: [9, 33])]),
             SummarySection(key: "decisions", items: [SummaryItem(text: "No entrance fee.", note: "The box for donations stays.", times: [26])]),
             SummarySection(key: "action_items", items: [SummaryItem(text: "Print the signs.", owner: "Robin", due: "Friday")]),
+        ]
+    )
+
+    private static let fullMeeting = SummaryText(
+        overview: meeting.overview,
+        sections: meeting.sections + [
+            SummarySection(key: "risks", items: [SummaryItem(text: "Rain would move it indoors.")]),
+            SummarySection(key: SummarySection.openQuestions, items: [SummaryItem(text: "Who brings the chairs?", times: [41])]),
+        ]
+    )
+
+    private static let persianMeeting = SummaryText(
+        overview: "درباره‌ی زمان جلسه‌ی بعد و نسخه‌ی iPhone صحبت شد.",
+        sections: [
+            SummarySection(key: "topics", items: [SummaryItem(title: "زمان‌بندی", text: "جلسه‌ی بعد ساعت ۱۰ است.", times: [0])]),
+            SummarySection(key: "decisions", items: [SummaryItem(text: "نسخه‌ی iPhone اول منتشر می‌شود.", times: [7])]),
+            SummarySection(key: "action_items", items: [SummaryItem(text: "بودجه را بفرستید.", owner: "سارا", due: "دوشنبه", times: [22])]),
         ]
     )
 
