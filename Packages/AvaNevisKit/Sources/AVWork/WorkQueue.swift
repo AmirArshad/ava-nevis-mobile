@@ -192,6 +192,9 @@ public actor WorkQueue: WorkDesk {
                 try? store.setAside(id)
             }
         }
+        // The app ended between a job's file and its pieces.
+        let known = Set(contents.entries.map(\.id) + contents.newer + contents.damaged)
+        for id in contents.pieces where !known.contains(id) { try? store.removePieces(of: id) }
         hasSetAside = store.hasSetAside
         isRead = true
         for job in saved.sorted(by: { $0.sequence < $1.sequence }) { join(job) }
@@ -427,6 +430,15 @@ public actor WorkQueue: WorkDesk {
     }
 
     public func isRunning(_ id: WorkJobID, fraction: Double?) async { await report(id, .running(fraction: fraction)) }
+
+    public func pieces(of id: WorkJobID) -> Data? { entries[id] == nil ? nil : store.pieces(of: id) }
+
+    public func savePieces(_ pieces: Data, of id: WorkJobID) -> Bool {
+        // Of a job that is over they would stay for ever.
+        guard running?.id == id, let entry = entries[id], entry.failure == nil else { return false }
+        do { try store.write(pieces: pieces, of: id) } catch { return false }
+        return true
+    }
 
     public func savedPiece(of id: WorkJobID, fraction: Double?) async {
         guard running?.id == id else { return }

@@ -73,6 +73,8 @@ actor DownloadedSummaryModel: SummaryModel {
         self.engine = engine
     }
 
+    func revision() async -> String { await files.models().first { $0.id == profile.id }?.revision ?? "" }
+
     func availability() async -> SummaryAvailability {
         // No download would help such a device, so this comes first.
         guard fit == .fits else { return .tooLittleMemory }
@@ -180,7 +182,7 @@ actor DownloadedSummaryModel: SummaryModel {
         return ([root, #"s ::= " "?"#] + rules).joined(separator: "\n") + strings
     }
 
-    private static let overviewGrammar = #"root ::= "{\"summary\":" " "? string "}""# + strings
+    static let overviewGrammar = #"root ::= "{\"summary\":" " "? string "}""# + strings
 
     private enum Value: Decodable {
         case text(String), entries([[String: String]])

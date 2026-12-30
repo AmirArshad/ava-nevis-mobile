@@ -537,8 +537,8 @@ import Testing
         #expect(await failures.value == 0)
     }
 
-    /// Pieces are only in memory, so an app that ends in the second one every time never gets on.
-    @Test func aSummaryAtWhichTheAppEndsAgainAndAgainIsGivenUp() async throws {
+    /// The app ends while the model works on a piece, again and again. `free` pieces are finished each time.
+    @Test(arguments: [0, 1]) func anAppThatEndsInTheMiddleOfASummary(free: Int) async throws {
         let root = folder()
         defer { try? FileManager.default.removeItem(at: root) }
         var app = try await App(root, isAutomatic: false)
@@ -547,22 +547,33 @@ import Testing
         await app.summarise(id)
         var folders: [URL] = [root]
         defer { for folder in folders { try? FileManager.default.removeItem(at: folder) } }
-        for _ in 0..<5 {
+        func restart(_ prepare: @escaping @Sendable (App) async -> Void = { _ in }) async throws {
             // The one before stays where it is, as if the system had ended it there.
             let next = folder()
             try FileManager.default.copyItem(at: folders.last!, to: next)
             folders.append(next)
-            app = try await App(next, isAutomatic: false, prepare: { await $0.writer.set { $0.free = 1 } })
-            try await eventually("the second piece runs") { await app.writer.pieces.count == 2 }
+            app = try await App(next, isAutomatic: false, prepare: prepare)
         }
-        let last = folder()
-        try FileManager.default.copyItem(at: folders.last!, to: last)
-        folders.append(last)
-        app = try await App(last, isAutomatic: false)
-        try await eventually("it is given up") { if case .failed? = await app.summaries.jobState(for: id) { true } else { false } }
-        #expect(await app.writer.pieces.isEmpty)
-        guard case .failed(let failure)? = await app.job(.summary, id)?.state else { return }
-        #expect(failure.code == "REPEATEDLY_INTERRUPTED")
+        var finished: [String] = []
+        for _ in 0..<(free == 0 ? 5 : 2) {
+            try await restart { await $0.writer.set { $0.free = free } }
+            try await eventually("a piece runs that does not end") { await app.writer.pieces.count == free + 1 }
+            finished += await app.writer.pieces.prefix(free)
+        }
+        try await restart()
+        if free == 0 {
+            try await eventually("it is given up") { if case .failed? = await app.summaries.jobState(for: id) { true } else { false } }
+            #expect(await app.writer.pieces.isEmpty)
+            guard case .failed(let failure)? = await app.job(.summary, id)?.state else { return }
+            #expect(failure.code == "REPEATEDLY_INTERRUPTED")
+        } else {
+            // Each start got on by a piece, and none was made twice.
+            try await app.isDone()
+            finished += await app.writer.pieces
+            #expect(finished.count == Set(finished).count && finished.count == 3)
+            #expect(try await app.library.summaries(for: id).count == 1)
+            #expect(app.orderFiles.isEmpty)
+        }
     }
 
     // MARK: Any moment, any order

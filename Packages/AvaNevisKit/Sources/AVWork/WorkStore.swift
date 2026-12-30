@@ -82,6 +82,8 @@ struct WorkStore: Sendable {
         var damaged: [WorkJobID] = []
         /// Written by a later version of the app. Never touched.
         var newer: [WorkJobID] = []
+        /// The jobs with finished pieces.
+        var pieces: [WorkJobID] = []
     }
 
     let root: URL
@@ -96,10 +98,17 @@ struct WorkStore: Sendable {
 
     private func file(_ id: WorkJobID) -> URL { root.appendingPathComponent("\(id.rawValue.uuidString).json") }
 
+    private static let piecesEnding = ".pieces.json"
+    private func piecesFile(_ id: WorkJobID) -> URL { root.appendingPathComponent(id.rawValue.uuidString + Self.piecesEnding) }
+
     /// Everything, or nothing when one file cannot be read. Changes nothing.
     func read() throws(NoAccess) -> Contents {
         var contents = Contents()
         for name in try DurableFile.names(in: root) ?? [] {
+            if name.hasSuffix(Self.piecesEnding), let id = UUID(uuidString: String(name.dropLast(Self.piecesEnding.count))) {
+                contents.pieces.append(WorkJobID(rawValue: id))
+                continue
+            }
             guard name.hasSuffix(".json"), let raw = UUID(uuidString: String(name.dropLast(5))) else { continue }
             let id = WorkJobID(rawValue: raw)
             guard let data = try DurableFile.contents(of: root.appendingPathComponent(name)) else { continue }
@@ -126,10 +135,28 @@ struct WorkStore: Sendable {
         try writeFile(encoder.encode(entry), file(entry.id))
     }
 
+    /// The pieces go after the job: without their job they are removed at the next start, and a job
+    /// that could not be removed still has them.
     func remove(_ id: WorkJobID) throws {
         try removeFile(file(id))
+        try? removePieces(of: id)
         // It is gone for this launch in any case. Only a power cut could bring it back.
         try? DurableFile.syncDirectory(root)
+    }
+
+    /// Only their service knows whether they make sense.
+    func pieces(of id: WorkJobID) -> Data? { try? DurableFile.contents(of: piecesFile(id)) }
+
+    func write(pieces: Data, of id: WorkJobID) throws {
+        try DurableFile.createDirectory(root)
+        try writeFile(pieces, piecesFile(id))
+    }
+
+    func removePieces(of id: WorkJobID) throws {
+        let file = piecesFile(id)
+        // Most jobs have none.
+        guard access(file.path, F_OK) == 0 else { return }
+        try removeFile(file)
     }
 
     private var damaged: URL { root.appendingPathComponent("damaged", isDirectory: true) }
@@ -138,6 +165,8 @@ struct WorkStore: Sendable {
     func setAside(_ id: WorkJobID) throws {
         try DurableFile.createDirectory(damaged)
         try move(file(id), to: damaged.appendingPathComponent(file(id).lastPathComponent))
+        // What is left of the job is of no use to anybody.
+        try? removePieces(of: id)
         try DurableFile.syncDirectory(damaged)
         try DurableFile.syncDirectory(root)
     }

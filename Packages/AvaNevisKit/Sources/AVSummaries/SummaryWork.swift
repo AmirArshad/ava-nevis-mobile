@@ -50,6 +50,22 @@ struct SummaryWork: Sendable {
         busyPauses = tuning.busyPauses[...]
     }
 
+    /// What the next steps need. `nil` until the transcript is split.
+    var saved: Saved? {
+        guard let check else { return nil }
+        return Saved(
+            hasQuestionMarks: check.hasQuestionMarks, open: open, done: done, missing: missing, leftOut: leftOut, unmerged: unmerged, facts: facts,
+            overviews: overviews, round: round.map { .init(groups: Array($0.groups), merged: $0.merged) }, result: result
+        )
+    }
+
+    /// Goes on where that one stopped. The work must be the same in everything else.
+    mutating func goOn(from saved: Saved) {
+        check = DraftCheck(format: format, quoteMatch: tuning.quoteMatch, hasQuestionMarks: saved.hasQuestionMarks, language: language)
+        (open, done, missing, leftOut, unmerged, facts) = (saved.open, saved.done, saved.missing, saved.leftOut, saved.unmerged, saved.facts)
+        (overviews, round, result) = (saved.overviews, saved.round.map { ($0.groups[...], $0.merged) }, saved.result)
+    }
+
     /// The piece that comes next, counted from 1, and how many there are by now.
     /// `nil` until the transcript is split.
     var progress: (piece: Int, count: Int)? {

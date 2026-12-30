@@ -65,6 +65,81 @@ import Testing
         #expect(try store.read().damaged.isEmpty)
     }
 
+    // MARK: Finished pieces
+
+    @Test func thePiecesGoWithTheirJob() throws {
+        try store.write(entry)
+        #expect(store.pieces(of: id) == nil)
+        try store.write(pieces: Data("one".utf8), of: id)
+        try store.write(pieces: Data("two".utf8), of: id)
+        try store.write(entry)
+        #expect(store.pieces(of: id) == Data("two".utf8))
+        #expect(try store.read().pieces == [id] && store.read().entries == [entry])
+        try store.remove(id)
+        #expect(world.files.isEmpty)
+    }
+
+    /// The job is still there after a removal that failed, and so is what was done of it.
+    @Test func aJobThatCannotBeRemovedKeepsItsPieces() throws {
+        try store.write(entry)
+        try store.write(pieces: Data("one".utf8), of: id)
+        var refusing = store
+        refusing.removeFile = { _ in throw POSIXError(.EIO) }
+        #expect(throws: POSIXError.self) { try refusing.remove(id) }
+        #expect(store.pieces(of: id) != nil)
+    }
+
+    /// The app ended between the two removals. What a later version of the app wrote is not touched.
+    @Test func piecesWithoutAJobGoAtTheNextStart() async throws {
+        let later = WorkJobID(), waiting = WorkJobID(), a = RecordingID("a")
+        world.add(a)
+        world.change { $0.saved.append(.init(kind: .transcription, recording: a, job: WorkJobID())) }
+        try put(#"{"version":2}"#, "\(later.rawValue.uuidString).json")
+        try store.write(WorkEntry(id: waiting, recordingID: a, kind: .summary, origin: .person, position: 0, asked: entry.asked))
+        for job in [id, later, waiting] { try store.write(pieces: Data("one".utf8), of: job) }
+        try put("{", "notes.pieces.json")
+        let launch = await Launch(world, active: false)
+        #expect(await launch.job(waiting) != nil)
+        #expect(store.pieces(of: id) == nil)
+        #expect(store.pieces(of: later) != nil && store.pieces(of: waiting) != nil && world.files["notes.pieces.json"] != nil)
+    }
+
+    enum End: CaseIterable { case cancelled, dismissed, deleted, done }
+
+    /// They stay with a job that waits or has failed, and are gone with every end of it.
+    @Test(arguments: End.allCases) func theyStayAsLongAsTheJob(_ end: End) async throws {
+        let a = RecordingID("a")
+        world.add(a)
+        world.change { $0.saved.append(.init(kind: .transcription, recording: a, job: WorkJobID())) }
+        let launch = await Launch(world), queue = launch.queue
+        await launch.summary.set { $0.isHeld = true }
+        let job = await queue.add(.summary, for: a, WorkRequest(), origin: .person)
+        try await launch.runs(job)
+        #expect(await queue.savePieces(Data("one".utf8), of: job))
+        #expect(await !queue.savePieces(Data("one".utf8), of: WorkJobID()))
+        if end == .dismissed { await launch.summary.set { $0.failure = WorkFailure(code: "NO", remedy: .retry) } } else {
+            try await queue.pause(job)
+        }
+        await launch.summary.set { $0.isHeld = false }
+        try await eventually("it stopped") { await world.gate.holder == nil }
+        #expect(await queue.pieces(of: job) == Data("one".utf8))
+        // It does not run now.
+        #expect(await !queue.savePieces(Data("two".utf8), of: job))
+
+        switch end {
+        case .cancelled: try await queue.cancel(job)
+        case .dismissed: try await queue.dismiss(job)
+        case .deleted:
+            world.change { $0.recordings = [] }
+            await queue.recordingWasDeleted(a)
+        case .done:
+            try await queue.resume(job)
+            try await launch.isDone()
+        }
+        #expect(world.files.isEmpty)
+        #expect(await queue.pieces(of: job) == nil)
+    }
+
     @Test(arguments: [false, true]) func oneFileWithoutAccessIsNoAnswerAtAll(theFolder: Bool) throws {
         try put(text)
         try put(text, "\(UUID().uuidString).json")

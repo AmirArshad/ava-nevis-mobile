@@ -6,7 +6,7 @@ import Foundation
 /// It is a filter, no proof: a sentence can quote real words and still say something wrong
 /// about them. That is why the screen always says that details may be wrong.
 struct DraftCheck {
-    struct Checked: Hashable, Sendable {
+    struct Checked: Codable, Hashable, Sendable {
         var overview: String
         /// By the key of their part.
         var items: [String: [SummaryItem]] = [:]
@@ -21,10 +21,16 @@ struct DraftCheck {
     let language: String
 
     init(format: SummaryFormat = .other, quoteMatch: Double, passages: [Passage], language: String) {
+        self.init(
+            format: format, quoteMatch: quoteMatch, hasQuestionMarks: passages.contains { QuestionMark.isIn($0.text, language) }, language: language
+        )
+    }
+
+    init(format: SummaryFormat, quoteMatch: Double, hasQuestionMarks: Bool, language: String) {
         form = PieceForm(format)
         self.quoteMatch = quoteMatch
+        self.hasQuestionMarks = hasQuestionMarks
         self.language = language
-        hasQuestionMarks = passages.contains { QuestionMark.isIn($0.text, language) }
     }
 
     private func asks(_ text: String) -> Bool { QuestionMark.isIn(text, language) }

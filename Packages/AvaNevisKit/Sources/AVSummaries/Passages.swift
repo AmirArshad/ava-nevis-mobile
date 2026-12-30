@@ -43,7 +43,7 @@ enum Words {
 }
 
 /// A stretch of speech that is never divided.
-struct Passage: Hashable, Sendable {
+struct Passage: Codable, Hashable, Sendable {
     var start: TimeInterval
     var end: TimeInterval
     var speaker: String?
@@ -76,7 +76,7 @@ struct Passage: Hashable, Sendable {
 }
 
 /// A piece of the transcript that the model gets in one go.
-struct Piece: Hashable, Sendable {
+struct Piece: Codable, Hashable, Sendable {
     var passages: [Passage]
 
     var range: SummaryRange {

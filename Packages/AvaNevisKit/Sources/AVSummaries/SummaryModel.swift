@@ -48,6 +48,8 @@ protocol SummaryModel: Sendable {
     var name: String { get }
     /// `nil`: the system's own model.
     var id: ModelID? { get }
+    /// Another one can write in another way.
+    func revision() async -> String
     /// `ready`, or why the model cannot be used on this device at all.
     func availability() async -> SummaryAvailability
     /// Whether a job could run with it. A device that can never run it is `ready`: the job then
@@ -79,6 +81,8 @@ protocol SummaryModel: Sendable {
 /// The system keeps its own model and takes care of its memory.
 extension SummaryModel {
     var id: ModelID? { nil }
+    /// Its own model comes with the system.
+    func revision() async -> String { ProcessInfo.processInfo.operatingSystemVersionString }
     func readiness() async -> WorkReadiness { await availability().missing(id) ?? .ready }
     func changes() async -> AsyncStream<WorkReadiness> { AsyncStream { $0.finish() } }
     var stopsOffScreen: Bool { false }

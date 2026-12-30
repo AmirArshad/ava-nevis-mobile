@@ -253,11 +253,14 @@ struct Order: Sendable {
     let occupier = Occupier()
 
     init(
-        _ service: DeviceSummaries, _ gate: HeavyWorkGate, root: URL? = nil, isActive: Bool = true, isTooHot: @escaping @Sendable () -> Bool = { false }
+        _ service: DeviceSummaries, _ gate: HeavyWorkGate, root: URL? = nil, isActive: Bool = true, isTooHot: @escaping @Sendable () -> Bool = { false },
+        write: (@Sendable (Data, URL) throws -> Void)? = nil
     ) async {
         self.root = root ?? FileManager.default.temporaryDirectory.appending(path: "summaries-\(UUID().uuidString)")
+        var store = WorkStore(root: self.root)
+        if let write { store.writeFile = write }
         queue = WorkQueue(
-            gate: gate, store: WorkStore(root: self.root), recording: { _ in .withTranscript }, isTooHot: isTooHot,
+            gate: gate, store: store, recording: { _ in .withTranscript }, isTooHot: isTooHot,
             sleep: { _ in try await Task.sleep(for: .milliseconds(1)) }
         )
         await queue.connect(service, for: .summary)

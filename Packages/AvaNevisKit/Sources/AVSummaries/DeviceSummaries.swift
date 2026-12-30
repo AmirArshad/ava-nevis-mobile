@@ -5,8 +5,8 @@ import Foundation
 ///
 /// `WorkQueue` keeps the jobs on disk, says when each has its turn and holds the device for it, so
 /// this never runs beside a transcription or a search for speakers. When something else goes first
-/// it frees the model and keeps the pieces it has finished, in memory, for the next turn. A
-/// recording stops the piece in hand at once. Leaving the app lets Apple's model finish it and
+/// it frees the model. The pieces it has finished are on disk, and in memory too for the next
+/// turn, as the disk can be full. A recording stops the piece in hand at once. Leaving the app lets Apple's model finish it and
 /// stops a downloaded one, which cannot work off screen.
 ///
 /// A downloaded model is in memory only during a turn.
@@ -28,12 +28,13 @@ public actor DeviceSummaries: SummaryService, WorkPerformer {
         var departures = 0
     }
 
-    /// What a job has done so far. An end of the app loses it.
+    /// What a job has done so far.
     private struct Begun {
         var writer: Writer
         var source: SummarySource
-        var language: String
-        var format: SummaryFormat
+        var basis: SavedPieces.Basis
+        var language: String { basis.language }
+        var format: SummaryFormat { work.format }
         /// Of the recording when the work began first.
         var tag: String?
         /// The model was asked for a piece of this work.
@@ -41,6 +42,18 @@ public actor DeviceSummaries: SummaryService, WorkPerformer {
         /// Never goes back, also when a piece is split.
         var fraction = 0.0
         var work: SummaryWork
+
+        var saved: Data? {
+            SavedPieces(work, on: basis, speakerNamesHash: source.speakerNamesHash, tag: tag, fraction: fraction)?.data
+        }
+
+        /// Changes nothing when that belongs to other work or makes no sense.
+        mutating func goOn(from data: Data) {
+            guard let saved = SavedPieces(data, for: basis) else { return }
+            source.speakerNamesHash = saved.speakerNamesHash
+            (tag, fraction, wasAsked) = (saved.tag, saved.fraction, true)
+            work.goOn(from: saved.work)
+        }
     }
 
     private enum StepResult: Sendable {
@@ -217,6 +230,8 @@ public actor DeviceSummaries: SummaryService, WorkPerformer {
         var request = job.request
         // What changed while this waited costs nothing to begin with. The rest is counted.
         var isFirstLook = true, wasCounted = false
+        // Read once. What is in memory is never older.
+        var mayBeSaved = begun == nil
 
         while begun?.work.result == nil {
             guard await mayGoOn(lease) else { return .gaveWay(losesProgress: false) }
@@ -249,9 +264,16 @@ public actor DeviceSummaries: SummaryService, WorkPerformer {
                     // It would begin again and again if that could not be kept.
                     if isCounted { return failed(.transcriptChanged, model) }
                 }
-                begun = Begun(writer: writer, source: source, language: language, format: format, tag: begun.map(\.tag) ?? source.tag, work: SummaryWork(
-                    source: source, language: language, format: format, model: model, tuning: writer.tuning, sleep: sleep
-                ))
+                begun = Begun(
+                    writer: writer, source: source,
+                    basis: SavedPieces.Basis(
+                        job: job.id, transcript: source.hash, model: model.id, revision: await model.revision(), format: format.rawValue, language: language
+                    ),
+                    tag: begun.map(\.tag) ?? source.tag,
+                    work: SummaryWork(source: source, language: language, format: format, model: model, tuning: writer.tuning, sleep: sleep)
+                )
+                if mayBeSaved, let data = await desk.pieces(of: job.id) { begun?.goOn(from: data) }
+                mayBeSaved = false
                 // Much can have happened meanwhile.
                 continue
             }
@@ -284,7 +306,13 @@ public actor DeviceSummaries: SummaryService, WorkPerformer {
             case .done(let next):
                 if wasAway, next.troubles > now.work.troubles { continue }
                 begun?.work = next
-                if progress != nil { await desk.finishedPiece(of: job.id, fraction: now.fraction) }
+                guard progress != nil else { continue }
+                // Whether it may go on is asked after this.
+                if let data = begun?.saved, await desk.savePieces(data, of: job.id) {
+                    await desk.savedPiece(of: job.id, fraction: now.fraction)
+                } else {
+                    await desk.finishedPiece(of: job.id, fraction: now.fraction)
+                }
             case .failed(let failure):
                 if wasAway { continue }
                 guard await mayGoOn(lease) else { return .gaveWay(losesProgress: false) }

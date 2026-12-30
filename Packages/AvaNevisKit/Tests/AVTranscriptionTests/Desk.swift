@@ -218,6 +218,8 @@ actor Desk: WorkDesk {
     func add(_ kind: WorkKind, for id: RecordingID, _ request: WorkRequest, origin: WorkOrigin) -> WorkJobID { WorkJobID() }
     func job(_ kind: WorkKind, for id: RecordingID) -> WorkJobID? { order.first { $0.recordingID == id }?.id }
     func request(of id: WorkJobID) -> WorkRequest? { nil }
+    func pieces(of id: WorkJobID) -> Data? { nil }
+    func savePieces(_ pieces: Data, of id: WorkJobID) -> Bool { false }
     func finishedPiece(of id: WorkJobID, fraction: Double?) {}
     func setRequest(_ request: WorkRequest, of id: WorkJobID) {}
     func doNext(_ id: WorkJobID) {}

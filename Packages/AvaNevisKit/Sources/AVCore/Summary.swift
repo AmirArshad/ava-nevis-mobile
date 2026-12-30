@@ -4,7 +4,7 @@ import Foundation
 // `SummaryService`, AVLibrary stores what it makes in the desktop's files.
 
 /// One entry of a part of a summary: a key point, a next step, a question.
-public struct SummaryItem: Hashable, Sendable {
+public struct SummaryItem: Codable, Hashable, Sendable {
     /// A few words. `nil` in parts whose entries are one sentence.
     public var title: String?
     public var text: String
@@ -28,7 +28,7 @@ public struct SummaryItem: Hashable, Sendable {
 
 /// A part of a summary. `key` is the desktop's name of the part (`key_points`,
 /// `next_steps`); a summary the desktop made in another format has other ones.
-public struct SummarySection: Hashable, Identifiable, Sendable {
+public struct SummarySection: Codable, Hashable, Identifiable, Sendable {
     public static let keyPoints = "key_points"
     public static let outcomes = "outcomes_and_takeaways"
     public static let nextSteps = "next_steps"
@@ -44,7 +44,7 @@ public struct SummarySection: Hashable, Identifiable, Sendable {
     }
 }
 
-public struct SummaryText: Hashable, Sendable {
+public struct SummaryText: Codable, Hashable, Sendable {
     public var overview: String
     /// Without the empty ones.
     public var sections: [SummarySection]
@@ -56,7 +56,7 @@ public struct SummaryText: Hashable, Sendable {
 }
 
 /// A stretch of a recording, in seconds.
-public struct SummaryRange: Hashable, Sendable {
+public struct SummaryRange: Codable, Hashable, Sendable {
     public var start: TimeInterval
     public var end: TimeInterval
 
@@ -84,7 +84,7 @@ public struct SummaryDevice: Hashable, Sendable {
 }
 
 /// What a run took, kept with its summary.
-public struct SummaryRunFacts: Hashable, Sendable {
+public struct SummaryRunFacts: Codable, Hashable, Sendable {
     /// Of work, without the time it waited or was paused.
     public var seconds: TimeInterval
     /// How many pieces of the transcript were summarised.
