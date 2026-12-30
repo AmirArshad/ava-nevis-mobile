@@ -75,6 +75,12 @@ struct SummaryWork: Sendable {
         return (min(finished + 1, count), count)
     }
 
+    /// How much is done. Bringing the pieces together counts as one more of them.
+    var fraction: Double {
+        let finished = done.count + leftOut, count = finished + open.count
+        return count == 0 ? 0 : Double(finished) / Double(count > 1 ? count + 1 : count)
+    }
+
     /// How often something went wrong so far.
     var troubles: Int { facts.splits + facts.retries + leftOut + unmerged }
 

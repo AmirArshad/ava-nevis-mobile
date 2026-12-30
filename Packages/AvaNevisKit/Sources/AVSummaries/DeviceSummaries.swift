@@ -287,7 +287,7 @@ public actor DeviceSummaries: SummaryService, WorkPerformer {
             // The first step only splits the transcript.
             let progress = isOpen ? now.work.progress : nil
             if let progress {
-                now.fraction = max(now.fraction, Double(progress.piece - 1) / Double(progress.count))
+                now.fraction = max(now.fraction, now.work.fraction)
                 await mirror.isRunning(job, as: .running(piece: progress.piece, of: progress.count), fraction: now.fraction)
             }
             let departures = turn?.departures
@@ -307,11 +307,14 @@ public actor DeviceSummaries: SummaryService, WorkPerformer {
                 if wasAway, next.troubles > now.work.troubles { continue }
                 begun?.work = next
                 guard progress != nil else { continue }
+                // With the piece that is finished now: a cancel throws it away.
+                let fraction = max(now.fraction, next.fraction)
+                begun?.fraction = fraction
                 // Whether it may go on is asked after this.
                 if let data = begun?.saved, await desk.savePieces(data, of: job.id) {
-                    await desk.savedPiece(of: job.id, fraction: now.fraction)
+                    await desk.savedPiece(of: job.id, fraction: fraction)
                 } else {
-                    await desk.finishedPiece(of: job.id, fraction: now.fraction)
+                    await desk.finishedPiece(of: job.id, fraction: fraction)
                 }
             case .failed(let failure):
                 if wasAway { continue }

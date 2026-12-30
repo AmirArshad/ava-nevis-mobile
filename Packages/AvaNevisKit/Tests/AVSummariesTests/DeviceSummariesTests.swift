@@ -519,6 +519,47 @@ import Testing
         #expect(await library.saved.count == 1)
     }
 
+    /// What a cancel would throw away: every finished piece counts from the moment it is saved.
+    @Test func theProgressCountsThePieceThatWasSaved() async throws {
+        let library = StandInLibrary(speech(360)), (service, order) = await service(library)
+        defer { order.remove() }
+        func saved() async -> Double { await order.queue.snapshot().jobs.first?.savedFraction ?? 0 }
+        await model.hold(true, after: 1)
+        await model.holdMerges(true)
+        await service.start(id)
+        await eventually("The second piece does not run") { await model.pieces.count == 2 }
+        guard case .running(2, let count)? = await service.jobState(for: id) else {
+            Issue.record("It does not say which piece runs")
+            return
+        }
+        let first = await saved()
+        #expect(first > 0 && first <= 1 / Double(count))
+        // Also while it waits.
+        await order.queue.setRecording(true)
+        await eventually("The device is not free") { await gate.holder == nil }
+        #expect(await saved() == first)
+        await order.queue.setRecording(false)
+
+        await model.hold(false)
+        await eventually("It does not merge") { await model.merges.count == 1 }
+        // Everything is summarised, and it is not finished yet.
+        let last = await saved()
+        #expect(last > first && last < 1)
+        await model.holdMerges(false)
+        #expect(await finish(service) == nil)
+    }
+
+    @Test func aSinglePieceCountsToo() async {
+        let library = StandInLibrary(speech(10)), (service, order) = await service(library)
+        defer { order.remove() }
+        await library.holdSaving(true)
+        await service.start(id)
+        await eventually("It is not saved") { await library.isSaving }
+        #expect(await order.queue.snapshot().jobs.first?.savedFraction == 1)
+        await library.holdSaving(false)
+        #expect(await finish(service) == nil)
+    }
+
     @Test func cancelled() async {
         await model.hold(true)
         let library = StandInLibrary(speech(40))
