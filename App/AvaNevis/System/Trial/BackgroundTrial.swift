@@ -46,6 +46,7 @@ final class BackgroundTrial {
         false
         #endif
     }()
+    static let isDone = "trial.isDone"
     private static let title = "Trying work in the background"
 
     init(live: LiveServices) {
@@ -117,6 +118,7 @@ final class BackgroundTrial {
                 report(0.05 + done)
             }
         }
+        UserDefaults.standard.set(true, forKey: Self.isDone)
         finish(hasExpired ? "iOS ended the task early. That is a result too." : "All done.")
     }
 
@@ -344,7 +346,9 @@ struct BackgroundTrialGate<Content: View>: View {
     let live: LiveServices
     @ViewBuilder var content: () -> Content
     @State private var trial: BackgroundTrial?
-    @State private var isOver = false
+    /// After a run in which the phone was locked the app opens as always. `-TrialAgain` brings the page back.
+    @State private var isOver = UserDefaults.standard.bool(forKey: BackgroundTrial.isDone)
+        && !ProcessInfo.processInfo.arguments.contains("-TrialAgain")
 
     var body: some View {
         if isOver {
