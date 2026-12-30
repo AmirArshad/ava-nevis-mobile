@@ -348,7 +348,7 @@ private struct SummaryQuestions: ViewModifier {
     @ViewBuilder private func buttons(_ question: RecordingSummaryModel.Question) -> some View {
         switch question {
         case .makeBeside, .makeAgain, .makeInFormat:
-            Button(question == .makeBeside ? "Make a summary" : "Make again") { model.make() }
+            Button(question == .makeAgain ? "Make again" : "Make a summary") { model.make() }
             Button("Cancel", role: .cancel) {}
         case .delete(let summary):
             Button("Delete", role: .destructive) {
@@ -366,7 +366,7 @@ private struct SummaryQuestions: ViewModifier {
         case .makeBeside: Text("Your computer’s summary is kept. You can switch between the two.")
         case .makeAgain: Text("Replaces the summary made in this app once the new one is saved.")
         case .makeInFormat(_, let old):
-            Text("This replaces the \(SummaryWording.formatName(old)) summary made in this app once the new one is saved.")
+            Text("Replaces the \(SummaryWording.formatName(old)) summary made in this app once the new one is saved.")
         case .delete(let summary):
             if summary.isFromDesktop {
                 Text("Permanently deletes the summary made on your computer. The recording and transcript stay.")

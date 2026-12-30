@@ -69,7 +69,7 @@ enum SummaryWording {
         case "problem_or_goal": return String(localized: "Problem or goal")
         case "ideas_explored": return String(localized: "Ideas explored")
         case "standout_concepts": return String(localized: "Standout concepts")
-        case "tradeoffs_and_concerns": return String(localized: "Tradeoffs and concerns")
+        case "tradeoffs_and_concerns": return String(localized: "Trade-offs and concerns")
         case "next_experiments": return String(localized: "Next experiments")
         case "musical_ideas": return String(localized: "Musical ideas")
         case "lyrics_and_themes": return String(localized: "Lyrics and themes")

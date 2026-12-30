@@ -347,7 +347,7 @@ private struct SummarySourceRow: View {
     /// Names the format: in words when it is another one, else for VoiceOver.
     @ViewBuilder private var makeAgain: some View {
         if let format = model.otherFormat {
-            Button("Make again as \(SummaryWording.formatName(format))", systemImage: "arrow.clockwise") { model.askToMake() }
+            Button("Make again in \(SummaryWording.formatName(format)) format", systemImage: "arrow.clockwise") { model.askToMake() }
         } else {
             Button("Make again", systemImage: "arrow.clockwise") { model.askToMake() }
                 .accessibilityLabel("Make again, \(SummaryWording.formatLine(model.nextFormat))")

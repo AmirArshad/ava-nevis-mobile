@@ -314,7 +314,7 @@ private actor SummariesDouble: SummaryLibrary, SummaryService {
             "references_mentioned": "References mentioned", "sections": "Sections", "demos_or_steps": "Demos and steps",
             "key_thoughts": "Key thoughts", "ideas": "Ideas", "reminders_and_todos": "Reminders and to-dos",
             "problem_or_goal": "Problem or goal", "ideas_explored": "Ideas explored", "standout_concepts": "Standout concepts",
-            "tradeoffs_and_concerns": "Tradeoffs and concerns", "next_experiments": "Next experiments",
+            "tradeoffs_and_concerns": "Trade-offs and concerns", "next_experiments": "Next experiments",
             "musical_ideas": "Musical ideas", "lyrics_and_themes": "Lyrics and themes",
             "mix_and_arrangement": "Mix and arrangement", "next_takes": "Next takes", "key_points": "Key points",
             "outcomes_and_takeaways": "Outcomes and takeaways",
