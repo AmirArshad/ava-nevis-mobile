@@ -4,8 +4,13 @@
   "host": "huggingface.co",
   "repository": "TelegramMessenger/TinyASR",
   "revision": "0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239",
+  "mirror": {
+    "host": "huggingface.co",
+    "repository": "avanevis/tinyasr",
+    "revision": "91522aa561607ea1a05cf259e853956a98ad33d0"
+  },
   "license": "Apache-2.0, MIT",
-  "attribution": "TinyASR by its authors (https://huggingface.co/TelegramMessenger/TinyASR), licensed under the Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0). With Silero VAD, Copyright (c) 2020-present Silero Team (https://github.com/snakers4/silero-vad), licensed under the MIT License. AvaNevis downloads the files unchanged and unpacks them.",
+  "attribution": "TinyASR by its authors (https://huggingface.co/TelegramMessenger/TinyASR), licensed under the Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0). With Silero VAD, Copyright (c) 2020-present Silero Team (https://github.com/snakers4/silero-vad), licensed under the MIT License. AvaNevis downloads an unmodified copy that it hosts (https://huggingface.co/avanevis/tinyasr), or the original if that copy is not available, and unpacks the files.",
   "voiceActivity": {
     "path": "silero_vad.onnx",
     "sizeBytes": 2204103,

@@ -209,6 +209,11 @@ import zlib
         #expect(models.count == 38 && Set(models.map(\.name)).count == 38)
         for model in models {
             #expect(model.repository == "TelegramMessenger/TinyASR" && model.revision == "0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239")
+            #expect(model.sources == [
+                ModelSource(host: "huggingface.co", repository: "avanevis/tinyasr", revision: "91522aa561607ea1a05cf259e853956a98ad33d0"),
+                model.original,
+            ])
+            #expect(model.attribution.contains("https://huggingface.co/avanevis/tinyasr"))
             // The engine opens exactly these two.
             #expect(model.files.map(\.path) == [TinyASRLanguage("x", model: String(model.id.rawValue.dropFirst(8))).modelFile, TinyASRLanguage.voiceFile])
             #expect(model.files.allSatisfy { $0.packed != nil } && !model.isCopiedAtLoad)
@@ -221,6 +226,8 @@ import zlib
         let persian = try #require(models.first { $0.id == ModelID(rawValue: "tinyasr-fa") })
         #expect(persian.languages == ["fa"] && persian.totalSizeBytes == 35_815_690 + 1_936_861)
         #expect(persian.original.urlPath(of: persian.files[0]).hasSuffix("/models/fa.tzf.gz"))
+        // As before there was our own copy: an installed set carries it and stays valid.
+        #expect(persian.manifestDigest == "454e73682e16f756217fcb3d95e0a04fd9b4e717f8e7e785ad48ba417caf1a23")
     }
 
     /// What the app offers has to be in the model it names.

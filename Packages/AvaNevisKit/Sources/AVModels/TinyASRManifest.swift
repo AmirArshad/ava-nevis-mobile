@@ -19,6 +19,8 @@ struct TinyASRManifest: Codable, Hashable, Sendable {
     var host: String
     var repository: String
     var revision: String
+    /// Our own copy of the same files. The lines above name the original.
+    var mirror: ModelSource?
     var license: String
     var attribution: String
     /// Finds where somebody speaks. Every model has its own copy: it is small, and removing
@@ -35,7 +37,7 @@ struct TinyASRManifest: Codable, Hashable, Sendable {
             return try PinnedModel(
                 id: ModelID(rawValue: model.id), name: model.name, purpose: model.purpose,
                 host: host, repository: repository, revision: revision, license: license, attribution: attribution,
-                variant: Self.variant, files: [model.file, voiceActivity], languages: model.languages
+                variant: Self.variant, files: [model.file, voiceActivity], languages: model.languages, mirror: mirror
             )
         }
     }
