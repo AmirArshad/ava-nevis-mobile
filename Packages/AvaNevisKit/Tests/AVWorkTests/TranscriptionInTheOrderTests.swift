@@ -86,9 +86,18 @@ import Testing
         let queue: WorkQueue
         let transcription: TranscriptionQueue
         private let lock = NSLock()
-        private var hot = false, full = false
+        private var hot = false, full = false, refuses = false
         var isHot: Bool { get { lock.withLock { hot } } set { lock.withLock { hot = newValue } } }
         var isFull: Bool { get { lock.withLock { full } } set { lock.withLock { full = newValue } } }
+
+        /// The library has no space for a transcript, and enough for everything that is small.
+        var refusesTranscripts: Bool { get { lock.withLock { refuses } } set { lock.withLock { refuses = newValue } } }
+
+        /// As the app does.
+        func setActive(_ isActive: Bool) async {
+            await queue.setAppActive(isActive)
+            await transcription.setAppActive(isActive)
+        }
 
         init(_ root: URL, isActive: Bool = true, onWrite: (@Sendable () -> Void)? = nil) async throws {
             gate = HeavyWorkGate { [rest] in try await rest.sleep($0) }
@@ -96,7 +105,10 @@ import Testing
             for folder in [directories.captures, directories.recordings] {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             }
-            let library = FileRecordingLibrary(directories: directories)
+            let box = Box()
+            var hooks = LibraryHooks()
+            hooks.willWrite = { if $0.contains(".transcript-"), box.app?.refusesTranscripts == true { throw POSIXError(.ENOSPC) } }
+            let library = FileRecordingLibrary(directories: directories, hooks: hooks)
             _ = try await library.start()
             self.library = library
             let engine = Engine(meter)
@@ -106,7 +118,6 @@ import Testing
                 environment: RunEnvironment(deviceModel: "", deviceName: "", osVersion: "", appVersion: ""),
                 registrations: [.init(id: .parakeetV3) { engine }]
             )
-            let box = Box()
             queue = WorkQueue(
                 gate: gate,
                 store: WorkStore(root: directories.workQueue, writeFile: { data, url in
@@ -254,6 +265,83 @@ import Testing
         #expect(await app.jobs(.speakers).map(\.recordingID) == [id])
         #expect(await app.engine.windows.count == (restarts ? 0 : 3))
     }
+
+    /// Whoever asks, nothing is recovered, made or removed until the order could be read as well.
+    /// Then it all goes on by itself.
+    @Test func anOrderThatCannotBeReadStopsTheRecovery() async throws {
+        let root = folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let before = try await App(root, isActive: false)
+        let waiting = try await before.record("a"), finished = try await before.record("b"), deleted = try await before.record("c")
+        await before.transcription.resumePending()
+        let store = JobStore(root: before.directories.transcriptionJobs)
+        let job = try #require(try store.read().jobs.first { $0.record.recordingID == finished }).record
+        try store.saveResult(Self.transcript, for: job.id)
+        try await before.library.delete(deleted)
+        // One without a job, and a folder that makes no sense.
+        let new = try await before.record("d")
+        try FileManager.default.createDirectory(at: store.root.appendingPathComponent(UUID().uuidString), withIntermediateDirectories: true)
+        func contents() throws -> [String: Data?] {
+            var all: [String: Data?] = [:]
+            for folder in [before.directories.transcriptionJobs, before.directories.workQueue] {
+                for case let url as URL in FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil)! { all[url.path] = try? Data(contentsOf: url) }
+            }
+            return all
+        }
+        let refused = before.directories.workQueue.appendingPathComponent("\(job.id.uuidString).json").path
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: refused)
+        let was = try contents()
+
+        let app = try await App(root)
+        // As at a change of the languages, and by hand.
+        await app.transcription.resumePending()
+        await app.transcription.cancel(waiting)
+        await app.transcription.dropJobIfDeleted(deleted)
+        let request = TranscriptionRequest(engine: .parakeetV3, language: "de")
+        await #expect(throws: TranscriptionError.self) { try await app.transcription.enqueue(new, request: request) }
+        await #expect(throws: TranscriptionError.self) { try await app.transcription.enqueuePending(new, request: nil) }
+        await #expect(throws: TranscriptionError.self) { try await app.transcription.change(waiting, to: request) }
+        await app.setActive(false)
+        await app.setActive(true)
+        #expect(await app.queue.snapshot().isUnreadable)
+        #expect(try contents() == was)
+        for id in [waiting, finished, new] { #expect(try await app.library.recording(id)?.transcription == .pending) }
+        #expect(app.meter.events.isEmpty)
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: refused)
+        await app.setActive(false)
+        await app.setActive(true)
+        for id in [waiting, finished, new] { try await eventually("\(id) is done") { try await app.library.recording(id)?.transcription == .completed } }
+        try await eventually("no job is left") { await app.jobs(.transcription).isEmpty && app.jobFolders.isEmpty }
+        // The finished one was only saved, and its speakers were not forgotten.
+        #expect(await app.engine.windows.count == 6)
+        #expect(await Set(app.jobs(.speakers).map(\.recordingID)) == [waiting, finished, new])
+    }
+
+    /// Also when something else reads the order first.
+    @Test func theRecoveryGoesOnWhoeverReadsTheOrder() async throws {
+        let root = folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let before = try await App(root, isActive: false)
+        let id = try await before.record("a")
+        await before.transcription.resumePending()
+        let new = try await before.record("b")
+        let path = before.directories.workQueue.path
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: path)
+        let app = try await App(root)
+        #expect(app.jobFolders.count == 1)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path)
+        await app.queue.add(.summary, for: id, WorkRequest(), origin: .person)
+        for id in [id, new] { try await eventually("\(id) is done") { try await app.library.recording(id)?.transcription == .completed } }
+    }
+
+    static let transcript = Transcript(
+        segments: [TranscriptSegment(start: 1, end: 2, text: "Finished.")], language: "en", duration: 80,
+        engineRun: EngineRun(
+            engine: .parakeetV3, engineLabel: "Parakeet", model: "m", modelRevision: "1", requestedCompute: nil, actualCompute: nil,
+            deviceModel: "", osVersion: "", appVersion: "", completedAt: Date(timeIntervalSince1970: 1_000)
+        )
+    )
 
     @Test func aFailureStaysOnTheListOverARestartAndCanBeTriedAgain() async throws {
         let root = folder()

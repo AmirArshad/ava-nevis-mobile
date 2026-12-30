@@ -47,11 +47,15 @@ actor Desk: WorkDesk {
     /// Nothing is under way, and nothing starts before the next change.
     var isAtRest: Bool { pump == nil }
 
-    func start() async {
-        guard !isRead, let saved = await service.savedJobs() else { return }
+    @discardableResult
+    func start() async -> Bool {
+        if isRead { return true }
+        guard let saved = await service.savedJobs() else { return false }
+        if isRead { return true }
         isRead = true
         for job in saved { join(job) }
         await changed()
+        return true
     }
 
     func setAppActive(_ active: Bool) async {
@@ -211,7 +215,7 @@ actor Desk: WorkDesk {
                 id: job.id, recordingID: job.recordingID, kind: .transcription,
                 state: job.id == running ? .preparing : .waiting(isActive && isShortOfMemory ? .lowMemory : wait)
             )
-        })
+        }, isUnreadable: !canBeRead)
     }
     func snapshots() -> AsyncStream<WorkSnapshot> { changes.stream(initial: snapshot(), bufferingNewest: 1) }
     func endings() -> AsyncStream<WorkEnding> { AsyncStream { $0.finish() } }

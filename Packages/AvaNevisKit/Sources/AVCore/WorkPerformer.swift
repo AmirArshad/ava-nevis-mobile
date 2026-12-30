@@ -156,9 +156,15 @@ public extension WorkPerformer {
     func askAgain(_ job: WorkTicket) async -> Bool { false }
 }
 
-/// What a service tells the order. No call waits for a service, except `isWantedUnasked`, which
-/// must not wait for a transcription.
+/// What a service tells the order. No call waits for a service, except `start`, and
+/// `isWantedUnasked`, which must not wait for a transcription.
 public protocol WorkDesk: WorkQueueService, AnyObject {
+    /// Reads everything that is saved, once. `false`: something could not be read, and until it can
+    /// be nothing may be recovered, made or removed. The one call that waits for a service: it asks
+    /// transcription for its `savedJobs`.
+    @discardableResult
+    func start() async -> Bool
+
     /// Speakers or a summary was asked for. The job is on disk when this returns. Nothing changes
     /// when the recording has one already. When it cannot be written it is shown as failed.
     @discardableResult

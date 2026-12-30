@@ -85,6 +85,8 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
     /// started or removed because of what the folder seems to hold.
     private(set) var hasNoAccess = false
     private var tellingAccess: Task<Void, Never>?
+    /// `resumePending` was asked for while the order could not be read.
+    private var owesRecovery = false
     private var lastSequence = 0
     /// Choices of the person are counted when they are made, and an answer of an engine can hold
     /// one up. The latest that was taken for a recording.
@@ -210,6 +212,7 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
         case .unsupportedLanguage, .unsupportedDevice: throw .engineUnavailable(request.engine, availability)
         }
 
+        try await requireOrder()
         await lockLedger()
         defer { unlockLedger() }
         // A later choice is in place, and this one is over.
@@ -288,6 +291,7 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
     private func handOver(
         _ id: RecordingID, believing request: TranscriptionRequest?, _ availability: EngineAvailability
     ) async throws(TranscriptionError) -> (request: TranscriptionRequest?, isSettled: Bool) {
+        try await requireOrder()
         await lockLedger()
         defer { unlockLedger() }
         try await requireJobs()
@@ -352,6 +356,7 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
             }
         }
 
+        try await requireOrder()
         await lockLedger()
         defer { unlockLedger() }
         guard !Task.isCancelled else { throw .cancelled }
@@ -443,6 +448,7 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
     /// When the library no longer lists the recording, its job just goes: nothing
     /// failed, and after a restore `resumePending` finds the recording as it was.
     public func cancel(_ id: RecordingID) async {
+        guard await orderIsRead() else { return }
         await lockLedger()
         defer { unlockLedger() }
         guard await restoreJobs() else { return }
@@ -458,6 +464,7 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
     }
 
     public func dropJobIfDeleted(_ id: RecordingID) async {
+        guard await orderIsRead() else { return }
         await lockLedger()
         defer { unlockLedger() }
         guard await restoreJobs() else { return }
@@ -470,6 +477,12 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
     }
 
     public func resumePending() async {
+        while await !orderIsRead() {
+            owesRecovery = true
+            // It can have become readable in this moment, and then no more is heard of it.
+            guard await desk?.snapshot().isUnreadable == false else { return }
+        }
+        owesRecovery = false
         await lockLedger()
         guard await restoreJobs() else { return unlockLedger() }
         for record in untold.values { await tellLibrary(record) }
@@ -590,6 +603,10 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
 
     /// What the order says about the jobs that wait, in the words of this service.
     private func show(_ snapshot: WorkSnapshot) {
+        if owesRecovery, !snapshot.isUnreadable {
+            owesRecovery = false
+            Task { await resumePending() }
+        }
         let runs = snapshot.jobs.first { if case .waiting = $0.state { false } else if case .failed = $0.state { false } else { true } }
         for shown in snapshot.jobs where shown.kind == .transcription && shown.id.rawValue != runningJob {
             // One that is saved, and stays only until the speakers' job is written, waits for nothing.
@@ -1151,6 +1168,14 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
     }
 
     // MARK: - Restore
+
+    /// The order's own files could be read too. The first question has them read, and with them the
+    /// jobs of this service: never ask under the ledger lock. Once read they stay so.
+    private func orderIsRead() async -> Bool { await desk?.start() ?? true }
+
+    private func requireOrder() async throws(TranscriptionError) {
+        guard await orderIsRead() else { throw Self.noAccess }
+    }
 
     /// The error for whoever asks for work while the saved jobs cannot be read.
     private func requireJobs() async throws(TranscriptionError) {
