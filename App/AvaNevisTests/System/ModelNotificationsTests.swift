@@ -132,7 +132,14 @@ import UserNotifications
         screen.isActive = true
         let work = ScriptedWorkQueue(WorkSnapshot(jobs: [running]))
         let follower = await followed(work)
-        let looks = await sent.looks
+        // The first states of the models come in one by one and are news too.
+        var looks = 0
+        #expect(await becomesTrue {
+            let before = await sent.looks
+            for _ in 0..<500 { await Task.yield() }
+            looks = await sent.looks
+            return looks == before && screen.held == 0
+        })
         for step in 1...20 {
             await work.show(WorkSnapshot(jobs: [ScriptedWorkQueue.Scene.job(1, .transcription, .running(fraction: Double(step) / 20))]))
         }
