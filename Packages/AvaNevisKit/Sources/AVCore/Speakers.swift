@@ -281,6 +281,9 @@ public protocol SpeakerService: Sendable {
     func setAppActive(_ active: Bool) async
     func setRecording(_ isRecording: Bool) async
     func jobState(for id: RecordingID) async -> SpeakerJobState?
+    /// The state of every job the service knows, read in one step, also of a recording that
+    /// the library cannot read now. One without a job is not in it.
+    func jobStates() async -> [RecordingID: SpeakerJobState]
     /// A new stream for each caller.
     func jobUpdates() async -> AsyncStream<SpeakerJobUpdate>
 }

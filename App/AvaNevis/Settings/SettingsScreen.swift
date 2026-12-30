@@ -94,6 +94,7 @@ private struct SettingsForm: View {
     @Environment(AppServices.self) private var services
 
     private var device: String { SettingsDependencies.deviceName }
+    private var shown: [ModelSetupModel] { [speakers, nemotron] + summaries }
 
     var body: some View {
         Form {
@@ -110,15 +111,16 @@ private struct SettingsForm: View {
         .settingsForm()
         .task { await preferences.readSystemLanguages(services.transcription) }
         .task(id: needed.map(\.asset)) { await assets.follow(needed.map(\.asset), services: services, speech: dependencies.speech) }
-        .task { await speakers.observe() }
-        .task { await nemotron.observe() }
-        .task { await summaries[0].observe() }
-        .task { await summaries[1].observe() }
+        .task {
+            await withTaskGroup(of: Void.self) { group in
+                for model in shown { group.addTask { await model.observe(forRow: true) } }
+            }
+        }
         .onChange(of: exportsProblem || exports.problem != nil) { _, failed in
             if failed { showsExports = true }
         }
         .onChange(of: assets.states.mapValues(\.isBusy)) { measure() }
-        .onChange(of: [speakers.state?.isBusy, nemotron.state?.isBusy, summaries[0].state?.isBusy, summaries[1].state?.isBusy]) { measure() }
+        .onChange(of: shown.map { $0.state?.isBusy }) { measure() }
         .task {
             do { try await dependencies.storage.prepareExports() } catch { exportsProblem = true }
             await exports.load()

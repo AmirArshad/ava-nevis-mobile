@@ -230,6 +230,7 @@ final class ModelSetupModel {
     /// Whether the system's summary model can be chosen in place of this one.
     @ObservationIgnored var isAppleAvailable: @MainActor () async -> Bool = { true }
     private(set) var removal = ModelRemoval()
+    @ObservationIgnored private var isRow = false
     /// Whose first state has come since the page was opened: this model's, the other one's.
     @ObservationIgnored private var heardFrom: Set<Bool> = []
     private var ownState: ModelSetupState?
@@ -385,7 +386,10 @@ final class ModelSetupModel {
     }
 
     /// Follows the model until the task is cancelled. Never starts anything.
-    func observe() async {
+    /// - Parameter forRow: for a row that shows the state and leads to the page. Free storage and
+    ///   whether it can be removed are not asked for then.
+    func observe(forRow: Bool = false) async {
+        isRow = forRow
         heardFrom = []
         (justFinished, sawDownload) = (false, false)
         // Community-1 follows Nemotron 3 too: it cannot be removed while that one is there.
@@ -463,7 +467,8 @@ final class ModelSetupModel {
                     )
                 }
             }
-            return (facts, ownBytes, details, await storage.freeBytes(), await removalNow())
+            let free = isRow ? nil : await storage.freeBytes()
+            return (facts, ownBytes, details, free, isRow ? ModelRemoval() : await removalNow())
         } use: {
             (facts, ownBytes, details, freeBytes, removal) = $0
             hasLoaded = true
@@ -566,7 +571,7 @@ final class ModelSetupModel {
                     if writesSummaries { ModelChoices.choose(.apple, preferences) } else { ModelChoices.chooseSpeakers(nil, preferences) }
                 }
                 // Setting them up again is a new start, with the switch on.
-                if model == Self.speakers { preferences.findsSpeakersAutomatically = true }
+                if model == Self.speakers || findsSpeakers && removal.resetsChoice { preferences.findsSpeakersAutomatically = true }
             } catch { report(error) }
             await refresh()
         }
@@ -678,25 +683,21 @@ final class ModelSetupModel {
     }
 
     static func isFindingSpeakers(services: AppServices) async -> Bool {
-        guard let recordings = try? await services.library.recordings() else { return false }
-        for recording in recordings {
-            switch await services.speakerService.jobState(for: recording.id) {
-            case .preparing, .running: return true
-            default: continue
+        await services.speakerService.jobStates().values.contains {
+            switch $0 {
+            case .preparing, .running: true
+            default: false
             }
         }
-        return false
     }
 
     static func isSummarising(services: AppServices) async -> Bool {
-        guard let recordings = try? await services.library.recordings() else { return false }
-        for recording in recordings {
-            switch await services.summaryService.jobState(for: recording.id) {
-            case .preparing, .running, .saving: return true
-            default: continue
+        await services.summaryService.jobStates().values.contains {
+            switch $0 {
+            case .preparing, .running, .saving: true
+            default: false
             }
         }
-        return false
     }
 
     /// Whether the queue is using `engine` right now.

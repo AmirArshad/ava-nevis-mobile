@@ -67,6 +67,7 @@ enum SummaryWording {
         case .deviceBusy: String(localized: "Waiting for other work on this \(HistoryText.device)")
         case .recording: String(localized: "Waiting for the recording to finish")
         case .appNotActive: String(localized: "Summary paused")
+        case .deviceTooHot: String(localized: "Waiting for this \(HistoryText.device) to cool down")
         }
     }
 

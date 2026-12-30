@@ -337,6 +337,15 @@ import Testing
         #expect(try FileManager.default.contentsOfDirectory(atPath: shared.path).sorted() == SpeakerRuntime.requiredFiles.sorted())
     }
 
+    @Test func nemotronTakesOnlyWholeNumbers() throws {
+        func data(_ values: [Float]) -> Data { values.withUnsafeBytes { Data($0) } }
+        #expect(try NemotronRuntime.numbers(data([1, -0.5]), 2) == [1, -0.5])
+        #expect(throws: SpeakerEngineError.damagedParameters) { try NemotronRuntime.numbers(data([1]), 2) }
+        for broken in [Float.nan, .infinity] {
+            #expect(throws: SpeakerEngineError.damagedParameters) { try NemotronRuntime.numbers(data([1, broken]), 2) }
+        }
+    }
+
     @Test func anAskedForNumberKeepsThoseWhoSpeakMost() {
         let turns = [(0.0, 9.0, 4), (9, 10, 1), (10, 14, 2), (14, 15, 1), (15, 15.5, 7)].map { SpeakerTurn(start: $0.0, end: $0.1, voice: $0.2) }
         #expect(NemotronRuntime.most(2, of: turns).map(\.voice) == [4, 2])

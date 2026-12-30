@@ -95,12 +95,9 @@ struct SummaryWork: Sendable {
         let withheld = marked.map { passages[$0] }
         let passages = marked.isEmpty ? passages : passages.indices.filter { !marked.contains($0) }.map { passages[$0] }
         guard !passages.isEmpty else { throw .failed(.refused) }
-        var sizes: [Int] = []
-        for passage in passages {
-            // With the speaker, who is named often enough.
-            sizes.append(await model.tokens(in: "\(passage.speaker ?? "") \(passage.text)") + 1)
-            if Task.isCancelled { throw .interrupted }
-        }
+        // With the speaker, who is named often enough. All in one call: a long recording has thousands.
+        let sizes = await model.tokens(in: passages.map { "\($0.speaker ?? "") \($0.text)" }).map { $0 + 1 }
+        if Task.isCancelled { throw .interrupted }
         facts.contextTokens = context
         open = Piece.split(passages, sizes: sizes, limit: limit)
         missing = Self.joined(withheld.map { SummaryRange(start: $0.start, end: $0.end) })
@@ -117,9 +114,13 @@ struct SummaryWork: Sendable {
         var marked: Set<Int> = []
         func line(_ index: Int) -> String { "\(passages[index].speaker ?? "") \(passages[index].text)" }
         // A long transcript takes a while. Whoever cancelled does not use the answer.
-        for index in passages.indices where !Task.isCancelled && addressesModel(line(index)) { marked.insert(index) }
+        for index in passages.indices {
+            if Task.isCancelled { return marked }
+            if addressesModel(line(index)) { marked.insert(index) }
+        }
         // A sentence can go on in the next line, which the model gets joined.
-        for index in passages.indices.dropLast() where !Task.isCancelled && !marked.contains(index) && !marked.contains(index + 1) {
+        for index in passages.indices.dropLast() where !marked.contains(index) && !marked.contains(index + 1) {
+            if Task.isCancelled { break }
             if addressesModel(passages[index].text + " " + passages[index + 1].text) { marked.formUnion([index, index + 1]) }
         }
         return marked

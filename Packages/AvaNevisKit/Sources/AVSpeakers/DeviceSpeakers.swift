@@ -134,6 +134,8 @@ public actor DeviceSpeakers: SpeakerService {
 
     public func jobState(for id: RecordingID) -> SpeakerJobState? { states[id] }
 
+    public func jobStates() -> [RecordingID: SpeakerJobState] { states }
+
     public func jobUpdates() -> AsyncStream<SpeakerJobUpdate> { updates.stream(bufferingNewest: 256) }
 
     // MARK: - A job

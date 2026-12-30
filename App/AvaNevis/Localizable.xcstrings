@@ -2831,6 +2831,9 @@
     "Waiting for the recording to finish" : {
 
     },
+    "Waiting for this %@ to cool down" : {
+
+    },
     "Waiting to import" : {
 
     },

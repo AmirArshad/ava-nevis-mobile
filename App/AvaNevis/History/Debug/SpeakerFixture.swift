@@ -145,6 +145,7 @@ actor SpeakerFixture: SpeakerService {
     func setAppActive(_ active: Bool) {}
     func setRecording(_ isRecording: Bool) {}
     func jobState(for id: RecordingID) -> SpeakerJobState? { job }
+    func jobStates() -> [RecordingID: SpeakerJobState] { job.map { [RecordingID("job"): $0] } ?? [:] }
     func jobUpdates() -> AsyncStream<SpeakerJobUpdate> {
         let (stream, continuation) = AsyncStream.makeStream(of: SpeakerJobUpdate.self)
         listeners.append(continuation)

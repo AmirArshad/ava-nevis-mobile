@@ -1,6 +1,7 @@
 import AVCore
 @testable import AVSummaries
 import Foundation
+import Synchronization
 import Testing
 
 @Suite struct DeviceSummariesTests {
@@ -391,6 +392,47 @@ import Testing
         await gate.release(lease)
         #expect(await finish(service) == nil)
         #expect(await library.saved.first?.missing == [])
+    }
+
+    /// Between two pieces, and what is done is kept.
+    @Test func aDeviceThatIsTooHotCoolsDownFirst() async throws {
+        let isTooHot = Mutex(false)
+        let library = StandInLibrary(speech(200)), tuning = SummaryTuning()
+        let service = DeviceSummaries(
+            library: library, gate: gate, device: device,
+            sleep: { _ in try await Task.sleep(for: .milliseconds(1)) }, isTooHot: { isTooHot.withLock { $0 } }
+        ) { [model] _ in (model, tuning) }
+        await model.hold(true, after: 1)
+        await service.start(id)
+        await eventually("No second piece") { await (model.pieces.count, model.running) == (2, 1) }
+        isTooHot.withLock { $0 = true }
+        // The piece in hand is finished.
+        await model.hold(false)
+        await eventually("It goes on") { await service.jobState(for: id) == .waiting(.deviceTooHot) }
+        await eventually("The gate is held") { await gate.holder == nil }
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(await model.pieces.count == 2)
+        // A recording is the better reason while there is one.
+        await service.setRecording(true)
+        await eventually("It says the wrong thing") { await service.jobState(for: id) == .waiting(.recording) }
+        await service.setRecording(false)
+        await eventually("It does not wait") { await service.jobState(for: id) == .waiting(.deviceTooHot) }
+        isTooHot.withLock { $0 = false }
+        #expect(await finish(service) == nil)
+        let pieces = await model.pieces
+        #expect(pieces.count > 2 && pieces.count == Set(pieces).count)
+        #expect(await library.saved.first?.missing == [])
+    }
+
+    @Test func aJobThatWaitsForTheDeviceToCoolDownCanBeCancelled() async {
+        let library = StandInLibrary(speech(20)), tuning = SummaryTuning()
+        let service = DeviceSummaries(library: library, gate: gate, device: device, isTooHot: { true }) { [model] _ in (model, tuning) }
+        await service.start(id)
+        await eventually("It does not wait") { await service.jobState(for: id) == .waiting(.deviceTooHot) }
+        await service.cancel(id)
+        #expect(await service.jobState(for: id) == nil)
+        #expect(await model.pieces.isEmpty)
+        #expect(await gate.holder == nil)
     }
 
     @Test func leavingTheAppKeepsWhatIsDone() async throws {

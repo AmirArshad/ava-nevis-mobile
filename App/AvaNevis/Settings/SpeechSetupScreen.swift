@@ -12,7 +12,7 @@ struct SpeechSetupScreen: View {
     var body: some View {
         let device = SettingsDependencies.deviceName
         SetupPage {
-            SpeechSetup(language: language, model: SpeechLanguageModel(speech: dependencies.speech, deviceName: device, services: services)) {
+            SpeechSetup(language: language, model: SpeechLanguageModel(speech: dependencies.speech, deviceName: device, services: services, preferences: preferences)) {
                 // Remembered, so that the pack can be removed also after the language is.
                 if !preferences.speechPackLanguages.contains(language) { preferences.speechPackLanguages.append(language) }
                 onAgree()

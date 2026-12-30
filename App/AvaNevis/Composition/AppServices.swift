@@ -59,6 +59,7 @@ struct NoSummaries: SummaryLibrary, SummaryService {
     func setAppActive(_ active: Bool) async {}
     func setRecording(_ isRecording: Bool) async {}
     func jobState(for id: RecordingID) async -> SummaryJobState? { nil }
+    func jobStates() async -> [RecordingID: SummaryJobState] { [:] }
     func jobUpdates() async -> AsyncStream<SummaryJobUpdate> { AsyncStream { _ in } }
 }
 
@@ -82,5 +83,6 @@ struct NoSpeakers: SpeakerLibrary, SpeakerService {
     func setAppActive(_ active: Bool) async {}
     func setRecording(_ isRecording: Bool) async {}
     func jobState(for id: RecordingID) async -> SpeakerJobState? { nil }
+    func jobStates() async -> [RecordingID: SpeakerJobState] { [:] }
     func jobUpdates() async -> AsyncStream<SpeakerJobUpdate> { AsyncStream { _ in } }
 }

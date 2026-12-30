@@ -63,6 +63,8 @@ protocol SummaryModel: Sendable {
     /// What a piece costs besides its text.
     func pieceOverhead(language: String) async -> Int
     func tokens(in text: String) async -> Int
+    /// The same for many at once. After a cancel the answer is not to be used.
+    func tokens(in texts: [String]) async -> [Int]
     func summarize(piece: String, language: String, answerTokens: Int) async throws(SummaryModelError) -> PieceDraft
     /// One overview from those of the pieces, in their order.
     func overview(of overviews: [String], language: String, answerTokens: Int) async throws(SummaryModelError) -> String
@@ -73,6 +75,11 @@ extension SummaryModel {
     var id: ModelID? { nil }
     var stopsOffScreen: Bool { false }
     var isOpen: Bool { get async { true } }
+    func tokens(in texts: [String]) async -> [Int] {
+        var counts: [Int] = []
+        for text in texts { counts.append(Task.isCancelled ? 0 : await tokens(in: text)) }
+        return counts
+    }
     func open() async throws(SummaryModelError) {}
     func close() async {}
 }

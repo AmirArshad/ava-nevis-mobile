@@ -325,6 +325,8 @@ public enum SummaryWaitReason: Hashable, Sendable {
     case recording
     /// The app left the screen. The summary goes on when the user returns.
     case appNotActive
+    /// The device is so hot that the system would soon stop the app.
+    case deviceTooHot
 }
 
 public enum SummaryJobState: Hashable, Sendable {
@@ -363,6 +365,9 @@ public protocol SummaryService: Sendable {
     /// A recording has started or is over.
     func setRecording(_ isRecording: Bool) async
     func jobState(for id: RecordingID) async -> SummaryJobState?
+    /// The state of every job the service knows, read in one step, also of a recording that
+    /// the library cannot read now. One without a job is not in it.
+    func jobStates() async -> [RecordingID: SummaryJobState]
     /// A new stream for each caller.
     func jobUpdates() async -> AsyncStream<SummaryJobUpdate>
 }

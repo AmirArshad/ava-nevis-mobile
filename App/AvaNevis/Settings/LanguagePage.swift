@@ -112,7 +112,7 @@ struct LanguagePage: View {
         card { row(current, isChosen: true) }
         if let state = assets.states[current.asset], !state.isUsable {
             if case .appleSpeech(let code) = current.asset {
-                SpeechSetup(language: code, model: SpeechLanguageModel(speech: dependencies.speech, deviceName: device, services: services)) {
+                SpeechSetup(language: code, model: SpeechLanguageModel(speech: dependencies.speech, deviceName: device, services: services, preferences: preferences)) {
                     // Remembered, so that the pack can be removed also after the language is.
                     if !preferences.speechPackLanguages.contains(code) { preferences.speechPackLanguages.append(code) }
                     onAgree()

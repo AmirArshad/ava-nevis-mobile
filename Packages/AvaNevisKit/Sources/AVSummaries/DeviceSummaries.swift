@@ -6,7 +6,7 @@ import Foundation
 /// Each job goes through the `HeavyWorkGate`, so it never runs beside a transcription or
 /// another summary. It holds the gate only while it works: when a recording starts or the
 /// app leaves the screen it gives the gate back, keeps the pieces it has finished, and goes
-/// on later. A recording stops the piece in hand at once. Leaving the app lets Apple's model
+/// on later. The same when the device gets too hot, after the piece in hand. A recording stops that at once. Leaving the app lets Apple's model
 /// finish it and stops a downloaded one, which cannot work off screen.
 ///
 /// A downloaded model is in memory only while the job holds the gate.
@@ -37,6 +37,9 @@ public actor DeviceSummaries: SummaryService {
     private let writer: @Sendable (SummaryWriter) -> (model: any SummaryModel, tuning: SummaryTuning)?
     private let sleep: @Sendable (Duration) async throws -> Void
     private let now: @Sendable () -> Date
+    private let isTooHot: @Sendable () -> Bool
+    /// How long until a hot device is looked at again.
+    private static let coolingPause = Duration.seconds(10)
     private let updates = Broadcaster<SummaryJobUpdate>()
 
     private var jobs: [RecordingID: Job] = [:]
@@ -65,6 +68,7 @@ public actor DeviceSummaries: SummaryService {
         library: any SummaryLibrary, gate: HeavyWorkGate, device: SummaryDevice,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         now: @escaping @Sendable () -> Date = { Date() },
+        isTooHot: @escaping @Sendable () -> Bool = { ProcessInfo.processInfo.thermalState == .critical },
         writer: @escaping @Sendable (SummaryWriter) -> (model: any SummaryModel, tuning: SummaryTuning)?
     ) {
         self.library = library
@@ -72,6 +76,7 @@ public actor DeviceSummaries: SummaryService {
         self.device = device
         self.sleep = sleep
         self.now = now
+        self.isTooHot = isTooHot
         self.writer = writer
     }
 
@@ -152,6 +157,8 @@ public actor DeviceSummaries: SummaryService {
 
     public func jobState(for id: RecordingID) -> SummaryJobState? { states[id] }
 
+    public func jobStates() -> [RecordingID: SummaryJobState] { states }
+
     public func jobUpdates() -> AsyncStream<SummaryJobUpdate> { updates.stream(bufferingNewest: 256) }
 
     // MARK: - A job
@@ -197,9 +204,10 @@ public actor DeviceSummaries: SummaryService {
 
         while work.result == nil {
             guard isCurrent(id, token) else { return nil }
-            if isRecording || !isActive || jobs[id]?.hasToFree == true {
+            let reason = reasonToWait
+            if reason != nil || jobs[id]?.hasToFree == true {
                 jobs[id]?.hasToFree = false
-                if isRecording || !isActive { set(.waiting(isRecording ? .recording : .appNotActive), id, token) }
+                if let reason { set(.waiting(reason), id, token) }
                 if let held = lease {
                     lease = nil
                     await model.close()
@@ -342,10 +350,19 @@ public actor DeviceSummaries: SummaryService {
         for waiter in waiting { waiter.resume() }
     }
 
-    /// Until the app comes back, a recording is over, or a job is cancelled.
+    private var reasonToWait: SummaryWaitReason? {
+        if isRecording { .recording } else if !isActive { .appNotActive } else if isTooHot() { .deviceTooHot } else { nil }
+    }
+
+    /// Until the app comes back, a recording is over, a job is cancelled, or the device may have cooled down.
     private func change(whileJob id: RecordingID, _ token: UUID) async {
-        guard isCurrent(id, token), isRecording || !isActive else { return }
+        guard isCurrent(id, token), let reason = reasonToWait else { return }
+        let look = reason == .deviceTooHot ? Task {
+            try? await sleep(Self.coolingPause)
+            wake()
+        } : nil
         await withCheckedContinuation { waiters[UUID()] = $0 }
+        look?.cancel()
     }
 }
 

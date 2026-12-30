@@ -45,6 +45,7 @@ private actor SummariesDouble: SummaryLibrary, SummaryService {
     func setAppActive(_ active: Bool) {}
     func setRecording(_ isRecording: Bool) {}
     func jobState(for id: RecordingID) -> SummaryJobState? { job }
+    func jobStates() -> [RecordingID: SummaryJobState] { job.map { [RecordingID("job"): $0] } ?? [:] }
     func jobUpdates() -> AsyncStream<SummaryJobUpdate> {
         let (stream, continuation) = AsyncStream.makeStream(of: SummaryJobUpdate.self)
         listener = continuation

@@ -137,7 +137,7 @@ final class LanguageDeletion {
         }
         guard case .appleSpeech(let language) = asset else { return nil }
         let watch = ReleaseWatch(context.dependencies.speech)
-        let pack = SpeechLanguageModel(speech: watch, deviceName: SettingsDependencies.deviceName, services: context.services)
+        let pack = SpeechLanguageModel(speech: watch, deviceName: SettingsDependencies.deviceName, services: context.services, preferences: context.preferences)
         let following = Task { await pack.observe(language) }
         defer { following.cancel() }
         for await hasLoaded in Observations({ pack.hasLoaded }) where hasLoaded { break }

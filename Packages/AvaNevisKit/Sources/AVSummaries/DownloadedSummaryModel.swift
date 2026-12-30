@@ -8,7 +8,7 @@ protocol LanguageEngine: Sendable {
     func load(_ file: URL, contextTokens: Int) async throws
     /// The memory is free when this returns, also after a call that was given up.
     func unload() async
-    func tokens(in text: String) async throws -> Int
+    func tokens(in texts: [String]) async throws -> [Int]
     func answer(to parts: [LlamaPart], grammar: String, sampling: LlamaSampling, limit: Int) async throws -> LlamaAnswer
 }
 
@@ -114,7 +114,9 @@ actor DownloadedSummaryModel: SummaryModel {
 
     func contextTokens() -> Int { Self.context }
 
-    func tokens(in text: String) async -> Int { (try? await engine.tokens(in: text)) ?? AppleSummaryModel.estimate(text) }
+    func tokens(in text: String) async -> Int { await tokens(in: [text])[0] }
+
+    func tokens(in texts: [String]) async -> [Int] { (try? await engine.tokens(in: texts)) ?? texts.map(AppleSummaryModel.estimate) }
 
     func pieceOverhead(language: String) async -> Int {
         // The marks and the lines around the transcript take less than 80.

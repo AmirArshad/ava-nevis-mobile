@@ -1,4 +1,5 @@
 import AVCore
+import AVModels
 import Foundation
 import Testing
 @testable import AvaNevis
@@ -87,6 +88,25 @@ private func overlap(_ storage: SlowStorage, _ ask: @escaping @MainActor () asyn
         #expect(await eventually { model.freeBytes == 7 })
         #expect(await details.factsReads == 2)
         again.cancel()
+    }
+
+    /// The first page of Settings shows neither free storage nor why a model has to stay.
+    @Test func aRowAsksOnlyForWhatItShows() async {
+        let script = SettingsScript()
+        let model = ModelSetupModel(
+            model: ModelCatalogue.summaryGemma, services: script.services, dependencies: script.dependencies, preferences: script.preferences
+        )
+        var asked = 0
+        model.isAppleAvailable = { asked += 1; return true }
+        let row = Task { await model.observe(forRow: true) }
+        #expect(await eventually { model.state != nil })
+        #expect(model.facts != nil && model.freeBytes == nil && asked == 0)
+        row.cancel()
+        await row.value
+        let page = Task { await model.observe() }
+        #expect(await eventually { model.freeBytes != nil })
+        #expect(asked == 1)
+        page.cancel()
     }
 
     @Test func aNewKindOfStateReadsTheFactsAndProgressDoesNot() async {

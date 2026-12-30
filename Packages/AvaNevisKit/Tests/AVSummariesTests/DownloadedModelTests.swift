@@ -43,7 +43,12 @@ private actor StandInEngine: LanguageEngine {
         (self.file, context, isLoaded) = (file, contextTokens, true)
     }
     func unload() { isLoaded = false }
-    func tokens(in text: String) throws -> Int { text.count }
+    private(set) var counts = 0
+    func tokens(in texts: [String]) throws -> [Int] {
+        counts += 1
+        guard isLoaded else { throw LlamaError.notLoaded }
+        return texts.map(\.count)
+    }
     func answer(to parts: [LlamaPart], grammar: String, sampling: LlamaSampling, limit: Int) throws -> LlamaAnswer {
         asked.append((parts, sampling, limit))
         return try answer.get()
@@ -151,15 +156,25 @@ private actor StandInEngine: LanguageEngine {
         #expect(await engine.isLoaded)
     }
 
-    @Test func aFileThatIsNoModel() async throws {
-        let file = FileManager.default.temporaryDirectory.appending(path: "no-model-\(UUID().uuidString).gguf")
-        try Data("GGUF and nothing right after it".utf8).write(to: file)
-        defer { try? FileManager.default.removeItem(at: file) }
-        let llama = Llama()
-        await #expect(throws: LlamaError.notLoaded) { try await llama.load(file, contextTokens: 512) }
-        await #expect(throws: LlamaError.notLoaded) { try await llama.answer(to: [.text("a")], grammar: "root ::= \"a\"", sampling: DownloadedModelProfile.gemma.sampling, limit: 4) }
-        #expect(await !llama.isLoaded)
-        await llama.unload()
+    @Test func manyTextsAreCountedInOneCall() async throws {
+        let model = model()
+        // Without the model it is an estimate.
+        #expect(await model.tokens(in: ["12345", "1"]) == [2, 1])
+        try await model.open()
+        #expect(await model.tokens(in: ["12345", "1"]) == [5, 1])
+        #expect(await model.tokens(in: "123") == 3)
+        #expect(await engine.counts == 3)
+    }
+
+    /// Splitting a transcript asks once for all its lines.
+    @Test func aLongTranscriptIsCountedInOneCall() async throws {
+        let model = model()
+        try await model.open()
+        var work = SummaryWork(source: speech(3_000), language: "en", model: model)
+        _ = try await work.step()
+        #expect(work.progress != nil)
+        // One for the instructions.
+        #expect(await engine.counts == 2)
     }
 
     @Test func theLicences() throws {

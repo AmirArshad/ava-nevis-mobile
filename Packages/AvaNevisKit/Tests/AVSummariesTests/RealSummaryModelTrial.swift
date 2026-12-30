@@ -41,7 +41,7 @@ struct RealSummaryModelTrial {
             notes.append("[loaded in \(ContinuousClock.now - began)]")
         }
         func unload() async { await engine.unload() }
-        func tokens(in text: String) async throws -> Int { try await engine.tokens(in: text) }
+        func tokens(in texts: [String]) async throws -> [Int] { try await engine.tokens(in: texts) }
         func answer(to parts: [LlamaPart], grammar: String, sampling: LlamaSampling, limit: Int) async throws -> LlamaAnswer {
             isAnswering = true
             defer { isAnswering = false }

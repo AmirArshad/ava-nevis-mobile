@@ -42,6 +42,26 @@ private let nemotron = ModelCatalogue.speakersNemotron
         #expect(preferences.wantedSummaryModel == nil)
     }
 
+    /// As after removing the only other speaker model: setting one up again is a new start.
+    @Test func withoutAnySpeakerModelTheSwitchIsOnAgain() async {
+        await store.set(.ready, of: nemotron)
+        preferences.speakerModel = nemotron
+        preferences.findsSpeakersAutomatically = false
+        await model(nemotron).perform(.remove)
+        #expect(await store.removed == [nemotron])
+        #expect(preferences.speakerModel == nil && preferences.findsSpeakersAutomatically)
+    }
+
+    @Test func removingAModelThatIsNotChosenLeavesTheSwitch() async {
+        await store.set(.ready, of: community)
+        await store.set(.ready, of: nemotron)
+        preferences.speakerModel = community
+        preferences.findsSpeakersAutomatically = false
+        await model(nemotron).perform(.remove)
+        #expect(await store.removed == [nemotron])
+        #expect(preferences.speakerModel == community && !preferences.findsSpeakersAutomatically)
+    }
+
     @Test func aFailedOrCancelledDownloadLeavesTheChoice() async {
         await store.script(install: [.downloading(receivedBytes: 1, totalBytes: 2, fraction: 0.5)])
         let setup = await model(gemma)
@@ -280,6 +300,7 @@ private let nemotron = ModelCatalogue.speakersNemotron
             func setAppActive(_ active: Bool) {}
             func setRecording(_ isRecording: Bool) {}
             func jobState(for id: RecordingID) -> SpeakerJobState? { nil }
+            func jobStates() -> [RecordingID: SpeakerJobState] { [:] }
             func jobUpdates() -> AsyncStream<SpeakerJobUpdate> { AsyncStream { $0.finish() } }
         }
         let service = Service()

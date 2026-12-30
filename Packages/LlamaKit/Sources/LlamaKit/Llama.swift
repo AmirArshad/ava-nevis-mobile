@@ -70,10 +70,14 @@ public actor Llama {
     /// of their pages, some hundred megabytes, back within seconds.
     public func unload() { loaded = nil }
 
-    public func tokens(in text: String) throws -> Int {
-        try Task.checkCancellation()
+    /// How many tokens each text has. Many texts in one call: each call waits for the queue.
+    public func tokens(in texts: [String]) throws -> [Int] {
         guard let loaded else { throw LlamaError.notLoaded }
-        return loaded.tokens([.text(text)]).count
+        var room: [llama_token] = []
+        return try texts.map { text in
+            try Task.checkCancellation()
+            return loaded.tokens(text, areMarks: false, in: &room)
+        }
     }
 
     /// `grammar` is in llama.cpp's own form (GBNF) and begins at `root`.
@@ -173,26 +177,30 @@ private final class Loaded {
 
     func tokens(_ parts: [LlamaPart]) -> [llama_token] {
         parts.flatMap { part in
-            switch part {
-            case .mark(let text): tokens(text, areMarks: true)
-            case .text(let text): tokens(text, areMarks: false)
+            let (text, areMarks) = switch part {
+            case .mark(let text): (text, true)
+            case .text(let text): (text, false)
             }
+            var tokens: [llama_token] = []
+            let count = self.tokens(text, areMarks: areMarks, in: &tokens)
+            return tokens.prefix(count)
         }
     }
 
-    private func tokens(_ text: String, areMarks: Bool) -> [llama_token] {
+    /// Puts the tokens at the start of `tokens`, which grows when it has to, and returns how many they are.
+    func tokens(_ text: String, areMarks: Bool, in tokens: inout [llama_token]) -> Int {
         var text = text
         return text.withUTF8 { bytes in
-            guard let start = bytes.baseAddress, !bytes.isEmpty else { return [] }
+            guard let start = bytes.baseAddress, !bytes.isEmpty else { return 0 }
             return start.withMemoryRebound(to: CChar.self, capacity: bytes.count) { start in
-                var tokens = [llama_token](repeating: 0, count: bytes.count + 8)
+                if tokens.count < bytes.count + 8 { tokens = [llama_token](repeating: 0, count: bytes.count + 8) }
                 var found = llama_tokenize(vocabulary, start, Int32(bytes.count), &tokens, Int32(tokens.count), false, areMarks)
                 if found < 0, found > -10_000_000 {
                     // It says how many it needs.
                     tokens = [llama_token](repeating: 0, count: Int(-found))
                     found = llama_tokenize(vocabulary, start, Int32(bytes.count), &tokens, Int32(tokens.count), false, areMarks)
                 }
-                return Array(tokens.prefix(Int(max(0, found))))
+                return Int(max(0, found))
             }
         }
     }

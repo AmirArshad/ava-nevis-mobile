@@ -131,6 +131,7 @@ import Testing
             func setAppActive(_ active: Bool) {}
             func setRecording(_ isRecording: Bool) {}
             func jobState(for id: RecordingID) -> SpeakerJobState? { nil }
+            func jobStates() -> [RecordingID: SpeakerJobState] { [:] }
             func jobUpdates() -> AsyncStream<SpeakerJobUpdate> { AsyncStream { $0.finish() } }
         }
         let suite = "PreferencesTests-\(UUID().uuidString)"

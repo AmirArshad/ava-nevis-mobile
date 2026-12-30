@@ -59,8 +59,8 @@ struct SpeechLanguagePresentation: Hashable {
 final class SpeechLanguageModel {
     let deviceName: String
     private let speech: any SpeechLanguageSetup
-    /// Whose recordings may need the pack. `nil` in tests of the pack alone.
-    private let services: AppServices?
+    /// Whose recordings may need the pack, and what is asked for them. `nil` in tests of the pack alone.
+    private let context: (services: AppServices, preferences: AppPreferences)?
     /// Recordings wait to be transcribed with this pack, as of the last question about removing it.
     private(set) var isWaitedFor = false
     private(set) var language: String?
@@ -70,10 +70,16 @@ final class SpeechLanguageModel {
     private(set) var hasLoaded = false
     private(set) var notice: String?
 
-    init(speech: any SpeechLanguageSetup, deviceName: String, services: AppServices? = nil) {
+    init(speech: any SpeechLanguageSetup, deviceName: String) {
         self.speech = speech
-        self.services = services
         self.deviceName = deviceName
+        context = nil
+    }
+
+    init(speech: any SpeechLanguageSetup, deviceName: String, services: AppServices, preferences: AppPreferences) {
+        self.speech = speech
+        self.deviceName = deviceName
+        context = (services, preferences)
     }
 
     var isDeviceSupported: Bool { speech.isDeviceSupported }
@@ -115,9 +121,19 @@ final class SpeechLanguageModel {
         isWaitedFor = await use(of: language).isWaitedFor
     }
 
-    /// Which jobs need this pack now.
+    /// Which jobs need this pack now, or will: also that of the recording being made, and one
+    /// that waits for the system to say which languages it has.
     private func use(of language: String) async -> (isWorking: Bool, isWaitedFor: Bool) {
-        guard let services else { return (false, false) }
+        guard let (services, preferences) = context else { return (false, false) }
+        func needsPack(_ request: TranscriptionRequest?) async -> Bool {
+            guard let request, case .appleSpeech(let asked) = preferences.withEngine(request).asset else { return false }
+            return await speech.isSamePack(asked, language)
+        }
+        var use = (isWorking: false, isWaitedFor: false)
+        // Before the saved ones: a recording that is saved meanwhile is then among those.
+        let current = await services.recorder.status()
+        if current.phase != .idle, !current.audioOnly, await needsPack(current.transcription) { use.isWaitedFor = true }
+        for late in preferences.lateLanguages.values where await needsPack(late) { use.isWaitedFor = true }
         let states = await services.transcription.jobStates()
         func isWorking(_ id: RecordingID) -> Bool {
             switch states[id] {
@@ -128,12 +144,10 @@ final class SpeechLanguageModel {
         // Something runs and its language cannot be told. Waiting costs less than taking
         // away a pack that is in use.
         guard let recordings = try? await services.library.recordings() else {
-            return (states.keys.contains(where: isWorking), false)
+            return (states.keys.contains(where: isWorking), use.isWaitedFor)
         }
-        var use = (isWorking: false, isWaitedFor: false)
         for recording in recordings where !recording.audioOnly && recording.transcription == .pending {
-            guard let request = recording.transcriptionRequest, request.engine == .appleSpeech, let asked = request.language,
-                  await speech.isSamePack(asked, language) else { continue }
+            guard await needsPack(recording.transcriptionRequest) else { continue }
             if isWorking(recording.id) { use.isWorking = true } else { use.isWaitedFor = true }
         }
         return use
