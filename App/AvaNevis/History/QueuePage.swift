@@ -19,13 +19,10 @@ private struct QueuePageContent: View {
             if let condition = model.condition { card(condition) }
             section(QueueWording.needsAttention, model.attention)
             section(QueueWording.inProgress, model.inProgress)
-            if !model.waiting.isEmpty {
-                Section {
-                    if model.isQueuePaused { StatusLine(text: QueueWording.queuePaused, symbol: "pause.circle") }
-                    rows(model.waiting)
-                } header: { header(QueueWording.waitingSection) }
-                .listRowBackground(AvaTheme.surface)
+            if model.isQueuePaused {
+                Section {} header: { StatusLine(text: QueueWording.queuePaused, symbol: "pause.circle").textCase(nil) }
             }
+            section(QueueWording.waitingSection, model.waiting)
             section(QueueWording.downloads, model.downloading)
         }
         .scrollContentBackground(.hidden)
@@ -74,15 +71,20 @@ private struct QueuePageContent: View {
     #endif
 
     private func card(_ condition: QueueCondition) -> some View {
-        InfoCard(title: QueueWording.conditionTitle(condition, device: model.device), purpose: "", tone: condition == .lowPowerAhead ? .neutral : .warning) {
-            if condition == .lowPowerAhead {
-                Button(QueueWording.continueAnyway) { Task { await model.continueInLowPower() } }
-                    .contentButton(.secondary)
+        // A header and not a row: the list would cut a row's corners in its own shape.
+        Section {} header: {
+            InfoCard(
+                title: QueueWording.conditionTitle(condition, device: model.device), purpose: "",
+                tone: condition == .lowPowerAhead ? .neutral : .warning
+            ) {
+                if condition == .lowPowerAhead {
+                    Button(QueueWording.continueAnyway) { Task { await model.continueInLowPower() } }
+                        .contentButton(.secondary)
+                }
             }
+            .textCase(nil)
+            .listRowInsets(EdgeInsets())
         }
-        .listRowInsets(EdgeInsets())
-        .listRowBackground(Color.clear)
-        .listRowSeparator(.hidden)
     }
 
     @ViewBuilder private func section(_ title: String, _ items: [QueueItem]) -> some View {

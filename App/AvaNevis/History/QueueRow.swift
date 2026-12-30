@@ -15,8 +15,15 @@ struct QueueRow: View {
                             .foregroundStyle(AvaTheme.warning)
                             .accessibilityHidden(true)
                     }
-                    Text(line.text).foregroundStyle(AvaTheme.secondary)
+                    // Below each other where they do not fit, so that no line begins with a dot.
+                    ViewThatFits(in: .horizontal) {
+                        Text(line.text).lineLimit(1)
+                        VStack(alignment: .leading) {
+                            ForEach(QueueWording.parts(of: line.text), id: \.self) { Text($0) }
+                        }
                         .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .foregroundStyle(AvaTheme.secondary)
                 }
                 .font(AvaTheme.metadata)
                 if let bar = line.bar {

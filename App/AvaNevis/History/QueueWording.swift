@@ -11,6 +11,7 @@ enum QueueWording {
     static func percent(_ fraction: Double) -> String { fraction.formatted(.percent.precision(.fractionLength(0))) }
 
     static func joined(_ parts: [String]) -> String { parts.joined(separator: " · ") }
+    static func parts(of text: String) -> [String] { text.components(separatedBy: " · ") }
 
     // MARK: - What runs
 
@@ -37,12 +38,12 @@ enum QueueWording {
         case .lowMemory: String(localized: "This \(device) is low on memory. Trying again shortly.")
         case .paused: String(localized: "Paused")
         case .needs(.transcription): String(localized: "Waiting for transcript")
-        case .needs(.speakers): String(localized: "Waiting for speakers")
+        case .needs(.speakers): String(localized: "Waiting for speaker labels")
         case .needs(.summary), .turn: isNext ? String(localized: "Waiting · Next") : String(localized: "Waiting")
         case .checkingModel: String(localized: "Checking model files")
         case .needsModel: String(localized: "Waiting for model setup")
         case .lowPower: lowPowerPaused
-        case .leftApp: String(localized: "Paused when you left AvaNevis")
+        case .leftApp: String(localized: "Paused because you left AvaNevis")
         case .endedBySystem: String(localized: "Paused by the system")
         }
     }
@@ -73,7 +74,7 @@ enum QueueWording {
     static var queuePaused: String { String(localized: "Queue paused") }
     static var nothing: String { String(localized: "Nothing in the queue") }
     static var recording: String { String(localized: "Recording") }
-    static var unexpected: String { String(localized: "Something unexpected went wrong.") }
+    static var unexpected: String { String(localized: "That didn’t work.") }
 
     static func kind(_ kind: WorkKind) -> String {
         switch kind {
@@ -118,7 +119,7 @@ enum QueueWording {
         switch condition {
         case .tooHot: String(localized: "This \(device) is too hot. Paused until it cools down.")
         case .pausedInLowPower: lowPowerPaused + "."
-        case .lowPowerAhead: String(localized: "Pauses in Low Power Mode when you leave")
+        case .lowPowerAhead: String(localized: "Low Power Mode is on. Work pauses when you leave AvaNevis.")
         }
     }
 
@@ -142,7 +143,7 @@ enum QueueWording {
     }
 
     static var more: String { String(localized: "More") }
-    static var inSettings: String { String(localized: "Set up the model in Settings.") }
+    static var inSettings: String { String(localized: "Set up the model in AvaNevis Settings.") }
 
     static func movedNext(_ kind: WorkKind, name: String) -> String {
         String(localized: "Runs next: \(self.kind(kind)), \(name)")
@@ -155,12 +156,12 @@ enum QueueWording {
 
     static func lost(_ kind: WorkKind, done: Double) -> String {
         kind == .summary
-            ? String(localized: "The \(percent(done)) of the summary already made is lost.")
-            : String(localized: "The \(percent(done)) already transcribed is lost.")
+            ? String(localized: "The \(percent(done)) of the summary made so far will be lost.")
+            : String(localized: "The \(percent(done)) transcribed so far will be lost.")
     }
 
-    static var lostWork: String { String(localized: "The work done so far is lost.") }
-    static var lostSpeakers: String { String(localized: "All progress of finding speakers is lost.") }
+    static var lostWork: String { String(localized: "The work done so far will be lost.") }
+    static var lostSpeakers: String { String(localized: "All progress finding speakers will be lost.") }
 
     static func cancel(_ kind: WorkKind, lost: String) -> QueueAsk {
         let (title, confirm) = switch kind {
@@ -182,7 +183,7 @@ enum QueueWording {
     static var pauseQuestion: QueueAsk {
         QueueAsk(
             title: String(localized: "Pause finding speakers?"),
-            message: String(localized: "The progress of this search is lost. It begins anew when you resume."),
+            message: String(localized: "Progress so far will be lost. It starts over when you resume."),
             confirm: String(localized: "Pause"), keep: String(localized: "Don’t pause"), isDestructive: true
         )
     }

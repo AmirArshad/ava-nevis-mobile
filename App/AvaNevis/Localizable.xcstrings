@@ -1,7 +1,62 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "%lld downloads" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld download"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld downloads"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld failed" : {
+
+    },
+    "%lld paused" : {
+
+    },
+    "%lld remaining" : {
+
+    },
+    "%lld waiting" : {
+
+    },
     "Add a word to narrow the search." : {
+
+    },
+    "All progress finding speakers will be lost." : {
+
+    },
+    "Cancel download?" : {
+
+    },
+    "Cancel finding speakers?" : {
+
+    },
+    "Cancel summary?" : {
+
+    },
+    "Cancel transcription" : {
+
+    },
+    "Cancel transcription?" : {
+
+    },
+    "Checking model files" : {
 
     },
     "Choice saved, but unfinished recordings and temporary files may still be in backups. AvaNevis will try again when it next opens." : {
@@ -10,10 +65,31 @@
     "Collapsed" : {
 
     },
+    "Continue anyway" : {
+
+    },
     "Couldn’t write audio to storage" : {
 
     },
     "Cut off before you stopped it" : {
+
+    },
+    "Do next" : {
+
+    },
+    "Don’t cancel" : {
+
+    },
+    "Don’t pause" : {
+
+    },
+    "Download failed" : {
+
+    },
+    "Downloaded files are kept. You can continue later." : {
+
+    },
+    "Downloads" : {
 
     },
     "Ended early, saved" : {
@@ -22,19 +98,103 @@
     "Expanded" : {
 
     },
+    "Finding speakers failed" : {
+
+    },
+    "In progress" : {
+
+    },
     "Interrupted and couldn’t continue" : {
+
+    },
+    "Loading model" : {
+
+    },
+    "Low Power Mode is on. Work pauses when you leave AvaNevis." : {
+
+    },
+    "Needs attention" : {
 
     },
     "None of the first matches fit this filter" : {
 
     },
+    "Nothing changed" : {
+
+    },
+    "Nothing in the queue" : {
+
+    },
+    "Pause finding speakers?" : {
+
+    },
+    "Paused because you left AvaNevis" : {
+
+    },
+    "Paused by the system" : {
+
+    },
+    "Paused in Low Power Mode" : {
+
+    },
+    "Paused until this %@ cools down" : {
+
+    },
+    "Pauses when you leave AvaNevis." : {
+
+    },
+    "Pausing" : {
+
+    },
+    "Progress so far will be lost. It starts over when you resume." : {
+
+    },
+    "Queue" : {
+
+    },
+    "Queue paused" : {
+
+    },
+    "Runs next: %@, %@" : {
+
+    },
     "Set up %@ to transcribe" : {
+
+    },
+    "Set up model" : {
+
+    },
+    "Set up the model in AvaNevis Settings." : {
 
     },
     "Some matches aren’t shown. Add a word to narrow the search." : {
 
     },
+    "Summary failed" : {
+
+    },
+    "That didn’t work." : {
+
+    },
+    "The %@ of the summary made so far will be lost." : {
+
+    },
+    "The %@ transcribed so far will be lost." : {
+
+    },
+    "The change could not be saved. Check your free storage." : {
+
+    },
     "The microphone was lost" : {
+
+    },
+    "The work done so far will be lost." : {
+
+    },
+    "This %@ is low on memory. Trying again shortly." : {
+
+    },
+    "This %@ is too hot. Paused until it cools down." : {
 
     },
     "Transcribing…" : {
@@ -2828,6 +2988,9 @@
     "Video" : {
 
     },
+    "Waiting" : {
+
+    },
     "Waiting for a summary" : {
 
     },
@@ -2846,6 +3009,9 @@
     "Waiting for other work on this %@" : {
 
     },
+    "Waiting for speaker labels" : {
+
+    },
     "Waiting for speakers on another recording" : {
 
     },
@@ -2853,6 +3019,9 @@
 
     },
     "Waiting for this %@ to cool down" : {
+
+    },
+    "Waiting for transcript" : {
 
     },
     "Waiting to import" : {
@@ -2873,6 +3042,9 @@
           }
         }
       }
+    },
+    "Waiting · Next" : {
+
     },
     "WAV" : {
 

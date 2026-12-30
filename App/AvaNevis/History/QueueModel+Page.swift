@@ -92,6 +92,7 @@ extension QueueModel {
                 }
             }
             var actions: [QueueAction] = []
+            if case .waiting(.needsModel) = job.state { actions.append(.setUpModel) }
             if job.state == .waiting(.paused) {
                 actions.append(.resume)
             } else if job.canPause && !job.isPausing {
@@ -195,6 +196,9 @@ extension QueueModel {
     /// The stage or the reason, without a number.
     func status(of job: WorkJob) -> String {
         switch job.state {
+        // The card above the page says it once for all.
+        case .waiting(.tooHot) where condition == .tooHot, .waiting(.lowPower) where condition == .pausedInLowPower:
+            QueueWording.waiting(.turn, isNext: false, device: device)
         case .waiting(let wait): QueueWording.waiting(wait, isNext: job.isNext, device: device)
         case .preparing, .running, .saving: stage(of: job)
         case .failed(let failure): failure.message ?? QueueWording.unexpected

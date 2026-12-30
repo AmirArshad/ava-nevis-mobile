@@ -10,17 +10,18 @@ struct QueueJobRow: View {
     var body: some View {
         let actions = model.actions(for: item)
         VStack(alignment: .leading, spacing: AvaTheme.groupGap) {
-            HStack(alignment: .top, spacing: AvaTheme.gap) {
-                information
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityActions {
-                        ForEach(actions, id: \.self) { action in
-                            Button(QueueWording.button(action)) { choose(action) }
-                        }
+            information(leavesRoomForMenu: actions.contains(.cancel))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .combine)
+                .accessibilityActions {
+                    ForEach(actions, id: \.self) { action in
+                        Button(QueueWording.button(action)) { choose(action) }
                     }
-                if actions.contains(.cancel) { menu }
-            }
+                }
+                // Beside the headline only, so that a large text has the whole width below it.
+                .overlay(alignment: .topTrailing) {
+                    if actions.contains(.cancel) { menu.offset(y: -AvaTheme.gap) }
+                }
             if let technical { TechnicalDetails(text: technical) }
             buttons(actions.filter { $0 != .cancel })
         }
@@ -33,9 +34,10 @@ struct QueueJobRow: View {
         }
     }
 
-    private var information: some View {
+    private func information(leavesRoomForMenu: Bool) -> some View {
         VStack(alignment: .leading, spacing: AvaTheme.small) {
             Text(kind).font(.headline).foregroundStyle(AvaTheme.ink)
+                .padding(.trailing, leavesRoomForMenu ? AvaTheme.target : 0)
             Text(verbatim: name)
                 .font(nameFont)
                 .foregroundStyle(AvaTheme.ink)

@@ -59,6 +59,19 @@ private func job(
         #expect(model.actions(for: item(Scene.failed)) == [.retry, .dismiss])
     }
 
+    @Test func aJobWithoutItsModelLeadsToTheSetup() {
+        let (model, _) = page([])
+        #expect(model.actions(for: item(job(.summary, .waiting(.needsModel(nil))))) == [.setUpModel, .pause, .cancel])
+    }
+
+    @Test func aReasonThatTheCardGivesIsNotRepeatedInEachRow() {
+        let hot = job(.transcription, .waiting(.tooHot)), other = job(.summary, .waiting(.needs(.speakers)), number: 2)
+        let (model, _) = page([hot, other])
+        #expect(model.condition == .tooHot)
+        #expect(model.status(of: hot) == "Waiting")
+        #expect(model.status(of: other) == "Waiting for speaker labels")
+    }
+
     @Test func aCancelThatThrowsNothingAwayIsNotAsked() async {
         let waiting = job(.transcription, .waiting(.turn))
         let speakers = job(.speakers, .waiting(.paused), number: 2)
@@ -70,11 +83,11 @@ private func job(
     }
 
     @Test(arguments: [
-        (job(.transcription, .running(fraction: 0.45), saved: 0.4), "Cancel transcription?", "The 40% already transcribed is lost."),
-        (job(.transcription, .waiting(.paused), saved: 0.4), "Cancel transcription?", "The 40% already transcribed is lost."),
-        (job(.summary, .waiting(.turn), saved: 0.5), "Cancel summary?", "The 50% of the summary already made is lost."),
-        (job(.summary, .running(fraction: nil)), "Cancel summary?", "The work done so far is lost."),
-        (job(.speakers, .running(fraction: nil)), "Cancel finding speakers?", "All progress of finding speakers is lost."),
+        (job(.transcription, .running(fraction: 0.45), saved: 0.4), "Cancel transcription?", "The 40% transcribed so far will be lost."),
+        (job(.transcription, .waiting(.paused), saved: 0.4), "Cancel transcription?", "The 40% transcribed so far will be lost."),
+        (job(.summary, .waiting(.turn), saved: 0.5), "Cancel summary?", "The 50% of the summary made so far will be lost."),
+        (job(.summary, .running(fraction: nil)), "Cancel summary?", "The work done so far will be lost."),
+        (job(.speakers, .running(fraction: nil)), "Cancel finding speakers?", "All progress finding speakers will be lost."),
     ])
     func aCancelSaysExactlyWhatIsLost(job: WorkJob, title: String, message: String) async {
         let (model, work) = page([job])
@@ -177,7 +190,7 @@ private func job(
         var next = job(.summary, .waiting(.turn))
         next.isNext = true
         #expect(model.status(of: next) == "Waiting · Next")
-        #expect(model.status(of: job(.summary, .waiting(.needs(.speakers)))) == "Waiting for speakers")
+        #expect(model.status(of: job(.summary, .waiting(.needs(.speakers)))) == "Waiting for speaker labels")
     }
 
     @Test func aDownloadSaysItsBytes() {
