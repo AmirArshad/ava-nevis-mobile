@@ -60,6 +60,106 @@ import Testing
         await gate.release(second)
     }
 
+    // MARK: Following a list
+
+    @Test func aFreeGateIsRefusedToAJobThatIsNotFirst() async throws {
+        let gate = HeavyWorkGate()
+        let first = WorkJobID(), second = WorkJobID()
+        await gate.arrange([first, second])
+        #expect(await gate.tryAcquire(owner: "b", for: second) == nil)
+        #expect(await gate.holder == nil)
+        #expect(await gate.tryAcquire(owner: "a", for: first)?.job == first)
+    }
+
+    @Test func theListDecidesAndNotTheOrderOfArrival() async throws {
+        let gate = HeavyWorkGate()
+        let running = WorkJobID(), a = WorkJobID(), b = WorkJobID()
+        await gate.arrange([running, a, b])
+        let lease = try await gate.acquire(owner: "running", for: running)
+        let later = Task { try await gate.acquire(owner: "b", for: b) }
+        await gate.waitForWaiters(1)
+        let earlier = Task { try await gate.acquire(owner: "a", for: a) }
+        await gate.waitForWaiters(2)
+        await gate.arrange([a, b])
+        #expect(await gate.holder == "running")
+        await gate.release(lease)
+        let granted = try await earlier.value
+        #expect(granted.job == a)
+        await gate.release(granted)
+        #expect(await gate.holder == nil)
+        await gate.arrange([b])
+        #expect(try await later.value.job == b)
+    }
+
+    @Test func aWaitingJobThatIsHeldIsToldAndCanAskAgain() async throws {
+        let gate = HeavyWorkGate()
+        let running = WorkJobID(), held = WorkJobID()
+        await gate.arrange([running, held])
+        let lease = try await gate.acquire(owner: "running", for: running)
+        let waiting = Task { try await gate.acquire(owner: "held", for: held) }
+        await gate.waitForWaiters(1)
+        await gate.arrange([running])
+        await #expect(throws: HeavyWorkGate.NotNow.self) { _ = try await waiting.value }
+        await #expect(throws: HeavyWorkGate.NotNow.self) { _ = try await gate.acquire(owner: "held", for: held) }
+        await gate.release(lease)
+        await gate.arrange([held])
+        #expect(try await gate.acquire(owner: "held", for: held).job == held)
+    }
+
+    @Test func aNewListWakesTheFirstJobOnAFreeGate() async throws {
+        let gate = HeavyWorkGate()
+        let absent = WorkJobID(), waiter = WorkJobID()
+        await gate.arrange([absent, waiter])
+        let waiting = Task { try await gate.acquire(owner: "waiter", for: waiter) }
+        await gate.waitForWaiters(1)
+        #expect(await gate.holder == nil)
+        await gate.arrange([waiter])
+        #expect(try await waiting.value.job == waiter)
+    }
+
+    @Test func theHolderGoesOnOnlyWhileItIsFirst() async throws {
+        let gate = HeavyWorkGate()
+        let a = WorkJobID(), b = WorkJobID()
+        await gate.arrange([a, b])
+        let lease = try await gate.acquire(owner: "a", for: a)
+        #expect(await gate.mayGoOn(lease))
+        await gate.arrange([b, a])
+        #expect(await !gate.mayGoOn(lease))
+        await gate.arrange([])
+        #expect(await !gate.mayGoOn(lease))
+        await gate.arrange([a])
+        #expect(await gate.mayGoOn(lease))
+        await gate.release(lease)
+        #expect(await !gate.mayGoOn(lease))
+    }
+
+    @Test func anOwnerKeepsTheGateOnlyForTheFirstJob() async throws {
+        let gate = HeavyWorkGate()
+        let a = WorkJobID(), b = WorkJobID(), c = WorkJobID()
+        await gate.arrange([a, b, c])
+        let lease = try await gate.acquire(owner: "transcription", for: a)
+        await gate.arrange([b, c])
+        #expect(await gate.pass(lease, to: c) == nil)
+        let passed = try #require(await gate.pass(lease, to: b))
+        #expect(passed.job == b)
+        // The old lease is worth nothing any more.
+        await gate.release(lease)
+        #expect(await gate.holder == "transcription")
+        await gate.release(passed)
+        #expect(await gate.holder == nil)
+    }
+
+    @Test func aCallerWithoutAJobWaitsUntilTheListIsEmpty() async throws {
+        let gate = HeavyWorkGate()
+        let job = WorkJobID()
+        await gate.arrange([job])
+        #expect(await gate.tryAcquire(owner: "other") == nil)
+        let waiting = Task { try await gate.acquire(owner: "other") }
+        await gate.waitForWaiters(1)
+        await gate.arrange([])
+        #expect(try await waiting.value.owner == "other")
+    }
+
     private actor Recorder {
         var values: [String] = []
         func add(_ value: String) { values.append(value) }

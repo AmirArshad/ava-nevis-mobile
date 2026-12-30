@@ -51,6 +51,7 @@ struct AvaNevisApp: App {
                 .onAppear { FirstFrame.end() }
             }
         }
+        // What the system reports about background downloads is received here.
     }
 }
 

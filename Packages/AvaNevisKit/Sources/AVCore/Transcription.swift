@@ -172,16 +172,34 @@ public extension TranscriptionService {
 
 // MARK: - One heavy model at a time
 
-/// The one gate every heavy model job goes through: transcription today,
-/// summaries later. One holder at a time, first come first served.
+/// The one gate every heavy model job goes through. One holder at a time.
+///
+/// First come, first served until the first `arrange`. From then on only the first job of
+/// the arranged list gets it, also when the gate is free. A caller without a job gets it
+/// only while that list is empty.
 public actor HeavyWorkGate {
     public struct Lease: Hashable, Sendable {
         public let id: UUID
         public let owner: String
+        public let job: WorkJobID?
+    }
+
+    /// The job is not among those that may run now. Its service asks again when it is first.
+    public struct NotNow: Error, Hashable, Sendable {}
+
+    private enum Answer { case granted(Lease), notNow, cancelled }
+
+    private struct Waiter {
+        let id: UUID
+        let owner: String
+        let job: WorkJobID?
+        let continuation: CheckedContinuation<Answer, Never>
     }
 
     private var current: Lease?
-    private var waiters: [(id: UUID, owner: String, continuation: CheckedContinuation<Lease?, Never>)] = []
+    private var waiters: [Waiter] = []
+    /// `nil` before the first `arrange`.
+    private var order: [WorkJobID]?
 
     public init() {}
 
@@ -194,59 +212,96 @@ public actor HeavyWorkGate {
     /// How many tasks are waiting for their turn.
     var waiterCount: Int { waiters.count }
 
-    /// Waits for the gate. Throws `CancellationError` when the task is
-    /// cancelled while waiting; the place in the queue is given up.
-    public func acquire(owner: String) async throws -> Lease {
+    /// The jobs that may run now, in their order. The holder keeps the gate until it gives it
+    /// back (`mayGoOn`). Who waits for a job that is not in the list is told `NotNow`.
+    public func arrange(_ jobs: [WorkJobID]) {
+        order = jobs
+        let listed = Set(jobs)
+        let refused = waiters.filter { waiter in waiter.job.map { !listed.contains($0) } ?? false }
+        waiters.removeAll { waiter in waiter.job.map { !listed.contains($0) } ?? false }
+        for waiter in refused { waiter.continuation.resume(returning: .notNow) }
+        handOver()
+    }
+
+    /// Waits for the gate. Throws `CancellationError` when the task is cancelled while
+    /// waiting, and `NotNow` when `job` is not, or no longer, among those that may run; the
+    /// place in the queue is given up.
+    public func acquire(owner: String, for job: WorkJobID? = nil) async throws -> Lease {
         try Task.checkCancellation()
-        if current == nil {
-            let lease = Lease(id: UUID(), owner: owner)
-            current = lease
-            return lease
-        }
+        if let job, let order, !order.contains(job) { throw NotNow() }
+        if let lease = tryAcquire(owner: owner, for: job) { return lease }
         let waiterID = UUID()
-        let lease = await withTaskCancellationHandler {
-            await withCheckedContinuation { (continuation: CheckedContinuation<Lease?, Never>) in
+        let answer = await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Answer, Never>) in
                 if Task.isCancelled {
-                    continuation.resume(returning: nil)
+                    continuation.resume(returning: .cancelled)
                 } else {
-                    waiters.append((waiterID, owner, continuation))
+                    waiters.append(Waiter(id: waiterID, owner: owner, job: job, continuation: continuation))
                 }
             }
         } onCancel: {
             Task { await self.cancelWaiter(waiterID) }
         }
-        guard let lease else { throw CancellationError() }
-        // The gate can be handed over between the cancellation and the moment the
-        // waiter is taken out of the queue. A cancelled caller must not hold it.
-        if Task.isCancelled {
-            release(lease)
-            throw CancellationError()
+        switch answer {
+        case .cancelled: throw CancellationError()
+        case .notNow: throw NotNow()
+        case .granted(let lease):
+            // The gate can be handed over between the cancellation and the moment the
+            // waiter is taken out of the queue. A cancelled caller must not hold it.
+            if Task.isCancelled {
+                release(lease)
+                throw CancellationError()
+            }
+            return lease
         }
-        return lease
     }
 
-    /// Takes the gate only if it is free.
-    public func tryAcquire(owner: String) -> Lease? {
-        guard current == nil else { return nil }
-        let lease = Lease(id: UUID(), owner: owner)
-        current = lease
-        return lease
+    /// Takes the gate only if it is free and `job` is first.
+    public func tryAcquire(owner: String, for job: WorkJobID? = nil) -> Lease? {
+        guard current == nil, mayTake(job) else { return nil }
+        return grant(owner: owner, job: job)
+    }
+
+    /// Whether the holder may start its next piece. `false`: another job is first, or this one
+    /// is not to run now. Then its service closes the model and calls `release`.
+    public func mayGoOn(_ lease: Lease) -> Bool {
+        current == lease && (lease.job == nil || mayTake(lease.job))
+    }
+
+    /// Keeps the gate for the owner's next job, so that its model can stay loaded. `nil`: that
+    /// job is not first, and `lease` is unchanged.
+    public func pass(_ lease: Lease, to job: WorkJobID) -> Lease? {
+        guard current == lease, mayTake(job) else { return nil }
+        return grant(owner: lease.owner, job: job)
     }
 
     /// Gives the gate back. Releasing a lease that is not the current one does nothing.
     public func release(_ lease: Lease) {
         guard current == lease else { return }
         current = nil
-        guard !waiters.isEmpty else { return }
-        let next = waiters.removeFirst()
-        let granted = Lease(id: UUID(), owner: next.owner)
-        current = granted
-        next.continuation.resume(returning: granted)
+        handOver()
+    }
+
+    private func mayTake(_ job: WorkJobID?) -> Bool {
+        guard let order else { return true }
+        return order.first == job
+    }
+
+    private func grant(owner: String, job: WorkJobID?) -> Lease {
+        let lease = Lease(id: UUID(), owner: owner, job: job)
+        current = lease
+        return lease
+    }
+
+    /// Gives a free gate to the first that waits and may have it.
+    private func handOver() {
+        guard current == nil, let index = waiters.firstIndex(where: { mayTake($0.job) }) else { return }
+        let next = waiters.remove(at: index)
+        next.continuation.resume(returning: .granted(grant(owner: next.owner, job: next.job)))
     }
 
     private func cancelWaiter(_ id: UUID) {
         guard let index = waiters.firstIndex(where: { $0.id == id }) else { return }
-        let waiter = waiters.remove(at: index)
-        waiter.continuation.resume(returning: nil)
+        waiters.remove(at: index).continuation.resume(returning: .cancelled)
     }
 }

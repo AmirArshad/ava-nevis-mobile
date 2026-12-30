@@ -75,6 +75,8 @@ final class LiveServices {
         let catalogue = try ModelCatalogue.bundled()
         let parakeetEncoder = try Self.parakeetEncoder(forVariant: catalogue[ModelCatalogue.parakeetV3]?.variant)
         let models = PinnedModelStore(directories: directories, catalogue: catalogue)
+        // Downloads that go on in the background are taken up here, also at a launch without a window.
+
         let speechAssets = AppleSpeechAssets()
         let recorder = CaptureRecorder(
             directories: directories,
@@ -93,6 +95,8 @@ final class LiveServices {
             parakeetEncoder: parakeetEncoder,
             outstanding: LateLanguages(preferences: preferences, library: library)
         )
+        // The order of all model work is built here.
+
         let sharedFolder: SharedFileFolder? = (Bundle.main.object(forInfoDictionaryKey: "AvaNevisAppGroup") as? String)
             .flatMap { SharedFileFolder(appGroup: $0) }
         self.sharedFolder = sharedFolder

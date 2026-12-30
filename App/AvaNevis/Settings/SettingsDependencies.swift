@@ -179,7 +179,7 @@ struct DeviceBackupSetting: BackupSettingApplying {
                 Self.log.error("Not left out of backups: \(name, privacy: .public), \(FailureCodes.text(error), privacy: .public)")
             }
         }
-        for folder in [directories.captures, directories.transcriptionJobs, directories.importStaging] {
+        for folder in [directories.captures, directories.transcriptionJobs, directories.workQueue, directories.importStaging] {
             attempt(folder.lastPathComponent) {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 var url = folder

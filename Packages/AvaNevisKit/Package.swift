@@ -28,6 +28,7 @@ let package = Package(
         .library(name: "AVSharedFiles", targets: ["AVSharedFiles"]),
         .library(name: "AVSummaries", targets: ["AVSummaries"]),
         .library(name: "AVSpeakers", targets: ["AVSpeakers"]),
+        .library(name: "AVWork", targets: ["AVWork"]),
     ],
     dependencies: [
         // FluidAudio 0.18.8, Apache-2.0. Only the `Diarizer` trait: speech
@@ -85,6 +86,12 @@ let package = Package(
         // Who speaks when, found on the device.
         .target(name: "AVSpeakers", dependencies: ["AVCore", "AVEncoding", .product(name: "FluidAudio", package: "FluidAudio")]),
         .testTarget(name: "AVSpeakersTests", dependencies: ["AVSpeakers", "AVModels", "AVLibrary", "AVEncoding", "AVCore"]),
+
+        // The one order of transcriptions, speakers and summaries, kept on disk.
+        .target(name: "AVWork", dependencies: ["AVCore"]),
+        .testTarget(name: "AVWorkTests", dependencies: [
+            "AVWork", "AVTranscription", "AVSpeakers", "AVSummaries", "AVLibrary", "AVModels", "AVEncoding", "AVCore",
+        ]),
 
         // Explicit model setup: consent, download, verify, remove.
         .target(name: "AVModels", dependencies: ["AVCore"], resources: [.process("Resources")]),

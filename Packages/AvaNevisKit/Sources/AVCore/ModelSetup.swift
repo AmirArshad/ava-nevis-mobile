@@ -114,6 +114,9 @@ public protocol ModelSetupService: Sendable {
     /// Stops a download. What was there before stays as it was.
     func cancel(_ model: ModelID) async
 
+    /// Takes a failed download off the list. What had arrived stays, for a later `install`.
+    func dismissFailure(of model: ModelID) async
+
     /// Deletes only app-managed files of this model.
     func remove(_ model: ModelID) async throws(ModelSetupError)
 
@@ -159,6 +162,7 @@ extension ModelSetupService {
         await installedLocation(of: model).map { ModelReservation(model: model, folder: $0) }
     }
     public func finishedLoading(_ reservation: ModelReservation) async {}
+    public func dismissFailure(of model: ModelID) async {}
     public func release(_ reservation: ModelReservation) async {}
 }
 

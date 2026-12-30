@@ -241,6 +241,8 @@ public struct AppDirectories: Hashable, Sendable {
     public var modelStaging: URL { root.appendingPathComponent("model-staging", isDirectory: true) }
     /// The transcription queue's jobs and checkpoints.
     public var transcriptionJobs: URL { root.appendingPathComponent("transcription-jobs", isDirectory: true) }
+    /// The order of all model work, one small file for each job. Always left out of device backups.
+    public var workQueue: URL { root.appendingPathComponent("work-queue", isDirectory: true) }
     /// The disposable search index.
     public var search: URL { root.appendingPathComponent("search", isDirectory: true) }
 

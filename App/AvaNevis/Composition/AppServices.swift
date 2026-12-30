@@ -17,6 +17,8 @@ final class AppServices {
     let summaryService: any SummaryService
     let speakers: any SpeakerLibrary
     let speakerService: any SpeakerService
+    /// The order of all model work.
+    let work: any WorkQueueService
     /// Reads saved audio for playback.
     let audioDecoder: any AudioFileDecoding
     let directories: AppDirectories
@@ -31,7 +33,8 @@ final class AppServices {
         summaries: any SummaryLibrary = NoSummaries(),
         summaryService: any SummaryService = NoSummaries(),
         speakers: any SpeakerLibrary = NoSpeakers(),
-        speakerService: any SpeakerService = NoSpeakers()
+        speakerService: any SpeakerService = NoSpeakers(),
+        work: any WorkQueueService = NoWork()
     ) {
         self.recorder = recorder
         self.library = library
@@ -43,6 +46,7 @@ final class AppServices {
         self.summaryService = summaryService
         self.speakers = speakers
         self.speakerService = speakerService
+        self.work = work
     }
 }
 
@@ -85,4 +89,18 @@ struct NoSpeakers: SpeakerLibrary, SpeakerService {
     func jobState(for id: RecordingID) async -> SpeakerJobState? { nil }
     func jobStates() async -> [RecordingID: SpeakerJobState] { [:] }
     func jobUpdates() async -> AsyncStream<SpeakerJobUpdate> { AsyncStream { _ in } }
+}
+
+/// For previews and tests that have nothing to do with the order of the work.
+struct NoWork: WorkQueueService {
+    func snapshot() async -> WorkSnapshot { WorkSnapshot() }
+    func snapshots() async -> AsyncStream<WorkSnapshot> { AsyncStream { $0.yield(WorkSnapshot()) } }
+    func doNext(_ id: WorkJobID) async throws(WorkQueueError) { throw .notThere }
+    func pause(_ id: WorkJobID) async throws(WorkQueueError) { throw .notThere }
+    func resume(_ id: WorkJobID) async throws(WorkQueueError) { throw .notThere }
+    func cancel(_ id: WorkJobID) async throws(WorkQueueError) { throw .notThere }
+    func retry(_ id: WorkJobID) async throws(WorkQueueError) { throw .notThere }
+    func dismiss(_ id: WorkJobID) async throws(WorkQueueError) { throw .notThere }
+    func endings() async -> AsyncStream<WorkEnding> { AsyncStream { _ in } }
+    func continueInLowPower() async {}
 }

@@ -102,12 +102,14 @@ import Testing
         await setting.applyAtLaunch(nil)
         #expect(try isExcluded(directories.captures) == true)
         #expect(try isExcluded(directories.transcriptionJobs) == true)
+        #expect(try isExcluded(directories.workQueue) == true)
         #expect(try isExcluded(directories.importStaging) == true)
         for included in [false, true] {
             await setting.applyAtLaunch(included)
             #expect(try isExcluded(directories.recordings) == !included)
             #expect(try isExcluded(directories.captures) == true)
             #expect(try isExcluded(directories.transcriptionJobs) == true)
+            #expect(try isExcluded(directories.workQueue) == true)
             #expect(try isExcluded(directories.importStaging) == true)
         }
     }
@@ -125,7 +127,7 @@ import Testing
         let setting = DeviceBackupSetting(library: library, directories: directories, sharedFiles: shared)
         for locked in [directories.captures, waiting] {
             try FileManager.default.createDirectory(at: locked, withIntermediateDirectories: true)
-            for folder in [directories.captures, directories.transcriptionJobs, directories.importStaging, shared.root] {
+            for folder in [directories.captures, directories.transcriptionJobs, directories.workQueue, directories.importStaging, shared.root] {
                 var url = URL(fileURLWithPath: folder.path)
                 var values = URLResourceValues()
                 values.isExcludedFromBackup = false
@@ -134,6 +136,7 @@ import Testing
             #expect(chflags(locked.path, UInt32(UF_IMMUTABLE)) == 0)
             await #expect(throws: TemporaryFilesNotExcluded.self) { try await setting.setIncludedInDeviceBackup(false) }
             #expect(try isExcluded(directories.transcriptionJobs) == true)
+            #expect(try isExcluded(directories.workQueue) == true)
             #expect(try isExcluded(directories.importStaging) == true)
             #expect(try isExcluded(shared.root) == true)
             chflags(locked.path, 0)
