@@ -70,11 +70,12 @@ final class HistoryModel {
     var tagFilter = TagFilter.all
     /// Newest first, as the library gives them.
     private(set) var rows: [HistoryRow] = [] {
-        didSet { places = Dictionary(rows.indices.map { (rows[$0].id, $0) }, uniquingKeysWith: { first, _ in first }) }
+        didSet { places = nil }
     }
     /// Where each recording stands in `rows`, so that a search result is found without
-    /// going through all of them. Read it only after `rows`, which is what views observe.
-    @ObservationIgnored private var places: [RecordingID: Int] = [:]
+    /// going through all of them. Read it only after `rows`, which is what views observe. Made by
+    /// the first search after a change: progress changes a row again and again.
+    @ObservationIgnored private var places: [RecordingID: Int]?
     /// Also of recordings that are not listed yet.
     @ObservationIgnored private var jobs: [RecordingID: TranscriptionJobState] = [:]
     /// Reloads can overtake each other: only one asked for after the last that counted is used.
@@ -122,6 +123,8 @@ final class HistoryModel {
     private func row(of id: RecordingID) -> HistoryRow? {
         // `rows` first, also when there is no place: the view has to hear of a change.
         let rows = rows
+        let places = places ?? Dictionary(rows.indices.map { (rows[$0].id, $0) }, uniquingKeysWith: { first, _ in first })
+        self.places = places
         return places[id].map { rows[$0] }
     }
 
