@@ -109,7 +109,7 @@ final class LiveServices {
             parakeetEncoder: parakeetEncoder,
             outstanding: LateLanguages(preferences: preferences, library: library)
         )
-        let work = WorkQueue(gate: gate, directories: directories) { id in
+        let work = WorkQueue(gate: gate, directories: directories, scheduler: ModelWorkScheduler.live) { id in
             do {
                 guard let recording = try await library.recording(id) else { return .gone }
                 if recording.transcription == .completed { return .withTranscript }
