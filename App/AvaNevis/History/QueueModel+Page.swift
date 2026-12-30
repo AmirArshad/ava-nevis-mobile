@@ -137,17 +137,18 @@ extension QueueModel {
 
     /// The sentence about what a cancel would throw away. `nil`: nothing.
     private func lost(by job: WorkJob) -> String? {
-        var measured: Double?
         var isRunning = false
         switch job.state {
-        case .running(let fraction): (measured, isRunning) = (fraction, true)
+        case .running: isRunning = true
         case .waiting, .preparing: break
         case .saving, .failed: return nil
         }
         // A speaker search keeps nothing on the way.
         if job.kind == .speakers { return isRunning ? QueueWording.lostSpeakers : nil }
-        if let saved = job.savedFraction, saved >= 0.005 { return QueueWording.lost(job.kind, done: saved) }
-        return isRunning || (measured ?? 0) > 0 ? QueueWording.lostWork : nil
+        let saved = job.savedFraction ?? 0
+        // Less would be written as 0%.
+        if saved >= 0.005 { return QueueWording.lost(job.kind, done: saved) }
+        return isRunning || saved > 0 ? QueueWording.lostWork : nil
     }
 
     private func item(_ id: QueueItem.ID) -> QueueItem? {

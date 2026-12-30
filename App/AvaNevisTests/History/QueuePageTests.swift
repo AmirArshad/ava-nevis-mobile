@@ -85,6 +85,7 @@ private func job(
     @Test(arguments: [
         (job(.transcription, .running(fraction: 0.45), saved: 0.4), "Cancel transcription?", "The 40% transcribed so far will be lost."),
         (job(.transcription, .waiting(.paused), saved: 0.4), "Cancel transcription?", "The 40% transcribed so far will be lost."),
+        (job(.transcription, .waiting(.paused), saved: 0.003), "Cancel transcription?", "The work done so far will be lost."),
         (job(.summary, .waiting(.turn), saved: 0.5), "Cancel summary?", "The 50% of the summary made so far will be lost."),
         (job(.summary, .running(fraction: nil)), "Cancel summary?", "The work done so far will be lost."),
         (job(.speakers, .running(fraction: nil)), "Cancel finding speakers?", "All progress finding speakers will be lost."),
