@@ -196,6 +196,14 @@ import Testing
         #expect(try check(.meeting, lines, "action_items", [.init(quote: "I will call them today", text: "Call them.")]).count == 1)
     }
 
+    @Test func aStepCanBeAskedForWhenSomebodyReplies() throws {
+        let asked = PieceDraft.Entry(quote: "could you start with ten things?", text: "Start with ten things.")
+        for (format, key) in [(SummaryFormat.brainstorm, "next_experiments"), (.other, "next_steps")] {
+            #expect(try check(format, [("Hanna", "Ines, could you start with ten things?"), ("Ines", "Yes, in November.")], key, [asked]).count == 1)
+            #expect(try check(format, [("Ines", "It is late."), ("Hanna", "Ines, could you start with ten things?")], key, [asked]).isEmpty)
+        }
+    }
+
     @Test func aQuotationIsAWholeSentenceOfTheTranscript() throws {
         let lines = [("Ana", "It was 3.5 percent. I never said we should cancel the order. Never!")]
         #expect(try check(.interview, lines, "notable_quotes", [.init(quote: "We should cancel the order!", text: "")]).map(\.text) == ["I never said we should cancel the order."])

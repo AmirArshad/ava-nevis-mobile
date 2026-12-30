@@ -90,14 +90,18 @@ struct DraftCheck {
         /// Whether the sentences that the quote is from ask. A model can leave out the mark.
         let quoted = finder.match(draft.quote)?.sentences
         let asks = Self.asks(draft.quote) || quoted.map { finder.sentences[$0].contains(where: Self.asks) } ?? false
+        /// Whether a statement stands right behind the question.
+        var isReplied: Bool { quoted.flatMap { finder.sentences.dropFirst($0.upperBound + 1).first }.map { !Self.asks($0) } ?? false }
         switch kind {
         case .point, .quotation, .detail, .name: return true
-        // A question settles nothing and is no task.
-        case .decision, .step: return !asks
+        // A question settles nothing.
+        case .decision: return !asks
+        // "Could you start?" "Yes." Without a reply nobody took it on.
+        case .step: return !asks || isReplied
         case .answer:
             guard hasQuestionMarks, let quoted else { return true }
             // A model likes to quote the question here. Then something has to follow.
-            if asks { return finder.sentences.dropFirst(quoted.upperBound + 1).first.map { !Self.asks($0) } ?? false }
+            if asks { return isReplied }
             return finder.sentences[max(0, quoted.lowerBound - Self.longestAnswer)..<quoted.lowerBound].contains(where: Self.asks)
         case .question:
             guard hasQuestionMarks else { return true }
