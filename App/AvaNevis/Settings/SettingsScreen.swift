@@ -128,6 +128,7 @@ private struct SettingsForm: View {
                 deviceBackup
                 storage
                 privacy
+                appearance
                 about
             }
             .listRowBackground(AvaTheme.surface)
@@ -367,6 +368,15 @@ private struct SettingsForm: View {
                 }
             }
         } header: { Text("Privacy").foregroundStyle(AvaTheme.secondary) }
+    }
+
+    private var appearance: some View {
+        @Bindable var preferences = preferences
+        return Section {
+            Picker("Appearance", selection: $preferences.look) {
+                ForEach(AppLook.allCases) { Text($0.name).tag($0) }
+            }
+        }
     }
 
     private var about: some View {

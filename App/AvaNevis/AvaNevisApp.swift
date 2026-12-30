@@ -46,6 +46,7 @@ struct AvaNevisApp: App {
     private func app(_ live: LiveServices) -> some View {
         RootView()
             .appLock()
+            .windowLook(live.preferences.look)
             .environment(live.settings)
             .environment(live.startRequests)
             .environment(live.needsAttention)

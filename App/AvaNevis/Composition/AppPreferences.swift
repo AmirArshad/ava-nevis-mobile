@@ -22,6 +22,7 @@ final class AppPreferences {
         static let lateLanguages = "lateLanguages"
         static let audioOnly = "recordAudioOnly"
         static let appLock = "appLockEnabled"
+        static let look = "appearance"
         static let cellularDownloads = "allowCellularModelDownloads"
         static let speakerOfferDismissed = "speakerOfferDismissed"
         static let speakersAutomatic = "findSpeakersAutomatically"
@@ -65,6 +66,9 @@ final class AppPreferences {
 
     /// Face ID lock. Off by default.
     var appLockEnabled: Bool { didSet { defaults.set(appLockEnabled, forKey: Key.appLock) } }
+
+    /// Light, dark or as the system.
+    var look: AppLook { didSet { defaults.set(look.rawValue, forKey: Key.look) } }
 
     /// Model downloads may use mobile data. Off by default.
     var allowCellularModelDownloads: Bool { didSet { defaults.set(allowCellularModelDownloads, forKey: Key.cellularDownloads) } }
@@ -115,6 +119,7 @@ final class AppPreferences {
         recordingReminderSeen = defaults.bool(forKey: Key.recordingReminderSeen)
         recordAudioOnly = defaults.bool(forKey: Key.audioOnly)
         appLockEnabled = defaults.bool(forKey: Key.appLock)
+        look = defaults.string(forKey: Key.look).flatMap(AppLook.init) ?? .system
         allowCellularModelDownloads = defaults.bool(forKey: Key.cellularDownloads)
         speakerOfferDismissed = defaults.bool(forKey: Key.speakerOfferDismissed)
         findsSpeakersAutomatically = defaults.object(forKey: Key.speakersAutomatic) as? Bool ?? true

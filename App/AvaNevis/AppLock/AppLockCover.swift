@@ -71,6 +71,8 @@ final class AppLockPresenter: NSObject {
         if window == nil {
             let cover = UIWindow(windowScene: scene)
             cover.windowLevel = .alert + 1
+            // The look chosen in Settings. It cannot change while the cover is there.
+            cover.overrideUserInterfaceStyle = scene.windows.first { $0.windowLevel == .normal }?.overrideUserInterfaceStyle ?? .unspecified
             let host = UIHostingController(rootView: AppLockCover(lock: lock, commands: commands))
             host.view.backgroundColor = UIColor(resource: .background)
             cover.rootViewController = host
