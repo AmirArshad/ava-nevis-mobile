@@ -85,7 +85,7 @@ import Testing
     private final class App: @unchecked Sendable {
         let directories: AppDirectories
         let library: FileRecordingLibrary
-        let gate = HeavyWorkGate(), meter = ModelMeter(), clock = HandClock()
+        let gate: HeavyWorkGate, meter = ModelMeter(), clock = HandClock(), rest = HandClock()
         let engine: TranscriptionInTheOrderTests.Engine
         let finder: Finder, writer: Writer
         let queue: WorkQueue
@@ -101,6 +101,7 @@ import Testing
             _ root: URL, isAutomatic: Bool = true, onWrite: (@Sendable () -> Void)? = nil,
             prepare: (@Sendable (App) async -> Void)? = nil
         ) async throws {
+            gate = HeavyWorkGate { [rest] in try await rest.sleep($0) }
             directories = AppDirectories(root: root, exports: root.appendingPathComponent("Exports"))
             for folder in [directories.captures, directories.recordings] {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -315,6 +316,50 @@ import Testing
         let loads = app.meter.events.filter { $0.hasPrefix("load") }.suffix(4)
         #expect(loads == ["load speakers", "load summary", "load speakers", "load summary"])
         #expect(try await app.library.summaries(for: first).map(\.isOutdated) == [false])
+    }
+
+    // MARK: Memory
+
+    /// Each stops where it may. Then no kind loads for a while, whoever is next.
+    @Test(arguments: WorkKind.allCases) func aWarningIsFollowedByARestInWhichNoKindLoads(_ kind: WorkKind) async throws {
+        let root = folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = try await App(root, isAutomatic: false)
+        let first = try await app.transcribed("a"), second = try await app.transcribed("b"), third = try await app.record("c")
+        let loads = app.meter.events.count { $0.hasPrefix("load") }
+        await app.engine.set { $0.isHeld = true }
+        await app.finder.set { $0.isHeld = true }
+        await app.writer.set { $0.free = 0 }
+        let start: [WorkKind: () async -> Void] = [
+            .transcription: { await app.transcription.resumePending() },
+            .speakers: { await app.speakers.start(first, SpeakerRequest()) },
+            .summary: { await app.summarise(second) },
+        ]
+        await start[kind]?()
+        try await eventually("it works") { !app.meter.isEmpty }
+        for other in WorkKind.allCases where other != kind { await start[other]?() }
+
+        await app.queue.memoryWarning()
+        await app.engine.set { $0.isHeld = false }
+        await app.finder.set { $0.isHeld = false }
+        await app.writer.set { $0.free = .max }
+        try await eventually("the device rests") { app.rest.sleepers == [.seconds(10)] }
+        #expect(app.meter.isEmpty)
+        // More warnings and wishes change nothing about it.
+        await app.queue.memoryWarning()
+        let jobs = await app.queue.snapshot().jobs
+        #expect(jobs.count >= 2 && jobs.allSatisfy { $0.state == .waiting(.lowMemory) })
+        for job in jobs { try await app.queue.doNext(job.id) }
+        for _ in 0..<200 { await Task.yield() }
+        #expect(app.meter.events.count { $0.hasPrefix("load") } == loads + 1)
+        #expect(app.rest.sleepers == [.seconds(10)])
+
+        app.rest.pass()
+        try await app.isDone()
+        #expect(app.meter.highest == 1)
+        #expect(try await app.library.recording(third)?.transcription == .completed)
+        #expect(try await app.library.speakers(for: first)?.result?.speakerCount == 2)
+        #expect(try await app.library.summaries(for: second).count == 1)
     }
 
     // MARK: What goes first
@@ -608,6 +653,7 @@ import Testing
             case 6:
                 app.isHot = isOn
                 app.clock.pass()
+                app.rest.pass()
             case 7: await app.summarise(recordings.randomElement(using: &dice)!)
             default: try await Task.sleep(for: .microseconds(Int.random(in: 0...2_000, using: &dice)))
             }
@@ -615,7 +661,7 @@ import Testing
         app.isHot = false
         await app.queue.setRecording(false)
         await app.queue.setAppActive(true)
-        let time = Task { while !Task.isCancelled { app.clock.pass(); try? await Task.sleep(for: .milliseconds(1)) } }
+        let time = Task { while !Task.isCancelled { app.clock.pass(); app.rest.pass(); try? await Task.sleep(for: .milliseconds(1)) } }
         defer { time.cancel() }
         for job in await app.queue.snapshot().jobs { try? await app.queue.resume(job.id) }
         try await app.isDone()

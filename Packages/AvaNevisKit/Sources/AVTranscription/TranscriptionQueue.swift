@@ -865,7 +865,10 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
         if loaded?.key == key { return }
         // The old model leaves memory before the new one enters.
         await unloadModel()
-        _ = await desk?.willLoad(WorkJobID(rawValue: job.id))
+        guard await desk?.willLoad(WorkJobID(rawValue: job.id)) != false else {
+            notePause(job)
+            throw Stop()
+        }
         // Nothing may come between this check and the call: a model must not start to load off
         // screen, during a recording, or beside one that did not leave.
         try await mayGoOn(job)

@@ -442,12 +442,74 @@ import Testing
         await launch.queue.memoryWarning()
         try await eventually("the model is gone") { world.meter.isEmpty }
         // Whoever comes next would load into the memory that was just missing.
-        try await eventually("the device rests") { world.clock.sleepers.contains(.seconds(10)) }
+        try await eventually("the device rests") { world.rest.sleepers == [.seconds(10)] }
         #expect(await world.gate.holder != nil)
-        world.clock.pass()
+        world.rest.pass()
         try await eventually("the gate is free") { await world.gate.holder == nil }
         await launch.queue.setAppActive(true)
         try await launch.isDone()
+    }
+
+    /// The gate, and nobody else, waits. A recording needs no gate and is not held up by it.
+    @Test func aRecordingBeginsDuringTheRest() async throws {
+        let launch = await Launch(world)
+        let job = try await rests(launch)
+        await launch.queue.setRecording(true)
+        #expect(await launch.state(job) == .waiting(.recording))
+        #expect(world.rest.sleepers == [.seconds(10)])
+        world.rest.pass()
+        try await eventually("the gate is free") { await world.gate.holder == nil }
+        #expect(world.meter.isEmpty)
+        await launch.queue.setRecording(false)
+        try await launch.isDone()
+    }
+
+    /// A model that never leaves the disk needs no rest, and a second warning no second one.
+    @Test func onlyAModelInMemoryIsFollowedByARest() async throws {
+        let launch = await Launch(world, active: false)
+        let job = await launch.transcribe(a)
+        try await launch.waits(job, .leftApp)
+        await launch.queue.memoryWarning()
+        #expect(await launch.state(job) == .waiting(.leftApp))
+        await launch.queue.setAppActive(true)
+        try await eventually("done without a rest") { await launch.job(job) == nil }
+
+        let other = try await rests(launch)
+        await launch.queue.memoryWarning()
+        #expect(await launch.state(other) == .waiting(.lowMemory))
+        world.rest.pass()
+        try await eventually("done after one rest") { await launch.job(other) == nil }
+        #expect(world.rest.sleepers.isEmpty)
+    }
+
+    /// Its model leaves memory only when the call ends, and that is when the rest begins.
+    @Test func aCallThatComesBackAfterAWarningIsFollowedByARest() async throws {
+        transcribed(b)
+        let launch = await Launch(world)
+        await launch.transcription.set { $0.hangs = true }
+        let stuck = await launch.transcribe(a), other = await add(.summary, b, launch)
+        try await eventually("it failed") { if case .failed? = await launch.state(stuck) { true } else { false } }
+        await launch.queue.memoryWarning()
+        #expect(world.rest.sleepers.isEmpty)
+        await launch.transcription.endHang()
+        try await eventually("the device rests") { world.rest.sleepers == [.seconds(10)] }
+        #expect(await launch.state(other) == .waiting(.lowMemory))
+        #expect(world.meter.isEmpty)
+        world.rest.pass()
+        try await eventually("the other is done") { await launch.job(other) == nil }
+        #expect(world.meter.highest == 1)
+    }
+
+    /// A warning came in the first piece of this transcription, and its model is gone.
+    private func rests(_ launch: Launch) async throws -> WorkJobID {
+        await launch.transcription.set { $0.isHeld = true }
+        let job = await launch.transcribe(b)
+        try await launch.runs(job)
+        await launch.queue.memoryWarning()
+        await launch.transcription.set { $0.isHeld = false }
+        try await eventually("the device rests") { world.rest.sleepers == [.seconds(10)] }
+        #expect(world.meter.isEmpty)
+        return job
     }
 
     // MARK: Models

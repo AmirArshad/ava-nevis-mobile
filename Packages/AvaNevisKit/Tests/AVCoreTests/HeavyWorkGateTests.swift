@@ -149,6 +149,53 @@ import Testing
         #expect(await gate.holder == nil)
     }
 
+    // MARK: Resting
+
+    @Test func nobodyGetsTheGateDuringTheRest() async throws {
+        let rest = Rest()
+        let gate = HeavyWorkGate { await rest.sleep($0) }
+        let a = WorkJobID(), b = WorkJobID()
+        let lease = try await gate.acquire(owner: "a", for: a)
+        let release = Task { await gate.release(lease, resting: .seconds(10)) }
+        await rest.begins()
+        #expect(await rest.lengths == [.seconds(10)])
+        // Neither whoever comes, nor the one that had it, and a new list changes nothing.
+        let waiting = Task { try await gate.acquire(owner: "b", for: b) }
+        await gate.waitForWaiters(1)
+        await gate.arrange([b])
+        #expect(await gate.tryAcquire(owner: "b", for: b) == nil)
+        await gate.arrange([a, b])
+        #expect(await !gate.mayGoOn(lease))
+        #expect(await gate.pass(lease, to: a) == nil)
+        await gate.release(lease)
+        await gate.release(lease, resting: .seconds(10))
+        #expect(await gate.holder == "a")
+        #expect(await rest.lengths.count == 1)
+        await gate.arrange([b])
+        // The rest is the device's: it does not end with the one who asked for it.
+        release.cancel()
+        for _ in 0..<50 { await Task.yield() }
+        #expect(await gate.holder == "a")
+
+        await rest.end()
+        await release.value
+        #expect(try await waiting.value.owner == "b")
+    }
+
+    private actor Rest {
+        private(set) var lengths: [Duration] = []
+        private var sleeper: CheckedContinuation<Void, Never>?
+        func sleep(_ length: Duration) async {
+            lengths.append(length)
+            await withCheckedContinuation { sleeper = $0 }
+        }
+        func begins() async { while sleeper == nil { await Task.yield() } }
+        func end() {
+            sleeper?.resume()
+            sleeper = nil
+        }
+    }
+
     private actor Recorder {
         var values: [String] = []
         func add(_ value: String) { values.append(value) }

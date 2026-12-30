@@ -19,6 +19,7 @@ import Testing
         var beforeLoad: (@Sendable () async -> Void)?
         private var hung: CheckedContinuation<Void, Never>?
 
+        var key = "one"
         init(_ meter: ModelMeter) { self.meter = meter }
         func set(_ change: @Sendable (isolated Engine) -> Void) { change(self) }
         func descriptor() -> EngineDescriptor { EngineDescriptor(id: id, name: label, summary: "", languages: [], requiredModel: nil) }
@@ -27,7 +28,7 @@ import Testing
         func identity(language: String?) -> EngineModelIdentity { EngineModelIdentity(model: "m", revision: "1") }
         func loadKey(language: String?) async -> String {
             await beforeLoad?()
-            return "one"
+            return key
         }
         func prepare(language: String?) -> EngineCompute {
             isLoaded = true
@@ -80,7 +81,7 @@ import Testing
     private final class App: @unchecked Sendable {
         let directories: AppDirectories
         let library: FileRecordingLibrary
-        let gate = HeavyWorkGate(), meter = ModelMeter(), clock = HandClock()
+        let gate: HeavyWorkGate, meter = ModelMeter(), clock = HandClock(), rest = HandClock()
         let engine: Engine
         let queue: WorkQueue
         let transcription: TranscriptionQueue
@@ -90,6 +91,7 @@ import Testing
         var isFull: Bool { get { lock.withLock { full } } set { lock.withLock { full = newValue } } }
 
         init(_ root: URL, isActive: Bool = true, onWrite: (@Sendable () -> Void)? = nil) async throws {
+            gate = HeavyWorkGate { [rest] in try await rest.sleep($0) }
             directories = AppDirectories(root: root, exports: root.appendingPathComponent("Exports"))
             for folder in [directories.captures, directories.recordings] {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -198,6 +200,33 @@ import Testing
         await app.engine.set { $0.beforeLoad = nil }
         await app.queue.setRecording(false)
         try await app.isTranscribed(id)
+    }
+
+    /// The model that was kept is not the one it needs now, and memory runs short in between.
+    @Test func theDeviceRestsAlsoBetweenTwoModelsOfOneTurn() async throws {
+        let root = folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = try await App(root)
+        await app.engine.set { $0.isHeld = true }
+        let id = try await app.record("a")
+        await app.transcription.resumePending()
+        try await eventually("a window runs") { await app.engine.windows.count == 1 }
+        await app.queue.setAppActive(false)
+        await app.engine.set {
+            $0.isHeld = false
+            $0.key = "two"
+            $0.beforeLoad = { await app.queue.memoryWarning() }
+        }
+        try await eventually("it waits") { await app.jobs(.transcription).first?.state == .waiting(.leftApp) }
+        #expect(!app.meter.isEmpty)
+        await app.queue.setAppActive(true)
+        try await eventually("the device rests") { app.rest.sleepers == [.seconds(10)] }
+        #expect(app.meter.events == ["load transcription", "close transcription"])
+        await app.engine.set { $0.beforeLoad = nil }
+        app.rest.pass()
+        try await app.isTranscribed(id)
+        #expect(await app.engine.windows.count == 3)
+        #expect(app.meter.highest == 1)
     }
 
     /// A full disk after the transcript is saved: it is there to read, and its job stays until the

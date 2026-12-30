@@ -32,9 +32,11 @@ final class Installation: @unchecked Sendable {
     static let modelID = ModelID(rawValue: "model")
 
     let root: URL
-    let gate = HeavyWorkGate()
+    let gate: HeavyWorkGate
     let meter = ModelMeter()
     let clock = HandClock()
+    /// The gate's own, for the rest after a warning.
+    let rest = HandClock()
     private let lock = NSRecursiveLock()
     private var disk: DiskState
     private var kills: [(state: DiskState, files: [String: Data])]?
@@ -42,6 +44,7 @@ final class Installation: @unchecked Sendable {
     private var sequence = 0
 
     init(_ disk: DiskState = DiskState(), files: [String: Data] = [:]) throws {
+        gate = HeavyWorkGate { [rest] in try await rest.sleep($0) }
         self.disk = disk
         sequence = disk.transcriptions.values.map(\.sequence).max() ?? 0
         root = FileManager.default.temporaryDirectory.appendingPathComponent("work-\(UUID().uuidString)", isDirectory: true)
@@ -409,7 +412,7 @@ struct Launch: Sendable {
     func isDone() async throws {
         // What is left stands in the message.
         // Every rest and pause is over at once.
-        let time = Task { while !Task.isCancelled { world.clock.pass(); try? await Task.sleep(for: .milliseconds(1)) } }
+        let time = Task { while !Task.isCancelled { world.clock.pass(); world.rest.pass(); try? await Task.sleep(for: .milliseconds(1)) } }
         defer { time.cancel() }
         try await eventually("everything is done", { "\(await queue.snapshot().jobs.map { "\($0.kind) \($0.recordingID) \($0.state)" }), gate: \(await world.gate.holder ?? "free")" }) {
             let snapshot = await queue.snapshot()

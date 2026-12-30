@@ -199,8 +199,11 @@ public actor HeavyWorkGate {
     private var waiters: [Waiter] = []
     /// `nil` before the first `arrange`.
     private var order: [WorkJobID]?
+    /// The model of the current lease is gone, and the gate is kept for a while all the same.
+    private var isResting = false
+    private let sleep: @Sendable (Duration) async throws -> Void
 
-    public init() {}
+    public init(sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) { self.sleep = sleep }
 
     /// The owner of the current lease, for "the device is busy with …".
     public var holder: String? { current?.owner }
@@ -261,21 +264,32 @@ public actor HeavyWorkGate {
     /// Whether the holder may start its next piece. `false`: another job is first, or this one
     /// is not to run now. Then its service closes the model and calls `release`.
     public func mayGoOn(_ lease: Lease) -> Bool {
-        current == lease && mayTake(lease.job)
+        current == lease && !isResting && mayTake(lease.job)
     }
 
     /// Keeps the gate for the owner's next job, so that its model can stay loaded. `nil`: that
     /// job is not first, and `lease` is unchanged.
     public func pass(_ lease: Lease, to job: WorkJobID) -> Lease? {
-        guard current == lease, mayTake(job) else { return nil }
+        guard current == lease, !isResting, mayTake(job) else { return nil }
         return grant(owner: lease.owner, job: job)
     }
 
     /// Gives the gate back. Releasing a lease that is not the current one does nothing.
     public func release(_ lease: Lease) {
-        guard current == lease else { return }
+        guard current == lease, !isResting else { return }
         current = nil
         handOver()
+    }
+
+    /// Gives the gate back after `rest`, and returns then. Until then nobody gets it: whoever comes
+    /// next would load a model into the memory that was just missing. Its caller has closed the
+    /// model. A caller that is cancelled does not make the rest shorter.
+    public func release(_ lease: Lease, resting rest: Duration) async {
+        guard current == lease, !isResting else { return }
+        isResting = true
+        await Task { [sleep] in try? await sleep(rest) }.value
+        isResting = false
+        release(lease)
     }
 
     private func mayTake(_ job: WorkJobID) -> Bool {

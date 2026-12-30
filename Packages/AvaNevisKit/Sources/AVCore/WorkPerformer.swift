@@ -173,8 +173,9 @@ public protocol WorkDesk: WorkQueueService, AnyObject {
     func readinessChanged(_ kind: WorkKind) async
 
     /// Before a model loads, with no other one in memory. Counts the start of speakers and a summary.
-    /// `false`: the app ended too often at it, and the job has failed. A transcription counts in its
-    /// own file.
+    /// `false`: nothing may load, and the turn ends. The app ended too often at it and the job has
+    /// failed, or memory ran short in this turn and the device rests first. A transcription counts in
+    /// its own file.
     func willLoad(_ id: WorkJobID) async -> Bool
     func isRunning(_ id: WorkJobID, fraction: Double?) async
     /// A piece is on disk. Before the service asks whether it may go on.

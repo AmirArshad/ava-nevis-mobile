@@ -31,6 +31,8 @@ public actor WorkQueue: WorkDesk {
         var state = WorkState.preparing
         /// Saved in this turn. A model that loads does one piece first, whatever memory says.
         var pieces = 0
+        /// One was handed on, or was loaded in this turn. It can have been closed again since.
+        var hasModel: Bool
         var wasInterrupted = false
         /// Models can have changed since it was asked whether it is ready.
         var readinessIsOld = false
@@ -84,7 +86,8 @@ public actor WorkQueue: WorkDesk {
     private var acquiring: (id: WorkJobID, task: Task<HeavyWorkGate.Lease?, Never>)?
     private var running: Running?
     private var kept: Kept?
-    private var stuck: Set<HeavyWorkGate.Lease> = []
+    /// With whether memory ran short: then the gate rests once the call is over.
+    private var stuck: [HeavyWorkGate.Lease: Bool] = [:]
     private var stuckEndedEarly: Set<HeavyWorkGate.Lease> = []
     private var heatWatch: Task<Void, Never>?
     private var awayPause: Task<Void, Never>?
@@ -232,7 +235,9 @@ public actor WorkQueue: WorkDesk {
     /// The system is short of memory. The running piece is the last one for this load. Without a
     /// loaded model it does nothing.
     public func memoryWarning() async {
-        guard running != nil || kept != nil else { return }
+        // The model of a call that does not come back is still in memory.
+        for lease in stuck.keys { stuck[lease] = true }
+        guard running?.hasModel == true || kept != nil else { return }
         isShortOfMemory = true
         await changed()
     }
@@ -402,8 +407,11 @@ public actor WorkQueue: WorkDesk {
 
     public func willLoad(_ id: WorkJobID) async -> Bool {
         guard var entry = entries[id], entry.failure == nil else { return false }
-        // Nothing is loaded, so an earlier warning is dealt with.
-        if running?.id == id { isShortOfMemory = false }
+        if running?.id == id {
+            // This would be the second model of the turn. The gate rests before it, as before any other.
+            guard !isShortOfMemory else { return false }
+            running?.hasModel = true
+        }
         guard entry.kind != .transcription else { return true }
         guard entry.starts < Self.maximumStarts else {
             fail(id, WorkFailure(
@@ -447,12 +455,15 @@ public actor WorkQueue: WorkDesk {
     }
 
     public func stuckCallEnded(_ lease: HeavyWorkGate.Lease) async {
-        guard stuck.remove(lease) != nil else {
+        guard let wasShortOfMemory = stuck.removeValue(forKey: lease) else {
             // The turn that it belongs to has not been told of yet.
             if running?.lease == lease || kept?.lease == lease { stuckEndedEarly.insert(lease) }
             return
         }
-        await gate.release(lease)
+        guard wasShortOfMemory else { return await gate.release(lease) }
+        isShortOfMemory = true
+        // On the side: the service goes on meanwhile.
+        Task { await release(lease) }
     }
 
     public func transcriptionJoined(_ job: SavedTranscription) async {
@@ -768,8 +779,8 @@ public actor WorkQueue: WorkDesk {
                 if kept == nil { await gate.release(lease) }
                 continue
             }
+            running = Running(id: first.id, kind: first.kind, lease: lease, hasModel: kept != nil)
             kept = nil
-            running = Running(id: first.id, kind: first.kind, lease: lease)
             await changed()
             let turn = await performer.perform(ticket, lease)
             await settle(turn, of: first.id)
@@ -814,24 +825,27 @@ public actor WorkQueue: WorkDesk {
         }
         running = nil
         switch turn.model {
-        case .closed: await gate.release(job.lease)
+        case .closed: await release(job.lease)
         case .loaded: kept = Kept(kind: job.kind, lease: job.lease)
         case .stuck: await leave(job.lease)
         }
         if isShortOfMemory, let holder = kept { await free(holder) }
-        isShortOfMemory = false
         await changed()
     }
 
     private func free(_ holder: Kept) async {
+        let isFreed = await performers[holder.kind]?.letGo(holder.lease) != false
+        // Not before: a warning can come while the model leaves.
         kept = nil
-        if await performers[holder.kind]?.letGo(holder.lease) == false { await leave(holder.lease) } else {
-            // Whoever comes next would load its model into the memory that was just missing.
-            if isShortOfMemory { try? await sleep(Self.memoryRest) }
-            await gate.release(holder.lease)
-        }
-        // Nothing is loaded any more.
-        guard isShortOfMemory else { return }
+        if isFreed { await release(holder.lease) } else { await leave(holder.lease) }
+    }
+
+    /// Every model that is gone comes through here. After a warning the gate rests before the next
+    /// one loads, whatever its kind.
+    private func release(_ lease: HeavyWorkGate.Lease) async {
+        guard isShortOfMemory else { return await gate.release(lease) }
+        await changed()
+        await gate.release(lease, resting: Self.memoryRest)
         isShortOfMemory = false
         await changed()
     }
@@ -855,7 +869,9 @@ public actor WorkQueue: WorkDesk {
 
     /// The gate stays taken until the call that does not come back is over.
     private func leave(_ lease: HeavyWorkGate.Lease) async {
-        if stuckEndedEarly.remove(lease) != nil { await gate.release(lease) } else { stuck.insert(lease) }
+        if stuckEndedEarly.remove(lease) != nil { return await release(lease) }
+        stuck[lease] = isShortOfMemory
+        isShortOfMemory = false
     }
 
     // MARK: - What is shown

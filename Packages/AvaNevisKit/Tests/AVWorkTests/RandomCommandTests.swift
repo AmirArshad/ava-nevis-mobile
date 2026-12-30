@@ -55,6 +55,7 @@ import Testing
         case ..<74:
             world.isHot = isOn
             world.clock.pass()
+            world.rest.pass()
         case ..<78: await queue.memoryWarning()
         case ..<82: await queue.setLowPower(isOn)
         case ..<86: await launch.performers.randomElement(using: &dice)!.become(isOn ? .ready : .missing(nil))
