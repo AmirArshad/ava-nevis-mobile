@@ -1117,9 +1117,7 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
         let kept = (try? store.save(record)) != nil
         // The job leaves the queue first, so the pump cannot go on with it.
         withdraw(job)
-        await desk?.transcriptionEnded(WorkJobID(rawValue: job.id), code == TranscriptionFailureCode.cancelled ? .cancelled : .failed(WorkFailure(
-            code: code, message: message, technical: technical[job.recordingID], remedy: Self.cannotSucceed.contains(code) ? .none : .retry
-        )))
+        await tellOrder(job, code, message)
         let told = await tellLibrary(record)
         // Deleted in this moment. The job file has gone with it.
         if told, await isGone(job.recordingID) {
@@ -1129,6 +1127,12 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
         // Neither place took it. This launch knows, the next one cannot.
         let warning = kept || told ? "" : " This could not be saved. Check your free storage, or it may start again when the app is next opened."
         setState(.failed(code: code, message: message + warning), for: job)
+    }
+
+    private func tellOrder(_ job: JobRecord, _ code: String, _ message: String?) async {
+        await desk?.transcriptionEnded(WorkJobID(rawValue: job.id), code == TranscriptionFailureCode.cancelled ? .cancelled : .failed(WorkFailure(
+            code: code, message: message, technical: technical[job.recordingID], remedy: Self.cannotSucceed.contains(code) ? .none : .retry
+        )))
     }
 
     /// Tells the library how a job ended. When the library cannot be written the job
@@ -1245,8 +1249,11 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
                 store.remove(record.id)
                 continue
             }
-            if record.outcome != nil {
-                await tellLibrary(record)
+            if case .failed(let code, let message)? = record.outcome {
+                // The app ended before everybody knew. The order is reading its files now and writes
+                // it down. `resumePending` comes after that, tells the library and removes the job.
+                await tellOrder(record, code, message)
+                untold[record.recordingID] = record
                 continue
             }
             // On a read error the job is kept: the library may be readable later.

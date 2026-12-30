@@ -367,6 +367,63 @@ import Testing
         )
     )
 
+    // MARK: Failures
+
+    /// The failure is in the job file, and the app ended before the order and the library heard of it.
+    @Test(arguments: [TranscriptionFailureCode.engineFailed, TranscriptionFailureCode.cancelled], [true, false])
+    func aKillAfterAFailure(_ code: String, isOfBuildSeven: Bool) async throws {
+        let root = folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let before = try await App(root, isActive: false)
+        let id = try await before.record("a")
+        await before.transcription.resumePending()
+        let store = JobStore(root: before.directories.transcriptionJobs)
+        var record = try #require(try store.read().jobs.first).record
+        record.outcome = .failed(code: code, message: "It went wrong.")
+        try store.save(record)
+        // That one had no order.
+        if isOfBuildSeven { try FileManager.default.removeItem(at: before.directories.workQueue) }
+
+        for _ in 0..<2 {
+            let app = try await App(root)
+            #expect(try await app.library.recording(id)?.transcription == .failed(code: code, message: "It went wrong."))
+            #expect(app.jobFolders.isEmpty && app.meter.events.isEmpty)
+            let shown = await app.jobs(.transcription)
+            guard code != TranscriptionFailureCode.cancelled, !isOfBuildSeven else {
+                #expect(shown.isEmpty)
+                continue
+            }
+            #expect(shown.map(\.state) == [.failed(WorkFailure(code: code, message: "It went wrong.", remedy: .retry))])
+        }
+        guard code != TranscriptionFailureCode.cancelled, !isOfBuildSeven else { return }
+        let app = try await App(root)
+        try await app.queue.retry(try #require(await app.jobs(.transcription).first?.id))
+        try await app.isTranscribed(id)
+    }
+
+    /// It is in the order before the job file goes, whenever the app ends.
+    @Test func aKillWhileAFailureIsToldLater() async throws {
+        let root = folder(), copies = folder()
+        defer { for folder in [root, copies] { try? FileManager.default.removeItem(at: folder) } }
+        try FileManager.default.createDirectory(at: copies, withIntermediateDirectories: true)
+        let before = try await App(root, isActive: false)
+        let id = try await before.record("a")
+        await before.transcription.resumePending()
+        let store = JobStore(root: before.directories.transcriptionJobs)
+        var record = try #require(try store.read().jobs.first).record
+        record.outcome = .failed(code: TranscriptionFailureCode.engineFailed, message: nil)
+        try store.save(record)
+        let count = Counter()
+        let copy: @Sendable () -> Void = { try? FileManager.default.copyItem(at: root, to: copies.appendingPathComponent("\(count.next())")) }
+        _ = try await App(root, onWrite: copy)
+        let moments = try FileManager.default.contentsOfDirectory(atPath: copies.path)
+        #expect(moments.count >= 2)
+        for moment in moments {
+            let next = try await App(copies.appendingPathComponent(moment))
+            #expect(await next.jobs(.transcription).map(\.recordingID) == [id], "\(moment)")
+        }
+    }
+
     @Test func aFailureStaysOnTheListOverARestartAndCanBeTriedAgain() async throws {
         let root = folder()
         defer { try? FileManager.default.removeItem(at: root) }

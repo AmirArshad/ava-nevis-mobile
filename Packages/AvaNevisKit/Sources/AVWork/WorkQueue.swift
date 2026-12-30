@@ -72,6 +72,7 @@ public actor WorkQueue: WorkDesk {
     /// Told by the service while the files were being read.
     private var joinedMeanwhile: [SavedTranscription] = []
     private var endedMeanwhile: Set<WorkJobID> = []
+    private var failedMeanwhile: [WorkJobID: WorkFailure] = [:]
     /// A file that made no sense was set aside, now or earlier, and nobody has seen that yet.
     private var hasSetAside = false
 
@@ -154,7 +155,7 @@ public actor WorkQueue: WorkDesk {
         await publish()
         let contents: WorkStore.Contents
         do throws(NoAccess) { contents = try store.read() } catch { return false }
-        (joinedMeanwhile, endedMeanwhile) = ([], [])
+        (joinedMeanwhile, endedMeanwhile, failedMeanwhile) = ([], [], [:])
         var saved: [SavedTranscription] = []
         if let transcription = performers[.transcription] {
             guard let jobs = await transcription.savedJobs() else { return false }
@@ -176,9 +177,14 @@ public actor WorkQueue: WorkDesk {
                         entry.failure = nil
                         try? store.write(entry)
                     }
-                } else if entry.failure == nil || facts[entry.recordingID] == .gone {
+                } else if facts[entry.recordingID] == .gone || entry.failure == nil && failedMeanwhile[entry.id] == nil {
                     try? store.remove(entry.id)
                     continue
+                } else if entry.failure == nil {
+                    // The app ended before this heard of it. One without a file here is not listed:
+                    // it failed before there was an order.
+                    (entry.failure, entry.isPaused) = (failedMeanwhile[entry.id], false)
+                    try? store.write(entry)
                 }
             } else if facts[entry.recordingID] == .gone {
                 try? store.remove(entry.id)
@@ -529,7 +535,10 @@ public actor WorkQueue: WorkDesk {
     }
 
     public func transcriptionEnded(_ id: WorkJobID, _ result: WorkEnding.Result?) async {
-        if !isRead { endedMeanwhile.insert(id) }
+        if !isRead {
+            endedMeanwhile.insert(id)
+            if case .failed(let failure)? = result { failedMeanwhile[id] = failure }
+        }
         guard entries[id] != nil, entries[id]?.failure == nil else { return }
         if case .failed(let failure)? = result {
             fail(id, failure)
