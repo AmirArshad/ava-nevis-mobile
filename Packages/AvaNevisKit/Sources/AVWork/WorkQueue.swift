@@ -719,6 +719,12 @@ public actor WorkQueue: WorkDesk {
         if isWritten, !locked.contains(id) { try? store.write(entry) }
         // Also when it could not be written: this launch does not run it again.
         entries[id] = entry
+        // They are of a text that is not there any more, so a new try begins anew. After every other
+        // failure it can go on with them.
+        if entry.kind == .summary, SummaryFailure(failure) == .transcriptChanged {
+            try? store.removePieces(of: id)
+            fractions[id] = nil
+        }
         run?.ended(id, isDone: false)
         candidates[id] = nil
         ended.send(WorkEnding(job: job, result: .failed(failure)))

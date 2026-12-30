@@ -232,6 +232,32 @@ import Testing
         #expect(start.order.files.count == 1)
     }
 
+    /// The transcript changes twice while pieces are finished. What is saved then is of a text that
+    /// is gone: it does not stay on disk, and nobody is told of progress that a new try cannot use.
+    @Test func piecesOfATextThatIsGoneDoNotStay() async throws {
+        defer { remove() }
+        let start = await Start(folder("changed"), holdsAfter: 2)
+        await start.service.start(id)
+        await eventually("The third piece does not run") { await start.model.pieces.count == 3 }
+        await start.library.set(source: speech(500, hash: "sha256:2"))
+        await start.model.hold(true, after: 5)
+        await eventually("The third piece of the second text does not run") { await start.model.pieces.count == 6 }
+        #expect(start.order.files.count == 2)
+        #expect(await start.order.queue.snapshot().jobs.first?.savedFraction != nil)
+        await start.library.set(source: speech(500, hash: "sha256:3"))
+        await start.model.hold(false)
+        await eventually("It does not fail") { await start.service.jobState(for: id) == .failed(.transcriptChanged) }
+        #expect(start.order.files.count == 1)
+        let job = try #require(await start.order.queue.snapshot().jobs.first)
+        #expect(job.savedFraction == nil)
+
+        try await start.order.queue.retry(job.id)
+        // Right after it the service still knows the failure.
+        await eventually("It is not saved") { await !start.library.saved.isEmpty }
+        #expect(try await start.ends(id).source.hash == "sha256:3")
+        #expect(start.order.files.isEmpty)
+    }
+
     /// Pieces that were made in another way must not be used. This fails when the instructions, the
     /// grammar or the tuning change: raise `SavedPieces.version`, and put the new digest here.
     @Test func theVersionGoesWithTheInstructions() {
