@@ -282,6 +282,10 @@ import Testing
         )
         #expect(await queue.availability(of: .parakeetV3, language: "de") == .needsSetup)
         #expect(ParakeetEngine.networkIsOff)
+        // Nobody has said yet that the app is on screen.
+        try await world.add()
+        try await queue.enqueue(World.id, request: World.request)
+        #expect(await queue.jobState(for: World.id) == .waiting(.appNotActive))
     }
 
     @Test func availabilityFollowsSetupAndLanguage() async {

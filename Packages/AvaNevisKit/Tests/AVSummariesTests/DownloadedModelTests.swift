@@ -383,4 +383,14 @@ private actor StandInEngine: LanguageEngine {
             #expect(await service.availability(for: self.id, with: .downloaded(id)) == (SummaryModelFit.thisDevice == .fits ? .needsSetup : .tooLittleMemory))
         }
     }
+
+    /// The app can have been launched in the background.
+    @Test(.enabled(if: SummaryModelFit.thisDevice == .fits)) func theAppsOwnServiceWaitsUntilTheAppIsOnScreen() async {
+        let files = StandInFiles()
+        let service = DeviceSummaries(library: StandInLibrary(speech(20)), gate: gate, models: files, device: device)
+        await service.start(id, with: .downloaded(DownloadedModelProfile.bonsai.id))
+        await eventually("It does not wait") { await service.jobState(for: id) == .waiting(.appNotActive) }
+        #expect(await files.events.isEmpty)
+        await service.cancel(id)
+    }
 }

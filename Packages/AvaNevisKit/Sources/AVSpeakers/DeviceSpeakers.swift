@@ -33,7 +33,7 @@ public actor DeviceSpeakers: SpeakerService {
     /// Of the jobs, and how the last one of a recording failed.
     private var states: [RecordingID: SpeakerJobState] = [:]
     private var startsByItself = true
-    private var isActive = true
+    private var isActive: Bool
     private var isRecording = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
 
@@ -43,17 +43,18 @@ public actor DeviceSpeakers: SpeakerService {
         self.init(library: library, gate: gate, engines: [
             DownloadedEngine.communityOne: DownloadedEngine.communityOne(setup: models, decoder: decoder),
             DownloadedEngine.nemotron: DownloadedEngine.nemotron(setup: models, decoder: decoder),
-        ], device: device)
+        ], device: device, isActive: false)
     }
 
     init(
-        library: any SpeakerLibrary, gate: HeavyWorkGate, engines: [ModelID: any SpeakerEngine], device: SummaryDevice,
+        library: any SpeakerLibrary, gate: HeavyWorkGate, engines: [ModelID: any SpeakerEngine], device: SummaryDevice, isActive: Bool = true,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.library = library
         self.gate = gate
         self.engines = engines
         self.device = device
+        self.isActive = isActive
         self.now = now
     }
 

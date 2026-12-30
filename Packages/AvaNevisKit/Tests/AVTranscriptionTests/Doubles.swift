@@ -536,3 +536,8 @@ extension TranscriptionQueue {
 extension Transcript {
     var wordTexts: [String] { segments.flatMap { $0.words ?? [] }.map(\.text) }
 }
+
+extension JobStore {
+    /// The jobs on disk now.
+    func loadAll() throws -> [JobRecord] { try read().jobs.map(\.record) }
+}

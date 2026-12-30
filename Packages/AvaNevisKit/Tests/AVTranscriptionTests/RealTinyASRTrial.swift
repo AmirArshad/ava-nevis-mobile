@@ -111,6 +111,7 @@ struct RealTinyASRTrial {
             let service = DeviceSpeakers(
                 library: library, gate: gate, models: models, decoder: decoder, device: SummaryDevice(model: "Mac", name: "Mac", osVersion: "", appVersion: "")
             )
+            await service.setAppActive(true)
             await service.setModel(ModelCatalogue.speakers)
             await service.start(id, SpeakerRequest(speakers: nil))
             for await update in await service.jobUpdates() {

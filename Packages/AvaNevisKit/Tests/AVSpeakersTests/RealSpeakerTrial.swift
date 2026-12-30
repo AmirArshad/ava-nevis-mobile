@@ -72,6 +72,7 @@ struct RealSpeakerTrial {
             library: library, gate: HeavyWorkGate(), models: models, decoder: decoder,
             device: SummaryDevice(model: "Mac", name: "Mac", osVersion: "", appVersion: "")
         )
+        await service.setAppActive(true)
         await service.setModel(Self.model)
         let request = SpeakerRequest(speakers: Self.count)
         // Once it is at work, stop it and begin again.

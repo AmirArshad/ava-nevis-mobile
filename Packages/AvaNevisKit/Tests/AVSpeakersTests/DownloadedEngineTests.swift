@@ -209,4 +209,19 @@ import Testing
         }
         #expect(await setup.held.isEmpty)
     }
+
+    /// The app can have been launched in the background, and a finished transcript is saved there too.
+    @Test func theAppsOwnServiceWaitsUntilTheAppIsOnScreen() async {
+        let setup = FakeSetup(folder: nil), id = RecordingID("one")
+        let service = DeviceSpeakers(
+            library: StandInLibrary(), gate: HeavyWorkGate(), models: setup, decoder: Decoder(),
+            device: SummaryDevice(model: "m", name: "iPhone", osVersion: "", appVersion: "")
+        )
+        await service.setModel(DownloadedEngine.communityOne)
+        await service.start(id, SpeakerRequest())
+        await eventually("It does not wait") { await service.jobState(for: id) == .waiting(.appNotActive) }
+        #expect(await setup.calls.isEmpty)
+        await service.setAppActive(true)
+        await eventually("It did not go on") { await service.jobState(for: id) != .waiting(.appNotActive) }
+    }
 }

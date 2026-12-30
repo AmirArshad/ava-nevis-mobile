@@ -92,7 +92,7 @@ import Testing
         }
         try await first.enqueue(World.id, request: Self.answered("two"))
         #expect(world.jobFolders == folder && world.windowFiles == 2)
-        #expect(JobStore(root: world.directories.transcriptionJobs).loadAll().map(\.request) == [Self.answered("two")])
+        #expect(try JobStore(root: world.directories.transcriptionJobs).loadAll().map(\.request) == [Self.answered("two")])
         #expect(await world.library.records[World.id]?.transcriptionRequest == Self.answered("two"))
 
         // The running call goes on with the new answer.
@@ -108,7 +108,7 @@ import Testing
         try await queue.enqueue(World.id, request: Self.answered("one"))
         await world.library.setRefusesPending(true)
         await #expect(throws: TranscriptionError.self) { try await queue.enqueue(World.id, request: Self.answered("one", .replace)) }
-        #expect(JobStore(root: world.directories.transcriptionJobs).loadAll().map(\.request) == [Self.answered("one")])
+        #expect(try JobStore(root: world.directories.transcriptionJobs).loadAll().map(\.request) == [Self.answered("one")])
         await queue.setAppActive(true)
         try await queue.wait(for: .completed)
         #expect(await world.library.answers.map(\.?.choice) == [.keepAlongside])
@@ -120,7 +120,7 @@ import Testing
         let first = await world.launch(active: false)
         try await first.enqueue(World.id, request: Self.answered("one", .replace))
         let store = JobStore(root: world.directories.transcriptionJobs)
-        var record = try #require(store.loadAll().first)
+        var record = try #require(try store.loadAll().first)
         record.request = Self.answered("one", .keepAlongside)
         try store.save(record)
         let second = await world.launch(active: false)
@@ -296,6 +296,6 @@ import Testing
         await third.resumePending()
         try await third.wait(for: .completed, id)
         #expect(try await library().transcriptVersions(for: id) == versions)
-        #expect(store.loadAll().isEmpty)
+        #expect(try store.loadAll().isEmpty)
     }
 }

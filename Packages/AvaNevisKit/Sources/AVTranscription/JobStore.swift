@@ -61,7 +61,27 @@ struct Checkpoint: Sendable {
     }
 }
 
+/// Something is there and cannot be read now: protected before the first unlock, refused, or a
+/// disk error. It says nothing about what is in it, so nothing may be deleted, made anew or
+/// started because of it.
+struct NoAccess: Error {
+    var path: String
+    var reason: any Error
+}
+
+/// A job as it was read, with what else its folder holds.
+struct SavedJob: Sendable {
+    var record: JobRecord
+    /// The finished transcript, until the library has it.
+    var result: Transcript?
+    /// Whether a part of the recording has been transcribed already.
+    var hasStarted: Bool
+}
+
 /// The queue's folder: one folder per job.
+///
+/// Every read has three answers: it is not there, it makes no sense (read in full), or there is
+/// no access (`NoAccess`).
 ///
 ///     <root>/<job>/job.json            the job; without it the folder is garbage
 ///     <root>/<job>/window-000000.json  finished windows, in order
@@ -69,11 +89,13 @@ struct Checkpoint: Sendable {
 struct JobStore: Sendable {
     let root: URL
 
+    private static let windowPrefix = "window-"
+
     private func folder(_ id: UUID) -> URL { root.appendingPathComponent(id.uuidString, isDirectory: true) }
     private func job(_ id: UUID) -> URL { folder(id).appendingPathComponent("job.json") }
     private func result(_ id: UUID) -> URL { folder(id).appendingPathComponent("result.json") }
     private func window(_ id: UUID, _ index: Int) -> URL {
-        folder(id).appendingPathComponent(String(format: "window-%06d.json", index))
+        folder(id).appendingPathComponent(Self.windowPrefix + String(format: "%06d.json", index))
     }
 
     func create(_ record: JobRecord) throws {
@@ -86,21 +108,53 @@ struct JobStore: Sendable {
         try DurableFile.writeAtomically(JSONEncoder().encode(record), to: job(record.id))
     }
 
-    /// Every job, in order. Folders without a readable job are deleted: the
-    /// library still knows what is pending.
-    func loadAll() -> [JobRecord] {
-        let folders = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
-        var records: [JobRecord] = []
-        for folder in folders {
-            guard let id = UUID(uuidString: folder.lastPathComponent) else { continue }
-            if let data = try? Data(contentsOf: job(id)),
-               let record = try? JSONDecoder().decode(JobRecord.self, from: data), record.id == id {
-                records.append(record)
+    /// Every job, in order, and the folders without a job that makes sense: the library still
+    /// knows what is pending. Changes nothing. Every file is read to its end first, so that one
+    /// that cannot be read stops everything.
+    func read() throws(NoAccess) -> (jobs: [SavedJob], garbage: [UUID]) {
+        var jobs: [SavedJob] = [], garbage: [UUID] = []
+        for name in try names(in: root) ?? [] {
+            guard let id = UUID(uuidString: name) else { continue }
+            let windows = (try names(in: folder(id)) ?? []).filter { $0.hasPrefix(Self.windowPrefix) }
+            for window in windows { _ = try data(at: folder(id).appendingPathComponent(window)) }
+            let result = try result(for: id)
+            if let record = try decoded(JobRecord.self, at: job(id)), record.id == id {
+                let hasWindows = windows.contains(window(id, 0).lastPathComponent)
+                jobs.append(SavedJob(record: record, result: result, hasStarted: hasWindows || result != nil))
             } else {
-                remove(id)
+                garbage.append(id)
             }
         }
-        return records.sorted { $0.sequence < $1.sequence }
+        return (jobs.sorted { $0.record.sequence < $1.record.sequence }, garbage)
+    }
+
+    /// `nil`: there is no such file.
+    private func data(at url: URL) throws(NoAccess) -> Data? {
+        do { return try Data(contentsOf: url) } catch {
+            if isAbsent(url) { return nil }
+            throw NoAccess(path: url.lastPathComponent, reason: error)
+        }
+    }
+
+    /// Asked of the file system itself: how Foundation wraps the reason differs from call to call.
+    private func isAbsent(_ url: URL) -> Bool {
+        var info = stat()
+        // A file where a folder belongs is no folder.
+        guard lstat(url.path, &info) != 0 else { return url.hasDirectoryPath && info.st_mode & S_IFMT == S_IFREG }
+        return errno == ENOENT || errno == ENOTDIR
+    }
+
+    /// `nil`: there is no such file, or it makes no sense.
+    private func decoded<Value: Decodable>(_ type: Value.Type, at url: URL) throws(NoAccess) -> Value? {
+        try data(at: url).flatMap { try? JSONDecoder().decode(type, from: $0) }
+    }
+
+    /// `nil`: there is no such folder.
+    private func names(in folder: URL) throws(NoAccess) -> [String]? {
+        do { return try FileManager.default.contentsOfDirectory(atPath: folder.path) } catch {
+            if isAbsent(folder) { return nil }
+            throw NoAccess(path: folder.lastPathComponent, reason: error)
+        }
     }
 
     /// `job.json` goes first, so a crash half way leaves garbage and not a job.
@@ -112,9 +166,9 @@ struct JobStore: Sendable {
     }
 
     /// The finished windows made from `binding`. Any other checkpoint is deleted.
-    func checkpoint(_ id: UUID, binding: CheckpointBinding) -> Checkpoint {
+    func checkpoint(_ id: UUID, binding: CheckpointBinding) throws(NoAccess) -> Checkpoint {
         var checkpoint = Checkpoint()
-        while let data = try? Data(contentsOf: window(id, checkpoint.windows.count)) {
+        while let data = try data(at: window(id, checkpoint.windows.count)) {
             guard let record = try? JSONDecoder().decode(WindowRecord.self, from: data),
                   record.index == checkpoint.windows.count,
                   record.start == checkpoint.position, record.end > record.start,
@@ -133,11 +187,11 @@ struct JobStore: Sendable {
     }
 
     /// Whether a part of the recording has been transcribed already.
-    func hasWindows(_ id: UUID) -> Bool { FileManager.default.fileExists(atPath: window(id, 0).path) }
+    func hasWindows(_ id: UUID) throws(NoAccess) -> Bool { try data(at: window(id, 0)) != nil }
 
     private func clearCheckpoint(_ id: UUID) {
         let files = (try? FileManager.default.contentsOfDirectory(at: folder(id), includingPropertiesForKeys: nil)) ?? []
-        for file in files where file.lastPathComponent.hasPrefix("window-") {
+        for file in files where file.lastPathComponent.hasPrefix(Self.windowPrefix) {
             try? FileManager.default.removeItem(at: file)
         }
     }
@@ -146,7 +200,5 @@ struct JobStore: Sendable {
         try DurableFile.writeAtomically(JSONEncoder().encode(transcript), to: result(id))
     }
 
-    func result(for id: UUID) -> Transcript? {
-        (try? Data(contentsOf: result(id))).flatMap { try? JSONDecoder().decode(Transcript.self, from: $0) }
-    }
+    func result(for id: UUID) throws(NoAccess) -> Transcript? { try decoded(Transcript.self, at: result(id)) }
 }

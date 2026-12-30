@@ -47,7 +47,7 @@ public actor DeviceSummaries: SummaryService {
     private var jobs: [RecordingID: Job] = [:]
     /// Of the jobs, and how the last one of a recording failed.
     private var states: [RecordingID: SummaryJobState] = [:]
-    private var isActive = true
+    private var isActive: Bool
     private var isRecording = false
     /// Counts how often the app left the screen.
     private var departures = 0
@@ -55,7 +55,7 @@ public actor DeviceSummaries: SummaryService {
 
     /// `models` has the files of the downloaded models. Without it they count as not set up.
     public init(library: any SummaryLibrary, gate: HeavyWorkGate, models: (any ModelSetupService)? = nil, device: SummaryDevice) {
-        self.init(library: library, gate: gate, device: device) { writer in
+        self.init(library: library, gate: gate, device: device, isActive: false) { writer in
             switch writer {
             case .apple: (AppleSummaryModel(), SummaryTuning())
             case .downloaded(let id):
@@ -67,7 +67,7 @@ public actor DeviceSummaries: SummaryService {
     }
 
     init(
-        library: any SummaryLibrary, gate: HeavyWorkGate, device: SummaryDevice,
+        library: any SummaryLibrary, gate: HeavyWorkGate, device: SummaryDevice, isActive: Bool = true,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         now: @escaping @Sendable () -> Date = { Date() },
         isTooHot: @escaping @Sendable () -> Bool = { ProcessInfo.processInfo.thermalState == .critical },
@@ -76,6 +76,7 @@ public actor DeviceSummaries: SummaryService {
         self.library = library
         self.gate = gate
         self.device = device
+        self.isActive = isActive
         self.sleep = sleep
         self.now = now
         self.isTooHot = isTooHot

@@ -101,6 +101,9 @@ public actor TranscriptionQueue: TranscriptionService {
     private var secondsSpent: [UUID: Int] = [:]
     private var startCounted: Set<UUID> = []
     private var restored = false
+    /// A saved job could not be read. Until all of them can be read again, no job is made,
+    /// started or removed because of what the folder seems to hold.
+    private(set) var hasNoAccess = false
     private var lastSequence = 0
     /// Choices of the person are counted when they are made, and an answer of an engine can hold
     /// one up. The latest that was taken for a recording.
@@ -139,8 +142,8 @@ public actor TranscriptionQueue: TranscriptionService {
     /// - Parameters:
     ///   - parakeetEncoder: The encoder of the variant that `modelSetup` pins. With
     ///     another one, Parakeet jobs wait for setup and nothing is loaded.
-    ///   - initiallyActive: `false` when the app was launched in the background and
-    ///     is not on screen yet.
+    ///   - initiallyActive: `false`, until `setAppActive` says that the app is on screen: it
+    ///     can have been launched in the background.
     ///   - outstanding: Asked before a job is made or read from disk.
     public init(
         library: any RecordingLibrary,
@@ -152,7 +155,7 @@ public actor TranscriptionQueue: TranscriptionService {
         environment: RunEnvironment = .current(),
         parakeetEncoder: ParakeetEncoder = .corrected,
         activityPolicy: TranscriptionActivityPolicy = .pauseWhenInactive,
-        initiallyActive: Bool = true,
+        initiallyActive: Bool = false,
         outstanding: (any OutstandingRequests)? = nil
     ) {
         self.init(
@@ -245,7 +248,7 @@ public actor TranscriptionQueue: TranscriptionService {
         defer { unlockLedger() }
         // A later choice is in place, and this one is over.
         guard turn > takenTurns[id, default: 0] else { return }
-        await restoreJobs()
+        try await requireJobs()
 
         let recording = try await listed(id)
         guard !recording.audioOnly else { throw .audioOnlyRecording }
@@ -254,7 +257,7 @@ public actor TranscriptionQueue: TranscriptionService {
         var existing = jobs.first { $0.recordingID == id }
         // Its transcript is in the library already and only the job file was left: that job
         // is over, and this is a new request.
-        if let done = existing, let result = store.result(for: done.id), Self.isSaved(result, in: recording) {
+        if let done = existing, let result = try readable({ () throws(NoAccess) in try store.result(for: done.id) }), Self.isSaved(result, in: recording) {
             forget(done)
             existing = nil
         }
@@ -311,11 +314,11 @@ public actor TranscriptionQueue: TranscriptionService {
     ) async throws(TranscriptionError) -> (request: TranscriptionRequest?, isSettled: Bool) {
         await lockLedger()
         defer { unlockLedger() }
-        await restoreJobs()
+        try await requireJobs()
         let recording = try await listed(id)
         guard !recording.audioOnly else { throw .audioOnlyRecording }
         if let existing = jobs.first(where: { $0.recordingID == id }) {
-            if !hasStarted(existing), let wanted = await outstandingRequest(for: recording), try await put(wanted, on: recording) {
+            if try !hasStarted(existing), let wanted = await outstandingRequest(for: recording), try await put(wanted, on: recording) {
                 await outstanding?.took(wanted, for: id)
                 return (wanted, true)
             }
@@ -379,7 +382,7 @@ public actor TranscriptionQueue: TranscriptionService {
         guard !Task.isCancelled else { throw .cancelled }
         // A later choice is in place, and this one is over.
         guard turn > takenTurns[id, default: 0] else { return true }
-        await restoreJobs()
+        try await requireJobs()
         guard try await put(request, on: try await listed(id)) else { return false }
         takenTurns[id] = turn
         if let older { await outstanding?.took(older, for: id) }
@@ -409,7 +412,7 @@ public actor TranscriptionQueue: TranscriptionService {
         }
         guard recording.transcription == .pending else { return false }
         let existing = jobs.first { $0.recordingID == id }
-        if let existing, hasStarted(existing) {
+        if let existing, try hasStarted(existing) {
             // With just this, when the same choice came another way first.
             return existing.request.engine == request.engine && existing.request.language == request.language
         }
@@ -428,10 +431,14 @@ public actor TranscriptionQueue: TranscriptionService {
         return true
     }
 
-    private func hasStarted(_ job: JobRecord) -> Bool {
+    private func hasStarted(_ job: JobRecord) throws(TranscriptionError) -> Bool {
         switch states[job.recordingID]?.state {
-        case .preparing?, .running?: true
-        default: store.hasWindows(job.id) || store.result(for: job.id) != nil
+        case .preparing?, .running?: return true
+        default:
+            return try readable { () throws(NoAccess) in
+                if try store.hasWindows(job.id) { return true }
+                return try store.result(for: job.id) != nil
+            }
         }
     }
 
@@ -463,7 +470,7 @@ public actor TranscriptionQueue: TranscriptionService {
     public func cancel(_ id: RecordingID) async {
         await lockLedger()
         defer { unlockLedger() }
-        await restoreJobs()
+        guard await restoreJobs() else { return }
         guard let job = jobs.first(where: { $0.recordingID == id }) else {
             if let old = untold[id], await isGone(id) {
                 untold[id] = nil
@@ -478,7 +485,7 @@ public actor TranscriptionQueue: TranscriptionService {
     public func dropJobIfDeleted(_ id: RecordingID) async {
         await lockLedger()
         defer { unlockLedger() }
-        await restoreJobs()
+        guard await restoreJobs() else { return }
         guard await isGone(id) else { return }
         if let job = jobs.first(where: { $0.recordingID == id }) { dropNow(job) }
         if let old = untold.removeValue(forKey: id) {
@@ -489,7 +496,7 @@ public actor TranscriptionQueue: TranscriptionService {
 
     public func resumePending() async {
         await lockLedger()
-        await restoreJobs()
+        guard await restoreJobs() else { return unlockLedger() }
         for record in untold.values { await tellLibrary(record) }
         let listed = try? await library.recordings()
         if let listed {
@@ -528,6 +535,8 @@ public actor TranscriptionQueue: TranscriptionService {
         guard active != appActive else { return }
         appActive = active
         activityChanged()
+        // On screen the iPhone is unlocked, so what was refused before can be read.
+        if active, hasNoAccess { Task { await resumePending() } }
     }
 
     public func jobState(for id: RecordingID) async -> TranscriptionJobState? { states[id]?.state }
@@ -603,9 +612,15 @@ public actor TranscriptionQueue: TranscriptionService {
     /// The first job that can run now. Jobs waiting for a model do not hold up
     /// the ones behind them.
     private func nextRunnable() async -> JobRecord? {
+        guard !hasNoAccess else { return nil }
         // Only the save is left. That needs no model and no active app, so it waits
         // for no job that does.
-        if let job = jobs.first(where: { store.result(for: $0.id) != nil }) { return job }
+        do throws(NoAccess) {
+            for job in jobs where try store.result(for: job.id) != nil { return job }
+        } catch {
+            lostAccess()
+            return nil
+        }
         for job in jobs {
             guard isLive(job), !parked.contains(job.id), !isPaused else { continue }
             guard let engine = engine(job.request.engine) else {
@@ -699,10 +714,9 @@ public actor TranscriptionQueue: TranscriptionService {
     // MARK: - One job
 
     private func process(_ job: JobRecord) async {
-        if let transcript = store.result(for: job.id) {
-            await finish(job, transcript)
-            return
-        }
+        do throws(NoAccess) {
+            if let transcript = try store.result(for: job.id) { return await finish(job, transcript) }
+        } catch { return lostAccess() }
         // Asked for during the last window of the job before.
         if unloadRequested, loaded != nil { return await restAfterMemoryPressure(job) }
 
@@ -739,7 +753,8 @@ public actor TranscriptionQueue: TranscriptionService {
         let identity = await engine.identity(language: language)
         let binding = CheckpointBinding(audio: audioIdentity, engine: engine.id, identity: identity)
         guard isLive(job) else { return }
-        var checkpoint = store.checkpoint(job.id, binding: binding)
+        var checkpoint: Checkpoint
+        do throws(NoAccess) { checkpoint = try store.checkpoint(job.id, binding: binding) } catch { return lostAccess() }
         let total = source.sampleCount
 
         var finishedWindows = 0
@@ -1151,8 +1166,9 @@ public actor TranscriptionQueue: TranscriptionService {
         for job in jobs {
             guard let handwork = try? await library.transcriptHandwork(for: job.recordingID), !Self.isAnswered(job.request, for: handwork) else { continue }
             // Its own transcript is in place already, and was named since. Only the job file is left.
-            if let result = store.result(for: job.id), let recording = try? await library.recording(job.recordingID),
-               Self.isSaved(result, in: recording) { continue }
+            let result: Transcript?
+            do throws(NoAccess) { result = try store.result(for: job.id) } catch { return lostAccess() }
+            if let result, let recording = try? await library.recording(job.recordingID), Self.isSaved(result, in: recording) { continue }
             await end(job, code: TranscriptionFailureCode.replacementNotConfirmed, message: Self.notConfirmed(job.request))
         }
     }
@@ -1246,14 +1262,48 @@ public actor TranscriptionQueue: TranscriptionService {
 
     // MARK: - Restore
 
-    /// Reads the job files once. Needs the ledger lock.
-    private func restoreJobs() async {
-        guard !restored else { return }
+    /// The error for whoever asks for work while the saved jobs cannot be read.
+    private func requireJobs() async throws(TranscriptionError) {
+        guard await restoreJobs() else { throw Self.noAccess }
+    }
+
+    private func readable<Value>(_ read: () throws(NoAccess) -> Value) throws(TranscriptionError) -> Value {
+        do throws(NoAccess) { return try read() } catch {
+            lostAccess()
+            throw Self.noAccess
+        }
+    }
+
+    private static let noAccess = TranscriptionError.engineFailed(
+        "Unfinished transcriptions could not be read, so nothing was changed. Leave AvaNevis and open it again."
+    )
+
+    /// Nothing starts from here on. The next opening reads everything again.
+    private func lostAccess() { hasNoAccess = true }
+
+    /// Reads the job files once, and again after they could not be read. `false`: they cannot be
+    /// read now, and nothing was changed. Needs the ledger lock.
+    private func restoreJobs() async -> Bool {
+        guard !restored || hasNoAccess else { return true }
+        let saved: (jobs: [SavedJob], garbage: [UUID])
+        do throws(NoAccess) { saved = try store.read() } catch {
+            lostAccess()
+            return false
+        }
+        if hasNoAccess {
+            hasNoAccess = false
+            // What could not be done meanwhile. It needs the lock too, so it comes after this.
+            Task { await resumePending() }
+        }
+        // Everything since the first reading is known, and is on disk as well.
+        guard !restored else { return true }
         restored = true
         try? FileManager.default.createDirectory(at: store.root, withIntermediateDirectories: true)
-        let records = store.loadAll()
+        for id in saved.garbage { store.remove(id) }
+        let records = saved.jobs.map(\.record)
         lastSequence = records.last?.sequence ?? 0
-        for var record in records {
+        for job in saved.jobs {
+            var record = job.record
             // A crash while a job was being replaced leaves both. The newer counts.
             if records.contains(where: { $0.recordingID == record.recordingID && $0.sequence > record.sequence }) {
                 store.remove(record.id)
@@ -1269,18 +1319,19 @@ public actor TranscriptionQueue: TranscriptionService {
                     store.remove(record.id)
                     continue
                 }
-                if !store.hasWindows(record.id), store.result(for: record.id) == nil, var late = await outstandingRequest(for: recording) {
+                if !job.hasStarted, var late = await outstandingRequest(for: recording) {
                     late.replacement = record.request.replacement
                     // Not written: no job either, and `resumePending` looks at the recording again.
                     guard let new = await restore(record, asking: late) else { continue }
                     record = new
-                } else if recording.transcription != .pending || recording.transcriptionRequest != record.request, store.result(for: record.id) == nil {
+                } else if recording.transcription != .pending || recording.transcriptionRequest != record.request, job.result == nil {
                     try await library.markTranscriptionPending(record.recordingID, request: record.request)
                 }
             } catch {}
             jobs.append(record)
         }
         await endUnanswered()
+        return !hasNoAccess
     }
 
     /// A job from disk that has not started, with what was chosen since. `nil` when there is
