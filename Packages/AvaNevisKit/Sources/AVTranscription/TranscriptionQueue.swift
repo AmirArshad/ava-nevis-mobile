@@ -945,7 +945,7 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
         jobs[index].startedAtWindow = window
         jobs[index].starts += 1
         guard jobs[index].starts <= Self.maximumStarts else {
-            throw await fail(job, TranscriptionFailureCode.repeatedlyInterrupted, "The app stopped several times at the same place in this recording.")
+            throw await fail(job, TranscriptionFailureCode.repeatedlyInterrupted, "AvaNevis stopped several times at the same place in this recording.")
         }
         try? store.save(jobs[index])
     }

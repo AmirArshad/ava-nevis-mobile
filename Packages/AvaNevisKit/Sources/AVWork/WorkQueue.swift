@@ -365,7 +365,7 @@ public actor WorkQueue: WorkDesk {
             fail(entry.id, WorkFailure(
                 code: isRead ? "WORK_NOT_SAVED" : "WORK_NOT_READ",
                 message: isRead ? "It could not be started. Check your free storage."
-                    : "It could not be started, because the saved work could not be read. Leave AvaNevis and open it again.",
+                    : "It could not be started because the saved work could not be read. Leave AvaNevis and open it again.",
                 technical: isRead ? ErrorReason.technical(error) : nil, remedy: .retry
             ), isWritten: false)
         }
@@ -407,7 +407,7 @@ public actor WorkQueue: WorkDesk {
         guard entry.kind != .transcription else { return true }
         guard entry.starts < Self.maximumStarts else {
             fail(id, WorkFailure(
-                code: "REPEATEDLY_INTERRUPTED", message: "The app stopped several times while it worked on this.", remedy: .retry
+                code: "REPEATEDLY_INTERRUPTED", message: "AvaNevis stopped several times while working on this.", remedy: .retry
             ))
             await changed()
             return false
