@@ -10,7 +10,7 @@ The same as the desktop app's.
 
 - Recording and transcription happen on the device.
 - No cloud processing, no telemetry, no analytics, no crash reporting and no background uploads.
-- No hidden downloads. Setting up a model is an explicit step that shows its size first. Idle, the app opens no network connection.
+- No hidden downloads. Setting up a model is an explicit step that shows its size first. A download you started goes on when you leave the app, over Wi-Fi only unless you allow cellular data, and stops when you cancel it or close the app in the app switcher. Models come from Hugging Face. Idle, the app opens no network connection.
 - Summaries are started by the user, never automatically.
 - A phone cannot record what other apps play. AvaNevis on iPhone and iPad records what the microphone hears.
 
@@ -41,6 +41,7 @@ The package is split into modules:
 | `AVModels` | Model setup: consent, download, verify, remove |
 | `AVImport` | Reading a chosen audio or video file and converting its sound for the library |
 | `AVTranscription` | Engines and the resumable transcription queue |
+| `AVWork` | The one queue of all model work: its order, kept on disk, and one model in memory at a time |
 | `AVSpeakers` | Finding who speaks when in a recording, on the device |
 | `AVSummaries` | Summaries of transcripts with the system's on-device model or a downloaded one |
 | `AVSharedFiles` | The folder for files shared from other apps, used by the app and the share extension |
