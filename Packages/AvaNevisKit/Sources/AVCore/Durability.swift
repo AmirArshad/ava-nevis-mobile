@@ -115,6 +115,14 @@ public enum DurableFile {
         try syncDirectory(directory)
     }
 
+    /// The name of the file that `writeAtomically` was writing when the app ended, for one of its
+    /// temporary files. `nil` for every other name, also for one that only looks similar.
+    public static func target(ofTemporary name: String) -> String? {
+        guard name.hasPrefix("."), let end = name.range(of: ".tmp-", options: .backwards) else { return nil }
+        let id = String(name[end.upperBound...]), target = name[..<end.lowerBound].dropFirst()
+        return UUID(uuidString: id)?.uuidString == id && !target.isEmpty ? String(target) : nil
+    }
+
     /// The loop around `write(2)` without the system call, for tests. `write` answers
     /// like the system call, with the error in `errno`.
     static func writeAll(_ data: Data, path: String, write: (UnsafeRawBufferPointer) -> Int) throws {

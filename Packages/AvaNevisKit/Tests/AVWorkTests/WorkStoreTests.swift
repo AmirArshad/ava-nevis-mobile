@@ -104,6 +104,35 @@ import Testing
         #expect(store.pieces(of: later) != nil && store.pieces(of: waiting) != nil && world.files["notes.pieces.json"] != nil)
     }
 
+    /// The app ended between a file and its name. What is in it is a transcript's text, so it goes
+    /// at the next start that could read everything, and nothing that only looks like it does.
+    @Test func halfWrittenFilesGoAtTheNextStart() async throws {
+        let waiting = WorkJobID(), a = RecordingID("a")
+        world.add(a)
+        world.change { $0.saved.append(.init(kind: .transcription, recording: a, job: WorkJobID())) }
+        try store.write(WorkEntry(id: waiting, recordingID: a, kind: .summary, origin: .person, position: 0, asked: entry.asked))
+        let end = ".tmp-\(UUID().uuidString)", job = id.rawValue.uuidString
+        let ours = [id, waiting].flatMap { [".\($0.rawValue.uuidString).json\(end)", ".\($0.rawValue.uuidString).pieces.json\(end)"] }
+        let others = [
+            "\(job).json\(end)", ".\(job).json.tmp-1", ".\(job).json\(end)x", ".\(job).other.json\(end)", ".notes.json\(end)", ".\(job)\(end)",
+            ".aaaaaaaa-2222-3333-4444-555555555555.json\(end)", ".DS_Store",
+        ]
+        for name in ours + others { try put("{", name) }
+        let names = { try Set(FileManager.default.contentsOfDirectory(atPath: world.root.path)) }
+
+        // Not while something cannot be read.
+        let before = try names()
+        let launch = await Launch(world, active: false, starts: false)
+        await launch.transcription.set { $0.cannotRead = true }
+        #expect(await launch.queue.start() == false)
+        #expect(try names() == before)
+
+        await launch.transcription.set { $0.cannotRead = false }
+        #expect(await launch.queue.start())
+        #expect(try names() == before.subtracting(ours))
+        #expect(await launch.job(waiting) != nil)
+    }
+
     enum End: CaseIterable { case cancelled, dismissed, deleted, done }
 
     /// They stay with a job that waits or has failed, and are gone with every end of it.

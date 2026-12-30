@@ -72,6 +72,14 @@ import Testing
         #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == ["state.json"])
     }
 
+    @Test func onlyItsOwnTemporaryFilesAreRecognised() {
+        let id = UUID().uuidString
+        #expect(DurableFile.target(ofTemporary: ".state.json.tmp-\(id)") == "state.json")
+        for name in ["state.json.tmp-\(id)", ".state.json", ".state.json.tmp-", ".state.json.tmp-\(id.lowercased())", ".tmp-\(id)", ".state.json.tmp-\(id)a", ""] {
+            #expect(DurableFile.target(ofTemporary: name) == nil, "\(name)")
+        }
+    }
+
     /// `write(2)` may take part of the data, may be interrupted, and on a broken volume
     /// may take nothing without an error. The last must not be repeated for ever.
     @Test func aWriteThatTakesNothingIsAnError() throws {

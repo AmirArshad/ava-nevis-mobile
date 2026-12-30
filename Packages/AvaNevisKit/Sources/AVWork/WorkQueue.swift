@@ -195,6 +195,7 @@ public actor WorkQueue: WorkDesk {
         // The app ended between a job's file and its pieces.
         let known = Set(contents.entries.map(\.id) + contents.newer + contents.damaged)
         for id in contents.pieces where !known.contains(id) { try? store.removePieces(of: id) }
+        for name in contents.halfWritten { try? store.removeHalfWritten(name) }
         hasSetAside = store.hasSetAside
         isRead = true
         for job in saved.sorted(by: { $0.sequence < $1.sequence }) { join(job) }

@@ -84,6 +84,9 @@ struct WorkStore: Sendable {
         var newer: [WorkJobID] = []
         /// The jobs with finished pieces.
         var pieces: [WorkJobID] = []
+        /// Files that were being written when the app ended. Nothing reads them, and there is a
+        /// transcript's text in those of pieces.
+        var halfWritten: [String] = []
     }
 
     let root: URL
@@ -101,10 +104,23 @@ struct WorkStore: Sendable {
     private static let piecesEnding = ".pieces.json"
     private func piecesFile(_ id: WorkJobID) -> URL { root.appendingPathComponent(id.rawValue.uuidString + Self.piecesEnding) }
 
+    /// Exactly a name that this gives to a file.
+    private static func isOurs(_ name: String) -> Bool {
+        [piecesEnding, ".json"].contains { ending in
+            guard name.hasSuffix(ending) else { return false }
+            let id = String(name.dropLast(ending.count))
+            return UUID(uuidString: id)?.uuidString == id
+        }
+    }
+
     /// Everything, or nothing when one file cannot be read. Changes nothing.
     func read() throws(NoAccess) -> Contents {
         var contents = Contents()
         for name in try DurableFile.names(in: root) ?? [] {
+            if let target = DurableFile.target(ofTemporary: name), Self.isOurs(target) {
+                contents.halfWritten.append(name)
+                continue
+            }
             if name.hasSuffix(Self.piecesEnding), let id = UUID(uuidString: String(name.dropLast(Self.piecesEnding.count))) {
                 contents.pieces.append(WorkJobID(rawValue: id))
                 continue
@@ -158,6 +174,8 @@ struct WorkStore: Sendable {
         guard access(file.path, F_OK) == 0 else { return }
         try removeFile(file)
     }
+
+    func removeHalfWritten(_ name: String) throws { try removeFile(root.appendingPathComponent(name)) }
 
     private var damaged: URL { root.appendingPathComponent("damaged", isDirectory: true) }
 
