@@ -14,7 +14,6 @@ private let log = Logger(subsystem: "AvaNevis", category: "share")
 final class ShareReceiveModel {
     private(set) var status: ShareStatus = .copying(fraction: nil)
     private var receiveTask: Task<Void, Never>?
-    private var lastReportedPercent = -1
 
     func start(items: [NSExtensionItem]) {
         guard receiveTask == nil else { return }
@@ -34,6 +33,7 @@ final class ShareReceiveModel {
         let suggestedName = provider.suggestedName
         let boxedProvider = UncheckedProvider(value: provider)
 
+        let steps = CopyPercent()
         receiveTask = Task { [weak self] in
             let outcome = await Self.receiveWithExpiringActivity(
                 provider: boxedProvider,
@@ -41,8 +41,9 @@ final class ShareReceiveModel {
                 suggestedName: suggestedName,
                 shelf: shelf
             ) { [weak self] fraction in
+                guard let percent = steps.new(fraction) else { return }
                 Task { @MainActor in
-                    self?.reportProgress(fraction)
+                    self?.reportProgress(percent)
                 }
             }
             guard let self, !Task.isCancelled else { return }
@@ -66,14 +67,11 @@ final class ShareReceiveModel {
         receiveTask = nil
     }
 
-    private func reportProgress(_ fraction: Double) {
-        guard case .copying = status else { return }
-        let clamped = min(1, max(0, fraction))
-        let percent = Int((clamped * 100).rounded(.down))
-        if percent > lastReportedPercent {
-            lastReportedPercent = percent
-            status = .copying(fraction: Double(percent) / 100.0)
-        }
+    private func reportProgress(_ percent: Int) {
+        // The tasks need not arrive in the order in which they were made.
+        let fraction = Double(percent) / 100
+        guard case .copying(let shown) = status, fraction > shown ?? -1 else { return }
+        status = .copying(fraction: fraction)
     }
 
     // MARK: - Receiving with expiring activity
