@@ -1100,7 +1100,7 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
     private static func notConfirmed(_ request: TranscriptionRequest) -> String {
         request.replacement == nil
             ? "Your edited transcript was kept. Start again to choose whether to keep or replace it."
-            : "Your edited transcript changed after you answered, so it was kept. Start again to choose whether to keep or replace it."
+            : "Your edited transcript changed, so it was kept. Start again to keep or replace it."
     }
 
     /// Ends the jobs that would replace hand-made things without an answer for them as they
@@ -1251,7 +1251,7 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
     }
 
     private static let noAccess = TranscriptionError.engineFailed(
-        "Unfinished transcriptions could not be read, so nothing was changed. Leave AvaNevis and open it again."
+        "Nothing was changed. Unfinished work can’t be read. Leave AvaNevis and open it again."
     )
 
     /// Nothing starts from here on, and what runs stops at the end of its window. The next opening

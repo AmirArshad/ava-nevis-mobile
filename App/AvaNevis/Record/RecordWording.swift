@@ -64,7 +64,7 @@ enum RecordWording {
             return Message(
                 title: String(localized: "Microphone access is off"),
                 detail: action == .resume
-                    ? String(localized: "Audio so far is on this \(device). Allow the microphone in Settings to continue, or stop to save.")
+                    ? String(localized: "Audio so far is on this \(device). Allow the microphone in Settings, or stop to save.")
                     : String(localized: "Nothing was recorded. Allow the microphone in Settings.")
             )
         case .storageFull:

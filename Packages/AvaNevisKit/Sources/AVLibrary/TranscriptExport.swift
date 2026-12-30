@@ -18,9 +18,9 @@ public enum TranscriptExportError: Error, Hashable, Sendable, LocalizedError {
         case .subtitleTimingsMissing:
             "Subtitles need exact line timings. Transcribe the recording again to create them."
         case .subtitleTimingsStale:
-            "This transcript changed after its subtitle timings were created. Transcribe the recording again to update them."
+            "Subtitle timings are out of date. Transcribe again to update them."
         case .subtitleTimingsInvalid:
-            "The saved subtitle timings are damaged. Transcribe the recording again to create them."
+            "Subtitle timings are damaged. Transcribe again to create them."
         }
     }
 }

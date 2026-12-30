@@ -208,7 +208,7 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
                 let backup = try secureDamage()
                 damage?.backupName = backup
             } catch {
-                throw .notSaved(.damaged("The library file is damaged and could not be backed up, so it was not changed: \(ErrorReason.text(error))"))
+                throw .notSaved(.damaged("The library is damaged and couldn’t be backed up. Nothing was changed. \(ErrorReason.text(error))"))
             }
         } else if !folder.exists(LibraryFolder.libraryName) {
             // The list was lost, or this is a new library. Old leftovers cannot be judged by it.

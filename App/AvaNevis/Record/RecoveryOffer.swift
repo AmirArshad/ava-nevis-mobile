@@ -112,7 +112,8 @@ struct RecoverySheet: View {
 
     private func row(_ item: KeptCaptureItem) -> some View {
         VStack(alignment: .leading, spacing: AvaTheme.inset) {
-            AttentionText(entry: AttentionWording.entry(for: item.capture, device: model.device))
+            let entry = AttentionWording.entry(for: item.capture)
+            AttentionText(entry: entry)
             AttentionProgressOrFailure(state: item.state)
             if !item.state.isBusy {
                 ViewThatFits(in: .horizontal) {
@@ -121,6 +122,7 @@ struct RecoverySheet: View {
                 }
                 .besideRowSymbol(always: false)
             }
+            AttentionDetails(entry: entry)
         }
         .padding(.vertical, AvaTheme.gap)
         .separatorFromEdge()

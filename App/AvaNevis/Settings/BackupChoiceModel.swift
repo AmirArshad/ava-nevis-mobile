@@ -30,7 +30,7 @@ final class BackupChoiceModel {
             try await backup.setIncludedInDeviceBackup(included)
             problem = nil
         } catch is TemporaryFilesNotExcluded {
-            problem = String(localized: "Choice saved, but unfinished recordings and temporary files may still be in backups. AvaNevis will try again when it next opens.")
+            problem = String(localized: "Choice saved. Unfinished recordings and temporary files may still be in backups. Retries on next launch.")
         } catch {
             problem = String(localized: "Could not update backup setting. Nothing changed. Try again.")
             return false

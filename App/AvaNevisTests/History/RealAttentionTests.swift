@@ -44,7 +44,7 @@ import Testing
         #expect(capture.condition == .cutOff)
         #expect(abs((capture.audioDuration ?? 0) - 3) < 0.05)
         #expect(real.model.count == 1)
-        #expect(AttentionWording.entry(for: capture, device: "iPhone").actions == [.recover, .saveRawAudio, .deleteCapture])
+        #expect(AttentionWording.entry(for: capture).actions == [.recover, .saveRawAudio, .deleteCapture])
         let sheet = RecoveryModel(attention: real.model)
         await sheet.load()
         #expect(sheet.items.map(\.capture) == [capture])

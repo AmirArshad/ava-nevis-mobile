@@ -85,7 +85,7 @@ enum ImportWording {
         guard let needed = candidate.neededBytes, let free = candidate.freeBytes else {
             return String(localized: "Not enough storage on this \(device).")
         }
-        return String(localized: "Not enough storage. The import needs about \(size(needed)), and \(size(free)) is available on this \(device).")
+        return String(localized: "Not enough storage. Needs about \(size(needed)), \(size(free)) free.")
     }
 
     // MARK: Results
@@ -115,11 +115,11 @@ enum ImportWording {
         case .protected: String(localized: "This file is copy-protected, so its sound can’t be read.")
         case .unsupported: String(localized: "The system can’t open this kind of file.")
         case .damaged: String(localized: "This file is damaged and can’t be read to the end.")
-        case .refersElsewhere: String(localized: "This file’s sound is kept in another file or on the web, not in the file itself.")
+        case .refersElsewhere: String(localized: "This file only links to sound stored elsewhere.")
         case .sampleRate: String(localized: "This file’s sample rate is too low or too high to import.")
         case .tooLong: String(localized: "This file is longer than the \(Int(ImportLimits.maxDuration / 86_400))-day limit.")
         case .notEnoughSpace(let needed?):
-            String(localized: "Not enough storage on this \(device). The import needs about \(size(needed)).")
+            String(localized: "Not enough storage. Needs about \(size(needed)).")
         case .notEnoughSpace(nil): String(localized: "Not enough storage on this \(device).")
         case .stalled: String(localized: "The import stopped making progress. Try again.")
         case .changed: String(localized: "The file was moved, changed or deleted after you chose it. Choose it again.")
@@ -187,7 +187,7 @@ enum ImportWording {
     static var libraryUnknownTitle: String { String(localized: "Can’t check the library") }
 
     static var libraryUnknownDetail: String {
-        String(localized: "AvaNevis can’t tell whether these files have already been imported. Importing is unavailable until it can.")
+        String(localized: "Can’t import yet. AvaNevis can’t check whether these files are already in the library.")
     }
 
     static func removeConfirmTitle(_ filename: String) -> String {

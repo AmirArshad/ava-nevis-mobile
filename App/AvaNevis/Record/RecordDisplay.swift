@@ -127,13 +127,13 @@ struct RecordDisplay: Equatable {
         case .storageSlow:
             return Line(
                 text: String(localized: "Storage is not keeping up"),
-                detail: String(localized: "This \(device) is writing too slowly. Audio is held in memory and some may be lost. Any lost part is marked as a gap."),
+                detail: String(localized: "Storage is too slow. Some audio may be lost. Any gap is marked."),
                 tone: .warning
             )
         case .writeFailed:
             return Line(
                 text: paused ? String(localized: "Paused, and writing audio failed") : String(localized: "Recording, but writing audio failed"),
-                detail: String(localized: "This \(device)’s storage refused a write. Audio shown on the timer is stored. Stop soon to save it."),
+                detail: String(localized: "New audio can’t be stored. Audio so far is stored. Stop soon to save it."),
                 tone: .warning
             )
         case .storageCritical:

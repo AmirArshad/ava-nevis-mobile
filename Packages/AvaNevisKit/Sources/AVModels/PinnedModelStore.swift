@@ -1062,7 +1062,7 @@ struct SetupFailure: Error, Hashable {
     static let refusedSource = SetupFailure(
         error: .downloadFailed("the source sent the download to an address that is not approved"),
         code: "MODEL_SOURCE_REFUSED",
-        message: "The download was stopped because the source sent it to an address that is not approved."
+        message: "Download stopped. It was redirected to an unapproved address."
     )
 
     static let storageProblem = SetupFailure(

@@ -148,7 +148,7 @@ struct ModelSetupPresentation: Hashable {
                     ? String(localized: "The installed model can no longer be used. Update to make summaries.")
                     : findsSpeakers
                     ? String(localized: "The installed speaker models can no longer be used. Update to find speakers.")
-                    : String(localized: "The installed files have a fault that can garble words and are no longer used. Update before transcribing."),
+                    : String(localized: "The installed files can garble words and are no longer used. Update to transcribe."),
                 String(localized: "Current files stay on this \(deviceName) until the update is verified."),
             ]
             if staged > 0, let details {

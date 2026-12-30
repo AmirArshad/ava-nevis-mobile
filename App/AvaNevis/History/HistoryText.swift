@@ -80,7 +80,7 @@ extension HistoryText {
     static let replacementNotConfirmedCode = "REPLACEMENT_NOT_CONFIRMED"
 
     fileprivate static var replacementUnanswered: String {
-        String(localized: "This transcript has manual edits. Nothing was changed. Choose whether to keep or replace it.")
+        String(localized: "Nothing was changed. Choose whether to keep or replace your edited transcript.")
     }
 
     /// Why a transcription failed, for one line in a list. The queue's own words, except

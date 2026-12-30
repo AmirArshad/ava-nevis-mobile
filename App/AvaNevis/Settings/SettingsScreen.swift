@@ -283,7 +283,7 @@ private struct SettingsForm: View {
             Toggle("Allow in background", isOn: $preferences.allowsBackgroundWork).tint(AvaTheme.deep)
                 .accessibilityLabel("Allow transcription and summaries in background")
         } header: { Text("Transcription and summaries").foregroundStyle(AvaTheme.secondary) } footer: {
-            Text("Transcription, finding speakers and Apple Intelligence summaries may continue when you leave AvaNevis or lock this \(device), though the system can still pause them. When off, they pause until you return.")
+            Text("Transcription, speakers and Apple Intelligence summaries may continue when you leave AvaNevis, if the system allows. Downloaded summary models pause.")
                 .foregroundStyle(AvaTheme.secondary)
         }
     }

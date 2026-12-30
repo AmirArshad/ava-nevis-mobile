@@ -141,7 +141,7 @@ struct ShareView: View {
         switch failure {
         case .notEnoughSpace(let needed?):
             let size = needed.formatted(.byteCount(style: .file))
-            return String(localized: "Not enough storage. Copying this file needs about \(size). Free some space, then try again.")
+            return String(localized: "Not enough storage. Needs about \(size). Free some space, then try again.")
         case .notEnoughSpace(nil):
             return String(localized: "Not enough storage to copy this file. Free some space, then try again.")
         case .unsupported:

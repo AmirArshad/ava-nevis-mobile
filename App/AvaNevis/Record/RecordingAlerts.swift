@@ -38,7 +38,7 @@ struct RecordingNotifier: Sendable {
         case .interrupted:
             Alert(
                 title: String(localized: "Recording interrupted"),
-                body: String(localized: "Nothing is being recorded. It resumes when the microphone is free. If it doesn’t, open AvaNevis.")
+                body: String(localized: "Not recording. Resumes when the microphone is free. If not, open AvaNevis.")
             )
         case .resumedAfterInterruption(let gap):
             Alert(

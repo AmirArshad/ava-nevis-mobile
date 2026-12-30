@@ -219,7 +219,7 @@ public actor AppleSpeechAssets {
         if (error as? SFSpeechError)?.code == .tooManyAssetLocalesAllocated {
             return "The system allows only a few languages per app. Remove one and try again."
         }
-        return "The language pack could not be installed. Check your connection and free storage, then try again."
+        return "Language pack not installed. Check your connection and storage, then try again."
     }
 }
 

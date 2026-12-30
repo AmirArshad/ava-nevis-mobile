@@ -48,7 +48,7 @@ struct RecordStartSheet: View {
         case .denied:
             InfoCard(
                 title: String(localized: "Microphone access is off"),
-                purpose: String(localized: "Nothing was recorded. Allow the microphone in Settings. If it can’t be changed there, a restriction on this \(model.device) blocks it.")
+                purpose: String(localized: "Nothing was recorded. Allow access in Settings, unless it is restricted.")
             ) {
                 SettingsButton()
             }

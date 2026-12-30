@@ -21,10 +21,8 @@ struct AttentionEntry: Equatable {
     var facts: String
     var reason: String
     var tone = StatusLine.Tone.warning
-    /// Where the files are, for what cannot be settled in the app.
-    var place: String?
-    /// The services' own words, unchanged.
-    var technical: [String] = []
+    /// Behind "Details": the services' own words, and where the files are.
+    var details: [String] = []
     var actions: [AttentionAction] = []
 }
 
@@ -35,7 +33,7 @@ struct AttentionEntry: Equatable {
 enum AttentionWording {
     // MARK: - Captures
 
-    static func entry(for capture: KeptCapture, device: String) -> AttentionEntry {
+    static func entry(for capture: KeptCapture) -> AttentionEntry {
         var entry: AttentionEntry
         switch capture.condition {
         case .cutOff:
@@ -55,8 +53,8 @@ enum AttentionWording {
         case .unreadable:
             entry = AttentionEntry(
                 title: String(localized: "Recording that cannot be read right now"), facts: "",
-                reason: String(localized: "AvaNevis can’t tell whether its audio can be recovered. It can’t be repaired in the app."),
-                place: place(capture.location, device: device)
+                reason: String(localized: "Its audio may not be recoverable."),
+                details: [place(capture.location)]
             )
         case .noAudioFound:
             entry = AttentionEntry(
@@ -71,13 +69,13 @@ enum AttentionWording {
         case .libraryUnavailable:
             entry = AttentionEntry(
                 title: String(localized: "Recording may already be saved"), facts: "",
-                reason: String(localized: "The library is unreadable, so this isn’t offered as unsaved and can’t be deleted yet."),
-                place: capture.canExportRawAudio ? nil : place(capture.location, device: device)
+                reason: String(localized: "It can’t be deleted until the library is readable."),
+                details: capture.canExportRawAudio ? [] : [place(capture.location)]
             )
         }
         entry.facts = facts(of: capture)
         if capture.deletion == .libraryUnavailable, capture.condition != .libraryUnavailable {
-            entry.reason += " " + String(localized: "This recording may already be saved. It can’t be deleted until the library is readable.")
+            entry.reason += " " + String(localized: "It may already be saved, so it can’t be deleted yet.")
         }
 
         if capture.canRecover { entry.actions.append(.recover) }
@@ -104,56 +102,58 @@ enum AttentionWording {
 
     // MARK: - The library's findings
 
-    static func entry(for finding: LibraryFinding, in library: LibraryAttention, device: String) -> AttentionEntry {
-        entry(for: finding.item, in: library, device: device)
+    static func entry(for finding: LibraryFinding, in library: LibraryAttention) -> AttentionEntry {
+        entry(for: finding.item, in: library)
     }
 
     /// The one place that must know every kind of finding.
-    private static func entry(for item: LibraryAttentionItem, in library: LibraryAttention, device: String) -> AttentionEntry {
+    private static func entry(for item: LibraryAttentionItem, in library: LibraryAttention) -> AttentionEntry {
         switch item {
         case .libraryUnreadable(let reason):
             AttentionEntry(
                 title: String(localized: "The library cannot be read right now"),
-                facts: String(localized: "No recording is listed"),
-                reason: String(localized: "Recordings are hidden while this lasts. Nothing is removed."),
-                technical: [reason], actions: [.checkAgain]
+                facts: String(localized: "Nothing is removed"),
+                reason: String(localized: "Recordings are hidden until it can be read."),
+                details: [reason], actions: [.checkAgain]
             )
         case .listDamaged(let problem, let backup?, let kept):
             AttentionEntry(
                 title: String(localized: "The list of recordings was damaged"),
                 facts: recordingsKept(kept),
-                reason: String(localized: "Copy of the damaged file kept: \(backup). Nothing more can be done in the app."),
-                place: place(library.recordingsLocation, device: device), technical: [problem]
+                reason: String(localized: "A copy of the damaged file was kept. Nothing more can be done in the app."),
+                details: [problem, String(localized: "Copy: \(backup)"), place(library.recordingsLocation)]
             )
         case .listDamaged(let problem, nil, let kept):
             AttentionEntry(
                 title: String(localized: "The list of recordings is damaged"),
                 facts: recordingsKept(kept),
-                reason: String(localized: "No copy of the damaged file has been kept yet. AvaNevis makes one before it changes the list. If that fails, new recordings cannot be saved and stay here to recover."),
-                tone: .error, place: place(library.recordingsLocation, device: device), technical: [problem], actions: [.checkAgain]
+                reason: String(localized: "New recordings might not save. Unsaved ones stay here to recover."),
+                tone: .error,
+                details: [problem, String(localized: "The damaged file has no copy yet."), place(library.recordingsLocation)],
+                actions: [.checkAgain]
             )
         case .audioMissing(let recording):
             AttentionEntry(
                 title: String(localized: "“\(recording.title)” has no complete audio file"),
                 facts: line([date(recording.date), RecordWording.length(recording.duration)]),
                 reason: recording.transcription == .completed || recording.engineRun != nil
-                    ? String(localized: "In the library with a transcript, but audio is missing or incomplete.")
-                    : String(localized: "In the library with no transcript, and audio is missing or incomplete."),
+                    ? String(localized: "Its transcript is still in the library.")
+                    : String(localized: "It has no transcript."),
                 actions: [.open(recording.id), .deleteRecording(recording)]
             )
         case .filesKeptInDoubt(let count, let bytes):
             AttentionEntry(
                 title: String(localized: "Files that match no recording"),
                 facts: line([files(count), size(bytes)]),
-                reason: String(localized: "Kept because AvaNevis couldn’t match or add them to the library. Nothing can be done in the app."),
-                place: place(library.recordingsLocation, device: device)
+                reason: String(localized: "They couldn’t be added to the library. Nothing can be done in the app."),
+                details: [place(library.recordingsLocation)]
             )
         case .earlierDamagedLists(let count, let bytes):
             AttentionEntry(
                 title: String(localized: "Earlier damaged recording lists"),
                 facts: line([files(count), size(bytes)]),
-                reason: String(localized: "Saved at earlier launches and no longer needed. No action required."),
-                tone: .neutral, place: place(library.recordingsLocation, device: device)
+                reason: String(localized: "No longer needed. Nothing to do."),
+                tone: .neutral, details: [place(library.recordingsLocation)]
             )
         case .unreadableDeletedRecordings(let entries):
             // The model hands them over one by one.
@@ -162,8 +162,8 @@ enum AttentionWording {
             AttentionEntry(
                 title: String(localized: "Work that could not be finished"),
                 facts: tasks(texts.count),
-                reason: String(localized: "From an earlier launch or Recently Deleted. Retries on next launch."),
-                technical: texts
+                reason: String(localized: "Retries on next launch."),
+                details: texts
             )
         }
     }
@@ -172,11 +172,11 @@ enum AttentionWording {
     static func entry(for unreadable: UnreadableDeletedEntry) -> AttentionEntry {
         var facts = [unreadable.byteCount.map(size) ?? String(localized: "Size not known")]
         // Not the date of a recording, so it says what it is the date of.
-        if let changed = unreadable.lastChanged { facts.append(String(localized: "folder last changed \(date(changed))")) }
+        if let changed = unreadable.lastChanged { facts.append(String(localized: "last changed \(changed.formatted(date: .abbreviated, time: .omitted))")) }
         return AttentionEntry(
             title: String(localized: "Unreadable deleted recording"),
             facts: line(facts),
-            reason: String(localized: "Kept in Recently Deleted. It uses storage and is not removed after \(RecentlyDeleted.keepingDays) days."),
+            reason: String(localized: "Uses storage until you remove it."),
             actions: [.removeUnreadable(unreadable)]
         )
     }
@@ -186,7 +186,7 @@ enum AttentionWording {
     private static func tasks(_ count: Int) -> String { String(localized: "\(count) unfinished tasks") }
 
     static func imported(_ count: Int) -> String {
-        String(localized: "\(count) audio files that no recording listed were added to the library.")
+        String(localized: "\(count) unlisted audio files were added to the library.")
     }
 
     // MARK: - Notices
@@ -229,11 +229,11 @@ enum AttentionWording {
     }
 
     /// What the notice is about, as it was last shown.
-    static func subject(of notice: AttentionNotice, in library: LibraryAttention, device: String) -> String {
+    static func subject(of notice: AttentionNotice, in library: LibraryAttention) -> String {
         switch notice.subject {
-        case .capture(let capture): line([entry(for: capture, device: device).title, facts(of: capture)])
+        case .capture(let capture): line([entry(for: capture).title, facts(of: capture)])
         case .library(let finding):
-            { line([$0.title, $0.facts]) }(entry(for: finding, in: library, device: device))
+            { line([$0.title, $0.facts]) }(entry(for: finding, in: library))
         }
     }
 
@@ -308,7 +308,7 @@ enum AttentionWording {
     }
 
     static func unreadableParts(_ count: Int) -> String {
-        String(localized: "\(count) parts could not be read. They are missing from the file or cut short.")
+        String(localized: "\(count) parts are missing or cut short.")
     }
 
     /// An export holds only what could be read from the raw pieces. `nil` when that is
@@ -320,8 +320,9 @@ enum AttentionWording {
 
     // MARK: - Parts
 
-    private static func place(_ folder: String, device: String) -> String {
-        String(localized: "In AvaNevis’s private storage on this \(device) (\(folder)), hidden from the Files app.")
+    /// Not a place that the Files app shows.
+    private static func place(_ folder: String) -> String {
+        String(localized: "Private storage, not in Files: \(folder)")
     }
 
     static func size(_ bytes: Int64) -> String { bytes.formatted(.byteCount(style: .file)) }

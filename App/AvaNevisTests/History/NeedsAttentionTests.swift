@@ -35,16 +35,16 @@ private struct AttentionBench {
     }
 
     var notice: String? { model.notices.first.map { AttentionWording.text(for: $0) } }
-    func subject(_ notice: AttentionNotice) -> String { AttentionWording.subject(of: notice, in: model.library, device: "iPhone") }
+    func subject(_ notice: AttentionNotice) -> String { AttentionWording.subject(of: notice, in: model.library) }
     var failure: RecordWording.Message? {
         if case .failed(let message) = model.captures.first?.state { message } else { nil }
     }
 }
 
 @MainActor @Suite struct AttentionWordingTests {
-    private func entry(_ capture: KeptCapture) -> AttentionEntry { AttentionWording.entry(for: capture, device: "iPhone") }
+    private func entry(_ capture: KeptCapture) -> AttentionEntry { AttentionWording.entry(for: capture) }
     private func entry(_ item: LibraryAttentionItem) -> AttentionEntry {
-        AttentionWording.entry(for: LibraryFinding(item: item), in: LibraryAttention(), device: "iPhone")
+        AttentionWording.entry(for: LibraryFinding(item: item), in: LibraryAttention())
     }
 
     @Test func eachConditionOffersWhatIsPossible() {
@@ -76,12 +76,12 @@ private struct AttentionBench {
 
     @Test func theLibrarysFindingsOfferWhatIsPossible() {
         #expect(entry(.libraryUnreadable(reason: "why")).actions == [.checkAgain])
-        #expect(entry(.libraryUnreadable(reason: "why")).technical == ["why"])
+        #expect(entry(.libraryUnreadable(reason: "why")).details == ["why"])
         let recording = sample("r", title: "Choir")
         #expect(entry(.audioMissing(recording)).actions == [.open(recording.id), .deleteRecording(recording)])
         #expect(entry(.audioMissing(recording)).reason.contains("no transcript"))
-        #expect(entry(.audioMissing(sample("r", status: .completed))).reason.contains("with a transcript"))
-        #expect(entry(.unfinishedWork(["one", "two"])).technical == ["one", "two"])
+        #expect(entry(.audioMissing(sample("r", status: .completed))).reason.contains("transcript is still in the library"))
+        #expect(entry(.unfinishedWork(["one", "two"])).details == ["one", "two"])
         #expect(entry(.unreadableDeletedRecordings([unread("x")])).actions == [.removeUnreadable(unread("x"))])
         for item in [LibraryAttentionItem.filesKeptInDoubt(count: 3, byteCount: 5_000_000), .unfinishedWork(["x"]),
                      .listDamaged(problem: "p", backupName: "copy.json", recordingsKept: 1)] {
@@ -97,28 +97,42 @@ private struct AttentionBench {
         #expect(blocked.tone == .error)
         #expect(blocked.title == "The list of recordings is damaged")
         // Perhaps nobody has tried to make the copy yet.
-        #expect(!blocked.reason.contains("could not"))
+        #expect(blocked.details.contains("The damaged file has no copy yet."))
+        #expect(blocked.reason.contains("stay here to recover"))
         #expect(blocked.facts == "2 recordings were kept")
         let copied = entry(.listDamaged(problem: "p", backupName: "copy.json", recordingsKept: 1))
         #expect(copied.tone == .warning)
         #expect(copied.facts == "1 recording was kept")
-        #expect(copied.reason.contains("copy.json"))
+        #expect(copied.details.contains("Copy: copy.json"))
+    }
+
+    /// Two short sentences at most. The rest is behind "Details".
+    @Test func whatTheCardSaysIsShort() {
+        let items: [LibraryAttentionItem] = [
+            .libraryUnreadable(reason: "why"), .listDamaged(problem: "p", backupName: nil, recordingsKept: 2),
+            .listDamaged(problem: "p", backupName: "copy.json", recordingsKept: 1), .audioMissing(sample("r")),
+            .filesKeptInDoubt(count: 3, byteCount: 1), .earlierDamagedLists(count: 2, byteCount: 1), .unfinishedWork(["x"]),
+        ]
+        let captures = [KeptCapture.Condition.cutOff, .saveFailed, .unreadable, .noAudioFound, .newerVersion, .libraryUnavailable].map { kept("a", $0) }
+        for entry in items.map({ entry($0) }) + captures.map({ entry($0) }) + [AttentionWording.entry(for: unread("x"))] {
+            #expect(entry.reason.count <= 90, "\(entry.reason)")
+            #expect(!entry.reason.localizedCaseInsensitiveContains("private storage"))
+        }
     }
 
     @Test func oneAndSeveralAreWordedApart() {
         #expect(entry(.filesKeptInDoubt(count: 1, byteCount: 1_000)).facts.hasPrefix("1 file\u{00A0}·"))
         #expect(entry(.filesKeptInDoubt(count: 3, byteCount: 1_000)).facts.hasPrefix("3 files\u{00A0}·"))
         #expect(entry(.unfinishedWork(["x"])).facts == "1 unfinished task")
-        #expect(AttentionWording.unreadableParts(1) == "1 part could not be read. It is missing from the file or cut short.")
-        #expect(AttentionWording.unreadableParts(2) == "2 parts could not be read. They are missing from the file or cut short.")
-        #expect(AttentionWording.imported(1) == "1 audio file that no recording listed was added to the library.")
-        #expect(AttentionWording.imported(4) == "4 audio files that no recording listed were added to the library.")
+        #expect(AttentionWording.unreadableParts(1) == "1 part is missing or cut short.")
+        #expect(AttentionWording.unreadableParts(2) == "2 parts are missing or cut short.")
+        #expect(AttentionWording.imported(1) == "1 unlisted audio file was added to the library.")
+        #expect(AttentionWording.imported(4) == "4 unlisted audio files were added to the library.")
     }
 
     @Test func whereTheFilesAreIsAFolderBelowTheStorage() throws {
-        let place = try #require(entry(kept("a", .unreadable, recover: false, export: false)).place)
-        #expect(place.contains("captures/a.capture") && place.contains("private storage on this iPhone"))
-        #expect(place.contains("hidden from the Files app"))
+        let place = try #require(entry(kept("a", .unreadable, recover: false, export: false)).details.first)
+        #expect(place.contains("captures/a.capture") && place.contains("Private storage"))
         #expect(!place.contains("/Users") && !place.contains("/var"))
     }
 
@@ -352,10 +366,10 @@ private struct AttentionBench {
         let bench = await AttentionBench(findings: [.earlierDamagedLists(count: 2, byteCount: 41_000)])
         #expect(bench.model.count == 0)
         #expect(!bench.model.isEmpty)
-        let entry = AttentionWording.entry(for: bench.model.findings[0], in: bench.model.library, device: "iPhone")
+        let entry = AttentionWording.entry(for: bench.model.findings[0], in: bench.model.library)
         #expect(entry.tone == .neutral && entry.actions.isEmpty)
         #expect(entry.facts == "2 files\u{00A0}· 41 kB")
-        #expect(entry.place?.contains("(recordings)") == true)
+        #expect(entry.details == ["Private storage, not in Files: recordings"])
     }
 
     /// Nothing was found at first, and the recorder finds audio when it is about to delete.

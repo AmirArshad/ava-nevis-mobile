@@ -739,7 +739,7 @@ enum TranscriptState: Hashable {
                 ? String(localized: "Runs on this \(HistoryText.device). May continue when you leave AvaNevis.")
                 : String(localized: "Runs on this \(HistoryText.device). Pauses when you leave AvaNevis."))
         case .failed(let message, _): [message, earlier].compactMap(\.self).joined(separator: "\n").nilIfEmpty
-        case .needsAnswer: String(localized: "Your edits were kept and no new transcript was saved. Retry to keep or replace the old one.")
+        case .needsAnswer: String(localized: "Your edits were kept. No new transcript was saved. Try again to keep or replace them.")
         case .unreadable(let message): message
         }
     }

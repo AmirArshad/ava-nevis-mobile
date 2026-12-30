@@ -115,7 +115,7 @@ private let total: Int64 = 632_169_729
         #expect(shown.row == nil && shown.problem == nil)
         #expect(shown.showsMobileData && shown.showsFacts)
         #expect(shown.notes.count == 2)
-        #expect(shown.notes.first?.contains("Update before transcribing") == true)
+        #expect(shown.notes.first?.contains("Update to transcribe") == true)
         #expect(shown.notes.first?.contains("no longer used") == true)
         #expect(shown.notes.last == "Current files stay on this iPhone until the update is verified.")
         let partly = show(.updateRequired, staged: 187_400_000)

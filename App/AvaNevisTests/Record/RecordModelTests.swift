@@ -357,7 +357,7 @@ import os
         var status = await bench.recorder.status()
         status.warnings = [.storageSlow]
         await bench.recorder.set(status)
-        #expect(await eventually(within: .seconds(2)) { bench.spoken.texts.contains { $0.contains("some may be lost") } })
+        #expect(await eventually(within: .seconds(2)) { bench.spoken.texts.contains { $0.contains("Some audio may be lost") } })
         #expect(bench.model.haptic == .init(kind: .warning, count: before + 1))
         // Once, not with every status.
         status.capturedDuration += 1

@@ -34,7 +34,7 @@ enum SpeakerWording {
         switch failure {
         case .noTranscript: String(localized: "This recording has no transcript.")
         case .transcriptChanged: String(localized: "The transcript or speaker names changed while finding speakers.")
-        case .notLabelable: String(localized: "Speakers can’t be added to this transcript. It has no timestamps or uses a different format.")
+        case .notLabelable: String(localized: "Can’t add speakers. This transcript has no timestamps or uses another format.")
         case .engine(let reason), .storage(let reason): reason
         }
     }

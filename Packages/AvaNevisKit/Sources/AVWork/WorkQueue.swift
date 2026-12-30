@@ -472,7 +472,7 @@ public actor WorkQueue: WorkDesk {
             fail(entry.id, WorkFailure(
                 code: isRead ? "WORK_NOT_SAVED" : "WORK_NOT_READ",
                 message: isRead ? "It could not be started. Check your free storage."
-                    : "It could not be started because the saved work could not be read. Leave AvaNevis and open it again.",
+                    : "Not started. Saved work can’t be read. Leave AvaNevis and open it again.",
                 technical: isRead ? ErrorReason.technical(error) : nil, remedy: .retry
             ), isWritten: false)
         }

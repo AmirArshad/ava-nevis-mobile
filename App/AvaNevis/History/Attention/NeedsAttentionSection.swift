@@ -29,7 +29,7 @@ struct NeedsAttentionSection: View {
             }
             if model.importedCount > 0 { imported }
             ForEach(model.captures) { item in
-                let entry = AttentionWording.entry(for: item.capture, device: model.device)
+                let entry = AttentionWording.entry(for: item.capture)
                 row(entry, state: item.state, capture: item.capture)
             }
             findingRows(blocking: false)
@@ -45,7 +45,7 @@ struct NeedsAttentionSection: View {
 
     private func findings(blocking: Bool) -> [(id: String, finding: LibraryFinding, entry: AttentionEntry)] {
         model.findings
-            .map { ($0.id, $0, AttentionWording.entry(for: $0, in: model.library, device: model.device)) }
+            .map { ($0.id, $0, AttentionWording.entry(for: $0, in: model.library)) }
             .filter { ($0.2.tone == .error) == blocking }
     }
 
@@ -80,6 +80,7 @@ struct NeedsAttentionSection: View {
                 }
                 .besideRowSymbol(always: false)
             }
+            AttentionDetails(entry: entry)
         }
         .padding(.vertical, AvaTheme.gap)
         .separatorFromEdge()
@@ -149,7 +150,7 @@ private extension View {
     }
 }
 
-/// Headline, facts, why, and where the files are. Read out as one element.
+/// Headline, facts and why. Read out as one element.
 struct AttentionText: View {
     let entry: AttentionEntry
 
@@ -164,8 +165,6 @@ struct AttentionText: View {
                 Text(verbatim: entry.facts).font(AvaTheme.metadata)
                 Text(verbatim: entry.reason).font(.subheadline)
                     .foregroundStyle(entry.tone == .neutral ? AvaTheme.secondary : AvaTheme.ink)
-                if let place = entry.place { Text(verbatim: place).font(.footnote) }
-                ForEach(entry.technical, id: \.self) { Text(verbatim: $0).font(.footnote) }
             }
             .besideRowSymbol(always: false)
         }
@@ -177,6 +176,17 @@ struct AttentionText: View {
     }
 }
 
+/// The rest of an entry, closed until somebody asks.
+struct AttentionDetails: View {
+    let entry: AttentionEntry
+
+    var body: some View {
+        if !entry.details.isEmpty {
+            TechnicalDetails(text: entry.details.joined(separator: "\n")).besideRowSymbol(always: false)
+        }
+    }
+}
+
 /// What is being done with a capture, or why the last thing did not happen.
 struct AttentionProgressOrFailure: View {
     let state: AttentionWork
@@ -185,7 +195,7 @@ struct AttentionProgressOrFailure: View {
         switch state {
         case .idle: EmptyView()
         case .recovering:
-            AttentionProgress(text: String(localized: "Saving audio. Long recordings can take minutes. You can close this, but keep AvaNevis open."))
+            AttentionProgress(text: String(localized: "Saving audio. This can take minutes. Keep AvaNevis open."))
         case .exporting: AttentionProgress(text: String(localized: "Preparing the audio"))
         case .deleting: AttentionProgress(text: String(localized: "Deleting"))
         case .failed(let message):
@@ -222,7 +232,7 @@ struct AttentionNoticeRow: View {
                     StatusLine(text: AttentionWording.text(for: notice), tone: AttentionWording.tone(of: notice))
                         .font(.subheadline.bold())
                     Group {
-                        Text(verbatim: AttentionWording.subject(of: notice, in: model.library, device: model.device))
+                        Text(verbatim: AttentionWording.subject(of: notice, in: model.library))
                             .font(.footnote.monospacedDigit())
                         if let detail = notice.detail { Text(verbatim: detail).font(.footnote) }
                     }

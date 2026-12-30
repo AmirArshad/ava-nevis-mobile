@@ -62,9 +62,6 @@
     "Checking model files" : {
 
     },
-    "Choice saved, but unfinished recordings and temporary files may still be in backups. AvaNevis will try again when it next opens." : {
-
-    },
     "Collapsed" : {
 
     },
@@ -359,7 +356,7 @@
         }
       }
     },
-    "%lld audio files that no recording listed were added to the library." : {
+    "%lld unlisted audio files were added to the library." : {
       "localizations" : {
         "en" : {
           "variations" : {
@@ -367,13 +364,13 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld audio file that no recording listed was added to the library."
+                  "value" : "%lld unlisted audio file was added to the library."
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld audio files that no recording listed were added to the library."
+                  "value" : "%lld unlisted audio files were added to the library."
                 }
               }
             }
@@ -450,7 +447,7 @@
     "%lld other files waiting" : {
 
     },
-    "%lld parts could not be read. They are missing from the file or cut short." : {
+    "%lld parts are missing or cut short." : {
       "localizations" : {
         "en" : {
           "variations" : {
@@ -458,13 +455,13 @@
               "one" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld part could not be read. It is missing from the file or cut short."
+                  "value" : "%lld part is missing or cut short."
                 }
               },
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld parts could not be read. They are missing from the file or cut short."
+                  "value" : "%lld parts are missing or cut short."
                 }
               }
             }
@@ -710,7 +707,7 @@
     "Audio or video" : {
 
     },
-    "Audio so far is on this %@. Allow the microphone in Settings to continue, or stop to save." : {
+    "Audio so far is on this %@. Allow the microphone in Settings, or stop to save." : {
 
     },
     "Automatic" : {
@@ -723,12 +720,6 @@
 
     },
     "AvaNevis can’t import this item. Share an audio or video file instead." : {
-
-    },
-    "AvaNevis can’t tell whether its audio can be recovered. It can’t be repaired in the app." : {
-
-    },
-    "AvaNevis can’t tell whether these files have already been imported. Importing is unavailable until it can." : {
 
     },
     "AvaNevis cannot open its storage" : {
@@ -852,9 +843,6 @@
 
     },
     "Copies leave AvaNevis only when you share them." : {
-
-    },
-    "Copy of the damaged file kept: %@. Nothing more can be done in the app." : {
 
     },
     "Copy summary" : {
@@ -1234,7 +1222,7 @@
     "Fixture" : {
 
     },
-    "folder last changed %@" : {
+    "last changed %@" : {
 
     },
     "Follow playback" : {
@@ -1253,9 +1241,6 @@
 
     },
     "From %@" : {
-
-    },
-    "From an earlier launch or Recently Deleted. Retries on next launch." : {
 
     },
     "Gap of %@ marked at %@" : {
@@ -1313,22 +1298,6 @@
     "Importing" : {
 
     },
-    "In AvaNevis’s private storage on this %@ (%@), hidden from the Files app." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "In AvaNevis’s private storage on this %1$@ (%2$@), hidden from the Files app."
-          }
-        }
-      }
-    },
-    "In the library with a transcript, but audio is missing or incomplete." : {
-
-    },
-    "In the library with no transcript, and audio is missing or incomplete." : {
-
-    },
     "Include recordings" : {
 
     },
@@ -1357,9 +1326,6 @@
 
     },
     "Transcription and summaries" : {
-
-    },
-    "Transcription, finding speakers and Apple Intelligence summaries may continue when you leave AvaNevis or lock this %@, though the system can still pause them. When off, they pause until you return." : {
 
     },
     "Include recordings in device backup" : {
@@ -1426,9 +1392,6 @@
     "Keep recording" : {
 
     },
-    "Kept because AvaNevis couldn’t match or add them to the library. Nothing can be done in the app." : {
-
-    },
     "Kept for %lld days, then deleted permanently. Using %@ until then." : {
       "localizations" : {
         "en" : {
@@ -1438,9 +1401,6 @@
           }
         }
       }
-    },
-    "Kept in Recently Deleted. It uses storage and is not removed after %lld days." : {
-
     },
     "Kept only on this %@. If it’s lost, they’re lost too." : {
 
@@ -1703,9 +1663,6 @@
     "No audio lost. Saving will take longer when you stop." : {
 
     },
-    "No copy of the damaged file has been kept yet. AvaNevis makes one before it changes the list. If that fails, new recordings cannot be saved and stay here to recover." : {
-
-    },
     "No device passcode set. Add one in Settings, then try again." : {
 
     },
@@ -1716,9 +1673,6 @@
 
     },
     "No readable audio in this recording to save." : {
-
-    },
-    "No recording is listed" : {
 
     },
     "No recording is open." : {
@@ -1757,16 +1711,6 @@
     "Not enough storage on this %@." : {
 
     },
-    "Not enough storage on this %@. The import needs about %@." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Not enough storage on this %1$@. The import needs about %2$@."
-          }
-        }
-      }
-    },
     "Not enough storage to copy this file. Free some space, then try again." : {
 
     },
@@ -1786,21 +1730,8 @@
     "Not enough storage. %@ more needed." : {
 
     },
-    "Not enough storage. Copying this file needs about %@. Free some space, then try again." : {
-
-    },
     "Not enough storage. Needs %@." : {
 
-    },
-    "Not enough storage. The import needs about %@, and %@ is available on this %@." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Not enough storage. The import needs about %1$@, and %2$@ is available on this %3$@."
-          }
-        }
-      }
     },
     "Not imported" : {
 
@@ -1853,9 +1784,6 @@
     "Nothing is being recorded. Check the microphone." : {
 
     },
-    "Nothing is being recorded. It resumes when the microphone is free. If it doesn’t, open AvaNevis." : {
-
-    },
     "Nothing is downloaded until you agree to it." : {
 
     },
@@ -1869,9 +1797,6 @@
 
     },
     "Nothing was recorded. Allow the microphone in Settings." : {
-
-    },
-    "Nothing was recorded. Allow the microphone in Settings. If it can’t be changed there, a restriction on this %@ blocks it." : {
 
     },
     "Nothing was recorded. Free some space on this %@, then try again." : {
@@ -2192,9 +2117,6 @@
     "Recordings and transcripts stay. The system removes the pack when unused." : {
 
     },
-    "Recordings are hidden while this lasts. Nothing is removed." : {
-
-    },
     "Recordings could not be read" : {
 
     },
@@ -2316,9 +2238,6 @@
     "Saved as audio only. Audio is transcribed on this %@ and stays here." : {
 
     },
-    "Saved at earlier launches and no longer needed. No action required." : {
-
-    },
     "Saved with the transcript when it was made." : {
 
     },
@@ -2326,9 +2245,6 @@
 
     },
     "Saving" : {
-
-    },
-    "Saving audio. Long recordings can take minutes. You can close this, but keep AvaNevis open." : {
 
     },
     "Saving speakers" : {
@@ -2433,7 +2349,7 @@
     "Speakers can be mixed up." : {
 
     },
-    "Speakers can’t be added to this transcript. It has no timestamps or uses a different format." : {
+    "Can’t add speakers. This transcript has no timestamps or uses another format." : {
 
     },
     "Speakers found by %@ on your computer." : {
@@ -2618,9 +2534,6 @@
     "The imports of %@ did not finish." : {
 
     },
-    "The installed files have a fault that can garble words and are no longer used. Update before transcribing." : {
-
-    },
     "The installed speaker models can no longer be used. Update to find speakers." : {
 
     },
@@ -2631,9 +2544,6 @@
 
     },
     "The library file is damaged. A copy was kept. %@" : {
-
-    },
-    "The library is unreadable, so this isn’t offered as unsaved and can’t be deleted yet." : {
 
     },
     "The list below may be out of date. Try again in a moment." : {
@@ -2760,12 +2670,6 @@
     "This %@ can’t run Apple Intelligence." : {
 
     },
-    "This %@ is writing too slowly. Audio is held in memory and some may be lost. Any lost part is marked as a gap." : {
-
-    },
-    "This %@’s storage refused a write. Audio shown on the timer is stored. Stop soon to save it." : {
-
-    },
     "This cannot be undone." : {
 
     },
@@ -2788,9 +2692,6 @@
 
     },
     "This file’s sample rate is too low or too high to import." : {
-
-    },
-    "This file’s sound is kept in another file or on the web, not in the file itself." : {
 
     },
     "This is a proof of concept, not a release. Keep a copy of recordings you can’t lose." : {
@@ -2842,9 +2743,6 @@
 
     },
     "This summary may be in the wrong language." : {
-
-    },
-    "This transcript has manual edits. Nothing was changed. Choose whether to keep or replace it." : {
 
     },
     "This version of AvaNevis does not know this model." : {
@@ -3113,9 +3011,6 @@
 
     },
     "Your computer’s summary is kept. You can switch between the two." : {
-
-    },
-    "Your edits were kept and no new transcript was saved. Retry to keep or replace the old one." : {
 
     },
     "Your recordings stay on this %@" : {
@@ -3869,6 +3764,106 @@
 
     },
     "Work paused" : {
+
+    },
+    "Its audio may not be recoverable." : {
+
+    },
+    "It can’t be deleted until the library is readable." : {
+
+    },
+    "It may already be saved, so it can’t be deleted yet." : {
+
+    },
+    "Nothing is removed" : {
+
+    },
+    "Recordings are hidden until it can be read." : {
+
+    },
+    "A copy of the damaged file was kept. Nothing more can be done in the app." : {
+
+    },
+    "Copy: %@" : {
+
+    },
+    "New recordings might not save. Unsaved ones stay here to recover." : {
+
+    },
+    "The damaged file has no copy yet." : {
+
+    },
+    "Its transcript is still in the library." : {
+
+    },
+    "It has no transcript." : {
+
+    },
+    "They couldn’t be added to the library. Nothing can be done in the app." : {
+
+    },
+    "No longer needed. Nothing to do." : {
+
+    },
+    "Retries on next launch." : {
+
+    },
+    "Uses storage until you remove it." : {
+
+    },
+    "Private storage, not in Files: %@" : {
+
+    },
+    "Saving audio. This can take minutes. Keep AvaNevis open." : {
+
+    },
+    "Nothing was changed. Choose whether to keep or replace your edited transcript." : {
+
+    },
+    "Your edits were kept. No new transcript was saved. Try again to keep or replace them." : {
+
+    },
+    "Not enough storage. Needs about %@, %@ free." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Not enough storage. Needs about %1$@, %2$@ free."
+          }
+        }
+      }
+    },
+    "This file only links to sound stored elsewhere." : {
+
+    },
+    "Not enough storage. Needs about %@." : {
+
+    },
+    "Can’t import yet. AvaNevis can’t check whether these files are already in the library." : {
+
+    },
+    "Storage is too slow. Some audio may be lost. Any gap is marked." : {
+
+    },
+    "New audio can’t be stored. Audio so far is stored. Stop soon to save it." : {
+
+    },
+    "Nothing was recorded. Allow access in Settings, unless it is restricted." : {
+
+    },
+    "Not recording. Resumes when the microphone is free. If not, open AvaNevis." : {
+
+    },
+    "Choice saved. Unfinished recordings and temporary files may still be in backups. Retries on next launch." : {
+
+    },
+    "The installed files can garble words and are no longer used. Update to transcribe." : {
+
+    },
+    "Transcription, speakers and Apple Intelligence summaries may continue when you leave AvaNevis, if the system allows. Downloaded summary models pause." : {
+
+    },
+    "Not enough storage. Needs about %@. Free some space, then try again." : {
 
     },
     "Appearance" : {

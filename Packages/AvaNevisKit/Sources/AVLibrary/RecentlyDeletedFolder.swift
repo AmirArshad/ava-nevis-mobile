@@ -576,7 +576,7 @@ extension FileRecordingLibrary {
                 token: token, clock: .init(deletedAt: isBehind ? latest : now, wasBehind: isBehind), row: row,
                 files: files(names), sharedFiles: files(shared)
             )
-            guard canBeReadBack(entry) else { throw LibraryError.writeFailed("The recording could not be moved to Recently Deleted, so nothing was changed. Try again.") }
+            guard canBeReadBack(entry) else { throw LibraryError.writeFailed("Couldn’t move the recording to Recently Deleted. Nothing was changed. Try again.") }
             try makeFolder(directories.recentlyDeleted)
             repeatBackupChoice(directories.recentlyDeleted)
             try writeMoveNote(token, names)
@@ -1050,7 +1050,7 @@ extension FileRecordingLibrary {
             throw LibraryError.writeFailed("The entry cannot be opened, so it was not removed: \(ErrorReason.text(error))")
         }
         guard !rows.contains(where: { misses(names, $0) }) else {
-            throw LibraryError.writeFailed("The entry holds files that a recording in the library is missing, so it was not removed.")
+            throw LibraryError.writeFailed("Not removed. A recording in the library needs its files.")
         }
         try removeForGood(token)
         broadcaster.send(.recentlyDeletedChanged)
