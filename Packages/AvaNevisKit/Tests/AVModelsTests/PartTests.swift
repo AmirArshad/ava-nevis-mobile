@@ -879,11 +879,11 @@ extension Rig {
     private let data = Rig.contents()[1].data
 
     /// One file of 2 MB in parts of 100 kB, so more parts than may be outstanding.
-    private func begin(parts size: Int64 = 100_000) async throws -> (rig: Rig, model: PinnedModel, transfer: FakeTransfer, store: PinnedModelStore, install: Task<Void, any Error>) {
+    private func begin(parts size: Int64 = 100_000, retries: Int = 0) async throws -> (rig: Rig, model: PinnedModel, transfer: FakeTransfer, store: PinnedModelStore, install: Task<Void, any Error>) {
         let rig = try await Rig()
         let model = try rig.publish(contents: [Rig.contents()[1]])
         let transfer = FakeTransfer(readRun: { rig.run(model) })
-        let store = try rig.store(model, parts: (size, 1), transfer: transfer, allowsCellular: true)
+        let store = try rig.store(model, retries: retries, parts: (size, 1), transfer: transfer, allowsCellular: true)
         let install = Task { try await store.install(Rig.id) }
         #expect(await transfer.waitForStarts(8).count == 8)
         return (rig, model, transfer, store, install)
@@ -907,6 +907,49 @@ extension Rig {
         try await rig.expectInstalled(store, model, contents: [Rig.contents()[1]])
         #expect(transfer.started.count == 20 && transfer.ended.isEmpty)
         #expect(rig.server.requests.isEmpty)
+    }
+
+    /// Progress comes many times a second, so it is counted without a look at the disk.
+    @Test func theFiguresAreRightWithoutReadingTheDiskEachTime() async throws {
+        let (rig, model, transfer, store, install) = try await begin(retries: 1)
+        let parts = transfer.started
+        func expect(_ received: Int64) async {
+            _ = await eventually { await store.state(of: Rig.id).received == received }
+            #expect(await store.state(of: Rig.id).received == received)
+        }
+        // Two that wait for the first one.
+        for part in parts[1...2] { try transfer.deliver(part, of: data) }
+        await expect(200_000)
+        let folder = rig.files.partsFolder(model).path
+        #expect(chmod(folder, 0) == 0)
+        transfer.report(.progress(parts[4].id, 5_000))
+        await expect(205_000)
+        #expect(chmod(folder, 0o700) == 0)
+
+        // Appended.
+        try transfer.deliver(parts[0], of: data)
+        #expect(await transfer.waitForStarts(11).count == 11)
+        transfer.report(.progress(parts[4].id, 7_000))
+        await expect(307_000)
+        // Lost, so it begins anew.
+        transfer.report(.progress(parts[5].id, 9_000))
+        await expect(316_000)
+        transfer.fail(parts[5], .connection("lost"))
+        #expect(await transfer.waitForStarts(12).count == 12)
+        transfer.report(.progress(parts[5].id, 1))
+        await expect(307_001)
+
+        // Ended and begun again: what the tasks had is gone, and what was appended counts.
+        await store.cancel(Rig.id)
+        _ = await install.result
+        #expect(await store.details(of: Rig.id)?.stagedBytes == 300_000)
+        let again = Task { try await store.install(Rig.id) }
+        let first = await transfer.waitForStarts(20)[12]
+        #expect(first.id.offset == 300_000)
+        transfer.report(.progress(first.id, 1_000))
+        await expect(301_000)
+        await store.cancel(Rig.id)
+        _ = await again.result
     }
 
     @Test func oneFailedPartEndsTheOtherSeven() async throws {

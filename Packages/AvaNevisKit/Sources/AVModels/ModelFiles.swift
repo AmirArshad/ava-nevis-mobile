@@ -185,22 +185,37 @@ struct ModelFiles: Sendable {
     /// Bytes of the download that are already here from an unfinished one, each counted once
     /// wherever it lies: verified, in a partial file, in `parts` or, as in `receiving`, with a task.
     func stagedBytes(_ model: PinnedModel, receiving: [PartID: Int64] = [:]) -> Int64 {
-        var parts = partsHere(model)
-        for (id, count) in receiving { parts[id.file, default: []].append((id.offset, count)) }
-        return model.files.reduce(0) { sum, file in
-            let size = file.download.sizeBytes
-            if FileState.of(stagedFiles(model).appendingPathComponent(file.path)).size == file.sizeBytes {
-                return sum + size
+        staged(model).bytes(receiving: receiving)
+    }
+
+    /// What of a download lies on disk at this moment. It holds until a part arrives, is appended or
+    /// is thrown away, so that counting what the tasks receive meanwhile reads nothing.
+    struct Staged {
+        fileprivate var files: [(name: String, size: Int64, end: Int64)] = []
+        fileprivate var parts: [String: [(offset: Int64, length: Int64)]] = [:]
+
+        func bytes(receiving: [PartID: Int64]) -> Int64 {
+            var parts = parts
+            for (id, count) in receiving { parts[id.file, default: []].append((id.offset, count)) }
+            return files.reduce(0) { sum, file in
+                var end = file.end
+                var bytes = end
+                for part in (parts[file.name] ?? []).sorted(by: { $0.offset < $1.offset }) {
+                    let last = min(part.offset + part.length, file.size)
+                    bytes += max(0, last - max(part.offset, end))
+                    end = max(end, last)
+                }
+                return sum + bytes
             }
-            var end = min(FileState.of(partial(file, of: model)).size ?? 0, size)
-            var bytes = end
-            for part in (parts[partialName(file)] ?? []).sorted(by: { $0.offset < $1.offset }) {
-                let last = min(part.offset + part.length, size)
-                bytes += max(0, last - max(part.offset, end))
-                end = max(end, last)
-            }
-            return sum + bytes
         }
+    }
+
+    func staged(_ model: PinnedModel) -> Staged {
+        Staged(files: model.files.map { file in
+            let size = file.download.sizeBytes
+            let isWhole = FileState.of(stagedFiles(model).appendingPathComponent(file.path)).size == file.sizeBytes
+            return (partialName(file), size, isWhole ? size : min(FileState.of(partial(file, of: model)).size ?? 0, size))
+        }, parts: partsHere(model))
     }
 
     /// Hashes in one-megabyte steps, off the caller's actor.

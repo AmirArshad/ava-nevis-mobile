@@ -745,6 +745,8 @@ extension PinnedModelStore {
 
             if mayTellIdle { tellIdle(model.id) }
             mayTellIdle = false
+            // Whatever changes the files ends the loop below. Progress comes many times a second.
+            let staged = files.staged(model)
             var isNews = false
             while !isNews {
                 guard let signal = await iterator.next() else { throw CancellationError() }
@@ -752,7 +754,7 @@ extension PinnedModelStore {
                 case .part(.progress(let id, let received)):
                     guard active[id] != nil else { continue }
                     active[id] = received
-                    board.progress(files.stagedBytes(model, receiving: active), of: model.totalSizeBytes, for: model.id)
+                    board.progress(staged.bytes(receiving: active), of: model.totalSizeBytes, for: model.id)
                 case .part(.waiting(let id, let reason)):
                     if active[id] != nil { board.set(.waiting(reason), for: model.id) }
                 case .part(.arrived(let id)):
