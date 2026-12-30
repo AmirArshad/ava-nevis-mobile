@@ -200,7 +200,7 @@ public struct ModelCatalogue: Sendable {
     /// The models that find out who speaks when.
     public static let speakers = ModelID(rawValue: "speaker-diarization-coreml")
 
-    /// The second model for that, on trial beside `speakers`. It needs `speakers` too.
+    /// The other model for that. It needs `speakers` too.
     public static let speakersNemotron = ModelID(rawValue: "nemotron-3-diarization-coreml")
 
     /// The downloaded models that write summaries.

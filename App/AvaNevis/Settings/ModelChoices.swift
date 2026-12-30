@@ -102,8 +102,8 @@ enum SpeakerRow: Hashable {
             self = .model(chosen)
         } else if let wanted, wantedState?.isBusy != false {
             self = .model(wanted)
-        } else if community?.isUsable == true || nemotron?.isUsable == true {
-            // Also after a download that stopped and left Community-1.
+        } else if [community, nemotron].contains(where: { $0?.isUsable == true || $0 == .updateRequired }) {
+            // Also after a download that stopped and left Community-1, and when it needs an update.
             self = .chooseOne
         } else if let wanted {
             self = .model(wanted)

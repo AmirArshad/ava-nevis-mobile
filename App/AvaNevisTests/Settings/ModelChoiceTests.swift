@@ -353,6 +353,7 @@ private let nemotron = ModelCatalogue.speakersNemotron
         (nil, nemotron, .ready, .notInstalled, .chooseOne),
         (nil, nemotron, .notInstalled, .notInstalled, .model(nemotron)),
         (community, nil, .ready, .notInstalled, .model(community)),
+        (nil, nil, .updateRequired, .notInstalled, .chooseOne),
         (nemotron, nil, .ready, .notInstalled, .model(nemotron)),
         (community, nemotron, .ready, .downloading(receivedBytes: 1, totalBytes: 2, fraction: 0.5), .model(community)),
     ] as [(ModelID?, ModelID?, ModelSetupState?, ModelSetupState?, SpeakerRow)])
