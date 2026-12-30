@@ -30,8 +30,8 @@ import Testing
          "Download stopped: the server returned an error (500). Progress is kept. Try again to continue."),
         (.verificationFailed(file: "a"),
          "A downloaded file was damaged and deleted. Nothing was installed. Try again."),
-        (.notEnoughStorage(neededBytes: 1_464_339_458, freeBytes: 640_000_000),
-         "Not enough storage: \(ModelSetupPresentation.bytes(1_464_339_458)) needed, \(ModelSetupPresentation.bytes(640_000_000)) free."),
+        (.notEnoughStorage(neededBytes: 1_720_339_458, freeBytes: 640_000_000),
+         "Not enough storage: \(ModelSetupPresentation.bytes(1_720_339_458)) needed, \(ModelSetupPresentation.bytes(640_000_000)) free."),
     ])
     func aFailedUpdateSaysWhyAndIsStillRequired(error: ModelSetupError, reason: String) async {
         let script = SettingsScript(models: ScriptedModelStore(.updateRequired))
@@ -138,14 +138,15 @@ import Testing
         #expect("\(ModelSetupPresentation.bytes(bytes)) (\(ModelSetupPresentation.exactBytes(bytes)))" == "632.2 MB (632,169,729 bytes)")
         #expect(await store.consentFacts(for: pinned.id, deviceName: "iPhone")?.downloadSize == "632.2 MB (632,169,729 bytes)")
         #expect(model.details?.totalBytes == bytes)
-        #expect(model.details?.neededBytes == 1_464_339_458)
+        // Twice the set, a margin of 200 MB and room to append one part of 256 MB.
+        #expect(model.details?.neededBytes == 1_720_339_458)
         #expect(await store.details(of: pinned.id)?.neededBytes == model.details?.neededBytes)
         #expect(model.gate == .allowed)
 
         // The room that is missing is measured against the store's figure.
-        await script.storage.setFree(1_464_339_457)
+        await script.storage.setFree(1_720_339_457)
         await model.refresh()
-        #expect(model.gate == .notEnoughStorage(needed: 1_464_339_458, free: 1_464_339_457))
+        #expect(model.gate == .notEnoughStorage(needed: 1_720_339_458, free: 1_720_339_457))
     }
 
     /// A small whole set with a valid receipt that is not the pinned one.
