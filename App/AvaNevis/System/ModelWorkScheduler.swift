@@ -83,7 +83,7 @@ enum ModelWorkWording {
         case .waiting: QueueWording.waitingSection
         case .loading: QueueWording.loadingModel
         // Not that it is in progress: iOS can freeze the app without a word, and then this stays there.
-        case .working: String(localized: "Can pause until you open AvaNevis")
+        case .working: String(localized: "May pause until you open AvaNevis")
         case .saving: QueueWording.saving
         }
     }
