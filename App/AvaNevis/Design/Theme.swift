@@ -33,8 +33,16 @@ enum AvaTheme {
     static let timestampInk = adaptive { $0.userInterfaceStyle == .dark && $0.accessibilityContrast != .high ? .accentStrong : .textPrimary }
     /// Under a warning in the page. Flat, and only on the background. Its words are ink,
     /// secondary or strong; the status colour is only for the symbol.
-    static let warningBannerFill = warning.opacity(0.2)
-    static let warningBannerEdge = warning.opacity(0.45)
+    /// In light its wash turns muddy on the cool background: there it is a card with a stronger edge.
+    static let warningBannerFill = Color(uiColor: UIColor {
+        let isLight = $0.userInterfaceStyle != .dark && $0.accessibilityContrast != .high
+        let color = UIColor(resource: isLight ? .surface1 : .warning).resolvedColor(with: $0)
+        return isLight ? color : color.withAlphaComponent(0.2)
+    })
+    static let warningBannerEdge = Color(uiColor: UIColor {
+        let isLight = $0.userInterfaceStyle != .dark && $0.accessibilityContrast != .high
+        return UIColor(resource: .warning).resolvedColor(with: $0).withAlphaComponent(isLight ? 0.6 : 0.45)
+    })
 
     /// The live trace. Decoration: words beside it always say the state. With Increase
     /// Contrast its bars are drawn without these opacities.

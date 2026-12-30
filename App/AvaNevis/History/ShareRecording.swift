@@ -221,22 +221,27 @@ private struct ShareRecordingContent: View {
     var body: some View {
         NavigationStack {
             Form {
-                if case .failed(let message) = model.phase {
-                    Section { StatusLine(text: message, tone: .error) }
-                }
-                if !audioOnly, isOlder || recording.engineRun != nil {
-                    Section {
-                        ForEach(ShareFormat.transcripts) { row($0) }
-                    } header: { Text(isOlder ? "Older transcript" : "Transcript") } footer: { Text("Also saved to Exports in Files. Not covered by app lock, and follows this \(HistoryText.device)’s backup.") }
-                }
-                if !isOlder {
-                    Section {
-                        ForEach(ShareFormat.audio) { row($0) }
-                    } header: { Text("Audio") } footer: {
-                        Text("Copies leave AvaNevis only when you share them.")
+                Group {
+                    if case .failed(let message) = model.phase {
+                        Section { StatusLine(text: message, tone: .error) }
+                    }
+                    if !audioOnly, isOlder || recording.engineRun != nil {
+                        Section {
+                            ForEach(ShareFormat.transcripts) { row($0) }
+                        } header: { Text(isOlder ? "Older transcript" : "Transcript") } footer: { Text("Also saved to Exports in Files. Not covered by app lock, and follows this \(HistoryText.device)’s backup.") }
+                    }
+                    if !isOlder {
+                        Section {
+                            ForEach(ShareFormat.audio) { row($0) }
+                        } header: { Text("Audio") } footer: {
+                            Text("Copies leave AvaNevis only when you share them.")
+                        }
                     }
                 }
+                .listRowBackground(AvaTheme.surface)
             }
+            .scrollContentBackground(.hidden)
+            .background(AvaTheme.background)
             .navigationTitle(audioOnly ? "Share audio" : "Share")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -266,7 +271,7 @@ private struct ShareRecordingContent: View {
                     Text("Making a copy").foregroundStyle(AvaTheme.secondary)
                     Spacer()
                 }
-                Button("Cancel") { model.cancel() }.contentButton(.secondary)
+                Button("Cancel") { model.cancel() }.contentButton(.secondary).fixedSize()
             }
         } else {
             Button { model.prepare(recording, as: format) } label: {
@@ -276,7 +281,7 @@ private struct ShareRecordingContent: View {
                         Text(format.explanation).font(.subheadline)
                     }
                     Spacer()
-                    Text(verbatim: format.fileExtension)
+                    Text(verbatim: format.fileExtension).fixedSize()
                 }
                 .foregroundStyle(AvaTheme.secondary)
                 .accessibilityElement(children: .combine)
