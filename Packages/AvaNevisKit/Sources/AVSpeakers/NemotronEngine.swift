@@ -82,6 +82,9 @@ struct NemotronRuntime: LoadedSpeakerModel {
     private func engineTurns(in audio: SpeechSamples) async throws -> [SpeakerTurn] {
         let diarizer = Nemotron3Diarizer(config: config, models: models)
         var chances: [Float] = [], frames = 0
+        // A row for every hundredth of a second and one more: 35 MB for three hours. An array that grows
+        // step by step takes up to twice that, and three times while it moves.
+        chances.reserveCapacity((audio.sampleCount / (SpeechAudioReader.sampleRate / 100) + 1) * config.numSpeakers)
         func keep(_ results: [Nemotron3ChunkResult]) {
             for result in results {
                 chances.append(contentsOf: result.probabilities)
