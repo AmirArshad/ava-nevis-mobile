@@ -55,7 +55,7 @@ private struct TranscribeAgainForm: View {
     var body: some View {
         Form {
             Section {
-                LanguageRow(selection: model.pick, label: String(localized: "Recording language")) { model.choose($0) }
+                LanguageRow(selection: model.pick, label: String(localized: "Recording language"), engine: model.selected) { model.choose($0) }
             }
             .listRowBackground(AvaTheme.surface)
             Section {
@@ -129,19 +129,9 @@ private struct TranscribeAgainForm: View {
     }
 
     /// The size once: here for a model that is there, on the right for one that is not.
-    private func detail(_ engine: EngineID, row: TranscribeAgainRow) -> String? {
-        let reason: String
-        switch engine {
-        case .parakeetV3: reason = String(localized: "One download covers 25 languages")
-        case .tinyASR: reason = String(localized: "Small download for the languages shown")
-        case .appleSpeech:
-            if case .download = row { return String(localized: "Apple doesn’t report the download size.") }
-            reason = String(localized: "The system keeps this pack up to date")
-            return String(localized: "Size unavailable") + " · " + reason
-        default: return nil
-        }
-        if case .download = row { return reason }
-        return ModelChoices.line(model.asset(of: engine).flatMap(assets.bytes(of:)), reason)
+    private func detail(_ engine: EngineID, row: TranscribeAgainRow) -> String {
+        guard case .download = row else { return AllModels.detail(engine, bytes: model.asset(of: engine).flatMap(assets.bytes(of:))) }
+        return engine == .appleSpeech ? String(localized: "Apple doesn’t report the download size.") : AllModels.reason(engine)
     }
 
     @ViewBuilder private func status(_ row: TranscribeAgainRow, bytes: Int64?) -> some View {

@@ -6,6 +6,8 @@ import SwiftUI
 /// Settings.
 struct LanguageChoices: View {
     let selection: LanguagePick?
+    /// The one that will take it, where that is not the one the app would take.
+    var engine: EngineID?
     let choose: (LanguagePick) -> Void
     /// Opens `LanguageList`.
     let other: () -> Void
@@ -19,7 +21,7 @@ struct LanguageChoices: View {
         }
         .pickerStyle(.inline)
         // Parakeet is told no language.
-        if selection?.language != nil, preferences.request(for: selection)?.engine == .parakeetV3 {
+        if selection?.language != nil, (engine ?? preferences.request(for: selection)?.engine) == .parakeetV3 {
             Text("Parakeet v3 detects the language. Your choice only labels the recording.")
         }
         Button("Other language…", systemImage: "globe", action: other)
@@ -41,13 +43,14 @@ struct LanguageRow: View {
     let selection: LanguagePick?
     /// For VoiceOver: whose language it is.
     let label: String
+    var engine: EngineID?
     let choose: (LanguagePick) -> Void
     @State private var isChoosingOther = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         Menu {
-            LanguageChoices(selection: selection, choose: choose) { isChoosingOther = true }
+            LanguageChoices(selection: selection, engine: engine, choose: choose) { isChoosingOther = true }
         } label: {
             let layout = typeSize.isAccessibilitySize
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: AvaTheme.small))

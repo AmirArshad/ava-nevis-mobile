@@ -97,13 +97,16 @@ enum AllModels {
 
     /// Below the name: the size, and why one would take it.
     static func detail(_ engine: EngineID, bytes: Int64?) -> String {
-        let size = bytes.map { ImportWording.size($0) } ?? String(localized: "Size unavailable")
-        let reason = switch engine {
+        (bytes.map { ImportWording.size($0) } ?? String(localized: "Size unavailable")) + " · " + reason(engine)
+    }
+
+    /// Why one would take it.
+    static func reason(_ engine: EngineID) -> String {
+        switch engine {
         case .parakeetV3: String(localized: "One download covers \(EngineTable.parakeetLanguages.count) languages")
         case .appleSpeech: String(localized: "The system keeps this pack up to date")
         default: String(localized: "Small, made for a few languages")
         }
-        return size + " · " + reason
     }
 }
 
