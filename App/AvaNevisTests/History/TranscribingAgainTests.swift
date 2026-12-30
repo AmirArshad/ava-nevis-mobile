@@ -193,13 +193,13 @@ private let audioOnly = sample("a", status: .failed(code: TranscriptionStatus.au
         model.choose(.language("fa"))
         await jobs.set(.needsSetup, of: .tinyASR)
         await model.check()
-        #expect(model.canStart)
-        #expect(model.missing == model.request?.asset && model.missing != nil)
+        #expect(model.availability(of: .tinyASR) == .needsSetup && !model.canStart)
         await jobs.answer(.parakeetV3)
         await first.value
-        #expect(model.availability == .needsSetup)
+        #expect(model.availability(of: .tinyASR) == .needsSetup)
         model.choose(.language("fr"))
-        #expect(model.availability == nil && !model.canStart, "not asked again yet")
+        #expect(model.availability(of: .parakeetV3) == .unsupportedDevice(reason: "Too old."))
+        #expect(!model.canStart)
     }
 
     /// Persian was added since: Parakeet cannot find that out.
@@ -224,6 +224,217 @@ private let audioOnly = sample("a", status: .failed(code: TranscriptionStatus.au
         made.language = nil
         made.engineRun.engine = .appleSpeech
         #expect(made.pick == nil)
+    }
+}
+
+@MainActor @Suite struct TranscribeAgainModelChoiceTests {
+    private let library = LibraryDouble()
+    private let jobs = TranscriptionDouble()
+    private let script = SettingsScript {
+        $0.systemLanguages = ["fr-FR"]
+        $0.languages.add("fr")
+    }
+
+    private func model(_ recording: Recording = sample("a")) -> TranscribeAgainModel {
+        let base = script.services
+        return TranscribeAgainModel(recording: recording, services: AppServices(
+            recorder: base.recorder, library: library, transcription: jobs, models: base.models,
+            audioDecoder: base.audioDecoder, directories: base.directories
+        ), preferences: script.preferences)
+    }
+
+    /// Apple's pack for French is missing and Parakeet is there.
+    private func french() async -> TranscribeAgainModel {
+        await jobs.set(.needsSetup, of: .appleSpeech)
+        let model = model()
+        model.choose(.language("fr"))
+        await model.check()
+        return model
+    }
+
+    @Test func theModelsThatKnowTheLanguageWithTheAppsOneSelected() {
+        let model = model()
+        model.choose(.language("fr"))
+        #expect(model.engines == [.parakeetV3, .appleSpeech])
+        #expect(model.selected == .parakeetV3)
+        script.preferences.languages.choose(.appleSpeech, for: "fr", table: script.preferences.table)
+        #expect(model.selected == .appleSpeech)
+        model.choose(.language("fa"))
+        #expect(model.engines == [.tinyASR] && model.selected == .tinyASR)
+    }
+
+    @Test func automaticIsParakeetOnly() {
+        let model = model()
+        model.choose(.automatic)
+        #expect(model.pick == .automatic)
+        #expect(model.engines == [.parakeetV3])
+        #expect(model.request == TranscriptionRequest(engine: .parakeetV3))
+    }
+
+    @Test func aLanguageNobodyKnowsOffersNoModel() {
+        let model = model()
+        model.choose(.language("zu"))
+        #expect(model.engines.isEmpty && model.selected == nil && model.request == nil && !model.canStart)
+    }
+
+    @Test func aChoiceHoldsForThisRunOnly() async {
+        let before = script.preferences.languages
+        let model = model()
+        model.choose(.language("fr"))
+        await model.check()
+        model.choose(.appleSpeech)
+        #expect(model.request == TranscriptionRequest(engine: .appleSpeech, language: "fr") && model.canStart)
+        model.choose(.language("fa"))
+        #expect(model.selected == .tinyASR)
+        model.choose(.language("fr"))
+        #expect(model.selected == .parakeetV3, "the app's one again")
+        #expect(script.preferences.languages == before)
+    }
+
+    @Test func aModelThatNoLongerKnowsTheLanguageGivesWay() {
+        let model = model()
+        model.choose(.language("fr"))
+        model.choose(.appleSpeech)
+        script.preferences.systemLanguages = []
+        #expect(model.engines == [.parakeetV3])
+        #expect(model.request == TranscriptionRequest(engine: .parakeetV3, language: "fr"))
+    }
+
+    @Test func aDownloadThatEndsSelectsIt() async {
+        let model = await french()
+        model.offer(.appleSpeech)
+        #expect(model.selected == .parakeetV3, "nothing moves before it can be used")
+        model.heard(.downloading(receivedBytes: 0, totalBytes: 0, fraction: 0.5))
+        model.consentClosed(.downloading(receivedBytes: 0, totalBytes: 0, fraction: 0.5))
+        await jobs.set(.ready, of: .appleSpeech)
+        await model.check()
+        #expect(model.selected == .appleSpeech && model.canStart)
+    }
+
+    @Test(arguments: [ModelSetupState.notInstalled, .failed(code: "X", message: "No")])
+    func aDownloadThatIsCancelledOrFailsKeepsTheChoice(end: ModelSetupState) async {
+        for closedFirst in [true, false] {
+            let model = await french()
+            model.offer(.appleSpeech)
+            // Closed while it runs, before or without a change of its state being heard.
+            if closedFirst { model.consentClosed(.verifying) } else { model.heard(.downloading(receivedBytes: 0, totalBytes: 0, fraction: 0.5)) }
+            model.heard(end)
+            await jobs.set(.ready, of: .appleSpeech)
+            await model.check()
+            #expect(model.selected == .parakeetV3)
+        }
+    }
+
+    @Test func aConsentLeftWithoutAgreeingKeepsTheChoice() async {
+        let model = await french()
+        model.offer(.appleSpeech)
+        model.heard(.notInstalled)
+        model.consentClosed(.notInstalled)
+        await jobs.set(.ready, of: .appleSpeech)
+        await model.check()
+        #expect(model.selected == .parakeetV3)
+    }
+
+    @Test func aDownloadThatEndsAfterAnotherChoiceSelectsNothing() async {
+        for other in [false, true] {
+            await jobs.set(.needsSetup, of: .appleSpeech)
+            let model = await french()
+            model.offer(.appleSpeech)
+            if other { model.choose(.language("fa")); model.choose(.language("fr")) } else { model.choose(.parakeetV3) }
+            await jobs.set(.ready, of: .appleSpeech)
+            await model.check()
+            #expect(model.selected == .parakeetV3)
+        }
+    }
+
+    @Test func applesListArrivingLate() async {
+        script.preferences.languages.choose(.appleSpeech, for: "fr", table: script.preferences.table)
+        script.preferences.systemLanguages = nil
+        let model = model()
+        model.choose(.language("fr"))
+        #expect(model.selected == nil && !model.canStart, "nobody takes it until the system has said")
+        script.preferences.systemLanguages = ["fr-FR"]
+        await model.check()
+        #expect(model.selected == .appleSpeech && model.canStart)
+    }
+
+    private func systemOffers(_ languages: [String]) async {
+        let apple = EngineDescriptor(id: .appleSpeech, name: "Apple Speech", summary: "", languages: languages, requiredModel: nil)
+        await jobs.set(engines: [(apple, .ready)])
+    }
+
+    private func started(_ model: TranscribeAgainModel, closing: Bool = false, offering: [String] = ["fr-FR"]) async -> [TranscriptionRequest] {
+        await systemOffers(offering)
+        let actions = RecordingActions(library: library, transcription: jobs)
+        actions.sheet = .transcribeAgain(model.recording)
+        if closing { actions.sheet = nil }
+        await model.start(actions)
+        await actions.sheetClosed()
+        return await jobs.requests
+    }
+
+    @Test func whatIsShownIsWhatIsSent() async {
+        let model = model()
+        model.choose(.language("fr"))
+        model.choose(.appleSpeech)
+        await model.check()
+        #expect(await started(model) == [TranscriptionRequest(engine: .appleSpeech, language: "fr")])
+    }
+
+    @Test func nothingIsSentWhenTheModelWasRemovedMeanwhile() async {
+        let model = model()
+        model.choose(.language("fr"))
+        await model.check()
+        await systemOffers(["fr-FR"])
+        await jobs.set(.needsSetup, of: .parakeetV3)
+        let actions = RecordingActions(library: library, transcription: jobs)
+        actions.sheet = .transcribeAgain(model.recording)
+        await model.start(actions)
+        await actions.sheetClosed()
+        #expect(await jobs.requests.isEmpty)
+        #expect(actions.sheet != nil && !model.canStart)
+    }
+
+    @Test func nothingIsSentWhenTheLanguageWasLostMeanwhile() async {
+        let model = model()
+        model.choose(.language("fr"))
+        model.choose(.appleSpeech)
+        await model.check()
+        #expect(model.canStart)
+        #expect(await started(model, offering: ["de-DE"]).isEmpty)
+    }
+
+    @Test func nothingIsSentAfterTheSheetWasLeft() async {
+        let model = model()
+        model.choose(.language("fr"))
+        await model.check()
+        #expect(await started(model, closing: true).isEmpty)
+    }
+
+    @Test func theOnlyModelThatIsMissingIsSetUpFromTheBottom() async {
+        await jobs.set(.needsSetup, of: .tinyASR)
+        await jobs.set(.needsSetup, of: .appleSpeech)
+        let model = model()
+        model.choose(.language("fa"))
+        await model.check()
+        #expect(model.onlyMissing == .tinyASR)
+        model.choose(.language("fr"))
+        await model.check()
+        #expect(model.onlyMissing == nil)
+    }
+
+    @Test func whatARowSays() {
+        func row(_ availability: EngineAvailability?, _ state: ModelSetupState? = nil, selected: Bool = false) -> TranscribeAgainRow {
+            TranscribeAgainRow(availability: availability, state: state, isSelected: selected)
+        }
+        #expect(row(nil) == .checking)
+        #expect(row(.ready, selected: true) == .inUse)
+        #expect(row(.ready) == .onDevice)
+        #expect(row(.needsSetup, .notInstalled) == .download(isNeeded: false))
+        #expect(row(.needsSetup, nil, selected: true) == .download(isNeeded: true))
+        let failed = ModelSetupState.failed(code: "X", message: "No")
+        for state in [.verifying, .updateRequired, failed] { #expect(row(.needsSetup, state, selected: true) == .setup(state)) }
+        #expect(row(.unsupportedDevice(reason: "Too old.")) == .unavailable("Too old."))
     }
 }
 

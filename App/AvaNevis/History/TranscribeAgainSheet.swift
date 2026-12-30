@@ -1,71 +1,6 @@
 import AVCore
 import SwiftUI
 
-/// The language a saved recording is transcribed in, and whether that can be done.
-@MainActor
-@Observable
-final class TranscribeAgainModel {
-    let recording: Recording
-    private var chosen: LanguagePick?
-    private(set) var engines: [EngineDescriptor] = []
-    /// With what was asked: the answer about another choice says nothing.
-    private var answer: (request: TranscriptionRequest, availability: EngineAvailability)?
-    @ObservationIgnored private var isChosen = false
-    @ObservationIgnored private let services: AppServices
-    @ObservationIgnored private let preferences: AppPreferences
-    @ObservationIgnored private let checking = NewestAnswer()
-
-    init(recording: Recording, services: AppServices, preferences: AppPreferences) {
-        self.recording = recording
-        self.services = services
-        self.preferences = preferences
-    }
-
-    /// What is shown is what is asked for, also when the languages change meanwhile.
-    var pick: LanguagePick? { chosen.flatMap { preferences.languages.valid($0, preferences.table) } }
-
-    var request: TranscriptionRequest? {
-        guard let pick else { return nil }
-        // Asked for now: a choice of "no engine" for new recordings does not stand in the way.
-        if let request = preferences.request(for: pick), request.engine != .unassigned { return request }
-        return switch pick {
-        case .automatic: TranscriptionRequest(engine: .parakeetV3)
-        case .language(let language): preferences.table.request(for: language)
-        }
-    }
-
-    var availability: EngineAvailability? { answer.flatMap { $0.request == request ? $0.availability : nil } }
-
-    var canStart: Bool { availability == .ready || availability == .needsSetup }
-
-    /// What has to be downloaded first.
-    var missing: SpeechAsset? { availability == .needsSetup ? request?.asset : nil }
-
-    func choose(_ pick: LanguagePick) {
-        isChosen = true
-        chosen = pick
-    }
-
-    /// The language the recording was asked in or transcribed in, never the phone's. It never
-    /// takes the place of one that was chosen meanwhile.
-    func load() async {
-        engines = await services.transcription.engines()
-        await preferences.readSystemLanguages(services.transcription)
-        var had = recording.transcriptionRequest?.pick
-        if had == nil { had = (try? await services.library.transcript(for: recording.id))?.pick }
-        guard !isChosen else { return }
-        chosen = preferences.languages.valid(had, preferences.table)
-    }
-
-    /// Call for each new `request`, and when a download may have ended.
-    func check() async {
-        guard let request, request.engine != .unassigned else { return }
-        await checking.ask {
-            await services.transcription.availability(of: request.engine, language: request.language)
-        } use: { answer = (request, $0) }
-    }
-}
-
 /// Transcribes a saved recording, in the language it had or in another one. Leaving it
 /// changes nothing.
 struct TranscribeAgainSheet: View {
@@ -107,23 +42,24 @@ private struct TranscribeAgainForm: View {
     /// Kept while its sheet is open, where the download can end.
     @State private var settingUp: (asset: SpeechAsset, language: String?)?
 
-    /// When the answer about the engine has to be asked for again.
+    /// When the answers about the models have to be asked for again.
     private struct Question: Hashable {
-        var request: TranscriptionRequest?
-        var isInstalled: Bool
+        var requests: [TranscriptionRequest]
+        var installed: [Bool]
     }
 
     private var recording: Recording { model.recording }
     private var hasTranscript: Bool { recording.engineRun != nil }
-    private var asset: SpeechAsset? { model.request?.asset }
+    private var listed: [SpeechAsset] { model.engines.compactMap(model.asset(of:)) }
 
     var body: some View {
         Form {
             Section {
                 LanguageRow(selection: model.pick, label: String(localized: "Recording language")) { model.choose($0) }
-                if let request = model.request, let engine = model.engines.first(where: { $0.id == request.engine }) {
-                    LabeledContent("Engine") { Text(verbatim: engine.name).foregroundStyle(AvaTheme.secondary) }
-                }
+            }
+            .listRowBackground(AvaTheme.surface)
+            Section {
+                ForEach(model.engines, id: \.self) { row($0) }
             } footer: {
                 VStack(alignment: .leading, spacing: AvaTheme.small) {
                     ForEach(notes, id: \.self) { Text(verbatim: $0) }
@@ -138,29 +74,104 @@ private struct TranscribeAgainForm: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
         .task { await model.load() }
-        .task(id: Question(request: model.request, isInstalled: asset.flatMap { assets.states[$0] }?.isUsable == true)) { await model.check() }
-        .task(id: asset) {
-            if let asset { await assets.follow([asset], services: services, speech: dependencies?.speech) }
+        .task(id: Question(requests: model.requests, installed: listed.map { assets.states[$0]?.isUsable == true })) {
+            await model.check()
         }
-        .sheet(isPresented: $isSettingUp, onDismiss: { Task { await model.check() } }) {
+        .task(id: listed) { await assets.follow(listed, services: services, speech: dependencies?.speech) }
+        .onChange(of: model.offeredAsset.flatMap { assets.states[$0] }) { _, state in model.heard(state) }
+        .sheet(isPresented: $isSettingUp, onDismiss: {
+            model.consentClosed(model.offeredAsset.flatMap { assets.states[$0] })
+            Task { await model.check() }
+        }) {
             if let settingUp { SpeechAssetSetupSheet(asset: settingUp.asset, language: settingUp.language) }
+        }
+    }
+
+    /// Nothing downloads here: a missing model opens its consent.
+    private func setUp(_ engine: EngineID) {
+        guard let asset = model.asset(of: engine) else { return }
+        model.offer(engine)
+        settingUp = (asset, model.pick?.language)
+        isSettingUp = true
+    }
+
+    private func row(_ engine: EngineID) -> some View {
+        let asset = model.asset(of: engine)
+        let state = asset.flatMap { assets.states[$0] }
+        let isSelected = model.selected == engine
+        let row = TranscribeAgainRow(availability: model.availability(of: engine), state: state, isSelected: isSelected)
+        return Button {
+            switch row {
+            case .inUse, .onDevice: model.choose(engine)
+            case .download, .setup: setUp(engine)
+            case .checking, .unavailable: break
+            }
+        } label: {
+            ModelRow(name: LanguageNames.engine(engine), detail: detail(engine, row: row), isTall: isTall(row)) {
+                status(row, bytes: asset.flatMap(assets.bytes(of:))).font(AvaTheme.metadata)
+            }
+            .contentShape(.rect)
+        }
+        .disabled(row == .checking || isUnavailable(row))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private func isTall(_ row: TranscribeAgainRow) -> Bool {
+        switch row {
+        case .setup(let state): state.needsWidth
+        case .unavailable: true
+        default: false
+        }
+    }
+
+    private func isUnavailable(_ row: TranscribeAgainRow) -> Bool {
+        if case .unavailable = row { true } else { false }
+    }
+
+    /// The size once: here for a model that is there, on the right for one that is not.
+    private func detail(_ engine: EngineID, row: TranscribeAgainRow) -> String? {
+        let reason: String
+        switch engine {
+        case .parakeetV3: reason = String(localized: "One download covers 25 languages")
+        case .tinyASR: reason = String(localized: "Small download for the languages shown")
+        case .appleSpeech:
+            if case .download = row { return String(localized: "Apple doesn’t report the download size.") }
+            reason = String(localized: "The system keeps this pack up to date")
+            return String(localized: "Size unavailable") + " · " + reason
+        default: return nil
+        }
+        if case .download = row { return reason }
+        return ModelChoices.line(model.asset(of: engine).flatMap(assets.bytes(of:)), reason)
+    }
+
+    @ViewBuilder private func status(_ row: TranscribeAgainRow, bytes: Int64?) -> some View {
+        switch row {
+        case .checking: ChoiceStatusLine(status: .checking)
+        case .inUse: ChoiceStatusLine(status: .chosen)
+        case .onDevice: ChoiceStatusLine(status: .ready)
+        case .download(let isNeeded):
+            let words = isNeeded ? String(localized: "Download needed") : String(localized: "Download")
+            let text = bytes.map { words + " · " + ModelSetupPresentation.bytes($0) } ?? words
+            if isNeeded {
+                MarkLine(symbol: "arrow.down", text: text)
+            } else {
+                MarkLine(symbol: "arrow.down.circle", text: text, symbolColor: AvaTheme.accent, textColor: AvaTheme.accent)
+            }
+        case .setup(let state): ModelStatus(state: state)
+        case .unavailable(let reason):
+            StatusLine(text: reason ?? String(localized: "Not available on this \(HistoryText.device)"), tone: .warning)
         }
     }
 
     private var buttons: some View {
         VStack(spacing: AvaTheme.groupGap) {
-            if let missing = model.missing {
-                let language = model.request?.language
-                if let fraction = assets.progress(of: missing) {
-                    FractionProgress(title: String(localized: "Downloading"), fraction: fraction)
-                }
-                SetUpButton(name: LanguageNames.asset(missing, languages: language.map { [$0] } ?? [])) {
-                    settingUp = (missing, language)
-                    isSettingUp = true
+            if let engine = model.onlyMissing, let asset = model.asset(of: engine) {
+                SetUpButton(name: LanguageNames.asset(asset, languages: model.pick?.language.map { [$0] } ?? [])) {
+                    setUp(engine)
                 }
             }
             Button(hasTranscript ? "Transcribe again" : "Transcribe") {
-                if let request = model.request { actions.choose(request, for: recording) }
+                Task { await model.start(actions) }
             }
             .contentButton(.primary, maxWidth: .infinity)
             .disabled(!model.canStart)
@@ -176,12 +187,9 @@ private struct TranscribeAgainForm: View {
         var notes: [String] = []
         if let language = model.pick?.language {
             if preferences.table.isUnsupported(language) { notes.append(LanguageNames.waits(language, device: device)) }
-            if preferences.table.isWeak(language) { notes.append(LanguageNames.weak) }
-        }
-        switch model.availability {
-        case .needsSetup: notes.append(String(localized: "Transcription waits for a download."))
-        case .unsupportedDevice(let reason): notes.append(reason)
-        default: break
+            if model.selected == .tinyASR, TinyASRLanguage.entry(for: language, in: preferences.table.tiny)?.isWeak == true {
+                notes.append(LanguageNames.weak)
+            }
         }
         if hasTranscript {
             // True with and without hand-made changes: with them, the next question offers to keep the old one.
