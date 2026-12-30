@@ -1,0 +1,217 @@
+import AVCore
+import Foundation
+import SwiftUI
+
+/// A model's files on their way, or a download that did not come through.
+struct QueueDownload: Identifiable, Equatable, Sendable {
+    enum State: Equatable, Sendable {
+        case waiting(ModelWaitReason)
+        /// `totalBytes` is `nil` when the size is not known.
+        case downloading(receivedBytes: Int64, totalBytes: Int64?, fraction: Double)
+        case verifying
+        case failed(message: String)
+    }
+
+    var id: ModelID
+    var name: String
+    var state: State
+
+    var isFailed: Bool { if case .failed = state { true } else { false } }
+}
+
+/// What Library's row says.
+struct QueueRowLine: Equatable {
+    /// Where the row can measure one job, it keeps the place of the bar while the job
+    /// changes its stage. `fraction` is `nil` while there is nothing to measure.
+    struct Bar: Equatable { var fraction: Double? }
+
+    var text: String
+    var hasFailure = false
+    var bar: Bar?
+}
+
+/// The order of the work and the downloads, as the row and the page show them.
+@MainActor
+@Observable
+final class QueueModel {
+    private(set) var snapshot = WorkSnapshot()
+    /// Of the recordings that have a job.
+    private(set) var names: [RecordingID: String] = [:]
+    /// The order and every model have been read. Until then nothing is said to be empty.
+    private(set) var isLoaded = false
+
+    private var states: [ModelID: ModelSetupState] = [:]
+    private var descriptors: [ModelDescriptor] = []
+    /// Models whose files are being checked or removed. That is not a download, also when
+    /// it fails.
+    @ObservationIgnored private var checking: Set<ModelID> = []
+
+    let device: String
+    @ObservationIgnored private let work: any WorkQueueService
+    @ObservationIgnored private let models: any ModelSetupService
+    @ObservationIgnored private let library: any RecordingLibrary
+
+    init(work: any WorkQueueService, models: any ModelSetupService, library: any RecordingLibrary, device: String? = nil) {
+        self.work = work
+        self.models = models
+        self.library = library
+        self.device = device ?? RecordWording.device
+    }
+
+    convenience init(services: AppServices) {
+        self.init(work: services.work, models: services.models, library: services.library)
+    }
+
+    // MARK: - Following the services
+
+    /// Reads everything and keeps it current until the task is cancelled.
+    func run() async {
+        // Subscribed before the first read, so that nothing falls in between.
+        let changes = await library.changes().dropFirst()
+        let snapshots = await work.snapshots()
+        let listed = await models.models()
+        for model in listed { apply(await models.state(of: model.id), of: model) }
+        apply(await work.snapshot())
+        await readNames(again: true)
+        isLoaded = true
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask {
+                for await next in snapshots {
+                    await self.apply(next)
+                    await self.readNames(again: false)
+                }
+            }
+            group.addTask { for await _ in changes { await self.readNames(again: true) } }
+            for model in listed {
+                group.addTask {
+                    for await state in await self.models.stateStream(of: model.id) { await self.apply(state, of: model) }
+                }
+            }
+        }
+    }
+
+    func apply(_ next: WorkSnapshot) {
+        snapshot = next
+    }
+
+    func apply(_ state: ModelSetupState, of model: ModelDescriptor) {
+        if !descriptors.contains(where: { $0.id == model.id }) { descriptors.append(model) }
+        let before = states[model.id]
+        switch state {
+        case .removing: checking.insert(model.id)
+        case .verifying where before?.isUsable == true: checking.insert(model.id)
+        case .verifying, .failed: break
+        default: checking.remove(model.id)
+        }
+        states[model.id] = state
+    }
+
+    /// - Parameter again: also those that are known, since a name can change.
+    private func readNames(again: Bool) async {
+        for id in Set(snapshot.jobs.map(\.recordingID)) where again || names[id] == nil {
+            if let recording = try? await library.recording(id) { names[id] = recording.title }
+        }
+    }
+
+    // MARK: - What there is
+
+    var unfinished: [WorkJob] {
+        snapshot.jobs.filter { if case .failed = $0.state { false } else { true } }
+    }
+
+    var downloads: [QueueDownload] {
+        descriptors.compactMap { model in
+            guard !checking.contains(model.id), let state = states[model.id] else { return nil }
+            let shown: QueueDownload.State? = switch state {
+            case .waiting(let reason): .waiting(reason)
+            case .downloading(let received, let total, let fraction):
+                .downloading(receivedBytes: received, totalBytes: total, fraction: fraction)
+            case .verifying: .verifying
+            case .failed(_, let message): .failed(message: message)
+            // `preparing` is also a model being loaded for work, which is not a download.
+            case .notInstalled, .preparing, .ready, .updateRequired, .removing: nil
+            }
+            return shown.map { QueueDownload(id: model.id, name: model.name, state: $0) }
+        }
+    }
+
+    // MARK: - The row
+
+    /// `nil`: nothing is unfinished, and there is no row. A failure alone does not keep it.
+    var row: QueueRowLine? {
+        let jobs = unfinished
+        let active = downloads.filter { !$0.isFailed }
+        guard !jobs.isEmpty || !active.isEmpty else { return nil }
+
+        let failed = snapshot.jobs.count - jobs.count + downloads.count - active.count
+        if failed > 0 {
+            return QueueRowLine(text: QueueWording.joined([
+                QueueWording.failedCount(failed), QueueWording.remainingCount(jobs.count + active.count),
+            ]), hasFailure: true)
+        }
+        let downloadCount = active.isEmpty ? [] : [QueueWording.downloadCount(active.count)]
+
+        if let running = jobs.first(where: \.isUnderWay) {
+            let others = jobs.count - 1
+            var parts = [stage(of: running)]
+            var bar: QueueRowLine.Bar?
+            if others > 0 { parts.append(QueueWording.waitingCount(others)) }
+            parts += downloadCount
+            if others == 0, active.isEmpty {
+                var fraction: Double?
+                if case .running(let measured) = running.state { fraction = measured }
+                if let fraction { parts.append(QueueWording.percent(fraction)) }
+                bar = QueueRowLine.Bar(fraction: fraction)
+            }
+            return QueueRowLine(text: QueueWording.joined(parts), bar: bar)
+        }
+
+        guard !jobs.isEmpty else {
+            guard active.count == 1, let only = active.first else {
+                return QueueRowLine(text: QueueWording.downloadCount(active.count))
+            }
+            return QueueRowLine(text: line(of: only))
+        }
+
+        let held = jobs.first { $0.state != .waiting(.paused) }
+        guard let held else {
+            return QueueRowLine(text: QueueWording.joined([QueueWording.pausedCount(jobs.count)] + downloadCount))
+        }
+        if case .waiting(let wait) = held.state, wait != .turn {
+            return QueueRowLine(text: QueueWording.joined([
+                QueueWording.waiting(wait, isNext: false, device: device),
+            ] + downloadCount))
+        }
+        return QueueRowLine(text: QueueWording.joined([QueueWording.waitingCount(jobs.count)] + downloadCount))
+    }
+
+    /// The stage of a job under way.
+    private func stage(of job: WorkJob) -> String {
+        if job.isPausing { return QueueWording.pausing }
+        return switch job.state {
+        case .preparing: QueueWording.loadingModel
+        case .saving: QueueWording.saving
+        default: QueueWording.running(job.kind)
+        }
+    }
+
+    private func line(of download: QueueDownload) -> String {
+        switch download.state {
+        case .waiting(let reason): QueueWording.download(reason)
+        case .downloading(_, _, let fraction):
+            QueueWording.joined([QueueWording.downloading, QueueWording.percent(fraction)])
+        case .verifying: QueueWording.verifying
+        case .failed(let message): message
+        }
+    }
+}
+
+extension WorkJob {
+    /// The one that has the model now.
+    var isUnderWay: Bool {
+        switch state {
+        case .preparing, .running, .saving: true
+        case .waiting, .failed: false
+        }
+    }
+}

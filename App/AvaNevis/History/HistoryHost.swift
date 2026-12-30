@@ -24,6 +24,8 @@ final class HistoryHost {
 enum HistoryPage: Hashable, Sendable {
     case recording(HistorySelection)
     case recentlyDeleted
+    /// The order of all model work and the downloads.
+    case queue
 }
 
 /// A recording to show and, from a search hit, the place in it.

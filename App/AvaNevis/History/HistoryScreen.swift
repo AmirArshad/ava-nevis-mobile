@@ -48,6 +48,7 @@ private struct HistoryPageView: View {
         switch page {
         case .recording(let selection): RecordingDetail(id: selection.id, position: selection.position)
         case .recentlyDeleted: RecentlyDeletedScreen()
+        case .queue: EmptyView()
         }
     }
 }
@@ -76,6 +77,7 @@ private struct HistoryListContent: View {
     @Binding var page: HistoryPage?
     @State private var model: HistoryModel
     @State private var actions: RecordingActions
+    @State private var queue: QueueModel
     @State private var questions = AttentionQuestions()
     private let attention: NeedsAttentionModel
     private let isColumn: Bool
@@ -85,6 +87,7 @@ private struct HistoryListContent: View {
         _page = page
         self.isColumn = isColumn
         self.attention = attention
+        _queue = State(initialValue: QueueModel(services: services))
         _model = State(initialValue: HistoryModel(library: services.library, transcription: services.transcription))
         _actions = State(initialValue: RecordingActions(
             library: services.library, transcription: services.transcription,
@@ -101,6 +104,7 @@ private struct HistoryListContent: View {
         List(selection: listSelection) {
             if model.tagFilter != .all { clearFilter }
             if model.search == .idle {
+                if let line = queue.row { queueRow(line) }
                 if !attention.isEmpty {
                     NeedsAttentionSection(
                         model: attention, questions: questions,
@@ -132,6 +136,7 @@ private struct HistoryListContent: View {
         .searchable(text: $query, prompt: "Titles and transcripts")
         .toolbar { ToolbarItem(placement: .primaryAction) { filterMenu } }
         .task { await model.run() }
+        .task { await queue.run() }
         .task { await attention.load() }
         #if DEBUG
         .onAppear {
@@ -191,7 +196,12 @@ private struct HistoryListContent: View {
             }
         }
         guard model.search == .idle, hasFailed || model.rows.isEmpty else { return false }
-        return !attention.isEmpty || showsDeleted
+        return !attention.isEmpty || showsDeleted || queue.row != nil
+    }
+
+    private func queueRow(_ line: QueueRowLine) -> some View {
+        NavigationLink(value: HistoryPage.queue) { QueueRow(line: line) }
+            .listRowBackground(HistoryRowBackground(isSelected: page == .queue))
     }
 
     private var placeholderRow: some View {

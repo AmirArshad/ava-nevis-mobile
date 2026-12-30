@@ -70,6 +70,8 @@ extension ScriptedWorkQueue {
         case pausing, allPaused
         case failedBesideWork, onlyFailed
         case lowPower, hot
+        /// Off screen in Low Power Mode: every job waits for it.
+        case lowPowerPaused
         /// Like `one`; every command fails with `notSaved`.
         case notSaved
 
@@ -90,7 +92,12 @@ extension ScriptedWorkQueue {
             })
             case .failedBesideWork: WorkSnapshot(jobs: [Self.running, Self.waiting[0], Self.failed])
             case .onlyFailed: WorkSnapshot(jobs: [Self.failed])
-            case .lowPower: WorkSnapshot(jobs: [Self.running] + Self.waiting, isLowPower: true)
+            case .lowPower: WorkSnapshot(
+                jobs: ([Self.running] + Self.waiting).map { with($0) { $0.runsAfterLeaving = true } }, isLowPower: true
+            )
+            case .lowPowerPaused: WorkSnapshot(
+                jobs: (1...2).map { Self.job($0, WorkKind.allCases[$0 - 1], .waiting(.lowPower), canPause: true) }, isLowPower: true
+            )
             case .hot: WorkSnapshot(jobs: (1...2).map { Self.job($0, WorkKind.allCases[$0 - 1], .waiting(.tooHot), canPause: true) })
             }
         }

@@ -31,6 +31,8 @@ import SwiftUI
 /// encoder. Add `-HistoryAutoplay YES` to start playback (`detail`) and
 /// `-HistoryQuery <text>` to search (`list`), `-HistoryLeavesOut YES` as if it had found too much. `-HistorySidebar YES` opens the iPad's sidebar.
 /// `-HistoryScroll <points>` scrolls the page down, for the largest text.
+/// For the queue's row on the list, scripted: `queuerowone` (one job), `queuerowseveral`,
+/// `queuerowdownloads` (with two downloads) and `queuerowfailed` (a failure beside work).
 /// For tags: `tagged` (the list, some recordings with a tag) and `taggeddetail` (a page with one).
 /// Add `-HistoryTag meeting`, `none` or another slug to filter the list (`music` matches nothing).
 struct HistoryDebugHost: View {
@@ -81,13 +83,17 @@ struct HistoryDebugHost: View {
     private let page = UserDefaults.standard.string(forKey: "HistoryPreview").flatMap(Page.init) ?? .list
     private let summary = UserDefaults.standard.string(forKey: "HistoryPreview").flatMap(SummaryFixture.State.init)
     private let speakers = UserDefaults.standard.string(forKey: "HistoryPreview").flatMap(SpeakerFixture.State.init)
+    private let queue = UserDefaults.standard.string(forKey: "HistoryPreview").flatMap(QueuePreview.init)
+    @State private var work = ScriptedWorkQueue()
     /// The setup of the speaker models, opened from a transcript.
     @State private var script = HistoryDebugHost.makeScript()
 
     private static func makeScript() -> SettingsScript {
         let summary = UserDefaults.standard.string(forKey: "HistoryPreview").flatMap(SummaryFixture.State.init)
         let ready = (summary?.ready ?? []).map { ($0, ModelSetupState.ready) }
-        return SettingsScript(models: summary == nil ? ScriptedModelStore() : ScriptedModelStore(separate: Dictionary(uniqueKeysWithValues: ready))) {
+        let queue = UserDefaults.standard.string(forKey: "HistoryPreview").flatMap(QueuePreview.init)
+        let states = queue?.downloads ?? Dictionary(uniqueKeysWithValues: ready)
+        return SettingsScript(models: summary == nil && queue == nil ? ScriptedModelStore() : ScriptedModelStore(separate: states)) {
             $0.summaryWriter = summary?.writer ?? .apple
         }
     }
@@ -125,8 +131,9 @@ struct HistoryDebugHost: View {
                     kept: page.kept, listFails: page == .attentionfailed, exportHangs: page == .attentionexport,
                     handmade: page.isHandmade,
                     tags: page == .tagged || page == .taggeddetail,
-                    summary: summary, speakers: speakers, models: script.models, waiting: page.waiting
+                    summary: summary, speakers: speakers, models: script.models, waiting: page.waiting, work: work
                 )
+                if let queue, let library = fixture?.services.library { await queue.show(on: work, of: library) }
             } catch { problem = "\(error)" }
             await Self.scroll(by: UserDefaults.standard.double(forKey: "HistoryScroll"))
         }
@@ -257,7 +264,8 @@ struct HistoryFixture {
     static func make(empty: Bool, short: Bool = false, deleted: [DeletedRecording] = [], unreadable: Int = 0,
                      kept: AttentionFixture.Kept = .nothing, listFails: Bool = false, exportHangs: Bool = false,
                      handmade: Bool = false, tags: Bool = false, summary: SummaryFixture.State? = nil, speakers: SpeakerFixture.State? = nil,
-                     models: (any ModelSetupService)? = nil, waiting: TranscriptionRequest? = nil) async throws -> HistoryFixture {
+                     models: (any ModelSetupService)? = nil, waiting: TranscriptionRequest? = nil,
+                     work: any WorkQueueService = NoWork()) async throws -> HistoryFixture {
         let root = FileManager.default.temporaryDirectory.appending(path: "HistoryPreview", directoryHint: .isDirectory)
         // Written by an earlier run of this preview only.
         try? FileManager.default.removeItem(at: root)
@@ -278,7 +286,7 @@ struct HistoryFixture {
             recorder: recorder, library: library, transcription: jobs, models: models ?? PreviewModels(),
             audioDecoder: AudioFileDecoder(), directories: directories,
             summaries: summaries ?? NoSummaries(), summaryService: summaries ?? NoSummaries(),
-            speakers: real, speakerService: speakerFixture ?? NoSpeakers()
+            speakers: real, speakerService: speakerFixture ?? NoSpeakers(), work: work
         )
         var fixture = HistoryFixture(
             services: services, actions: RecordingActions(library: library, transcription: jobs),
