@@ -219,7 +219,7 @@ final class RecordingSummaryModel {
         let writer = once ?? writer
         // Asking again while one is made changes nothing.
         if !isWorking { preferences?.askedSummaries[id] = (writer, once != nil) }
-        Task { await service.start(id, with: writer) }
+        Task { await service.start(id, with: writer, as: nil) }
     }
 
     /// The same model again where it was chosen for one summary only.

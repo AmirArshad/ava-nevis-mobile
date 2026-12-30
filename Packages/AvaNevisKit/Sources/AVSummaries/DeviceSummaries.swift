@@ -107,7 +107,7 @@ public actor DeviceSummaries: SummaryService {
         return false
     }
 
-    public func start(_ id: RecordingID, with writer: SummaryWriter) {
+    public func start(_ id: RecordingID, with writer: SummaryWriter, as format: SummaryFormat?) {
         guard jobs[id] == nil else { return }
         let token = UUID()
         let task = Task { await self.run(id, token) }

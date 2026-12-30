@@ -102,7 +102,7 @@ actor SummaryFixture: SummaryLibrary, SummaryService {
         default: .ready
         }
     }
-    func start(_ id: RecordingID, with writer: SummaryWriter) { set(.running(piece: 1, of: 4), id) }
+    func start(_ id: RecordingID, with writer: SummaryWriter, as format: SummaryFormat?) { set(.running(piece: 1, of: 4), id) }
     func cancel(_ id: RecordingID) { set(nil, id) }
     func setAppActive(_ active: Bool) {}
     func setRecording(_ isRecording: Bool) {}

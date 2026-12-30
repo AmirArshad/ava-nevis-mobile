@@ -54,7 +54,7 @@ struct NoSummaries: SummaryLibrary, SummaryService {
     func deleteSummary(_ summary: SummaryID, for id: RecordingID) async throws { throw SummarySaveError.notFound }
     func exportSummary(_ summary: SummaryID, for id: RecordingID) async throws -> URL { throw SummarySaveError.notFound }
     func availability(for id: RecordingID, with writer: SummaryWriter) async -> SummaryAvailability { .deviceNotEligible }
-    func start(_ id: RecordingID, with writer: SummaryWriter) async {}
+    func start(_ id: RecordingID, with writer: SummaryWriter, as format: SummaryFormat?) async {}
     func cancel(_ id: RecordingID) async {}
     func setAppActive(_ active: Bool) async {}
     func setRecording(_ isRecording: Bool) async {}

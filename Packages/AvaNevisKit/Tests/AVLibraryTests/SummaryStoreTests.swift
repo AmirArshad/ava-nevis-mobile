@@ -87,12 +87,19 @@ import Testing
 
     @Test func theWordsOfASharedSummary() {
         for (language, words) in SummaryLabels.table {
-            let words = words.components(separatedBy: " | ")
-            #expect(words.count == 11 && words.allSatisfy { !$0.isEmpty }, "\(language)")
+            let groups = words.map { $0.components(separatedBy: " | ") }
+            let keys = [SummaryLabels.pageKeys, SummaryLabels.fieldKeys, SummaryLabels.tagKeys, SummaryLabels.sectionKeys]
+            #expect(groups.map(\.count) == keys.map(\.count) && groups.joined().allSatisfy { !$0.isEmpty }, "\(language)")
         }
+        // Every part of every format has words of its own.
+        #expect(Set(SummaryFormat.allCases.flatMap(\.parts).map(\.key)) == Set(SummaryLabels.sectionKeys))
+        #expect(RecordingTag.all.map(\.slug) == SummaryFormat.allCases.map(\.rawValue))
+        let german = SummaryLabels(language: "de", prose: "")
+        #expect(german.due == "Fällig" && german.tag("meeting") != "meeting" && !german.fact(.speaker).isEmpty)
         #expect(SummaryLabels(language: "de-AT", prose: "").title == "Zusammenfassung")
         #expect(SummaryLabels(language: "xx", prose: "").section("next_steps") == "Next Steps")
-        #expect(SummaryLabels(language: "en", prose: "").section("action_items") == "Action items")
+        #expect(SummaryLabels(language: "en", prose: "").section("action_items") == "Action Items")
+        #expect(SummaryLabels(language: "en", prose: "").section("new_part") == "New part")
         #expect(SummaryLabels(language: "zh", prose: "會議").section("key_points") == "要點")
     }
 

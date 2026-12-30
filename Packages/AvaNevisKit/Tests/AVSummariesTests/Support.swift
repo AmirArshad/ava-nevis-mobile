@@ -204,6 +204,6 @@ func eventually(_ what: Comment, _ condition: () async -> Bool) async {
 
 extension SummaryService {
     /// Most tests are about any writer.
-    func start(_ id: RecordingID) async { await start(id, with: .apple) }
+    func start(_ id: RecordingID, with writer: SummaryWriter = .apple) async { await start(id, with: writer, as: nil) }
     func availability(for id: RecordingID) async -> SummaryAvailability { await availability(for: id, with: .apple) }
 }

@@ -131,12 +131,14 @@ public struct RecordingSummary: Hashable, Identifiable, Sendable {
     public var missing: [SummaryRange]
     /// Parts of the text may be in another language than asked for.
     public var languageIsUnsure: Bool
+    /// `nil` for one that does not say it, as the desktop's early ones, or that this app does not know.
+    public var format: SummaryFormat?
 
     public var isFromDesktop: Bool { device == nil }
 
     public init(
         id: SummaryID, text: SummaryText?, model: String, device: SummaryDevice?, madeAt: Date?, isOutdated: Bool = false,
-        missing: [SummaryRange] = [], languageIsUnsure: Bool = false
+        missing: [SummaryRange] = [], languageIsUnsure: Bool = false, format: SummaryFormat? = nil
     ) {
         self.id = id
         self.text = text
@@ -146,6 +148,7 @@ public struct RecordingSummary: Hashable, Identifiable, Sendable {
         self.isOutdated = isOutdated
         self.missing = missing
         self.languageIsUnsure = languageIsUnsure
+        self.format = format
     }
 }
 
@@ -159,12 +162,15 @@ public struct SummarySource: Hashable, Sendable {
     public var hash: String
     /// The desktop's hash of the speaker names; empty without names.
     public var speakerNamesHash: String
+    /// The slug of the recording's tag at that time.
+    public var tag: String?
 
-    public init(segments: [TranscriptSegment], language: String?, hash: String, speakerNamesHash: String = "") {
+    public init(segments: [TranscriptSegment], language: String?, hash: String, speakerNamesHash: String = "", tag: String? = nil) {
         self.segments = segments
         self.language = language
         self.hash = hash
         self.speakerNamesHash = speakerNamesHash
+        self.tag = tag
     }
 }
 
@@ -172,6 +178,9 @@ public struct SummarySource: Hashable, Sendable {
 public struct FinishedSummary: Hashable, Sendable {
     public var text: SummaryText
     public var source: SummarySource
+    public var format: SummaryFormat
+    /// The slug of the recording's tag when the summary was asked for. It can be another one than the format's.
+    public var tag: String?
     /// The language it is written in.
     public var language: String
     public var languageIsUnsure: Bool
@@ -184,11 +193,13 @@ public struct FinishedSummary: Hashable, Sendable {
     public var facts: SummaryRunFacts
 
     public init(
-        text: SummaryText, source: SummarySource, language: String, languageIsUnsure: Bool, model: String, modelID: ModelID? = nil, device: SummaryDevice,
+        text: SummaryText, source: SummarySource, format: SummaryFormat = .other, tag: String? = nil, language: String, languageIsUnsure: Bool, model: String, modelID: ModelID? = nil, device: SummaryDevice,
         madeAt: Date, missing: [SummaryRange], facts: SummaryRunFacts
     ) {
         self.text = text
         self.source = source
+        self.format = format
+        self.tag = tag
         self.language = language
         self.languageIsUnsure = languageIsUnsure
         self.model = model
@@ -356,8 +367,9 @@ public struct SummaryJobUpdate: Hashable, Sendable {
 public protocol SummaryService: Sendable {
     func availability(for id: RecordingID, with writer: SummaryWriter) async -> SummaryAvailability
     /// Asking again for a recording whose summary is being made changes nothing, also with
-    /// another model.
-    func start(_ id: RecordingID, with writer: SummaryWriter) async
+    /// another model or format.
+    /// - Parameter format: `nil` for the one that goes with the recording's tag.
+    func start(_ id: RecordingID, with writer: SummaryWriter, as format: SummaryFormat?) async
     /// What was made so far is dropped. An earlier summary stays.
     func cancel(_ id: RecordingID) async
     /// The app left the screen or is back.

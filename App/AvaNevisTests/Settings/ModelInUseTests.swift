@@ -175,7 +175,7 @@ private struct Speakers: SpeakerService {
 private struct Summaries: SummaryService {
     var states: [RecordingID: SummaryJobState]
     func availability(for id: RecordingID, with writer: SummaryWriter) async -> SummaryAvailability { .ready }
-    func start(_ id: RecordingID, with writer: SummaryWriter) async {}
+    func start(_ id: RecordingID, with writer: SummaryWriter, as format: SummaryFormat?) async {}
     func cancel(_ id: RecordingID) async {}
     func setAppActive(_ active: Bool) async {}
     func setRecording(_ isRecording: Bool) async {}
