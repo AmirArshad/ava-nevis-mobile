@@ -8,8 +8,13 @@
     "host": "huggingface.co",
     "repository": "FluidInference/speaker-diarization-coreml",
     "revision": "7eab74f3463c736418d0eb10296261ae581146c9",
+    "mirror": {
+      "host": "huggingface.co",
+      "repository": "avanevis/speaker-diarization-coreml",
+      "revision": "f6b886d1be043a1f44b88f8744eb0186a4718947"
+    },
     "license": "CC-BY-4.0",
-    "attribution": "Speaker diarization community-1 by pyannote (https://huggingface.co/pyannote/speaker-diarization-community-1), with speaker embeddings by WeSpeaker (https://github.com/wenet-e2e/wespeaker) and clustering parameters by BUT Speech@FIT (https://github.com/BUTSpeechFIT/VBx). Modified: converted to Core ML by Fluid Inference (https://huggingface.co/FluidInference/speaker-diarization-coreml). Licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). AvaNevis downloads the converted files unchanged.",
+    "attribution": "Speaker diarization community-1 by pyannote (https://huggingface.co/pyannote/speaker-diarization-community-1), with speaker embeddings by WeSpeaker (https://github.com/wenet-e2e/wespeaker) and clustering parameters by BUT Speech@FIT (https://github.com/BUTSpeechFIT/VBx). Modified: converted to Core ML by Fluid Inference (https://huggingface.co/FluidInference/speaker-diarization-coreml). Licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). AvaNevis downloads an unmodified copy of the converted files that it hosts (https://huggingface.co/avanevis/speaker-diarization-coreml), or the original if that copy is not available.",
     "defaultVariant": "offline-community-1",
     "variants": [
       {

@@ -54,9 +54,9 @@ import Testing
 
     @Test func theSpeakerModelsArePinned() throws {
         let model = try #require(try ModelCatalogue.bundled()[ModelCatalogue.speakers])
-        #expect(model.sources == [ModelSource(
+        #expect(model.original == ModelSource(
             host: "huggingface.co", repository: "FluidInference/speaker-diarization-coreml", revision: "7eab74f3463c736418d0eb10296261ae581146c9"
-        )])
+        ))
         #expect(model.files.count == 21 && model.totalSizeBytes == 21_599_417)
         #expect(Set(model.files.map { $0.path.components(separatedBy: "/")[0] }) == [
             "Segmentation.mlmodelc", "FBank.mlmodelc", "Embedding.mlmodelc", "PldaRho.mlmodelc", "plda-parameters.json",
@@ -82,26 +82,22 @@ import Testing
         #expect(DownloadPolicy.production.allows(try #require(URL(string: "https://huggingface.co\(model.original.urlPath(of: model.files[0]))"))))
     }
 
-    @Test func theMirrorIsPinnedAndAskedFirst() throws {
-        let model = try #require(try ModelCatalogue.bundled()[ModelCatalogue.parakeetV3])
-        #expect(model.sources == [
-            ModelSource(
-                host: "huggingface.co", repository: "avanevis/parakeet-tdt-0.6b-v3-coreml",
-                revision: "a2829cfd68370ad49e6cf83b3340cef96d303a36"
-            ),
-            ModelSource(
-                host: "huggingface.co", repository: "FluidInference/parakeet-tdt-0.6b-v3-coreml",
-                revision: "7dd20fe6b1797d35f5e3307e8b1732d9a178edfe"
-            ),
-        ])
-        #expect(model.attribution.contains("https://huggingface.co/avanevis/parakeet-tdt-0.6b-v3-coreml"))
-    }
-
-    /// The digest from before there was a mirror. An installed set carries it, so
-    /// with another one everybody would be asked to download the model again.
-    @Test func theMirrorDoesNotChangeTheSet() throws {
-        let model = try #require(try ModelCatalogue.bundled()[ModelCatalogue.parakeetV3])
-        #expect(model.manifestDigest == "ea942e79078ca94ad86ebacb6e69df5ea8748cd4c6088cd7abce0f3dadd4e77b")
+    /// Our own copy comes first and the original after it. The digest is the one from before
+    /// there was a copy: an installed set carries it, so with another one everybody would be
+    /// asked to download the model again.
+    @Test(arguments: [
+        (ModelCatalogue.parakeetV3, "a2829cfd68370ad49e6cf83b3340cef96d303a36", "ea942e79078ca94ad86ebacb6e69df5ea8748cd4c6088cd7abce0f3dadd4e77b"),
+        (ModelCatalogue.speakers, "f6b886d1be043a1f44b88f8744eb0186a4718947", "4a955e81252926822b21cbdfe053963dce788576be69702d0bcd838b60a1951a"),
+        (ModelCatalogue.speakersNemotron, "d6f4db2c3ec2685cc17075e55be2589fdca28867", "6e8d65798e04a481cc05a3ca394b65058fe9d75b2bde46c8586d67063e3d0376"),
+        (ModelCatalogue.summaryBonsai, "67dcf7d701ffabb2d7f4966172797d19af874874", "79f0bf90f6012c64423797cab7f1651996ef304aadc16a4174e3698153caed6b"),
+        (ModelCatalogue.summaryGemma, "a0662826eccb2b73d9f22f61690e5f235db6f0b8", "e6fc9c960c7090545f4b080ecca0050fc58ec4ad73bdcacd2059b438af8e2592"),
+    ])
+    func ourCopyIsAskedFirstAndDoesNotChangeTheSet(id: ModelID, revision: String, digest: String) throws {
+        let model = try #require(try ModelCatalogue.bundled()[id])
+        let copy = ModelSource(host: "huggingface.co", repository: "avanevis/\(id.rawValue)", revision: revision)
+        #expect(model.sources == [copy, model.original] && model.original.repository != copy.repository)
+        #expect(model.attribution.contains("https://huggingface.co/\(copy.repository)"))
+        #expect(model.manifestDigest == digest)
     }
 
     @Test(arguments: [

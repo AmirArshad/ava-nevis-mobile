@@ -8,8 +8,13 @@
     "host": "huggingface.co",
     "repository": "prism-ml/Ternary-Bonsai-2-9B-gguf",
     "revision": "82265ccc78ddaac4700286a35e9badcc32376dd9",
+    "mirror": {
+      "host": "huggingface.co",
+      "repository": "avanevis/ternary-bonsai-2-9b-gguf",
+      "revision": "67dcf7d701ffabb2d7f4966172797d19af874874"
+    },
     "license": "Apache-2.0",
-    "attribution": "Ternary Bonsai 2 9B by Prism ML (https://huggingface.co/prism-ml/Ternary-Bonsai-2-9B-gguf). This software is copyright 2026-present Prism ML, Inc. Built from Qwen3.5-9B, Copyright 2026 Alibaba Cloud (https://huggingface.co/Qwen/Qwen3.5-9B). Both are licensed under the Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0). AvaNevis downloads the file unchanged.",
+    "attribution": "Ternary Bonsai 2 9B by Prism ML (https://huggingface.co/prism-ml/Ternary-Bonsai-2-9B-gguf). This software is copyright 2026-present Prism ML, Inc. Built from Qwen3.5-9B, Copyright 2026 Alibaba Cloud (https://huggingface.co/Qwen/Qwen3.5-9B). Both are licensed under the Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0). AvaNevis downloads an unmodified copy that it hosts (https://huggingface.co/avanevis/ternary-bonsai-2-9b-gguf), or the original if that copy is not available.",
     "defaultVariant": "Q2_0",
     "variants": [
       {

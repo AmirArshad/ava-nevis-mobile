@@ -8,8 +8,13 @@
     "host": "huggingface.co",
     "repository": "ggml-org/gemma-4-E4B-it-GGUF",
     "revision": "8903cb408c7df39cde2ed15fac397e6d7be92951",
+    "mirror": {
+      "host": "huggingface.co",
+      "repository": "avanevis/gemma-4-e4b-it-gguf",
+      "revision": "a0662826eccb2b73d9f22f61690e5f235db6f0b8"
+    },
     "license": "Apache-2.0",
-    "attribution": "Gemma 4 E4B by Google (https://huggingface.co/google/gemma-4-E4B-it). Modified: converted to GGUF by ggml-org (https://huggingface.co/ggml-org/gemma-4-E4B-it-GGUF). Licensed under the Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0). AvaNevis downloads the file unchanged.",
+    "attribution": "Gemma 4 E4B by Google (https://huggingface.co/google/gemma-4-E4B-it). Modified: converted to GGUF by ggml-org (https://huggingface.co/ggml-org/gemma-4-E4B-it-GGUF). Licensed under the Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0). AvaNevis downloads an unmodified copy that it hosts (https://huggingface.co/avanevis/gemma-4-e4b-it-gguf), or the original if that copy is not available.",
     "defaultVariant": "Q4_0",
     "variants": [
       {

@@ -8,8 +8,13 @@
     "host": "huggingface.co",
     "repository": "FluidInference/nemotron-3-diarization-coreml",
     "revision": "25a90f97f254428d4b30374b76af9c74fdee8327",
+    "mirror": {
+      "host": "huggingface.co",
+      "repository": "avanevis/nemotron-3-diarization-coreml",
+      "revision": "d6f4db2c3ec2685cc17075e55be2589fdca28867"
+    },
     "license": "OpenMDW-1.1",
-    "attribution": "Nemotron 3 Diarization by NVIDIA. Modified: converted to Core ML by Fluid Inference (https://huggingface.co/FluidInference/nemotron-3-diarization-coreml). Licensed under the OpenMDW License Agreement, version 1.1 (https://openmdw.ai/license/1-1/). AvaNevis downloads the converted files unchanged.",
+    "attribution": "Nemotron 3 Diarization by NVIDIA. Modified: converted to Core ML by Fluid Inference (https://huggingface.co/FluidInference/nemotron-3-diarization-coreml). Licensed under the OpenMDW License Agreement, version 1.1 (https://openmdw.ai/license/1-1/). AvaNevis downloads an unmodified copy of the converted files that it hosts (https://huggingface.co/avanevis/nemotron-3-diarization-coreml), or the original if that copy is not available.",
     "defaultVariant": "s32-split-w8a8",
     "variants": [
       {
