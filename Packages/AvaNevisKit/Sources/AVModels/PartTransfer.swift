@@ -22,6 +22,20 @@ enum PartEvent: Hashable, Sendable {
     /// It passed `DownloadRules.refusal`, has its full length and lies at its place.
     case arrived(PartID)
     case failed(PartID, TransferFailure)
+
+    var part: PartID {
+        switch self {
+        case .progress(let id, _), .waiting(let id, _), .arrived(let id), .failed(let id, _): id
+        }
+    }
+}
+
+/// What became of a part that was handed over before this run of the app.
+enum PartFate: Hashable, Sendable {
+    case underWay
+    /// It lies in its place.
+    case arrived
+    case failed(TransferFailure)
 }
 
 /// Fetches parts. It decides nothing: `run.json` says what is wanted, and appending and checking
@@ -30,6 +44,9 @@ enum PartEvent: Hashable, Sendable {
 protocol PartTransfer: Sendable {
     /// How many parts of one model it may be given at a time.
     var limit: Int { get }
+
+    /// Whether its tasks go on when the app is suspended or was ended by the system.
+    var outlivesApp: Bool { get }
 
     /// The tasks that exist and the bytes each has received, also those of an earlier run of the app.
     func tasks() async -> [PartID: Int64]
@@ -41,8 +58,22 @@ protocol PartTransfer: Sendable {
     func start(_ part: PartRequest)
 
     /// Cancels the tasks that match and returns when none of them exists any more. Called with a
-    /// cancelled Swift task too, and has to do the same then.
-    func end(_ matches: @escaping @Sendable (PartID) -> Bool) async
+    /// cancelled Swift task too, and has to do the same then. `false`: some would not go away.
+    @discardableResult
+    func end(_ matches: @escaping @Sendable (PartID) -> Bool) async -> Bool
+
+    /// Waits a moment for news that is still on its way. A part that is not in the answer is one
+    /// that nothing is known of.
+    func fates(of parts: Set<PartID>) async -> [PartID: PartFate]
+
+    /// Returns when the system has told everything about a session it started the app for.
+    func delivered(_ session: String) async
+}
+
+extension PartTransfer {
+    var outlivesApp: Bool { false }
+    func fates(of parts: Set<PartID>) async -> [PartID: PartFate] { [:] }
+    func delivered(_ session: String) async {}
 }
 
 /// Parts through today's session: only while the app is open, and every redirect is checked before a
@@ -84,10 +115,11 @@ final class OpenAppTransfer: PartTransfer {
         }
     }
 
-    func end(_ matches: @escaping @Sendable (PartID) -> Bool) async {
+    func end(_ matches: @escaping @Sendable (PartID) -> Bool) async -> Bool {
         let tasks = state.withLock { $0.running.filter { matches($0.key) }.map(\.value.task) }
         for task in tasks { task.cancel() }
         for task in tasks { await task.value }
+        return true
     }
 
     private func fetch(_ part: PartRequest) async {
@@ -119,11 +151,6 @@ final class OpenAppTransfer: PartTransfer {
     }
 
     private func report(_ event: PartEvent) {
-        let follower = state.withLock { state in
-            switch event {
-            case .progress(let id, _), .waiting(let id, _), .arrived(let id), .failed(let id, _): state.followers[id.model]
-            }
-        }
-        follower?(event)
+        state.withLock { $0.followers[event.part.model] }?(event)
     }
 }

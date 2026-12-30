@@ -1,0 +1,176 @@
+import AVCore
+@testable import AVModels
+import Foundation
+import Synchronization
+import Testing
+
+/// The session of the system itself, on this Mac and with a server on this Mac. What iOS does with
+/// an app that is suspended, killed or swiped away can only be seen on a device.
+@Suite(.serialized, .timeLimit(.minutes(1))) struct BackgroundTransferTests {
+    private static let body = Rig.bytes(300_000, seed: 5)
+
+    private final class Bench: Sendable {
+        let server = LoopbackServer()
+        let folder = scratchFolder.appendingPathComponent("AVModelsTests-\(UUID().uuidString)")
+        let identifier = "com.avanevis.tests.\(UUID().uuidString)"
+        let events = Mutex<[PartEvent]>([])
+        let generation = UUID()
+
+        init() async throws {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try await server.start()
+            server.serve(BackgroundTransferTests.body, at: "/file")
+        }
+        deinit { try? FileManager.default.removeItem(at: folder) }
+
+        func transfer(ports: [Int] = []) -> BackgroundTransfer {
+            let policy = DownloadPolicy(scheme: "http", hosts: ["127.0.0.1"], ports: Set(ports + [Int(server.port)]))
+            let transfer = BackgroundTransfer(identifier: identifier, policy: policy, patience: .milliseconds(500)) { [folder] id in
+                FileState.of(folder).kind == .folder ? folder.appendingPathComponent(id.fileName) : nil
+            }
+            transfer.follow(Rig.id) { [weak self] event in self?.events.withLock { $0.append(event) } }
+            return transfer
+        }
+
+        func request(_ offset: Int64, _ length: Int64 = 100_000, cellular: Bool = true) -> PartRequest {
+            let id = PartID(generation: generation, model: Rig.id, file: "f", offset: offset)
+            return PartRequest(
+                id: id, url: server.origin.appendingPathComponent("file"), length: length, total: 300_000,
+                allowsCellular: cellular, place: folder.appendingPathComponent(id.fileName)
+            )
+        }
+
+        var endings: [PartEvent] {
+            events.withLock { $0.filter { if case .progress = $0 { false } else if case .waiting = $0 { false } else { true } } }
+        }
+        func waitForEndings(_ count: Int) async -> [PartEvent] {
+            _ = await eventually { self.endings.count >= count }
+            return endings
+        }
+    }
+
+    @Test func partsArriveAtTheirPlaces() async throws {
+        let bench = try await Bench()
+        let transfer = bench.transfer()
+        defer { transfer.shutDown() }
+        #expect(await transfer.tasks().isEmpty)
+        #expect(bench.server.connectionCount == 0)
+        let parts = [bench.request(0), bench.request(100_000), bench.request(200_000)]
+        for part in parts { transfer.start(part) }
+        #expect(Set(await bench.waitForEndings(3)) == Set(parts.map { .arrived($0.id) }))
+        for part in parts {
+            let start = Int(part.id.offset)
+            #expect(try Data(contentsOf: part.place) == Self.body[start..<start + 100_000])
+        }
+        #expect(Set(bench.server.requests.map(\.range)) == ["bytes=0-99999", "bytes=100000-199999", "bytes=200000-299999"])
+        for request in bench.server.requests {
+            #expect(request.headers["user-agent"] == "AvaNevis" && request.headers["cookie"] == nil)
+            #expect(request.headers["accept-language"] == "*" && request.headers["accept-encoding"] == "identity")
+        }
+        #expect(await transfer.tasks().isEmpty)
+    }
+
+    @Test(arguments: [
+        (LoopbackServer.Behaviour.ignoreRange, TransferFailure.wholeFile), (.body(Data("<html>".utf8)), .wholeFile),
+        (.wrongRange, .unexpectedAnswer), (.wrongTotal, .unexpectedAnswer), (.status(403), .server(403)), (.status(404), .server(404)),
+    ]) func anyOtherAnswerIsThrownAway(behaviour: LoopbackServer.Behaviour, failure: TransferFailure) async throws {
+        let bench = try await Bench()
+        let transfer = bench.transfer()
+        defer { transfer.shutDown() }
+        bench.server.plan([behaviour], for: "/file")
+        let part = bench.request(100_000)
+        transfer.start(part)
+        #expect(await bench.waitForEndings(1) == [.failed(part.id, failure)])
+        #expect(FileState.of(part.place).kind == .nothing)
+    }
+
+    /// The system follows a redirect without asking. What comes from there has no place here.
+    @Test(arguments: [true, false]) func theLastAddressDecides(isAllowed: Bool) async throws {
+        let bench = try await Bench()
+        let other = LoopbackServer()
+        try await other.start()
+        other.serve(Self.body, at: "/blob")
+        bench.server.plan([.redirect("http://127.0.0.1:\(other.port)/blob")], for: "/file")
+        let transfer = bench.transfer(ports: isAllowed ? [Int(other.port)] : [])
+        defer { transfer.shutDown() }
+        let part = bench.request(100_000)
+        transfer.start(part)
+        #expect(await bench.waitForEndings(1) == [isAllowed ? .arrived(part.id) : .failed(part.id, .refusedAddress)])
+        #expect(FileState.of(part.place).kind == (isAllowed ? .file : .nothing))
+        #expect(other.requests.map(\.range) == ["bytes=100000-199999"])
+    }
+
+    @Test func endReturnsWhenNoTaskIsLeft() async throws {
+        let bench = try await Bench()
+        let transfer = bench.transfer()
+        defer { transfer.shutDown() }
+        bench.server.plan([.stall(after: 10), .stall(after: 10)], for: "/file")
+        let parts = [bench.request(0), bench.request(100_000, cellular: false)]
+        for part in parts { transfer.start(part) }
+        #expect(await transfer.tasks().count == 2)
+        // Also in a task that is cancelled itself.
+        let ending = Task {
+            while !Task.isCancelled { await Task.yield() }
+            return await transfer.end { $0.offset == 0 }
+        }
+        ending.cancel()
+        #expect(await ending.value)
+        #expect(await transfer.tasks().keys.map(\.offset) == [100_000])
+        #expect(await transfer.end { _ in true })
+        #expect(await transfer.tasks().isEmpty)
+    }
+
+    /// The run is over, so there is nowhere to put it.
+    @Test func whatNobodyWantsHasNoPlace() async throws {
+        let bench = try await Bench()
+        let transfer = bench.transfer()
+        defer { transfer.shutDown() }
+        try FileManager.default.removeItem(at: bench.folder)
+        let part = bench.request(0)
+        transfer.start(part)
+        #expect(await bench.waitForEndings(1) == [.failed(part.id, .cancelled)])
+        #expect(FileState.of(bench.folder).kind == .nothing)
+    }
+
+    @Test func whatHappenedUnseenIsToldWhenAsked() async throws {
+        let bench = try await Bench()
+        let transfer = bench.transfer()
+        defer { transfer.shutDown() }
+        transfer.unfollow(Rig.id)
+        bench.server.plan([.normal, .status(404), .stall(after: 1)], for: "/file")
+        let parts = [bench.request(0), bench.request(100_000), bench.request(200_000)]
+        for (index, part) in parts.enumerated() {
+            transfer.start(part)
+            #expect(await eventually { bench.server.requests.count == index + 1 })
+        }
+        let unknown = bench.request(50).id
+        let fates = await transfer.fates(of: Set(parts.map(\.id) + [unknown]))
+        #expect(fates == [parts[0].id: .arrived, parts[1].id: .failed(.server(404)), parts[2].id: .underWay])
+    }
+
+    /// A part that must not use cellular data is in a session that cannot.
+    @Test func eachChoiceHasASessionOfItsOwn() {
+        let names = BackgroundTransfer.identifiers("a.models")
+        #expect(names.wifiOnly != names.cellular)
+        for allowed in [false, true] {
+            let configuration = DownloadRules.backgroundConfiguration("a", allowsCellular: allowed)
+            #expect(configuration.identifier == "a" && !configuration.isDiscretionary)
+            #expect(configuration.httpCookieStorage == nil && configuration.urlCache == nil && configuration.urlCredentialStorage == nil)
+            #expect(!configuration.httpShouldSetCookies && configuration.httpCookieAcceptPolicy == .never)
+            #expect(configuration.allowsCellularAccess == allowed)
+            #expect(configuration.allowsExpensiveNetworkAccess == allowed && configuration.allowsConstrainedNetworkAccess == allowed)
+        }
+    }
+
+    @Test func onlySwipingTheAppAwayIsThePersonsDoing() {
+        func cancelled(_ reason: Int?) -> TransferFailure {
+            BackgroundTransfer.failure(URLError(.cancelled, userInfo: reason.map { [NSURLErrorBackgroundTaskCancelledReasonKey: $0] } ?? [:]))
+        }
+        #expect(cancelled(NSURLErrorCancelledReasonUserForceQuitApplication) == .userQuit)
+        #expect(cancelled(NSURLErrorCancelledReasonBackgroundUpdatesDisabled) == .connection("the connection was lost"))
+        #expect(cancelled(NSURLErrorCancelledReasonInsufficientSystemResources) == .connection("the connection was lost"))
+        #expect(cancelled(nil) == .cancelled)
+        #expect(BackgroundTransfer.failure(URLError(.timedOut)) == .connection("the connection was lost"))
+        #expect(BackgroundTransfer.failure(URLError(.cannotFindHost)) == .unreachable)
+    }
+}

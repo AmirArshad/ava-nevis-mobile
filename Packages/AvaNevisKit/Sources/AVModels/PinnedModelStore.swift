@@ -596,7 +596,7 @@ public actor PinnedModelStore: ModelSetupService {
     /// another source may be asked, and otherwise why the download ends.
     func step(after failure: TransferFailure, _ file: PinnedFile, of model: PinnedModel, mayTryAgain: Bool) throws -> NextStep {
         switch failure {
-        case .cancelled:
+        case .cancelled, .userQuit:
             throw CancellationError()
         case .wrongSize:
             throw SetupFailure.verification(file.path)

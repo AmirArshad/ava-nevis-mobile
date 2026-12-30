@@ -27,6 +27,8 @@ enum TransferFailure: Error, Hashable, Sendable {
     case tooManyRedirects
     case storageFull
     case write(Int32)
+    /// The person swiped the app away. Nothing goes on before they ask for it.
+    case userQuit
     case other(String)
 }
 
@@ -191,21 +193,7 @@ final class Transfer {
     /// Closes the partial file and gives the final outcome.
     func end(_ error: (any Error)?) -> TransferFailure? {
         var result = failure
-        if result == nil, let error {
-            if let error = error as? URLError {
-                if error.code == .cancelled {
-                    result = .cancelled
-                } else if DownloadRules.meansUnreachable(error.code) {
-                    result = .unreachable
-                } else if DownloadRules.isTransient(error.code) {
-                    result = .connection("the connection was lost")
-                } else {
-                    result = .other("network error \(error.errorCode)")
-                }
-            } else {
-                result = .other("network error")
-            }
-        }
+        if result == nil, let error { result = DownloadRules.failure(error) }
         // The server said it was done, and it was not the whole file.
         // A part that stops early is only a part to go on with.
         if result == nil, position != size { result = piece == nil ? .wrongSize : .connection("the connection was lost") }

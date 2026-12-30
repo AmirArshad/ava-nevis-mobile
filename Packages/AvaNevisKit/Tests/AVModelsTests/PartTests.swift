@@ -39,13 +39,14 @@ final class FakeTransfer: PartTransfer {
             $0.tasks[part.id] = 0
         }
     }
-    func end(_ matches: @escaping @Sendable (PartID) -> Bool) async {
+    func end(_ matches: @escaping @Sendable (PartID) -> Bool) async -> Bool {
         let run = readRun()
         state.withLock { state in
             let old = state.tasks.keys.filter(matches)
             if !old.isEmpty { state.ended.append(run) }
             for id in old { state.tasks[id] = nil }
         }
+        return true
     }
 
     func report(_ event: PartEvent, for model: ModelID = Rig.id) { state.withLock { $0.followers[model] }?(event) }

@@ -90,17 +90,30 @@ enum DownloadRules {
         [.cannotConnectToHost, .cannotFindHost, .dnsLookupFailed].contains(code)
     }
 
-    /// A foreground session that keeps nothing: no cookies, cache or credentials.
-    ///
-    /// Transfers stop when the app is suspended. A background `URLSession` would
-    /// let the system carry on, at times it chooses. It would need download
-    /// tasks in place of data tasks (the system hands over a finished file, so
-    /// the partial file is the system's and not ours), a fixed session identifier
-    /// reconnected at launch, and wait states taken from elsewhere because
-    /// `waitsForConnectivity` is ignored there. It must stay visible and
-    /// cancellable in the app, and pass the same verification.
+    static func failure(_ error: any Error) -> TransferFailure {
+        guard let error = error as? URLError else { return .other("network error") }
+        if error.code == .cancelled { return .cancelled }
+        if meansUnreachable(error.code) { return .unreachable }
+        return isTransient(error.code) ? .connection("the connection was lost") : .other("network error \(error.errorCode)")
+    }
+
+    /// A foreground session: transfers stop when the app is suspended, and every
+    /// redirect can be refused before it is followed.
     static func configuration(allowsCellular: Bool) -> URLSessionConfiguration {
-        let configuration = URLSessionConfiguration.ephemeral
+        restrict(.ephemeral, allowsCellular: allowsCellular)
+    }
+
+    /// A session of the system, which goes on without the app. See `BackgroundTransfer`.
+    static func backgroundConfiguration(_ identifier: String, allowsCellular: Bool) -> URLSessionConfiguration {
+        let configuration = restrict(.background(withIdentifier: identifier), allowsCellular: allowsCellular)
+        // The person asked for it now.
+        configuration.isDiscretionary = false
+        configuration.sessionSendsLaunchEvents = true
+        return configuration
+    }
+
+    /// Keeps nothing: no cookies, cache or credentials.
+    private static func restrict(_ configuration: URLSessionConfiguration, allowsCellular: Bool) -> URLSessionConfiguration {
         configuration.httpCookieStorage = nil
         configuration.httpCookieAcceptPolicy = .never
         configuration.httpShouldSetCookies = false
