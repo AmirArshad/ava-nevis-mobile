@@ -111,11 +111,12 @@ final class FileDownloader: Sendable {
         let task = session.dataTask(with: request)
         let failure: TransferFailure? = await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
-                delegate.begin(transfer, taskIdentifier: task.taskIdentifier) { continuation.resume(returning: $0) }
+                let wasCancelled = delegate.begin(transfer, taskIdentifier: task.taskIdentifier) { continuation.resume(returning: $0) }
+                if wasCancelled { task.cancel() }
                 task.resume()
             }
         } onCancel: {
-            task.cancel()
+            delegate.cancel(task)
         }
         if let failure { throw failure }
     }
@@ -230,6 +231,7 @@ final class SessionDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendab
     // `begin` and `networkChanged` come from elsewhere.
     private let lock = NSLock()
     private var active: (identifier: Int, transfer: Transfer, finish: @Sendable (TransferFailure?) -> Void)?
+    private var cancelledEarly: Int?
     private var network: NetworkFacts?
     private var isWaiting = false
 
@@ -245,11 +247,25 @@ final class SessionDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendab
         self.onWaiting = onWaiting
     }
 
-    func begin(_ transfer: Transfer, taskIdentifier: Int, finish: @escaping @Sendable (TransferFailure?) -> Void) {
+    /// Returns whether the task was to be cancelled before this. The caller does it then.
+    @discardableResult
+    func begin(_ transfer: Transfer, taskIdentifier: Int, finish: @escaping @Sendable (TransferFailure?) -> Void) -> Bool {
         lock.withLock {
             active = (taskIdentifier, transfer, finish)
             isWaiting = false
+            return cancelledEarly == taskIdentifier
         }
+    }
+
+    /// Cancelled before `begin`, a task could end while nobody listens, and its attempt would wait
+    /// for ever. So that is only noted here.
+    func cancel(_ task: URLSessionTask) {
+        let hasBegun = lock.withLock {
+            if active?.identifier == task.taskIdentifier { return true }
+            cancelledEarly = task.taskIdentifier
+            return false
+        }
+        if hasBegun { task.cancel() }
     }
 
     func networkChanged(_ facts: NetworkFacts) {

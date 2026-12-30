@@ -32,6 +32,22 @@ import Testing
         }
     }
 
+    @Test func aCancelBeforeAnybodyListensIsKeptForTheAttempt() throws {
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        let url = try #require(URL(string: "https://huggingface.co/a"))
+        // Never started, so nothing connects.
+        let (task, other) = (session.dataTask(with: url), session.dataTask(with: url))
+        let transfer = Transfer(partial: temporaryFile(), offset: 0, size: 1, onProgress: { _ in })
+        let delegate = delegate()
+        delegate.cancel(task)
+        #expect(task.state == .suspended, "Its end would be told to nobody.")
+        #expect(!delegate.begin(transfer, taskIdentifier: other.taskIdentifier) { _ in })
+        #expect(delegate.begin(transfer, taskIdentifier: task.taskIdentifier) { _ in })
+        delegate.cancel(task)
+        #expect(task.state != .suspended)
+    }
+
     @Test func anAttemptThatIsCancelledBeforeItStartsEnds() async throws {
         let rig = try await Rig()
         let file = temporaryFile()
