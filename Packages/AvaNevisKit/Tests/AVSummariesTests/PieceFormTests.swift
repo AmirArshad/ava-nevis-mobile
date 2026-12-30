@@ -182,9 +182,9 @@ import Testing
         #expect(more["call_details"]?.map(\.title) == ["Ticket", "Hives"])
     }
 
-    private func check(_ format: SummaryFormat, _ lines: [(String, String)], _ key: String, _ entries: [PieceDraft.Entry]) throws -> [SummaryItem] {
+    private func check(_ format: SummaryFormat, _ lines: [(String, String)], _ key: String, _ entries: [PieceDraft.Entry], language: String = "en") throws -> [SummaryItem] {
         let passages = lines.enumerated().map { Passage(start: Double($0) * 10, end: Double($0) * 10 + 9, speaker: $1.0, text: $1.1) }
-        let check = DraftCheck(format: format, quoteMatch: 0.6, passages: passages, language: "en")
+        let check = DraftCheck(format: format, quoteMatch: 0.6, passages: passages, language: language)
         return try #require(check.check(PieceDraft(overview: "They talk.", entries: [key: entries]), of: Piece(passages: passages))).items[key] ?? []
     }
 
@@ -196,12 +196,47 @@ import Testing
         #expect(try check(.meeting, lines, "action_items", [.init(quote: "I will call them today", text: "Call them.")]).count == 1)
     }
 
-    @Test func aStepCanBeAskedForWhenSomebodyReplies() throws {
-        let asked = PieceDraft.Entry(quote: "could you start with ten things?", text: "Start with ten things.")
-        for (format, key) in [(SummaryFormat.brainstorm, "next_experiments"), (.other, "next_steps")] {
-            #expect(try check(format, [("Hanna", "Ines, could you start with ten things?"), ("Ines", "Yes, in November.")], key, [asked]).count == 1)
-            #expect(try check(format, [("Ines", "It is late."), ("Hanna", "Ines, could you start with ten things?")], key, [asked]).isEmpty)
+    /// "When can we test?" is no step, whatever follows. With the reply in the quote it can be one, also at the very end.
+    @Test func aStepOrAnAnswerCanHaveItsQuestionInTheQuote() throws {
+        let lines = [("Ana", "It is late."), ("Ben", "Could you send it? Yes, tomorrow.")]
+        let both = PieceDraft.Entry(quote: "Could you send it? Yes, tomorrow.", title: "Could you send it?", text: "Send it.")
+        #expect(try check(.other, lines, "next_steps", [both]).count == 1)
+        #expect(try check(.interview, lines, "key_qa", [both]).count == 1)
+        #expect(try check(.other, lines, "next_steps", [.init(quote: "Could you send it?", text: "Send it.")]).isEmpty)
+    }
+
+    /// The same two words in another sentence, before or after.
+    @Test(arguments: ["We approved the budget. The budget for May?", "And the budget? We approved the budget."])
+    func aQuestionBesideADecisionDoesNotCount(_ line: String) throws {
+        #expect(try check(.other, [("Ana", line)], "outcomes_and_takeaways", [.init(quote: "We approved the budget", text: "The budget is approved.")]).count == 1)
+    }
+
+    @Test func aQuoteStandsWhereItWasSaid() throws {
+        let lines = [("Hanna", "Ines, could you start with ten things?"), ("Ines", "Yes. I will collect ten things from friends.")]
+        let entry = PieceDraft.Entry(quote: "Ines: Yes. I will collect ten things from friends.", text: "Collect ten things.")
+        #expect(try check(.brainstorm, lines, "next_experiments", [entry]).map(\.times) == [[10]])
+    }
+
+    /// Swift takes the Greek question mark for a semicolon.
+    @Test func aSemicolonAsksInGreekOnly() throws {
+        let entry = PieceDraft.Entry(quote: "We approved the budget", text: "The budget is approved.")
+        for (mark, language, count) in [(";", "en", 1), (";", "el", 0), ("\u{37E}", "en", 0)] {
+            #expect(try check(.other, [("Ana", "We approved the budget\(mark) work starts Monday.")], "outcomes_and_takeaways", [entry], language: language).count == count)
         }
+    }
+
+    @Test func aNumberKeepsItsPoint() throws {
+        func details(_ line: String, _ text: String) throws -> Int {
+            try check(.call, [("Ana", line)], "call_details", [.init(quote: line, title: "Dose", text: text)]).count
+        }
+        #expect(try details("The dose is 3.5 mg", "35 mg") == 0 && details("The dose is 35 mg", "3.5 mg") == 0)
+        #expect(try details("The dose is 3.5 mg", "3.5 mg") == 1 && details("The price is 1250 euros", "1,250 euros") == 1)
+    }
+
+    @Test func aNameIsNotPutTogetherFromTwo() throws {
+        let line = "We used Google Docs and Microsoft Teams"
+        let names = ["Google Teams", "Microsoft Teams"].map { PieceDraft.Entry(quote: line, title: $0, text: "A tool.") }
+        #expect(try names.flatMap { try check(.video, [("Ana", line)], "references_mentioned", [$0]) }.map(\.title) == ["Microsoft Teams"])
     }
 
     @Test func aQuotationIsAWholeSentenceOfTheTranscript() throws {

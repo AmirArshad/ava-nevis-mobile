@@ -12,8 +12,6 @@ struct DraftCheck {
         var items: [String: [SummaryItem]] = [:]
     }
 
-    private static let questionMarks: Set<Character> = ["?", "？", "؟", "\u{37E}"]
-
     private let form: PieceForm
     let quoteMatch: Double
     /// The transcript was written with question marks. Without any, a question cannot be told.
@@ -26,14 +24,14 @@ struct DraftCheck {
         form = PieceForm(format)
         self.quoteMatch = quoteMatch
         self.language = language
-        hasQuestionMarks = passages.contains { Self.asks($0.text) }
+        hasQuestionMarks = passages.contains { QuestionMark.isIn($0.text, language) }
     }
 
-    private static func asks(_ text: String) -> Bool { text.contains(where: questionMarks.contains) }
+    private func asks(_ text: String) -> Bool { QuestionMark.isIn(text, language) }
 
     /// `nil` when nothing usable is left.
     func check(_ draft: PieceDraft, of piece: Piece) -> Checked? {
-        let finder = QuoteFinder(piece)
+        let finder = QuoteFinder(piece, language: language)
         let source = piece.passages.map { "\($0.speaker ?? "") \($0.text)" }.joined(separator: " ")
         let words = Set(Words.of(source)), numbers = Numbers(in: source, language: language), runs = Self.runs(source)
 
@@ -55,7 +53,7 @@ struct DraftCheck {
                 guard !text.isEmpty, let place = found, place.share >= quoteMatch,
                       list.kind == .detail ? isExact(text, words, numbers, runs) && numbers.cover(title ?? "") : numbers.cover("\(title ?? ""). \(text)"),
                       isRight(list.kind, draft, place, finder),
-                      list.kind != .name || Words.of(title ?? "").allSatisfy(words.contains),
+                      list.kind != .name || finder.says(title ?? ""),
                       // One sentence can have two amounts in it.
                       quoted.insert(Words.of(draft.quote)).inserted || list.kind == .detail,
                       said.insert(Words.of((list.kind == .detail ? title ?? "" : "") + " " + text)).inserted
@@ -89,26 +87,28 @@ struct DraftCheck {
     private func isRight(_ kind: PieceForm.Kind, _ draft: PieceDraft.Entry, _ place: QuoteFinder.Place, _ finder: QuoteFinder) -> Bool {
         /// Whether the sentences that the quote is from ask. A model can leave out the mark.
         let quoted = finder.match(draft.quote)?.sentences
-        let asks = Self.asks(draft.quote) || quoted.map { finder.sentences[$0].contains(where: Self.asks) } ?? false
-        /// Whether a statement stands right behind the question.
-        var isReplied: Bool { quoted.flatMap { finder.sentences.dropFirst($0.upperBound + 1).first }.map { !Self.asks($0) } ?? false }
+        let asks = asks(draft.quote) || quoted.map { finder.sentences[$0].contains(where: self.asks) } ?? false
+        /// Whether a statement stands right behind a question of the quote.
+        func isReplied(before end: Int) -> Bool {
+            quoted.map { $0.contains { $0 + 1 < end && self.asks(finder.sentences[$0]) && !self.asks(finder.sentences[$0 + 1]) } } ?? false
+        }
         switch kind {
         case .point, .quotation, .detail, .name: return true
         // A question settles nothing.
         case .decision: return !asks
-        // "Could you start?" "Yes." Without a reply nobody took it on.
-        case .step: return !asks || isReplied
+        // "Could you start? Yes, tomorrow."
+        case .step: return !asks || isReplied(before: (quoted?.upperBound ?? 0) + 1)
         case .answer:
             guard hasQuestionMarks, let quoted else { return true }
             // A model likes to quote the question here. Then something has to follow.
-            if asks { return isReplied }
-            return finder.sentences[max(0, quoted.lowerBound - Self.longestAnswer)..<quoted.lowerBound].contains(where: Self.asks)
+            if asks { return isReplied(before: finder.sentences.count) }
+            return finder.sentences[max(0, quoted.lowerBound - Self.longestAnswer)..<quoted.lowerBound].contains(where: self.asks)
         case .question:
             guard hasQuestionMarks else { return true }
             // General is as it was.
-            if form.format == .other { return Self.asks(finder.text(of: place)) }
+            if form.format == .other { return self.asks(finder.text(of: place)) }
             // Where answers have a list of their own, Apple's model told here what somebody had answered.
-            return asks && (Self.asks(draft.text) || !form.lists.contains { $0.kind == .answer })
+            return asks && (self.asks(draft.text) || !form.lists.contains { $0.kind == .answer })
         }
     }
 
@@ -118,7 +118,8 @@ struct DraftCheck {
     /// The number, day or name was said just so.
     private func isExact(_ value: String, _ words: Set<String>, _ numbers: Numbers, _ runs: [[String]]) -> Bool {
         guard !Self.saysNothing(value) else { return false }
-        if Self.isWhole(Words.of(value).joined(), in: runs) { return true }
+        // "3.5" is not 35. "1,250" is 1250, and the numbers know.
+        if Self.isWhole(Words.of(value).joined(), in: runs) { return !value.contains(/\d[.,:٫]\d/) || numbers.cover(value) }
         return Words.of(value).allSatisfy { word in
             if words.contains(word) || Self.isWhole(word, in: runs) { return true }
             // "Forty two" is written as 42, and "the fourteenth" as 14th. A code with letters is said as it is.
@@ -128,7 +129,8 @@ struct DraftCheck {
 
     /// The words between two commas or other marks. A long number can be said digit by digit: "7 7 4 0 1 9 2".
     private static func runs(_ text: String) -> [[String]] {
-        text.split { ",;:!?؟،\n".contains($0) }.flatMap { $0.split(separator: ". ") }.map { Words.of(String($0)) }
+        text.replacing(/(\d)[.٫–](\d)/) { "\($0.output.1),\($0.output.2)" }
+            .split { ",;:!?؟،\n".contains($0) }.flatMap { $0.split(separator: ". ") }.map { Words.of(String($0)) }
     }
 
     /// Whether neighbouring words are together exactly this, and no digits before or after belong to it.

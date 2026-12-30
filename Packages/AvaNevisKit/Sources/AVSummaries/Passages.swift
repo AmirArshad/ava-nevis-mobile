@@ -138,6 +138,13 @@ struct Piece: Hashable, Sendable {
     }
 }
 
+enum QuestionMark {
+    /// By its number: for Swift the Greek one is the same character as a semicolon. In Greek a semicolon asks too.
+    static func isIn(_ text: String, _ language: String) -> Bool {
+        text.unicodeScalars.contains { ["?", "？", "؟", "\u{37E}"].contains($0) || $0 == ";" && Locale.Language(identifier: language).languageCode == .greek }
+    }
+}
+
 /// Finds the words a model quotes in the piece it was given.
 struct QuoteFinder {
     private let passages: [Passage]
@@ -147,17 +154,17 @@ struct QuoteFinder {
     /// In their order. One can go on in the next passage, but not with another speaker.
     let sentences: [String]
 
-    init(_ piece: Piece) {
+    init(_ piece: Piece, language: String) {
         passages = piece.passages
         var words: [(word: String, passage: Int, sentence: Int)] = [], sentences: [String] = []
         var isOver = true, speaker: String?
         for (index, passage) in passages.enumerated() {
             if passage.speaker != speaker { isOver = true }
             speaker = passage.speaker
-            for part in Self.parts(passage.text) {
+            for part in Self.parts(passage.text, language) {
                 if isOver { sentences.append(part) } else { sentences[sentences.count - 1] += " " + part }
                 words += Words.of(part).map { ($0, index, sentences.count - 1) }
-                isOver = part.last.map(Self.isEnd) ?? false
+                isOver = part.last.map { Self.isEnd($0, language) } ?? false
             }
         }
         (self.words, self.sentences) = (words, sentences)
@@ -165,12 +172,12 @@ struct QuoteFinder {
     }
 
     /// Cut after each mark that ends a sentence. The full stop in "3.5" does not.
-    private static func parts(_ text: String) -> [String] {
+    private static func parts(_ text: String, _ language: String) -> [String] {
         var parts: [String] = [], part = ""
         for (index, character) in zip(text.indices, text) {
             part.append(character)
             let next = text.index(after: index)
-            if isEnd(character), next == text.endIndex || text[next].isWhitespace || "。！？".contains(character) {
+            if isEnd(character, language), next == text.endIndex || text[next].isWhitespace || "。！？".contains(character) {
                 parts.append(part)
                 part = ""
             }
@@ -178,7 +185,9 @@ struct QuoteFinder {
         return (parts + [part]).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
     }
 
-    private static func isEnd(_ character: Character) -> Bool { ".!?…؟۔。！？\u{37E}".contains(character) }
+    private static func isEnd(_ character: Character, _ language: String) -> Bool {
+        ".!…۔。！".contains(character) || QuestionMark.isIn(String(character), language)
+    }
 
     struct Place: Hashable {
         /// Of the best place, 0...1.
@@ -198,17 +207,21 @@ struct QuoteFinder {
         let hits = pairs.enumerated().filter { wanted.contains($0.element.pair) }
         let window = words.count * 3 / 2 + 2
         var best: (place: Place, sentences: ClosedRange<Int>)?
+        var shortest = 0
         for (number, hit) in hits.enumerated() {
             var found: Set<String> = []
-            var last = hit.element
+            var last = hit
             for next in hits[number...] {
                 guard next.offset - hit.offset < window else { break }
-                found.insert(next.element.pair)
-                last = next.element
+                // The same two words again belong to another sentence.
+                if found.insert(next.element.pair).inserted { last = next }
             }
             let share = Double(found.count) / Double(wanted.count)
-            if share > best?.place.share ?? 0 {
-                best = (Place(share: share, first: hit.element.passage, last: last.passage), hit.element.sentence...last.sentence)
+            let length = last.offset - hit.offset
+            // Of two places with as much of the quote, the one where it stands closer together.
+            if share > best?.place.share ?? 0 || share == best?.place.share && length < shortest {
+                best = (Place(share: share, first: hit.element.passage, last: last.element.passage), hit.element.sentence...last.element.sentence)
+                shortest = length
             }
         }
         return best
@@ -247,6 +260,12 @@ struct QuoteFinder {
     func speaker(of place: Place) -> String? {
         let speakers = Set(passages[place.first...place.last].map(\.speaker))
         return speakers.count == 1 ? speakers.first! : nil
+    }
+
+    /// These words one after the other. Nothing is said too.
+    func says(_ text: String) -> Bool {
+        let wanted = Words.of(text)
+        return wanted.isEmpty || words.indices.contains { words[$0...].prefix(wanted.count).elementsEqual(wanted) { $0.word == $1 } }
     }
 
     /// Where a name of one word was said first.
