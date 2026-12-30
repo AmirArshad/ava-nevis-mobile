@@ -202,7 +202,7 @@ actor ScriptedEngine: TranscriptionEngine {
     nonisolated let id: EngineID
     nonisolated let label: String
     nonisolated let hasWordTimings = true
-    nonisolated let hearsEvenedSound = false
+    nonisolated let hearsEvenedSound: Bool
 
     let log: EventLog
     let gate: HeavyWorkGate
@@ -225,6 +225,8 @@ actor ScriptedEngine: TranscriptionEngine {
     /// How far from its true time a word is heard, in a window with this offset.
     var timing: (@Sendable (SpokenWord, _ offset: Double) -> Double)?
     private(set) var offsets: [Double] = []
+    /// Only for a short recording: `sounds` then has all of it.
+    var keepsSounds = false
     /// What it was given to hear, by the offset of the window.
     private(set) var sounds: [Double: [Float]] = [:]
     /// What was returned, by the offset of the window.
@@ -233,8 +235,9 @@ actor ScriptedEngine: TranscriptionEngine {
     private let ready = Broadcaster<Void>()
     private var hung: [UnsafeContinuation<Void, Never>] = []
 
-    init(_ id: EngineID = .parakeetV3, words: [SpokenWord] = [], log: EventLog = EventLog(), gate: HeavyWorkGate) {
+    init(_ id: EngineID = .parakeetV3, words: [SpokenWord] = [], log: EventLog = EventLog(), gate: HeavyWorkGate, hearsEvenedSound: Bool = false) {
         self.id = id
+        self.hearsEvenedSound = hearsEvenedSound
         label = id.rawValue
         self.words = words
         self.log = log
@@ -299,7 +302,7 @@ actor ScriptedEngine: TranscriptionEngine {
         let call = calls
         calls += 1
         offsets.append(window.offset)
-        sounds[window.offset] = window.samples
+        if keepsSounds { sounds[window.offset] = window.samples }
         log.add("window \(id) gate:\(await gate.holder ?? "free")")
         await beforeWindow?(call)
         switch failsAlways ? .fail : behaviours[call] {
@@ -441,10 +444,11 @@ final class World: @unchecked Sendable {
         policy: TranscriptionActivityPolicy = .pauseWhenInactive,
         parakeet: ParakeetEngine? = nil,
         scriptsModel: Bool = true,
+        hearsEvenedSound: Bool = false,
         prepare: @Sendable (isolated ScriptedEngine) -> Void = { _ in }
     ) async -> TranscriptionQueue {
         gate = HeavyWorkGate()
-        let engine = ScriptedEngine(words: words, log: log, gate: gate)
+        let engine = ScriptedEngine(words: words, log: log, gate: gate, hearsEvenedSound: hearsEvenedSound)
         let other = ScriptedEngine(.appleSpeech, words: words, log: log, gate: gate)
         self.engine = engine
         self.other = other

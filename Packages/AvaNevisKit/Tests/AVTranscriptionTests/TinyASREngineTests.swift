@@ -248,6 +248,7 @@ import Testing
         await setup.set(.ready, Self.persian)
         let model = Model(["fa"], [TinyASRWord(text: "سلام", start: 1.5, end: 2)])
         let other = ScriptedEngine(words: world.words, gate: world.gate)
+        await other.configure { $0.keepsSounds = true }
         let queue = TranscriptionQueue(
             library: world.library, decoder: world.decoder, gate: world.gate, directories: world.directories, environment: World.environment,
             registrations: [.init(id: .tinyASR) { TinyASREngine(setup: setup) { _, _ in model } }, .init(id: .parakeetV3) { other }]

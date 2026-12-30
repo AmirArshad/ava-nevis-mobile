@@ -259,7 +259,7 @@ import Testing
         try await world.add()
         let setup = FakeSetup(variant: ParakeetEncoder.corrected.rawValue)
         await setup.finish(URL(fileURLWithPath: "/nowhere"))
-        let queue = await world.launch(parakeet: ParakeetEngine(setup: setup, encoder: .corrected))
+        let queue = await world.launch(parakeet: ParakeetEngine(setup: setup, encoder: .corrected)) { $0.keepsSounds = true }
         try await queue.enqueue(World.id, request: World.request)
         try await queue.wait(for: .completed)
         // A steady tone of 0.24 with pauses, raised to the level aimed at.
