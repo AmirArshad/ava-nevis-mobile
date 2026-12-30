@@ -23,9 +23,9 @@ import Testing
         }
         deinit { try? FileManager.default.removeItem(at: folder) }
 
-        func transfer(ports: [Int] = []) -> BackgroundTransfer {
+        func transfer(ports: [Int] = [], patience: Duration = .milliseconds(500)) -> BackgroundTransfer {
             let policy = DownloadPolicy(scheme: "http", hosts: ["127.0.0.1"], ports: Set(ports + [Int(server.port)]))
-            let transfer = BackgroundTransfer(identifier: identifier, policy: policy, patience: .milliseconds(500)) { [folder] id in
+            let transfer = BackgroundTransfer(identifier: identifier, policy: policy, patience: patience) { [folder] id in
                 FileState.of(folder).kind == .folder ? folder.appendingPathComponent(id.fileName) : nil
             }
             transfer.follow(Rig.id) { [weak self] event in self?.events.withLock { $0.append(event) } }
@@ -146,6 +146,83 @@ import Testing
         let unknown = bench.request(50).id
         let fates = await transfer.fates(of: Set(parts.map(\.id) + [unknown]), owed: Set(parts.map(\.id)))
         #expect(fates == [parts[0].id: .arrived, parts[1].id: .failed(.server(404)), parts[2].id: .underWay])
+    }
+
+    // MARK: When the system has told everything
+
+    /// Only the system's word ends the wait, however long it takes, or the end of the time.
+    @Test func theWaitEndsWithTheWordOfTheSystem() async throws {
+        let bench = try await Bench()
+        let transfer = bench.transfer(patience: .milliseconds(1))
+        defer { transfer.shutDown() }
+        let isBack = Mutex(false)
+        let waiting = Task {
+            let isTold = await transfer.delivered("a")
+            isBack.withLock { $0 = true }
+            return isTold
+        }
+        try await Task.sleep(for: .milliseconds(60))
+        transfer.toldAll("b")
+        try await Task.sleep(for: .milliseconds(60))
+        #expect(!isBack.withLock { $0 })
+        transfer.toldAll("a")
+        #expect(await waiting.value)
+
+        let late = Task { await transfer.delivered("a") }
+        late.cancel()
+        #expect(await !late.value)
+    }
+
+    /// It can come a moment before anybody waits, but not from long ago.
+    @Test(arguments: [true, false]) func aWordThatCameJustBeforeCounts(isRecent: Bool) async throws {
+        let bench = try await Bench()
+        let transfer = bench.transfer(patience: isRecent ? .seconds(30) : .milliseconds(1))
+        defer { transfer.shutDown() }
+        transfer.toldAll("a")
+        try await Task.sleep(for: .milliseconds(5))
+        let waiting = Task { await transfer.delivered("a") }
+        waiting.cancel()
+        #expect(await waiting.value == isRecent)
+    }
+
+    /// The word about a batch whose time was over does not stand for the next batch.
+    @Test(arguments: [true, false]) func aLateWordIsNotForTheNextBatch(isWaiting: Bool) async throws {
+        let bench = try await Bench()
+        let transfer = bench.transfer(patience: .seconds(30))
+        defer { transfer.shutDown() }
+        let first = Task { await transfer.delivered("a") }
+        first.cancel()
+        #expect(await !first.value)
+        if !isWaiting { transfer.toldAll("a") }
+        let isBack = Mutex(false)
+        let next = Task {
+            let isTold = await transfer.delivered("a")
+            isBack.withLock { $0 = true }
+            return isTold
+        }
+        if isWaiting { transfer.toldAll("a") }
+        try await Task.sleep(for: .milliseconds(60))
+        #expect(!isBack.withLock { $0 })
+        transfer.toldAll("a")
+        #expect(await next.value)
+    }
+
+    /// The system may say it once for both.
+    @Test func oneWordForTwoBatchesIsEnoughAfterAWhile() async throws {
+        let bench = try await Bench()
+        let transfer = bench.transfer(patience: .milliseconds(100))
+        defer { transfer.shutDown() }
+        let first = Task { await transfer.delivered("a") }
+        first.cancel()
+        _ = await first.value
+        let hasBegun = Mutex(false)
+        let next = Task {
+            hasBegun.withLock { $0 = true }
+            return await transfer.delivered("a")
+        }
+        #expect(await eventually { hasBegun.withLock { $0 } })
+        transfer.toldAll("a")
+        #expect(await next.value)
     }
 
     /// The whole way of a download, with the sessions of the system in it.

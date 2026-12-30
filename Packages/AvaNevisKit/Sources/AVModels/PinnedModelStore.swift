@@ -43,6 +43,8 @@ public actor PinnedModelStore: ModelSetupService {
     /// See `setAppLeft`.
     var isLeft = false
     var lastAppChange = 0
+    /// Who waits until the system has told everything.
+    var deliveryWaits: Set<Task<Bool, Never>> = []
     private(set) var operations: [ModelID: Operation] = [:]
     /// Models whose last check or removal failed. Counts while that failure is
     /// the state shown.

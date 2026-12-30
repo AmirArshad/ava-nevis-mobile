@@ -541,7 +541,12 @@ extension PinnedModelStore {
     /// Cancel it when the time is over. Before the first unlock after a restart nothing can be read,
     /// and then nothing is done.
     public func takeDeliveries(of session: String) async {
-        await transfer.delivered(session)
+        let wait = Task { await transfer.delivered(session) }
+        deliveryWaits.insert(wait)
+        if isOnScreen { wait.cancel() }
+        _ = await withTaskCancellationHandler { await wait.value } onCancel: { wait.cancel() }
+        deliveryWaits.remove(wait)
+        guard !Task.isCancelled else { return }
         if operations.isEmpty { await endUnwantedTasks() }
         for model in catalogue.models {
             guard !Task.isCancelled else { return }
@@ -617,12 +622,16 @@ extension PinnedModelStore {
     public func setAppLeft(_ left: Bool, order: Int) async {
         guard order > lastAppChange else { return }
         (lastAppChange, isLeft) = (order, left)
+        // Nobody suspends the app now, so what the system has not told yet can come later.
+        if !left { for wait in deliveryWaits { wait.cancel() } }
         guard isHandingOver else { return }
         for id in smallFetches { attempts[id]?.cancel() }
         for (id, operation) in operations where operation.kind == .install { await waitUntilIdle(id) }
     }
 
     var isHandingOver: Bool { isLeft && transfer.outlivesApp }
+    /// Known only once the app has said so: after a start in the background nobody has.
+    private var isOnScreen: Bool { lastAppChange > 0 && !isLeft }
 
     /// Until the operation waits for news or has ended, or the caller is cancelled.
     private func waitUntilIdle(_ model: ModelID) async {

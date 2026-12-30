@@ -168,6 +168,23 @@ import Testing
         #expect(killed.committed == 700_000 && system.started.count == 7)
     }
 
+    /// Back on screen the app does not wait for the system to tell the rest.
+    @Test(arguments: [true, false]) func onScreenNobodyWaitsForTheRest(isThereFirst: Bool) async throws {
+        let killed = try await killed()
+        let system = FakeTransfer(limit: 8, outlivesApp: true, tasks: [killed.ids[7]], fates: try killed.arrive(0..<7))
+        system.state.withLock { $0.tellsAll = false }
+        let store = try killed.store(system)
+        if isThereFirst { await store.setAppLeft(false, order: 1) }
+        let taking = Task { await store.takeDeliveries(of: "s") }
+        #expect(await eventually { system.state.withLock { $0.delivered } == ["s"] })
+        if !isThereFirst {
+            #expect(killed.committed == 0)
+            await store.setAppLeft(false, order: 1)
+        }
+        await taking.value
+        #expect(killed.committed == 700_000)
+    }
+
     @Test func aFileThatIsWholeIsHashedAndTheRestWaitsForTheOpening() async throws {
         let killed = try await killed()
         let system = FakeTransfer(limit: 8, outlivesApp: true, fates: try killed.arrive(0..<8))

@@ -66,14 +66,16 @@ protocol PartTransfer: Sendable {
     /// that is not in the answer is one that nothing is known of.
     func fates(of parts: Set<PartID>, owed: Set<PartID>) async -> [PartID: PartFate]
 
-    /// Returns when the system has told everything about a session it started the app for.
-    func delivered(_ session: String) async
+    /// Returns when the system has told everything about a session it started the app for, however
+    /// long that takes. `false`: it was cancelled before, and there may be more.
+    @discardableResult
+    func delivered(_ session: String) async -> Bool
 }
 
 extension PartTransfer {
     var outlivesApp: Bool { false }
     func fates(of parts: Set<PartID>, owed: Set<PartID>) async -> [PartID: PartFate] { [:] }
-    func delivered(_ session: String) async {}
+    func delivered(_ session: String) async -> Bool { true }
 }
 
 /// Parts through today's session: only while the app is open, and every redirect is checked before a

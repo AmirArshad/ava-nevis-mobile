@@ -27,6 +27,16 @@ final class BackgroundTransfer: NSObject, PartTransfer, URLSessionDownloadDelega
         var task: Int
     }
 
+    /// The system's word that it has told everything about a session. It does not say about which
+    /// batch, and it can come before anybody waits for it.
+    private struct Telling {
+        var told: ContinuousClock.Instant?
+        /// A wait ended without it. So the next one may still be about that batch.
+        var isOverdue = false
+        /// When such a late one came. It counts for the next batch too if no other one follows.
+        var late: ContinuousClock.Instant?
+    }
+
     private struct State {
         var followers: [ModelID: @Sendable (PartEvent) -> Void] = [:]
         /// The task that was started last for a part, in this run of the app. News of an older one is old.
@@ -37,8 +47,7 @@ final class BackgroundTransfer: NSObject, PartTransfer, URLSessionDownloadDelega
         /// Failures that nobody followed.
         var past: [PartID: TransferFailure] = [:]
         var lastTold: [PartID: ContinuousClock.Instant] = [:]
-        /// Sessions of which the system has told everything since this was last asked.
-        var toldAll: Set<String> = []
+        var tellings: [String: Telling] = [:]
         var network: NetworkFacts?
         var monitor: NWPathMonitor?
     }
@@ -192,10 +201,25 @@ final class BackgroundTransfer: NSObject, PartTransfer, URLSessionDownloadDelega
         }
     }
 
-    func delivered(_ session: String) async {
-        let deadline = ContinuousClock.now + patience * 3
-        while !Task.isCancelled, ContinuousClock.now < deadline {
-            if state.withLock({ $0.toldAll.remove(session) }) != nil { return }
+    func delivered(_ session: String) async -> Bool {
+        let oldest = ContinuousClock.now - patience
+        state.withLock { state in
+            // From long before, so about something else.
+            if let told = state.tellings[session]?.told, told < oldest { state.tellings[session]?.told = nil }
+            if let late = state.tellings[session]?.late, late < oldest { state.tellings[session]?.late = nil }
+        }
+        while true {
+            let isTold: Bool? = state.withLock { state in
+                let telling = state.tellings[session]
+                if telling?.told != nil || telling?.late.map({ ContinuousClock.now - $0 > patience }) == true {
+                    state.tellings[session] = nil
+                    return true
+                }
+                guard Task.isCancelled else { return nil }
+                state.tellings[session] = Telling(isOverdue: true)
+                return false
+            }
+            if let isTold { return isTold }
             await Self.pause()
         }
     }
@@ -282,8 +306,16 @@ final class BackgroundTransfer: NSObject, PartTransfer, URLSessionDownloadDelega
     }
 
     func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
-        guard let name = session.configuration.identifier else { return }
-        state.withLock { _ = $0.toldAll.insert(name) }
+        if let name = session.configuration.identifier { toldAll(name) }
+    }
+
+    func toldAll(_ session: String) {
+        state.withLock { state in
+            var telling = state.tellings[session] ?? Telling()
+            if telling.isOverdue { telling.late = .now } else { telling.told = .now }
+            telling.isOverdue = false
+            state.tellings[session] = telling
+        }
     }
 
     static func failure(_ error: any Error) -> TransferFailure {

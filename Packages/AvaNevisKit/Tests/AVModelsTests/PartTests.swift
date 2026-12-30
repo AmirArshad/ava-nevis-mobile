@@ -20,6 +20,8 @@ final class FakeTransfer: PartTransfer {
         /// What it answers about parts without a task.
         var fates: [PartID: PartFate] = [:]
         var delivered: [String] = []
+        /// Whether the system tells that it has told everything.
+        var tellsAll = true
         /// Runs before it answers about parts.
         var beforeFates: (@Sendable () async -> Void)?
     }
@@ -67,7 +69,14 @@ final class FakeTransfer: PartTransfer {
             })
         }
     }
-    func delivered(_ session: String) async { state.withLock { $0.delivered.append(session) } }
+    func delivered(_ session: String) async -> Bool {
+        state.withLock { $0.delivered.append(session) }
+        while !state.withLock({ $0.tellsAll }) {
+            if Task.isCancelled { return false }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        return true
+    }
 
     func report(_ event: PartEvent, for model: ModelID = Rig.id) { state.withLock { $0.followers[model] }?(event) }
 
