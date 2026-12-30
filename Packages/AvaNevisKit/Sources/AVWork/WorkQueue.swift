@@ -95,6 +95,8 @@ public actor WorkQueue: WorkDesk {
     private var isRecording = false
     private var isLowPower = false
     private var allowsLowPower = false
+    /// What the person chose in Settings.
+    private var mayWorkAway: Bool
     private var isHot = false
     private var isShortOfMemory = false
 
@@ -135,16 +137,20 @@ public actor WorkQueue: WorkDesk {
     private var lastSnapshot = WorkSnapshot()
 
     /// - Parameter recording: Must not wait for a service.
-    /// - Parameter scheduler: Asks the system for time after the app is left. `nil`: work pauses then.
+    /// - Parameters:
+    ///   - scheduler: Asks the system for time after the app is left. `nil`: work pauses then.
+    ///   - mayWorkAway: As in `setMayWorkAway`.
     public init(
         gate: HeavyWorkGate, directories: AppDirectories, scheduler: (any RunScheduler)? = nil, rules: OffScreenRules = OffScreenRules(),
-        recording: @escaping @Sendable (RecordingID) async -> WorkRecording
+        mayWorkAway: Bool = true, recording: @escaping @Sendable (RecordingID) async -> WorkRecording
     ) {
-        self.init(gate: gate, store: WorkStore(root: directories.workQueue), scheduler: scheduler, rules: rules, recording: recording)
+        self.init(
+            gate: gate, store: WorkStore(root: directories.workQueue), scheduler: scheduler, rules: rules, mayWorkAway: mayWorkAway, recording: recording
+        )
     }
 
     init(
-        gate: HeavyWorkGate, store: WorkStore, scheduler: (any RunScheduler)? = nil, rules: OffScreenRules = OffScreenRules(),
+        gate: HeavyWorkGate, store: WorkStore, scheduler: (any RunScheduler)? = nil, rules: OffScreenRules = OffScreenRules(), mayWorkAway: Bool = true,
         recording: @escaping @Sendable (RecordingID) async -> WorkRecording,
         isTooHot: @escaping @Sendable () -> Bool = { ProcessInfo.processInfo.thermalState == .critical },
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
@@ -154,6 +160,7 @@ public actor WorkQueue: WorkDesk {
         self.store = store
         self.scheduler = scheduler
         self.rules = rules
+        self.mayWorkAway = mayWorkAway
         self.recording = recording
         self.isTooHot = isTooHot
         self.sleep = sleep
@@ -282,6 +289,21 @@ public actor WorkQueue: WorkDesk {
     public func setRecording(_ isRecording: Bool) async {
         guard isRecording != self.isRecording else { return }
         self.isRecording = isRecording
+        await changed()
+    }
+
+    /// Whether work may go on after the app is left, where the engine can. Off: everything pauses then and
+    /// goes on at the return, and the system is asked for nothing. What runs on screen is not touched.
+    public func setMayWorkAway(_ may: Bool) async {
+        guard may != mayWorkAway else { return }
+        mayWorkAway = may
+        if may {
+            // The person means what is there now, too, but for what they paused.
+            for entry in inOrder where !entry.isPaused && !locked.contains(entry.id) { personActed(on: entry.id) }
+        } else {
+            candidates = [:]
+            endRun(nil)
+        }
         await changed()
     }
 
@@ -1049,7 +1071,7 @@ public actor WorkQueue: WorkDesk {
 
     /// What the person does on screen, and nothing else, can begin a run or add to it.
     private func personActed(on id: WorkJobID) {
-        guard scheduler != nil, isActive, let entry = entries[id], entry.failure == nil else { return }
+        guard mayWorkAway, scheduler != nil, isActive, let entry = entries[id], entry.failure == nil else { return }
         candidates[id] = .personActed
     }
 

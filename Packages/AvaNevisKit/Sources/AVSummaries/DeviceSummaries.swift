@@ -335,11 +335,11 @@ public actor DeviceSummaries: SummaryService, WorkPerformer {
             case .failed(let failure, let isUnknown):
                 if wasAway { continue }
                 guard await mayGoOn(lease) else { return .gaveWay(losesProgress: false) }
-                guard case .unavailable(let reason) = failure, let missing = reason.missing(model.id) else {
-                    // The others are about the text or the answer.
-                    if isUnknown || failure == .busy || failure == .notLoaded, await desk.isFailureOfLeaving(job.id) { return .gaveWay(losesProgress: false) }
-                    return failed(failure, model)
-                }
+                // The others are about the text or the answer. A model of the system that is not ready any
+                // more is asked again on screen, before anybody is told to set it up.
+                let canComeFromLeaving = isUnknown || [.busy, .notLoaded, .unavailable(.notReady)].contains(failure)
+                if canComeFromLeaving, await desk.isFailureOfLeaving(job.id) { return .gaveWay(losesProgress: false) }
+                guard case .unavailable(let reason) = failure, let missing = reason.missing(model.id) else { return failed(failure, model) }
                 observe(model)
                 return .notReady(missing)
             }

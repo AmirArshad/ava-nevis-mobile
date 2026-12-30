@@ -23,13 +23,15 @@ public struct OffScreenRules: Sendable {
         var provedOn: Set<Int>
     }
 
+    /// Proved on 30 December 2026 on an iPhone 17 Pro Max with iOS 27.2: locked for 31 minutes, on the cable.
+    /// The system can freeze the app all the same, so nothing may promise that work goes on.
     static let table: [Row] = [
-        Row(engine: .parakeet, chip: .neuralEngine, provedOn: []),
-        Row(engine: .tinyASR, chip: .processor, provedOn: []),
-        Row(engine: .appleSpeech, chip: .untold, provedOn: []),
-        Row(engine: .communityOne, chip: .neuralEngine, provedOn: []),
-        Row(engine: .nemotron, chip: .neuralEngine, provedOn: []),
-        Row(engine: .appleSummary, chip: .untold, provedOn: []),
+        Row(engine: .parakeet, chip: .neuralEngine, provedOn: [27]),
+        Row(engine: .tinyASR, chip: .processor, provedOn: [27]),
+        Row(engine: .appleSpeech, chip: .untold, provedOn: [27]),
+        Row(engine: .communityOne, chip: .neuralEngine, provedOn: [27]),
+        Row(engine: .nemotron, chip: .neuralEngine, provedOn: [27]),
+        Row(engine: .appleSummary, chip: .untold, provedOn: [27]),
         Row(engine: .bonsai, chip: .graphics, provedOn: []),
         Row(engine: .gemma, chip: .graphics, provedOn: []),
     ]
@@ -51,6 +53,9 @@ public struct OffScreenRules: Sendable {
     init(table: [Row], system: Int, hasInferenceEntitlement: Bool) {
         (self.table, self.system, self.hasInferenceEntitlement) = (table, system, hasInferenceEntitlement)
     }
+
+    /// Whether any engine may work after the app is left, on this version of iOS and in this build.
+    public var allowsAny: Bool { table.contains { answer(for: $0.engine, offersGraphics: false) != .pauses } }
 
     enum Answer: Hashable, Sendable {
         case pauses

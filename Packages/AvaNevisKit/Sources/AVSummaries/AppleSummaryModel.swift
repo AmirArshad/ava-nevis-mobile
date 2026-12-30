@@ -151,7 +151,9 @@ struct AppleSummaryModel: SummaryModel {
         case .rateLimited, .concurrentRequests: .busy
         case .assetsUnavailable: .unavailable(.notReady)
         case .unsupportedLanguageOrLocale: .unavailable(.unsupportedLanguage(""))
-        case .decodingFailure, .unsupportedGuide: .unusable
+        case .unsupportedGuide: .unusable
+        // An answer that ends in the middle. Off screen that can be the system's doing.
+        case .decodingFailure: .unknown
         @unknown default: .unknown
         }
     }

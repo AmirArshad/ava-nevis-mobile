@@ -136,17 +136,23 @@ extension OffScreenRules {
         return (job, run)
     }
 
-    // MARK: Nothing proved
+    // MARK: What is proved
+
+    /// An iPhone with iOS 27 has shown it for six engines, and for nothing else.
+    @Test func whatIsProved() {
+        #expect(OffScreenRules.table.map(\.engine) == WorkEngine.allCases)
+        let shown: Set<WorkEngine> = [.parakeet, .tinyASR, .appleSpeech, .communityOne, .nemotron, .appleSummary]
+        for number in 26...28 {
+            let rules = OffScreenRules(table: OffScreenRules.table, system: number, hasInferenceEntitlement: true)
+            for engine in WorkEngine.allCases {
+                #expect(rules.answer(for: engine, offersGraphics: true) == (number == 27 && shown.contains(engine) ? .runs(needsGraphics: false) : .pauses))
+            }
+            #expect(rules.allowsAny == (number == 27))
+        }
+    }
 
     @Test func whatIsNotProvedChangesNothing() async throws {
-        #expect(OffScreenRules.table.map(\.engine) == WorkEngine.allCases)
-        #expect(OffScreenRules.table.allSatisfy { $0.provedOn.isEmpty })
-        for engine in WorkEngine.allCases {
-            for number in 26...28 {
-                #expect(OffScreenRules(table: OffScreenRules.table, system: number, hasInferenceEntitlement: true).answer(for: engine, offersGraphics: true) == .pauses)
-            }
-        }
-        let launch = await launch(OffScreenRules())
+        let launch = await launch(OffScreenRules(table: OffScreenRules.table, system: 26, hasInferenceEntitlement: true))
         await hold(launch, true)
         let job = await ask(.transcription, a, launch)
         try await launch.runs(job)
@@ -199,6 +205,87 @@ extension OffScreenRules {
         let shown = run.state.withLock { $0.activities }
         #expect(shown.contains(RunActivity(kind: .transcription, stage: .working, number: 1, count: 3)))
         #expect(shown.contains(RunActivity(kind: .summary, stage: .working, number: 2, count: 3)) || shown.contains(RunActivity(kind: .summary, stage: .working, number: 3, count: 3)))
+    }
+
+    // MARK: The switch in Settings
+
+    /// Off before anything is asked for: the system hears nothing, and the work goes on at the return.
+    @Test(arguments: WorkKind.allCases) func switchedOffEverythingPausesOnLeaving(_ kind: WorkKind) async throws {
+        let launch = await launch()
+        await launch.queue.setMayWorkAway(false)
+        if kind != .transcription { transcribed(a) }
+        await hold(launch, true)
+        let job = await ask(kind, a, launch)
+        try await launch.runs(job)
+        for _ in 0..<50 { await Task.yield() }
+        #expect(await launch.job(job)?.runsAfterLeaving == false)
+        await launch.queue.setAppActive(false)
+        await hold(launch, false)
+        try await launch.waits(job, .leftApp)
+        await launch.queue.setAppActive(true)
+        try await launch.isDone()
+        #expect(world.state.saved.contains { $0.job == job } && system.runs.isEmpty)
+    }
+
+    /// While one job runs and another waits. Both go on on screen, the system's activity goes at once, and
+    /// nothing is lost. Switched on again, both may go on after leaving.
+    @Test func switchedWhileWorkRunsAndWaits() async throws {
+        let launch = await launch()
+        await hold(launch, true)
+        let first = await ask(.transcription, a, launch), second = await ask(.transcription, b, launch)
+        let paused = await ask(.transcription, c, launch)
+        try await launch.queue.pause(paused)
+        try await launch.runs(first)
+        _ = try await granted(launch, first)
+        try await eventually("both may go on") { await launch.job(second)?.runsAfterLeaving == true }
+        let performed = await launch.transcription.performed.count
+
+        await launch.queue.setMayWorkAway(false)
+        try await completed(system.runs[0])
+        for id in [first, second] { #expect(await launch.job(id)?.runsAfterLeaving == false) }
+        #expect(await launch.state(first) == .running(fraction: 0))
+
+        await launch.queue.setMayWorkAway(true)
+        _ = try await granted(launch, first, 1)
+        try await eventually("both may go on again") { await launch.job(second)?.runsAfterLeaving == true }
+        #expect(await launch.job(paused)?.runsAfterLeaving == false)
+        #expect(await launch.transcription.performed.count == performed)
+        await launch.queue.setAppActive(false)
+        await hold(launch, false)
+        try await completed(system.runs[1])
+        #expect(system.runs.count == 2 && system.runs[1].completions == [true])
+        #expect(Set(world.state.saved.map(\.job)) == [first, second])
+        #expect(await launch.state(paused) == .waiting(.paused))
+    }
+
+    /// The word can arrive after the app was left.
+    @Test func switchedOffJustAfterLeaving() async throws {
+        let launch = await launch()
+        let (job, run) = try await away(launch, .transcription)
+        await launch.queue.setMayWorkAway(false)
+        await hold(launch, false)
+        try await launch.waits(job, .leftApp)
+        try await completed(run)
+        await launch.queue.setAppActive(true)
+        try await launch.isDone()
+        #expect(world.state.saved.contains { $0.job == job })
+    }
+
+    /// The system's leave comes after the switch was moved.
+    @Test func aLateGrantAfterSwitchingOffStartsNothing() async throws {
+        system.state.withLock { $0.grantsAtOnce = false }
+        let launch = await launch()
+        await hold(launch, true)
+        let job = await ask(.transcription, a, launch)
+        try await launch.runs(job)
+        try await eventually("it is asked for") { system.runs.count == 1 }
+        await launch.queue.setMayWorkAway(false)
+        system.runs[0].grant()
+        for _ in 0..<50 { await Task.yield() }
+        await launch.queue.setAppActive(false)
+        await hold(launch, false)
+        try await launch.waits(job, .leftApp)
+        #expect(system.runs.count == 1)
     }
 
     /// Accepted is not granted.

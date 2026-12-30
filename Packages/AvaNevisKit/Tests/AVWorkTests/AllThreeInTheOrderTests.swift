@@ -4,6 +4,7 @@ import AVCore
 @testable import AVSummaries
 @testable import AVTranscription
 import Foundation
+import FoundationModels
 import Testing
 @testable import AVWork
 
@@ -439,8 +440,17 @@ import Testing
         #expect(await tries() == 2)
     }
 
-    /// An error that Apple has not named. Off screen it leaves nothing out of a summary.
-    @Test func anUnknownErrorOffScreenLeavesNothingOut() async throws {
+    /// Everything that the system can have caused, as Apple's model or this app calls it.
+    private static let ofTheSystem: [SummaryModelError] = [
+        AppleSummaryModel.reason(NSError(domain: "x", code: 1)),
+        AppleSummaryModel.reason(LanguageModelSession.GenerationError.decodingFailure(.init(debugDescription: ""))),
+        AppleSummaryModel.reason(LanguageModelSession.GenerationError.assetsUnavailable(.init(debugDescription: ""))),
+        .busy, .notLoaded,
+    ]
+
+    /// Off screen it is a pause: no failure, nothing left out of the summary, and nobody is told to set
+    /// up a model.
+    @Test(arguments: ofTheSystem) func anErrorOfTheSystemOffScreenLeavesNothingOut(_ error: SummaryModelError) async throws {
         let root = folder()
         defer { try? FileManager.default.removeItem(at: root) }
         let app = try await App(root, isAutomatic: false, rules: .allProved)
@@ -452,7 +462,7 @@ import Testing
             return await app.writer.pieces.count == 2 && isPromised
         }
         await app.queue.setAppActive(false)
-        await app.writer.set { ($0.error, $0.free) = (AppleSummaryModel.reason(NSError(domain: "x", code: 1)), .max) }
+        await app.writer.set { ($0.error, $0.free) = (error, .max) }
         try await eventually("it waits", { "\(String(describing: await app.job(.summary, id)?.state))" }) {
             await app.job(.summary, id)?.state == .waiting(.endedBySystem)
         }
@@ -460,7 +470,7 @@ import Testing
         await app.queue.setAppActive(true)
         try await app.isDone()
         let summaries = try await app.library.summaries(for: id)
-        #expect(summaries.count == 1)
+        #expect(summaries.count == 1 && summaries.first?.missing.isEmpty == true)
         // The second piece was asked for again, whole, and nothing else was.
         let pieces = await app.writer.pieces
         #expect(pieces.count == Set(pieces).count + 1 && pieces[1] == pieces[2])
