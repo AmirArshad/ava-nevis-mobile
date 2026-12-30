@@ -729,6 +729,14 @@ extension ModelSetupState {
         }
     }
 
+    /// Agreed to, and not here yet.
+    var isArriving: Bool {
+        switch self {
+        case .waiting, .downloading, .verifying: true
+        default: false
+        }
+    }
+
     var isBusy: Bool {
         switch self {
         case .waiting, .downloading, .verifying, .preparing, .removing: true

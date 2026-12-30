@@ -100,11 +100,17 @@ final class LanguageDeletion {
         remove(asked.language, context)
     }
 
+    /// Looks again when the languages change meanwhile: two that share a model and are deleted
+    /// one right after the other would each leave it to the other.
     private func leftover(_ language: String, _ context: Context) async -> SpeechAsset? {
-        await AssetUse.leftover(
-            byRemoving: language, from: context.settings.wrappedValue, services: context.services,
-            preferences: context.preferences, speech: context.dependencies.speech
-        )
+        while true {
+            let settings = context.settings.wrappedValue
+            let asset = await AssetUse.leftover(
+                byRemoving: language, from: settings, services: context.services,
+                preferences: context.preferences, speech: context.dependencies.speech
+            )
+            if context.settings.wrappedValue == settings { return asset }
+        }
     }
 
     private func ask(_ language: String, _ asset: SpeechAsset, _ context: Context) async -> Question {

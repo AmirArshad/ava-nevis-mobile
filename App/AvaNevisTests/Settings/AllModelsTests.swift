@@ -100,4 +100,19 @@ import Testing
         #expect(await eventually { !model.assets.partly.contains(.tinyASR(persian)) })
         #expect(model.entries == entries)
     }
+
+    @Test func applesPacksAppearWhenTheSystemNamesThemLater() async {
+        let script = SettingsScript()
+        let model = AllModelsModel()
+        let transcription = script.services.transcription as? ScriptedTranscription
+        await transcription?.setAppleLanguages([])
+        func start() { model.start(services: script.services, dependencies: script.dependencies, preferences: script.preferences) }
+        start()
+        #expect(await eventually { !model.entries.isEmpty })
+        #expect(!model.entries.contains { $0.engine == .appleSpeech })
+        await transcription?.setAppleLanguages(nil)
+        await script.preferences.readSystemLanguages(script.services.transcription)
+        start()
+        #expect(await eventually { model.entries.contains { $0.engine == .appleSpeech } })
+    }
 }

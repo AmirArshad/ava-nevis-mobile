@@ -206,6 +206,44 @@ import Testing
         #expect(await script.speech.installCalls.isEmpty)
         #expect(await script.backup.applied.isEmpty)
     }
+
+    @Test func fromTheFirstDownloadOnEveryChangeIsKept() {
+        let script = SettingsScript { $0.systemLanguages = ["de-DE"] }
+        let model = FirstLaunchModel(preferences: script.preferences) {}
+        model.propose(["fa"])
+        model.draft.add("de")
+        #expect(script.preferences.languages == LanguageSettings(), "nothing before a download or Done")
+        model.keepLanguages()
+        model.draft.remove("fa")
+        #expect(script.preferences.languages.languages == ["de"])
+        model.finish()
+        // Edited in Settings since: a download that ends now changes only its own language.
+        script.preferences.languages.add("tr")
+        model.use(.appleSpeech, for: "de")
+        #expect(script.preferences.languages.languages == ["de", "tr"])
+        #expect(script.preferences.languages.chosen == ["de": .appleSpeech])
+    }
+
+    @Test func aModelTakenBeforeAnythingIsKeptStaysInTheDraft() {
+        let script = SettingsScript { $0.systemLanguages = ["de-DE"] }
+        let model = FirstLaunchModel(preferences: script.preferences) {}
+        model.draft.add("de")
+        model.use(.appleSpeech, for: "de")
+        #expect(model.draft.chosen == ["de": .appleSpeech])
+        #expect(script.preferences.languages == LanguageSettings())
+    }
+
+    @Test func whatIsAddedBeforeTheProposalIsNotReplaced() {
+        let script = SettingsScript()
+        let model = FirstLaunchModel(preferences: script.preferences) {}
+        model.draft.add("fa")
+        model.propose(["de"])
+        #expect(model.draft.languages == ["fa"])
+        let early = FirstLaunchModel(preferences: script.preferences) {}
+        early.draft.add("tr")
+        early.keepLanguages()
+        #expect(script.preferences.languages.languages == ["tr"], "Done before the system has answered")
+    }
 }
 
 @Suite @MainActor struct AppLockTests {

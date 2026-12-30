@@ -9,15 +9,20 @@ final class FirstLaunchModel {
 
     /// The steps after the first one, in the order they were opened.
     var path: [Step]
-    /// The languages on the last step. Nothing is kept before "Done" or a download.
-    var draft = LanguageSettings()
+    /// The languages on the last step. Nothing is kept before "Done" or a download. From the
+    /// download on, every change is.
+    var draft: LanguageSettings {
+        didSet { if isKept, !preferences.firstLaunchDone, preferences.languages != draft { preferences.languages = draft } }
+    }
     private var hasProposed = false
+    private var isKept = false
     private let preferences: AppPreferences
     private let onFinished: @MainActor () -> Void
 
     init(preferences: AppPreferences, path: [Step] = [], onFinished: @escaping @MainActor () -> Void) {
         self.path = path
         self.preferences = preferences
+        draft = preferences.languages
         self.onFinished = onFinished
     }
 
@@ -32,25 +37,25 @@ final class FirstLaunchModel {
     }
 
     /// The phone's languages, the first of them the usual one. Once: what is taken away
-    /// stays away.
+    /// stays away, and what was added before the system named its languages stays as it is.
     func propose(_ preferred: [String] = Locale.preferredLanguages) {
         guard !hasProposed else { return }
         hasProposed = true
-        draft = preferences.languages
-        guard draft.languages.isEmpty, draft.kept == nil else { return }
+        guard draft == LanguageSettings() else { return }
         for language in LanguageNames.ofPhone(preferred, table: preferences.table) { draft.add(language) }
     }
 
     /// Keeps the languages on the screen.
     func keepLanguages() {
-        if hasProposed, draft != preferences.languages { preferences.languages = draft }
+        isKept = true
+        if draft != preferences.languages { preferences.languages = draft }
     }
 
-    /// A model taken after its download was agreed to, which may be after this page was left:
-    /// it goes to what was kept then, too.
+    /// A model taken after its download was agreed to, which may be after this flow was left:
+    /// then it goes to the languages in Settings.
     func use(_ engine: EngineID, for language: String) {
         draft.choose(engine, for: language, table: preferences.table)
-        preferences.languages.choose(engine, for: language, table: preferences.table)
+        if isKept, preferences.firstLaunchDone { preferences.languages.choose(engine, for: language, table: preferences.table) }
     }
 
     /// Finishes from any step. What was not answered stays open in Settings.

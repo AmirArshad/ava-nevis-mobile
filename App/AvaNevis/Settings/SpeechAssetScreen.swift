@@ -61,11 +61,13 @@ struct SetUpButton: View {
 struct SpeechAssetSetupSheet: View {
     let asset: SpeechAsset
     var language: String?
+    /// Called when a download the person agreed to starts, which can be after this was closed.
+    var onAgree: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            SpeechAssetScreen(asset: asset, languages: language.map { [$0] } ?? [])
+            SpeechAssetScreen(asset: asset, languages: language.map { [$0] } ?? [], onAgree: onAgree)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
     }

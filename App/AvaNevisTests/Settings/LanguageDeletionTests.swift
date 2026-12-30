@@ -91,6 +91,43 @@ import Testing
         #expect(await store.removeCalls == 0)
     }
 
+    @Test func theRecordingBeingMadeKeepsItsModel() async {
+        let store = ScriptedModelStore(separate: [persian: .ready])
+        for (audioOnly, asks) in [(false, false), (true, true)] {
+            let script = SettingsScript(models: store, recorder: RecorderStatus(
+                phase: .recording, sessionID: CaptureSessionID(rawValue: "now"), audioOnly: audioOnly,
+                transcription: TranscriptionRequest(engine: .tinyASR, language: "fa")
+            ))
+            script.preferences.languages.add("fa")
+            let deletion = LanguageDeletion()
+            await deletion.delete("fa", context(script))
+            #expect((deletion.question != nil) == asks)
+            #expect(script.preferences.languages.languages.isEmpty == !asks)
+        }
+        #expect(await store.removeCalls == 0)
+    }
+
+    @Test func aRecordingThatWaitsForItsEngineCountsAsUsingTheOneItWillGet() async {
+        let (script, _) = script()
+        script.preferences.lateLanguages = ["session": TranscriptionRequest(engine: .unassigned, language: "fa")]
+        let deletion = LanguageDeletion()
+        await deletion.delete("fa", context(script))
+        #expect(deletion.question == nil && script.preferences.languages.languages == ["tr"])
+    }
+
+    @Test func twoThatShareAModelDeletedTogetherStillAskAboutIt() async throws {
+        let shared = try #require(TinyASRLanguage.entry(for: "cs")).model
+        try #require(TinyASRLanguage.entry(for: "sk")?.model == shared)
+        let script = SettingsScript(models: ScriptedModelStore(separate: [shared: .ready]))
+        for language in ["cs", "sk"] { script.preferences.languages.add(language) }
+        let (one, other) = (LanguageDeletion(), LanguageDeletion())
+        async let first: Void = one.delete("cs", context(script))
+        async let second: Void = other.delete("sk", context(script))
+        _ = await (first, second)
+        #expect(script.preferences.languages.languages.count == 1)
+        #expect([one.question, other.question].compactMap(\.self).map(\.asset) == [.tinyASR(shared)])
+    }
+
     @Test func aModelThatIsAlreadyGoneDoesNotHoldTheLanguage() async throws {
         let (script, store) = script()
         let deletion = LanguageDeletion()

@@ -109,6 +109,8 @@ struct SpeechSetup: View {
 
     private func run(_ action: SpeechLanguagePresentation.Action) {
         let model = model
+        // The system can finish the pack in the same moment: it is not taken for the language then.
+        if action == .cancel { LanguageSwitches.shared.end(language) }
         Task { await model.perform(action) }
     }
 }

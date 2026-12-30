@@ -42,7 +42,7 @@ private struct TranscribeAgainForm: View {
     @State private var assets = AssetStates()
     @State private var isSettingUp = false
     /// Kept while its sheet is open, where the download can end.
-    @State private var settingUp: (asset: SpeechAsset, language: String?)?
+    @State private var settingUp: (engine: EngineID, asset: SpeechAsset, language: String?)?
 
     /// When the answers about the models have to be asked for again.
     private struct Question: Hashable {
@@ -82,18 +82,19 @@ private struct TranscribeAgainForm: View {
         .task(id: listed) { await assets.follow(listed, services: services, speech: dependencies?.speech) }
         .onChange(of: model.offeredAsset.flatMap { assets.states[$0] }) { _, state in model.heard(state) }
         .sheet(isPresented: $isSettingUp, onDismiss: {
-            model.consentClosed(model.offeredAsset.flatMap { assets.states[$0] })
             Task { await model.check() }
         }) {
-            if let settingUp { SpeechAssetSetupSheet(asset: settingUp.asset, language: settingUp.language) }
+            if let settingUp {
+                SpeechAssetSetupSheet(asset: settingUp.asset, language: settingUp.language) { model.agreed(to: settingUp.engine) }
+            }
         }
     }
 
     /// Nothing downloads here: a missing model opens its consent.
     private func setUp(_ engine: EngineID) {
         guard let asset = model.asset(of: engine) else { return }
-        model.offer(engine)
-        settingUp = (asset, model.pick?.language)
+        model.offer(engine, assets.states[asset])
+        settingUp = (engine, asset, model.pick?.language)
         isSettingUp = true
     }
 

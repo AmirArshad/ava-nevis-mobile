@@ -38,7 +38,8 @@ final class TranscribeAgainModel {
     private struct Offer {
         var pick: LanguagePick
         var engine: EngineID
-        var hasStarted = false
+        /// Agreed to, or already on its way.
+        var isComing: Bool
     }
 
     let recording: Recording
@@ -119,9 +120,15 @@ final class TranscribeAgainModel {
         offered = nil
     }
 
-    /// The consent for `engine` opens. The selection stays until it can be used.
-    func offer(_ engine: EngineID) {
-        offered = pick.map { Offer(pick: $0, engine: engine) }
+    /// The page of `engine`'s download opens. The selection stays until it can be used, and
+    /// for good when nobody agrees to the download.
+    func offer(_ engine: EngineID, _ state: ModelSetupState?) {
+        offered = pick.map { Offer(pick: $0, engine: engine, isComing: state?.isArriving == true) }
+    }
+
+    /// The download was agreed to. Its page can have been closed since.
+    func agreed(to engine: EngineID) {
+        if offered?.engine == engine { offered?.isComing = true }
     }
 
     var offeredAsset: SpeechAsset? { offered.flatMap { asset(of: $0.engine) } }
@@ -129,18 +136,8 @@ final class TranscribeAgainModel {
     /// The state of the offered download changed.
     func heard(_ state: ModelSetupState?) {
         switch state {
-        case .waiting, .downloading, .verifying, .preparing: offered?.hasStarted = true
-        case .notInstalled, .failed: if offered?.hasStarted == true { offered = nil }
+        case .notInstalled, .failed, .updateRequired: if offered?.isComing == true { offered = nil }
         default: break
-        }
-    }
-
-    /// The consent was closed. Without a download on its way there is nothing to wait for.
-    func consentClosed(_ state: ModelSetupState?) {
-        switch state {
-        case nil, .notInstalled, .failed, .updateRequired, .removing: offered = nil
-        case .waiting, .downloading, .verifying, .preparing: offered?.hasStarted = true
-        case .ready: break
         }
     }
 
@@ -159,7 +156,6 @@ final class TranscribeAgainModel {
         // Side by side: one engine that is slow to answer holds back no other row.
         let asked = requests.map { request in Task { await ask(request) } }
         for task in asked { await task.value }
-        if let offered, offered.pick == pick, availability(of: offered.engine) == .ready { choose(offered.engine) }
     }
 
     private func ask(_ request: TranscriptionRequest) async {
@@ -168,6 +164,7 @@ final class TranscribeAgainModel {
         await newest.ask {
             await services.transcription.availability(of: request.engine, language: request.language)
         } use: { answers[request] = $0 }
+        if let offered, offered.isComing, offered.pick == pick, availability(of: offered.engine) == .ready { choose(offered.engine) }
     }
 
     /// Asked again first: the model can be removed and the language lost meanwhile. Only

@@ -38,6 +38,13 @@ struct LanguagePage: View {
             } else {
                 if let current = models.current {
                     currentModel(current)
+                    // Never another model without a word.
+                    if let chosen = settings.chosen[language], chosen != current.engine {
+                        StatusLine(
+                            text: String(localized: "\(LanguageNames.engine(chosen)) isn’t available for \(name) on this \(device), so \(LanguageNames.engine(current.engine)) is used."),
+                            tone: .warning
+                        )
+                    }
                 } else if table.apple == nil {
                     ProgressView("Checking what is installed").frame(maxWidth: .infinity)
                 }
@@ -130,8 +137,16 @@ struct LanguagePage: View {
             ForEach(choices) { choice in
                 card {
                     row(choice, isChosen: false)
-                    if assets.states[choice.asset]?.isUsable == true {
+                    let state = assets.states[choice.asset]
+                    if state?.isUsable == true {
                         Button("Use for \(name)") { use(choice.engine) }.contentButton(.secondary, maxWidth: .infinity)
+                    } else if state?.isArriving == true {
+                        // Agreed to for another language. The page that opens says what happens and how far it is.
+                        Button("Use for \(name) once downloaded") {
+                            agreed(to: choice)
+                            setUp = choice
+                        }
+                        .contentButton(.secondary, maxWidth: .infinity)
                     } else {
                         Button("Download and use for \(name)") { setUp = choice }.contentButton(.secondary, maxWidth: .infinity)
                     }

@@ -302,10 +302,12 @@ private let audioOnly = sample("a", status: .failed(code: TranscriptionStatus.au
 
     @Test func aDownloadThatEndsSelectsIt() async {
         let model = await french()
-        model.offer(.appleSpeech)
+        model.offer(.appleSpeech, .notInstalled)
         #expect(model.selected == .parakeetV3, "nothing moves before it can be used")
+        // Also when its page was closed before the download was seen to start.
+        model.heard(.notInstalled)
+        model.agreed(to: .appleSpeech)
         model.heard(.downloading(receivedBytes: 0, totalBytes: 0, fraction: 0.5))
-        model.consentClosed(.downloading(receivedBytes: 0, totalBytes: 0, fraction: 0.5))
         await jobs.set(.ready, of: .appleSpeech)
         await model.check()
         #expect(model.selected == .appleSpeech && model.canStart)
@@ -313,11 +315,10 @@ private let audioOnly = sample("a", status: .failed(code: TranscriptionStatus.au
 
     @Test(arguments: [ModelSetupState.notInstalled, .failed(code: "X", message: "No")])
     func aDownloadThatIsCancelledOrFailsKeepsTheChoice(end: ModelSetupState) async {
-        for closedFirst in [true, false] {
+        for wasRunning in [true, false] {
             let model = await french()
-            model.offer(.appleSpeech)
-            // Closed while it runs, before or without a change of its state being heard.
-            if closedFirst { model.consentClosed(.verifying) } else { model.heard(.downloading(receivedBytes: 0, totalBytes: 0, fraction: 0.5)) }
+            model.offer(.appleSpeech, wasRunning ? .verifying : .notInstalled)
+            if !wasRunning { model.agreed(to: .appleSpeech) }
             model.heard(end)
             await jobs.set(.ready, of: .appleSpeech)
             await model.check()
@@ -327,9 +328,8 @@ private let audioOnly = sample("a", status: .failed(code: TranscriptionStatus.au
 
     @Test func aConsentLeftWithoutAgreeingKeepsTheChoice() async {
         let model = await french()
-        model.offer(.appleSpeech)
+        model.offer(.appleSpeech, .notInstalled)
         model.heard(.notInstalled)
-        model.consentClosed(.notInstalled)
         await jobs.set(.ready, of: .appleSpeech)
         await model.check()
         #expect(model.selected == .parakeetV3)
@@ -339,7 +339,8 @@ private let audioOnly = sample("a", status: .failed(code: TranscriptionStatus.au
         for other in [false, true] {
             await jobs.set(.needsSetup, of: .appleSpeech)
             let model = await french()
-            model.offer(.appleSpeech)
+            model.offer(.appleSpeech, .notInstalled)
+            model.agreed(to: .appleSpeech)
             if other { model.choose(.language("fa")); model.choose(.language("fr")) } else { model.choose(.parakeetV3) }
             await jobs.set(.ready, of: .appleSpeech)
             await model.check()

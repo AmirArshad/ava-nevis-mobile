@@ -185,6 +185,8 @@ actor ScriptedTranscription: TranscriptionService {
     private let models: ScriptedModelStore
     private let speech: ScriptedSpeech
     private(set) var enqueued = 0
+    /// In place of what the scripted system offers.
+    private var appleLanguages: [String]?
 
     init(models: ScriptedModelStore, speech: ScriptedSpeech, overrides: [EngineID: EngineAvailability] = [:]) {
         self.models = models
@@ -193,13 +195,14 @@ actor ScriptedTranscription: TranscriptionService {
     }
 
     func set(_ availability: EngineAvailability?, for engine: EngineID) { overrides[engine] = availability }
+    func setAppleLanguages(_ languages: [String]?) { appleLanguages = languages }
 
     func engines() -> [EngineDescriptor] {
         [
             EngineDescriptor(
                 id: .appleSpeech, name: "Apple Speech",
                 summary: "Apple's speech model, running on this device. Needs a language model from Apple once per language.",
-                languages: speech.isDeviceSupported ? ScriptedSpeech.languages : [], requiredModel: nil
+                languages: speech.isDeviceSupported ? appleLanguages ?? ScriptedSpeech.languages : [], requiredModel: nil
             ),
             EngineDescriptor(
                 id: .parakeetV3, name: "Parakeet v3",

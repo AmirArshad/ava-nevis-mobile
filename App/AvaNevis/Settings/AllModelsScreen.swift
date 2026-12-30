@@ -39,7 +39,7 @@ struct AllModelsScreen: View {
         .searchable(text: $model.search, prompt: "Search models or languages")
         .navigationTitle("All models")
         .navigationBarTitleDisplayMode(.inline)
-        .task { model.start(services: services, dependencies: dependencies, preferences: preferences) }
+        .task(id: preferences.table.apple) { model.start(services: services, dependencies: dependencies, preferences: preferences) }
     }
 
     private func row(_ entry: ModelEntry) -> some View {

@@ -137,6 +137,12 @@ private let nemotron = ModelCatalogue.speakersNemotron
         #expect(second.removal.blocked == nil)
     }
 
+    @Test(arguments: [ModelSetupState.removing, .failed(code: ModelSetupPresentation.removeFailedCode, message: "No.")])
+    func theDependencyStaysUntilTheOtherIsReallyGone(state: ModelSetupState) {
+        #expect(ModelRemoval.of(community, isChosen: true, hasOtherChoice: false, nemotron: state).blocked != nil)
+        #expect(ModelRemoval.of(community, isChosen: true, hasOtherChoice: false, nemotron: .notInstalled).blocked == nil)
+    }
+
     /// Only Community-1 waits for Wi-Fi. Nemotron 3's page shows that, and its switch does not
     /// begin the download nobody asked for.
     @Test func theSwitchOnNemotronsPageStartsNothing() async {

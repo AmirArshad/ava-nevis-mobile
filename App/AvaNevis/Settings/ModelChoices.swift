@@ -141,9 +141,10 @@ struct ModelRemoval: Hashable {
         }
         if model == ModelCatalogue.speakers {
             switch nemotron {
-            case .ready, .preparing, .updateRequired, .downloading, .waiting, .verifying:
+            case .ready, .preparing, .updateRequired, .downloading, .waiting, .verifying, .removing,
+                 .failed(code: ModelSetupPresentation.removeFailedCode, _):
                 return ModelRemoval(blocked: String(localized: "Nemotron 3 needs Community-1. Remove Nemotron 3 first."))
-            case .notInstalled, .removing, .failed, nil:
+            case .notInstalled, .failed, nil:
                 break
             }
             if isNemotronChosen { return ModelRemoval(blocked: String(localized: "Nemotron 3 is chosen and needs Community-1. Choose Community-1 first.")) }

@@ -120,23 +120,30 @@ final class AllModelsModel {
     var search = ""
     var onlyOnDevice = false
     @ObservationIgnored private var following: Task<Void, Never>?
+    /// What the system offered when the entries were made.
+    @ObservationIgnored private var apple: [String]?
 
-    /// Call whenever the page appears.
+    /// Call whenever the page appears or the system's languages change.
     func start(services: AppServices, dependencies: SettingsDependencies, preferences: AppPreferences) {
-        guard following == nil else {
+        guard following == nil || apple != preferences.table.apple else {
             Task { await assets.recheckParts(dependencies.modelDetails) }
             return
         }
         let assets = assets
+        following?.cancel()
+        apple = preferences.table.apple
         following = Task { [weak self] in
             await preferences.readSystemLanguages(services.transcription)
             let speech = dependencies.speech
             let table = preferences.table
+            guard !Task.isCancelled else { return }
+            self?.apple = table.apple
             let used = preferences.languages.downloads(table).compactMap {
                 if case .appleSpeech(let code) = $0.asset { code } else { String?.none }
             } + preferences.speechPackLanguages
             let claimed = await LanguageDownloads.claimed(besides: used, speech: speech)
             let entries = await AllModels.entries(table: table, packs: used + claimed, speech: speech)
+            guard !Task.isCancelled else { return }
             self?.entries = entries
             await assets.follow(entries.map(\.asset), services: services, speech: speech, details: dependencies.modelDetails)
         }
