@@ -124,14 +124,17 @@ struct DraftCheck {
             if words.contains(word) || Self.isWhole(word, in: runs) { return true }
             // "Forty two" is written as 42, and "the fourteenth" as 14th. A code with letters is said as it is.
             return word.wholeMatch(of: /\d+(st|nd|rd|th)?/) != nil && numbers.cover(word)
-        } && numbers.cover(value)
+        } && numbers.cover(value, whole: true)
     }
 
     /// The words between two commas or other marks. A long number can be said digit by digit: "7 7 4 0 1 9 2".
     private static func runs(_ text: String) -> [[String]] {
-        text.replacing(/(\d)[.٫–](\d)/) { "\($0.output.1),\($0.output.2)" }
+        // "3.5 mg" is neither 5 mg nor 35 mg: a number that nobody says stands where its mark was.
+        text.replacing(/(\d)[.,:٫٬–](?=\d)/) { "\($0.output.1) \(mark) " }
             .split { ",;:!?؟،\n".contains($0) }.flatMap { $0.split(separator: ". ") }.map { Words.of(String($0)) }
     }
+
+    private static let mark = String(repeating: "0", count: 30)
 
     /// Whether neighbouring words are together exactly this, and no digits before or after belong to it.
     private static func isWhole(_ value: String, in runs: [[String]]) -> Bool {

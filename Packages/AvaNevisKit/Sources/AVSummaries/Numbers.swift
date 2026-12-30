@@ -49,7 +49,8 @@ struct Numbers {
     }
 
     /// Whether every number that `line` claims is among these.
-    func cover(_ line: String) -> Bool {
+    /// - Parameter whole: the 5 of "3.5" is none of them.
+    func cover(_ line: String, whole: Bool = false) -> Bool {
         Numbers(in: line, language: language).entries.allSatisfy { claim in
             guard claim.isClaim, values.isDisjoint(with: claim.readings) else { return true }
             if !claim.scales.isEmpty { return isShortened(claim) }
@@ -58,7 +59,7 @@ struct Numbers {
             if !claim.parts.isEmpty { return parts.contains { $0 == claim.parts || $0.count > 2 && $0.starts(with: claim.parts) } || values.isSuperset(of: claim.parts) }
             // "68,000. We planned 62."
             if let thousands = claim.thousands, plain.contains(thousands) { return true }
-            return claim.pieces.isEmpty && !pieces.isDisjoint(with: claim.readings)
+            return !whole && claim.pieces.isEmpty && !pieces.isDisjoint(with: claim.readings)
         }
     }
 

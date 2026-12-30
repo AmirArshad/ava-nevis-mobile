@@ -203,6 +203,9 @@ import Testing
         #expect(try check(.other, lines, "next_steps", [both]).count == 1)
         #expect(try check(.interview, lines, "key_qa", [both]).count == 1)
         #expect(try check(.other, lines, "next_steps", [.init(quote: "Could you send it?", text: "Send it.")]).isEmpty)
+        // A reply of one word, from the other one.
+        let short = [("Ana", "It is late. Could you send it?"), ("Ben", "Yes.")]
+        #expect(try check(.other, short, "next_steps", [.init(quote: "Could you send it? Yes.", text: "Send it.")]).count == 1)
     }
 
     /// The same two words in another sentence, before or after.
@@ -230,6 +233,10 @@ import Testing
             try check(.call, [("Ana", line)], "call_details", [.init(quote: line, title: "Dose", text: text)]).count
         }
         #expect(try details("The dose is 3.5 mg", "35 mg") == 0 && details("The dose is 35 mg", "3.5 mg") == 0)
+        for part in ["5 mg", "3"] { #expect(try details("The dose is 3.5 mg", part) == 0) }
+        #expect(try details("The dose is 3,5 mg", "5 mg") == 0 && details("It weighs 1.2.5 kg", "5 kg") == 0)
+        #expect(try details("Ten to 12, so 10–12 people", "12 people") == 1 && details("Call 0171, 555", "555") == 1)
+        #expect(try details("The dose is 3.5 mg, later 5 mg", "5 mg") == 1)
         #expect(try details("The dose is 3.5 mg", "3.5 mg") == 1 && details("The price is 1250 euros", "1,250 euros") == 1)
     }
 
@@ -237,6 +244,13 @@ import Testing
         let line = "We used Google Docs and Microsoft Teams"
         let names = ["Google Teams", "Microsoft Teams"].map { PieceDraft.Entry(quote: line, title: $0, text: "A tool.") }
         #expect(try names.flatMap { try check(.video, [("Ana", line)], "references_mentioned", [$0]) }.map(\.title) == ["Microsoft Teams"])
+        func count(_ lines: [(String, String)], _ name: String) throws -> Int {
+            try check(.video, lines, "references_mentioned", [.init(quote: lines[0].1, title: name, text: "A tool.")]).count
+        }
+        // Side by side, but of two speakers or two sentences.
+        #expect(try count([("Ana", "We always use Google"), ("Ben", "Teams is our other tool.")], "Google Teams") == 0)
+        #expect(try count([("Ana", "We always use Google. Teams is our other tool.")], "Google Teams") == 0)
+        #expect(try count([("Ana", "We read a book by Dr. Miller there.")], "Dr Miller") == 1)
     }
 
     @Test func aQuotationIsAWholeSentenceOfTheTranscript() throws {

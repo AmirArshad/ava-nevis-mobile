@@ -148,8 +148,8 @@ enum QuestionMark {
 /// Finds the words a model quotes in the piece it was given.
 struct QuoteFinder {
     private let passages: [Passage]
-    /// Every pair of neighbouring words, with the passage and the sentence of the first one.
-    private let pairs: [(pair: String, passage: Int, sentence: Int)]
+    /// Every pair of neighbouring words, with the passages and the sentences they are in.
+    private let pairs: [(pair: String, passage: ClosedRange<Int>, sentence: ClosedRange<Int>)]
     private let words: [(word: String, passage: Int, sentence: Int)]
     /// In their order. One can go on in the next passage, but not with another speaker.
     let sentences: [String]
@@ -168,7 +168,7 @@ struct QuoteFinder {
             }
         }
         (self.words, self.sentences) = (words, sentences)
-        pairs = zip(words, words.dropFirst()).map { ("\($0.word) \($1.word)", $0.passage, $0.sentence) }
+        pairs = zip(words, words.dropFirst()).map { ("\($0.word) \($1.word)", $0.passage...$1.passage, $0.sentence...$1.sentence) }
     }
 
     /// Cut after each mark that ends a sentence. The full stop in "3.5" does not.
@@ -220,7 +220,7 @@ struct QuoteFinder {
             let length = last.offset - hit.offset
             // Of two places with as much of the quote, the one where it stands closer together.
             if share > best?.place.share ?? 0 || share == best?.place.share && length < shortest {
-                best = (Place(share: share, first: hit.element.passage, last: last.element.passage), hit.element.sentence...last.element.sentence)
+                best = (Place(share: share, first: hit.element.passage.lowerBound, last: last.element.passage.upperBound), hit.element.sentence.lowerBound...last.element.sentence.upperBound)
                 shortest = length
             }
         }
@@ -262,10 +262,16 @@ struct QuoteFinder {
         return speakers.count == 1 ? speakers.first! : nil
     }
 
-    /// These words one after the other. Nothing is said too.
+    /// These words one after the other, by one person and in one sentence. Nothing is said too.
     func says(_ text: String) -> Bool {
         let wanted = Words.of(text)
-        return wanted.isEmpty || words.indices.contains { words[$0...].prefix(wanted.count).elementsEqual(wanted) { $0.word == $1 } }
+        return wanted.isEmpty || words.indices.contains { start in
+            let part = words[start...].prefix(wanted.count)
+            return part.elementsEqual(wanted) { $0.word == $1 } && zip(part, part.dropFirst()).allSatisfy {
+                // The full stop of "Dr." ends no sentence.
+                $0.sentence == $1.sentence || $0.word.count <= 4 && passages[$0.passage].speaker == passages[$1.passage].speaker
+            }
+        }
     }
 
     /// Where a name of one word was said first.
