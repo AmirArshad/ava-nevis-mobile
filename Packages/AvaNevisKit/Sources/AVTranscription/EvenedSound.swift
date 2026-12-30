@@ -17,7 +17,8 @@ import Foundation
 /// So it changes slowly, and no sample ever gets more than its own frame allows.
 ///
 /// What it does not do: quiet speech under noise nearly as loud as itself stays almost as
-/// quiet as it was, and so does a quiet word of half a second or less between loud ones.
+/// quiet as it was. So does a quiet word of half a second or less between loud ones, and a
+/// quiet answer of under a second where the seconds around it have no pause.
 ///
 /// The gain of a sample depends on nothing but its place and the sound within
 /// `reach` frames of it. Whoever gives that much sound around a piece (`needed`) gets the
