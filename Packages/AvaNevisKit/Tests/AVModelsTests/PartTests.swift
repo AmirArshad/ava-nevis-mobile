@@ -24,6 +24,8 @@ final class FakeTransfer: PartTransfer {
         var tellsAll = true
         /// Runs before it answers about parts.
         var beforeFates: (@Sendable () async -> Void)?
+        /// Runs once, before it ends tasks.
+        var beforeEnd: (@Sendable () async -> Void)?
     }
     let outlivesApp: Bool
     let state = Mutex(State())
@@ -52,6 +54,10 @@ final class FakeTransfer: PartTransfer {
         }
     }
     func end(_ matches: @escaping @Sendable (PartID) -> Bool) async -> Bool {
+        await state.withLock { state in
+            defer { state.beforeEnd = nil }
+            return state.beforeEnd
+        }?()
         let run = readRun()
         state.withLock { state in
             let old = state.tasks.keys.filter(matches)

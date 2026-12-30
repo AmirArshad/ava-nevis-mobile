@@ -173,16 +173,28 @@ import Testing
         #expect(await !late.value)
     }
 
-    /// It can come a moment before anybody waits, but not from long ago.
-    @Test(arguments: [true, false]) func aWordThatCameJustBeforeCounts(isRecent: Bool) async throws {
+    /// It can come before anybody waits, however long: a launch can be slow. When something else came
+    /// after it, it may be about an earlier batch, and it counts once nothing more comes.
+    @Test(arguments: [true, false], [true, false]) func aWordThatCameBeforeCounts(isOverdue: Bool, hasNewsSince: Bool) async throws {
         let bench = try await Bench()
-        let transfer = bench.transfer(patience: isRecent ? .seconds(30) : .milliseconds(1))
+        let transfer = bench.transfer(patience: .milliseconds(50))
         defer { transfer.shutDown() }
+        if isOverdue {
+            let first = Task { await transfer.delivered("a") }
+            first.cancel()
+            #expect(await !first.value)
+        }
         transfer.toldAll("a")
-        try await Task.sleep(for: .milliseconds(5))
-        let waiting = Task { await transfer.delivered("a") }
-        waiting.cancel()
-        #expect(await waiting.value == isRecent)
+        try await Task.sleep(for: .milliseconds(120))
+        if hasNewsSince { transfer.hasNews("a") }
+        let began = ContinuousClock.now
+        #expect(await transfer.delivered("a"))
+        if hasNewsSince { #expect(ContinuousClock.now - began > .milliseconds(20)) }
+
+        // It counted once.
+        let next = Task { await transfer.delivered("a") }
+        next.cancel()
+        #expect(await !next.value)
     }
 
     /// The word about a batch whose time was over does not stand for the next batch.

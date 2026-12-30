@@ -271,17 +271,20 @@ extension PinnedModelStore {
 
     /// At launch: ends every task that no run on disk wants.
     func endUnwantedTasks() async {
+        // Only what is there now. A download can begin while this waits, and its tasks are wanted.
+        let seen = Set(await transfer.tasks().keys)
+        for model in catalogue.models { await settleKnown(model) }
+        // No more waiting from here to the end.
         var wanted: [ModelID: UUID] = [:]
         var unknown: Set<ModelID> = []
         for model in catalogue.models {
-            await settleKnown(model)
             switch files.run(of: model) {
             case .run(let run) where isWanted(run, model): wanted[model.id] = run.generation
             case .noAccess: unknown.insert(model.id)
             case .run, .absent, .damaged: break
             }
         }
-        await transfer.end { [wanted, unknown] in !unknown.contains($0.model) && wanted[$0.model] != $0.generation }
+        await transfer.end { [wanted, unknown] in seen.contains($0) && !unknown.contains($0.model) && wanted[$0.model] != $0.generation }
     }
 
     private func isWanted(_ run: DownloadRun, _ model: PinnedModel) -> Bool {

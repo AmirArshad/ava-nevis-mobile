@@ -28,12 +28,13 @@ final class BackgroundTransfer: NSObject, PartTransfer, URLSessionDownloadDelega
     }
 
     /// The system's word that it has told everything about a session. It does not say about which
-    /// batch, and it can come before anybody waits for it.
+    /// batch, and it can come long before anybody waits for it: a launch can be slow.
     private struct Telling {
-        var told: ContinuousClock.Instant?
+        var isTold = false
         /// A wait ended without it. So the next one may still be about that batch.
         var isOverdue = false
-        /// When such a late one came. It counts for the next batch too if no other one follows.
+        /// Since when nothing more came after a word that may be about an earlier batch. It counts for
+        /// the next one too if no other one follows.
         var late: ContinuousClock.Instant?
     }
 
@@ -202,16 +203,10 @@ final class BackgroundTransfer: NSObject, PartTransfer, URLSessionDownloadDelega
     }
 
     func delivered(_ session: String) async -> Bool {
-        let oldest = ContinuousClock.now - patience
-        state.withLock { state in
-            // From long before, so about something else.
-            if let told = state.tellings[session]?.told, told < oldest { state.tellings[session]?.told = nil }
-            if let late = state.tellings[session]?.late, late < oldest { state.tellings[session]?.late = nil }
-        }
         while true {
             let isTold: Bool? = state.withLock { state in
                 let telling = state.tellings[session]
-                if telling?.told != nil || telling?.late.map({ ContinuousClock.now - $0 > patience }) == true {
+                if telling?.isTold == true || telling?.late.map({ ContinuousClock.now - $0 > patience }) == true {
                     state.tellings[session] = nil
                     return true
                 }
@@ -289,6 +284,7 @@ final class BackgroundTransfer: NSObject, PartTransfer, URLSessionDownloadDelega
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+        if let name = session.configuration.identifier { hasNews(name) }
         guard let note = Self.note(task) else { return }
         let key = Self.key(session, task)
         let event: PartEvent? = state.withLock { state in
@@ -309,10 +305,19 @@ final class BackgroundTransfer: NSObject, PartTransfer, URLSessionDownloadDelega
         if let name = session.configuration.identifier { toldAll(name) }
     }
 
+    /// A task has ended. A word from before may not be about that.
+    func hasNews(_ session: String) {
+        state.withLock { state in
+            guard var telling = state.tellings[session], telling.isTold || telling.late != nil else { return }
+            (telling.isTold, telling.late) = (false, .now)
+            state.tellings[session] = telling
+        }
+    }
+
     func toldAll(_ session: String) {
         state.withLock { state in
             var telling = state.tellings[session] ?? Telling()
-            if telling.isOverdue { telling.late = .now } else { telling.told = .now }
+            if telling.isOverdue { telling.late = .now } else { (telling.isTold, telling.late) = (true, nil) }
             telling.isOverdue = false
             state.tellings[session] = telling
         }

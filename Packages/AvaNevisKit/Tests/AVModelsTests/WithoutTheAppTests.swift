@@ -168,6 +168,24 @@ import Testing
         #expect(killed.committed == 700_000 && system.started.count == 7)
     }
 
+    /// The person taps while the app looks for tasks that nobody wants.
+    @Test func aDownloadBegunDuringTheCleanupKeepsItsTasks() async throws {
+        let rig = try await Rig()
+        let model = try rig.publish(contents: [Rig.contents()[1]])
+        let old = PartID(generation: UUID(), model: Rig.id, file: "old", offset: 0)
+        let system = FakeTransfer(limit: 8, outlivesApp: true, tasks: [old])
+        let store = try rig.store(model, parts: Self.size, transfer: system, allowsCellular: true)
+        let install = Mutex<Task<Void, any Error>?>(nil)
+        system.state.withLock { $0.beforeEnd = {
+            install.withLock { $0 = Task { try await store.install(Rig.id) } }
+            _ = await system.waitForStarts(8)
+        } }
+        await store.takeDeliveries(of: "s")
+        #expect(await Set(system.tasks().keys) == Set(system.started.map(\.id)) && system.started.count == 8)
+        await store.cancel(Rig.id)
+        _ = await install.withLock { $0 }?.result
+    }
+
     /// Back on screen the app does not wait for the system to tell the rest.
     @Test(arguments: [true, false]) func onScreenNobodyWaitsForTheRest(isThereFirst: Bool) async throws {
         let killed = try await killed()
