@@ -234,6 +234,7 @@ import Testing
         }
         #expect(try details("The dose is 3.5 mg", "35 mg") == 0 && details("The dose is 35 mg", "3.5 mg") == 0)
         for part in ["5 mg", "3"] { #expect(try details("The dose is 3.5 mg", part) == 0) }
+        #expect(try details("The dose is 3.5mg", "5mg") == 0 && details("The dose is 3.5mg", "3.5mg") == 1)
         #expect(try details("The dose is 3,5 mg", "5 mg") == 0 && details("It weighs 1.2.5 kg", "5 kg") == 0)
         #expect(try details("Ten to 12, so 10–12 people", "12 people") == 1 && details("Call 0171, 555", "555") == 1)
         #expect(try details("The dose is 3.5 mg, later 5 mg", "5 mg") == 1)
@@ -250,7 +251,9 @@ import Testing
         // Side by side, but of two speakers or two sentences.
         #expect(try count([("Ana", "We always use Google"), ("Ben", "Teams is our other tool.")], "Google Teams") == 0)
         #expect(try count([("Ana", "We always use Google. Teams is our other tool.")], "Google Teams") == 0)
+        #expect(try count([("Ana", "We talked to Ford. Focus on tomorrow please.")], "Ford Focus") == 0)
         #expect(try count([("Ana", "We read a book by Dr. Miller there.")], "Dr Miller") == 1)
+        #expect(try count([("Ana", "We read a book by J. Miller there.")], "J. Miller") == 1)
     }
 
     @Test func aQuotationIsAWholeSentenceOfTheTranscript() throws {

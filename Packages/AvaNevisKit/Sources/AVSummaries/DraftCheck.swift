@@ -138,7 +138,7 @@ struct DraftCheck {
 
     /// Whether neighbouring words are together exactly this, and no digits before or after belong to it.
     private static func isWhole(_ value: String, in runs: [[String]]) -> Bool {
-        func isNumber(_ word: String?) -> Bool { word.map { $0.allSatisfy(\.isNumber) } ?? false }
+        func isNumber(_ word: String) -> Bool { word.allSatisfy(\.isNumber) }
         return runs.contains { run in
             run.indices.contains { start in
                 var said = ""
@@ -146,7 +146,7 @@ struct DraftCheck {
                     said += run[end]
                     guard value.hasPrefix(said) else { return false }
                     if said == value {
-                        return !(isNumber(run[start]) && start > 0 && isNumber(run[start - 1]))
+                        return !(run[start].first?.isNumber == true && start > 0 && isNumber(run[start - 1]))
                             && !(isNumber(run[end]) && end + 1 < run.count && isNumber(run[end + 1]))
                     }
                 }

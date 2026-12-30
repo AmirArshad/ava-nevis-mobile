@@ -268,10 +268,14 @@ struct QuoteFinder {
         return wanted.isEmpty || words.indices.contains { start in
             let part = words[start...].prefix(wanted.count)
             return part.elementsEqual(wanted) { $0.word == $1 } && zip(part, part.dropFirst()).allSatisfy {
-                // The full stop of "Dr." ends no sentence.
-                $0.sentence == $1.sentence || $0.word.count <= 4 && passages[$0.passage].speaker == passages[$1.passage].speaker
+                $0.sentence == $1.sentence || isShortened($0.word, sentences[$0.sentence]) && passages[$0.passage].speaker == passages[$1.passage].speaker
             }
         }
+    }
+
+    /// The full stop of "Dr." and "J." ends no sentence.
+    private func isShortened(_ word: String, _ sentence: String) -> Bool {
+        sentence.hasSuffix(".") && (word.count == 1 || ["dr", "mr", "mrs", "ms", "st", "prof", "jr", "sr", "mt"].contains(word))
     }
 
     /// Where a name of one word was said first.
