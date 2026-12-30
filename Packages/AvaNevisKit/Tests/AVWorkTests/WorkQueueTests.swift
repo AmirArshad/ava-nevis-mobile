@@ -318,6 +318,26 @@ import Testing
         #expect(world.state.results(.speakers, of: a).map(\.job) == [job])
     }
 
+    /// The step goes on after the first reason, and may not after the second.
+    @Test func aStepIsToldOfANewReason() async throws {
+        transcribed(a)
+        let launch = await Launch(world)
+        await launch.summary.set { $0.holdsLoading = true; $0.isDeaf = true }
+        let job = await add(.summary, a, launch)
+        try await eventually("it loads") { world.meter.events == ["load summary"] }
+        await launch.queue.setAppActive(false)
+        await launch.queue.setLowPower(true)
+        #expect(await launch.summary.interruptions == [.leftApp])
+        await launch.queue.setRecording(true)
+        await launch.queue.setLowPower(false)
+        #expect(await launch.summary.interruptions == [.leftApp, .recording])
+        await launch.summary.set { $0.holdsLoading = false }
+        await launch.queue.setRecording(false)
+        await launch.queue.setAppActive(true)
+        try await launch.isDone()
+        #expect(world.state.results(.summary, of: a).map(\.job) == [job])
+    }
+
     @Test func greatHeatIsLookedAtEveryTenSeconds() async throws {
         transcribed(a, b)
         let launch = await Launch(world)

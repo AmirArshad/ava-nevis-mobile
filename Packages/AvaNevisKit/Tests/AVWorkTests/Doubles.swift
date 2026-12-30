@@ -189,6 +189,8 @@ actor ScriptedPerformer: WorkPerformer {
     /// The piece does not come to its end until let go.
     var isHeld = false
     var holdsLoading = false
+    /// Goes on after an interruption, as Apple's model does when the app is left.
+    var isDeaf = false
     /// A piece fails, and its call does not come back.
     var hangs = false
     var failure: WorkFailure?
@@ -226,7 +228,7 @@ actor ScriptedPerformer: WorkPerformer {
     }
 
     func interrupt(_ id: WorkJobID, for reason: WorkInterruption) {
-        interrupted.insert(id)
+        if !isDeaf { interrupted.insert(id) }
         interruptions.append(reason)
     }
 

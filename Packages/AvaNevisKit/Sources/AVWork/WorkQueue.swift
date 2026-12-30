@@ -33,7 +33,8 @@ public actor WorkQueue: WorkDesk {
         var pieces = 0
         /// One was handed on, or was loaded in this turn. It can have been closed again since.
         var hasModel: Bool
-        var wasInterrupted = false
+        /// What the step was told last, until nothing interrupts it any more.
+        var interruption: WorkInterruption?
         /// Models can have changed since it was asked whether it is ready.
         var readinessIsOld = false
     }
@@ -704,9 +705,10 @@ public actor WorkQueue: WorkDesk {
         if let job = running, job.state != .saving {
             let holds = commonHolds + (entries[job.id].map { ownHolds(on: $0) } ?? [])
             let reason = Self.interruption(of: job.kind, by: holds)
-            // Told once for each time. Told again after a pause that was over before the step noticed.
-            running?.wasInterrupted = reason != nil
-            if let reason, !job.wasInterrupted { await performers[job.kind]?.interrupt(job.id, for: reason) }
+            // Told once for each time and each reason: a step may go on after one and not after the
+            // next. Told again after a pause that was over before the step noticed.
+            running?.interruption = reason
+            if let reason, reason != job.interruption { await performers[job.kind]?.interrupt(job.id, for: reason) }
         }
         let snapshot = makeSnapshot()
         guard snapshot != lastSnapshot else { return }

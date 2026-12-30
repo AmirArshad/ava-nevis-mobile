@@ -497,6 +497,28 @@ import Testing
 
     // MARK: Ending early
 
+    /// Leaving lets the system's model finish its step, and a recording does not.
+    @Test func aRecordingAfterLeavingStopsTheStepAllTheSame() async throws {
+        let library = StandInLibrary(speech(360)), (service, order) = await service(library)
+        defer { order.remove() }
+        await model.hold(true, after: 1)
+        await service.start(id)
+        await eventually("The second piece does not run") { await model.pieces.count == 2 }
+        await order.queue.setAppActive(false)
+        #expect(await model.running == 1)
+        await order.queue.setRecording(true)
+        await eventually("It goes on") { await model.running == 0 }
+        await eventually("The device is not free") { await gate.holder == nil }
+        await model.hold(false)
+        await order.queue.setRecording(false)
+        await order.queue.setAppActive(true)
+        #expect(await finish(service) == nil)
+        // The first is kept, and the second is asked for again.
+        let pieces = await model.pieces
+        #expect(pieces[2] == pieces[1] && Set(pieces).count == pieces.count - 1)
+        #expect(await library.saved.count == 1)
+    }
+
     @Test func cancelled() async {
         await model.hold(true)
         let library = StandInLibrary(speech(40))
