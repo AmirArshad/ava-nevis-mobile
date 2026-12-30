@@ -73,6 +73,9 @@ struct DownloadRun: Codable, Hashable, Sendable {
     var staged: Set<String>?
     /// The sources that passed the last check in the foreground. In the background only they are asked.
     var checked: [ModelSource]?
+    /// Parts of older generations that had a task, when the choice about cellular data changed before
+    /// anybody had looked whether the person swiped the app away. `nil` once that is settled.
+    var unsettled: Set<PartID>?
 
     fileprivate var isSound: Bool {
         version == Self.currentVersion && files.values.allSatisfy { file in

@@ -323,6 +323,64 @@ import Testing
         #expect(system.started.isEmpty && killed.rig.run(killed.model)?.consent.allowsCellular == !allowed)
     }
 
+    /// The choice is changed before the opening has looked at the download. That is no tap for it.
+    @Test(arguments: [true, false], [1, 2]) func anotherChoiceAfterASwipeIsNoTap(isTold: Bool, changes: Int) async throws {
+        let killed = try await killed()
+        var fates = try killed.arrive(0..<2)
+        if isTold { for id in killed.ids[2...] { fates[id] = .failed(.userQuit) } }
+        let connections = killed.rig.server.connectionCount
+        let system = FakeTransfer(limit: 8, outlivesApp: true, fates: fates)
+        let store = try killed.store(system)
+        for change in 1...changes { await store.setAllowsCellular(change == 2) }
+        // Nor does it go on without the app, or after another kill.
+        await store.takeDeliveries(of: "s")
+        #expect(system.started.isEmpty)
+        let again = Killed(rig: try Rig(killed: killed.rig), model: killed.model, parts: killed.parts)
+        await store.continueWanted()
+        #expect(await store.state(of: Rig.id) == .notInstalled)
+        await killed.rig.expectNoRun(killed.model, system)
+
+        let next = FakeTransfer(limit: 8, outlivesApp: true)
+        let later = try again.store(next, allowsCellular: changes == 2)
+        await later.continueWanted()
+        #expect(next.started.isEmpty && killed.rig.server.connectionCount == connections)
+        await again.rig.expectNoRun(again.model, next)
+    }
+
+    /// The same while the opening waits for what the system owes about the swipe.
+    @Test func anotherChoiceWhileTheSwipeIsLookedAt() async throws {
+        let killed = try await killed()
+        let connections = killed.rig.server.connectionCount
+        let system = FakeTransfer(limit: 8, outlivesApp: true)
+        let store = try killed.store(system)
+        let isChanged = Mutex(false)
+        system.state.withLock { $0.beforeFates = {
+            if isChanged.withLock({ was in defer { was = true }; return !was }) { await store.setAllowsCellular(false) }
+        } }
+        await store.continueWanted()
+        #expect(isChanged.withLock { $0 } && system.started.isEmpty)
+        #expect(killed.rig.server.connectionCount == connections)
+        await killed.rig.expectNoRun(killed.model, system)
+    }
+
+    /// No swipe: some have a task, some came, one failed. Our own end of the tasks is not taken for one.
+    @Test(arguments: [true, false]) func anotherChoiceWithoutASwipeGoesOn(isBeforeHousekeeping: Bool) async throws {
+        let killed = try await killed()
+        var fates = try killed.arrive(0..<2)
+        fates[killed.ids[4]] = .failed(.connection("x"))
+        let system = FakeTransfer(limit: 8, outlivesApp: true, tasks: [2, 3, 5, 6, 7].map { killed.ids[$0] }, fates: fates)
+        let store = try killed.store(system)
+        if !isBeforeHousekeeping { await store.performHousekeeping() }
+        await store.setAllowsCellular(false)
+        let going = Task { await store.continueWanted() }
+        let started = await system.waitForStarts(8)
+        #expect(started.count == 8 && started.allSatisfy { !$0.allowsCellular })
+        #expect(await system.tasks().keys.allSatisfy { $0.generation != killed.ids[0].generation })
+        await store.cancel(Rig.id)
+        await going.value
+        await killed.rig.expectNoRun(killed.model, system)
+    }
+
     // MARK: Leaving the app
 
     @Test func whatIsMissingOfTheSmallFilesIsHandedOver() async throws {

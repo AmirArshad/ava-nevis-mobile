@@ -92,12 +92,19 @@ extension PinnedModelStore {
         await performHousekeeping()
         await withTaskGroup(of: Void.self) { group in
             for model in catalogue.models {
-                await afterTakingIn(model.id)
-                // While the system still owes news, the person may tap: then this is theirs.
-                if case .run(let run) = files.run(of: model), operations[model.id] == nil, isWanted(run, model),
-                   await wasSwipedAway(run, model), operations[model.id] == nil,
-                   case .run(let now) = files.run(of: model), now.generation == run.generation {
-                    try? await runAlone(model) { await self.endRun(model, as: .cancelled, takingIn: true) }
+                while true {
+                    await afterTakingIn(model.id)
+                    guard operations[model.id] == nil, case .run(let run) = files.run(of: model), isWanted(run, model) else { break }
+                    let isSwipedAway = await wasSwipedAway(run, model)
+                    // While the system still owed news, the person may have chosen anew about cellular
+                    // data, or deliveries were taken in. Then it is looked at again.
+                    guard operations[model.id]?.kind != .takeIn, case .run(let now) = files.run(of: model), now.generation == run.generation
+                    else { continue }
+                    // Or the person tapped: then this is theirs.
+                    if isSwipedAway, operations[model.id] == nil {
+                        try? await runAlone(model) { await self.endRun(model, as: .cancelled, takingIn: true) }
+                    }
+                    break
                 }
                 guard operations[model.id] == nil, case .run(let run) = files.run(of: model), isWanted(run, model) else { continue }
                 // What cannot be read now is left alone.
@@ -118,11 +125,22 @@ extension PinnedModelStore {
     /// known any more of a part that had a task. Nothing goes on then before a tap.
     private func wasSwipedAway(_ run: DownloadRun, _ model: PinnedModel) async -> Bool {
         guard transfer.outlivesApp else { return false }
-        let parts = ids(run, of: model)
+        let owed = handedOver(run, of: model).union(run.unsettled ?? [])
+        let parts = ids(run, of: model).union(owed)
         guard !parts.isEmpty else { return false }
-        let owed = handedOver(run, of: model)
         let fates = await transfer.fates(of: parts, owed: owed)
-        return fates.values.contains(.failed(.userQuit)) || owed.contains { fates[$0] == nil }
+        // What is no longer in the record was dealt with meanwhile, or ended by the app itself.
+        guard case .run(let now) = files.run(of: model) else { return false }
+        return fates.values.contains(.failed(.userQuit))
+            || owed.intersection(handedOver(now, of: model).union(now.unsettled ?? [])).contains { fates[$0] == nil }
+    }
+
+    /// Before tasks of older generations are ended: what is known of them now was not swiped away,
+    /// and afterwards nothing would be known.
+    func settleKnown(_ model: PinnedModel) async {
+        guard case .run(let run) = files.run(of: model), let parts = run.unsettled else { return }
+        let known = await transfer.fates(of: parts, owed: []).filter { $0.value != .failed(.userQuit) }.keys
+        _ = try? change(model) { $0.unsettled?.subtract(known) }
     }
 
     /// Those with a task that outlives the app.
@@ -256,6 +274,7 @@ extension PinnedModelStore {
         var wanted: [ModelID: UUID] = [:]
         var unknown: Set<ModelID> = []
         for model in catalogue.models {
+            await settleKnown(model)
             switch files.run(of: model) {
             case .run(let run) where isWanted(run, model): wanted[model.id] = run.generation
             case .noAccess: unknown.insert(model.id)
@@ -274,17 +293,22 @@ extension PinnedModelStore {
         switch files.run(of: model) {
         case .noAccess: break
         case .absent: files.discardParts(of: model)
-        case .run(let run) where isWanted(run, model): files.discardParts(of: model, except: ids(run, of: model))
+        case .run(let run) where isWanted(run, model): files.discardParts(of: model, except: ids(run, of: model).union(run.unsettled ?? []))
         case .run, .damaged: await endRun(model, as: .cancelled)
         }
     }
 
     /// Writes the present choice about cellular data into a wanted run. A new choice is a new
-    /// generation, so everything asked for under the old one is no longer wanted.
+    /// generation, so everything asked for under the old one is no longer wanted. Where nobody is at
+    /// the download, the choice is no tap for it: what a swipe away left stays to be looked at.
     @discardableResult
     func renew(_ model: PinnedModel) throws -> DownloadRun {
         try change(model) { run in
             guard run.state == .wanted, run.consent.allowsCellular != allowsCellular else { return }
+            if operations[model.id]?.kind != .install {
+                let parts = handedOver(run, of: model).union(run.unsettled ?? [])
+                run.unsettled = parts.isEmpty ? nil : parts
+            }
             run.consent.allowsCellular = allowsCellular
             run.generation = UUID()
             for name in run.files.keys { run.files[name]?.parts = [] }
@@ -578,7 +602,7 @@ extension PinnedModelStore {
             try change(model) { run in for id in failed { forgetTask(of: id, in: &run) } }
             return
         }
-        guard run.consent.allowsCellular == allowsCellular, let checked = run.checked, !checked.isEmpty,
+        guard run.unsettled?.isEmpty != false, run.consent.allowsCellular == allowsCellular, let checked = run.checked, !checked.isEmpty,
               !fates.values.contains(.failed(.userQuit)), owed.allSatisfy({ fates[$0] != nil })
         else { return }
         if let free = environment.freeBytes(files.staging), free < neededBytes(for: model, staged: files.stagedBytes(model, receiving: active)) { return }

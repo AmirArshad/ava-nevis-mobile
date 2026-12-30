@@ -20,6 +20,8 @@ final class FakeTransfer: PartTransfer {
         /// What it answers about parts without a task.
         var fates: [PartID: PartFate] = [:]
         var delivered: [String] = []
+        /// Runs before it answers about parts.
+        var beforeFates: (@Sendable () async -> Void)?
     }
     let outlivesApp: Bool
     let state = Mutex(State())
@@ -58,7 +60,8 @@ final class FakeTransfer: PartTransfer {
     }
 
     func fates(of parts: Set<PartID>, owed: Set<PartID>) async -> [PartID: PartFate] {
-        state.withLock { state in
+        await state.withLock { $0.beforeFates }?()
+        return state.withLock { state in
             Dictionary(uniqueKeysWithValues: parts.compactMap { id in
                 (state.tasks[id] != nil ? .underWay : state.fates[id]).map { (id, $0) }
             })

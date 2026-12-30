@@ -172,7 +172,10 @@ public actor PinnedModelStore: ModelSetupService {
             // Cellular data stops also when that could not be written, for example on a full disk.
             // Nothing is asked for under a choice that is not the present one.
             guard (try? renew(model)) != nil || !allowed else { continue }
-            Task { [transfer] in await transfer.end { $0.model == model.id && $0.generation == old.generation } }
+            Task {
+                await settleKnown(model)
+                await transfer.end { $0.model == model.id && $0.generation == old.generation }
+            }
         }
         for tell in followers.values { tell(.newChoice) }
         for attempt in attempts.values { attempt.cancel() }
