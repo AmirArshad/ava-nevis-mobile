@@ -285,29 +285,119 @@ private let nemotron = ModelCatalogue.speakersNemotron
         #expect(preferences.speakerModel == nemotron && preferences.wantedSpeakerModel == nil)
     }
 
-    @Test func onlyAUsableChoiceIsShownAsChosen() {
-        #expect(ChoiceStatus(state: .ready, isPartly: false, isChosen: true, isDefault: true) == .chosen)
-        #expect(ChoiceStatus(state: .notInstalled, isPartly: false, isChosen: true, isDefault: true) == .notSetUp)
-        #expect(ChoiceStatus(state: .notInstalled, isPartly: true, isChosen: true, isDefault: true) == .partly)
-        #expect(ChoiceStatus(state: .notInstalled, isPartly: false, isChosen: true) == .chosenNeedsSetup)
+    @Test func theStatusOfARowFollowsStateAndChoice() {
+        func status(_ state: ModelSetupState?, partly: Bool = false, chosen: Bool) -> ChoiceStatus {
+            ChoiceStatus(state: state, isPartly: partly, isChosen: chosen)
+        }
+        #expect(status(nil, chosen: true) == .checking)
+        #expect(status(.ready, chosen: true) == .chosen && status(.preparing, chosen: true) == .chosen)
+        // Installed and not in use, also the one a stopped download left behind.
+        #expect(status(.ready, chosen: false) == .ready && status(.preparing, chosen: false) == .ready)
+        #expect(status(.notInstalled, chosen: false) == .notSetUp)
+        #expect(status(.notInstalled, partly: true, chosen: false) == .partly)
+        // Without its files the chosen one is never ticked, whatever was kept of them.
+        #expect(status(.notInstalled, chosen: true) == .chosenNeedsSetup)
+        #expect(status(.notInstalled, partly: true, chosen: true) == .chosenNeedsSetup)
+        #expect(status(.updateRequired, chosen: true) == .state(.updateRequired))
         #expect(ChoiceStatus.apple(isKnown: false, problem: nil, isChosen: true) == .checking)
         #expect(ChoiceStatus.apple(isKnown: true, problem: nil, isChosen: true) == .chosen)
         #expect(ChoiceStatus.apple(isKnown: true, problem: nil, isChosen: false) == .ready)
         #expect(ChoiceStatus.apple(isKnown: true, problem: .turnedOff, isChosen: true) == nil)
     }
 
+    @Test func aStateWithASentenceOfItsOwnNeedsTheWidth() {
+        #expect(ModelSetupState.waiting(.waitingForWiFi).needsWidth)
+        #expect(ModelSetupState.downloading(receivedBytes: 1, totalBytes: 2, fraction: 0.5).needsWidth)
+        #expect(ModelSetupState.failed(code: "X", message: "No.").needsWidth)
+        #expect(!ModelSetupState.ready.needsWidth && !ModelSetupState.updateRequired.needsWidth)
+    }
+
     @Test func nemotronsRowSaysWhatItsSizeIncludes() async throws {
         let catalogue = try ModelCatalogue.bundled()
         let own = try #require(catalogue[nemotron]).totalSizeBytes
         let other = try #require(catalogue[community]).totalSizeBytes
+        let why = " · Best in our meeting tests, up to 8 speakers"
         let setup = await model(nemotron)
-        #expect(setup.speakerDetail == ModelSetupPresentation.bytes(own + other) + " including Community-1 · Up to 8 speakers")
+        #expect(setup.speakerDetail == ModelSetupPresentation.bytes(own + other) + " including Community-1" + why)
         await store.set(.ready, of: community)
         await setup.load()
-        #expect(setup.speakerDetail == ModelSetupPresentation.bytes(own) + " more · Up to 8 speakers")
+        #expect(setup.speakerDetail == ModelSetupPresentation.bytes(own) + " more" + why)
         await store.set(.ready, of: nemotron)
         await setup.load()
-        #expect(setup.speakerDetail == ModelSetupPresentation.bytes(own) + " · Up to 8 speakers")
+        #expect(setup.speakerDetail == ModelSetupPresentation.bytes(own) + why)
+    }
+
+    @Test func everyRowGivesItsSizeAndAReason() async throws {
+        let catalogue = try ModelCatalogue.bundled()
+        func size(_ id: ModelID) throws -> String { ModelSetupPresentation.bytes(try #require(catalogue[id]).totalSizeBytes) }
+        #expect(SpeakerModels.name(nemotron) == "Nemotron 3")
+        let setup = await model(community)
+        #expect(setup.speakerDetail == (try size(community)) + " · Small, works with more than 8 speakers")
+        #expect(SummaryModels.detail(.apple) == "No download needed")
+        #expect(SummaryModels.detail(.downloaded(bonsai)) == (try size(bonsai)) + " · Smaller download than Gemma")
+        #expect(SummaryModels.detail(.downloaded(gemma)) == (try size(gemma)) + " · Better for Persian")
+        // The model's page says more.
+        for id in [community, nemotron, bonsai, gemma] { #expect(ModelChoices.about(id) != nil) }
+        #expect(ModelChoices.about(ModelCatalogue.parakeetV3) == nil)
+    }
+
+    @Test(arguments: [
+        // Chosen, wished for, Community-1, Nemotron 3, the row.
+        (nil, nil, .notInstalled, .notInstalled, SpeakerRow.notSetUp),
+        (nil, nil, nil, nil, .checking),
+        (nil, nil, .ready, .notInstalled, .chooseOne),
+        (nil, nil, .ready, .ready, .chooseOne),
+        (nil, nemotron, .ready, .downloading(receivedBytes: 1, totalBytes: 2, fraction: 0.5), .model(nemotron)),
+        (nil, community, .waiting(.waitingForWiFi), .notInstalled, .model(community)),
+        // A stopped download leaves Community-1.
+        (nil, nemotron, .ready, .notInstalled, .chooseOne),
+        (nil, nemotron, .notInstalled, .notInstalled, .model(nemotron)),
+        (community, nil, .ready, .notInstalled, .model(community)),
+        (nemotron, nil, .ready, .notInstalled, .model(nemotron)),
+        (community, nemotron, .ready, .downloading(receivedBytes: 1, totalBytes: 2, fraction: 0.5), .model(community)),
+    ] as [(ModelID?, ModelID?, ModelSetupState?, ModelSetupState?, SpeakerRow)])
+    func theSettingsRowForSpeakers(chosen: ModelID?, wanted: ModelID?, one: ModelSetupState?, two: ModelSetupState?, row: SpeakerRow) {
+        #expect(SpeakerRow(chosen: chosen, wanted: wanted, community: one, nemotron: two) == row)
+    }
+
+    @Test(arguments: [
+        // Removed, chosen, the other one is installed: what is chosen afterwards, `removed == false` when it is refused.
+        (community, community, false, true, nil),
+        (community, nil, false, true, nil),
+        (community, nil, true, false, nil),
+        (community, community, true, false, community),
+        (community, nemotron, true, false, nemotron),
+        (nemotron, nemotron, true, false, nemotron),
+        (nemotron, community, true, true, community),
+        (nemotron, nil, true, true, nil),
+        (nemotron, nemotron, false, true, nil),
+    ] as [(ModelID, ModelID?, Bool, Bool, ModelID?)])
+    func removingASpeakerModel(removed: ModelID, chosen: ModelID?, hasOther: Bool, isAllowed: Bool, after: ModelID?) async {
+        await store.set(.ready, of: removed)
+        if hasOther { await store.set(.ready, of: removed == community ? nemotron : community) }
+        preferences.speakerModel = chosen
+        let setup = await model(removed)
+        await setup.perform(.remove)
+        #expect(await store.removed == (isAllowed ? [removed] : []))
+        #expect(preferences.speakerModel == after)
+        #expect(!setup.removalMessage.contains("goes back"))
+    }
+
+    @Test func greenIsOnlyForASetupThatFinishedHere() async {
+        await store.set(.ready, of: gemma)
+        let installed = await model(gemma)
+        let looking = Task { await installed.observe() }
+        #expect(await eventually { installed.state == .ready })
+        #expect(!installed.justFinished)
+        await store.set(.verifying, of: gemma)
+        #expect(await eventually { installed.state == .verifying })
+        await store.set(.ready, of: gemma)
+        #expect(await eventually { installed.justFinished })
+        looking.cancel()
+        // Coming back to the page is no news.
+        let again = Task { await installed.observe() }
+        #expect(await eventually { !installed.justFinished })
+        again.cancel()
     }
 }
 

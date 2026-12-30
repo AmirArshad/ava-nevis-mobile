@@ -191,6 +191,28 @@ private func speakers(_ names: [String?], lines: [String?], count: Int? = nil, m
         #expect(await eventually { model.missingBytes == nil })
     }
 
+    /// Two sizes are on offer then, so none is claimed for the download.
+    @Test func withNothingChosenTheOfferNamesNoSize() async throws {
+        let store = ScriptedModelStore(separate: [:])
+        await double.set(state: .needsSetup)
+        let services = AppServices(
+            recorder: RecorderDouble(), library: library, transcription: TranscriptionDouble(), models: store,
+            audioDecoder: NoAudioDecoder(), directories: .temporary(), speakers: double, speakerService: double
+        )
+        let model = RecordingSpeakersModel(page: page, services: services) { _ in }
+        let preferences = SettingsScript().preferences
+        preferences.speakerModel = ModelCatalogue.speakers
+        let running = Task { await model.run() }
+        defer { running.cancel() }
+        await model.follow(preferences)
+        #expect(await eventually { model.missingBytes != nil })
+        preferences.speakerModel = nil
+        await model.follow(preferences)
+        #expect(model.missingBytes == nil && model.availability == .needsSetup)
+        model.find()
+        #expect(model.isSettingUp)
+    }
+
     @Test(arguments: [false, true]) func deletingStopsTheWork(isKept: Bool) async throws {
         let speakers = SpeakersDouble()
         let library = LibraryDouble([sample("a")])

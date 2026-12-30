@@ -87,7 +87,9 @@ struct DownloadSetup: View {
     }
 
     private var purpose: String? {
-        model.writesSummaries ? String(localized: "Makes summaries on this \(model.deviceName).") : summary ?? model.facts?.purpose
+        let base = model.writesSummaries ? String(localized: "Makes summaries on this \(model.deviceName).") : summary ?? model.facts?.purpose
+        guard let about = ModelChoices.about(model.model) else { return base }
+        return [base, about].compactMap(\.self).joined(separator: "\n")
     }
 
     private func stateCard(_ presentation: ModelSetupPresentation) -> some View {
@@ -95,7 +97,7 @@ struct DownloadSetup: View {
             title: presentation.title ?? name,
             purpose: (presentation.title == nil ? purpose : presentation.notes.first) ?? ""
         ) {
-            if let row = presentation.row { ProgressRow(state: row) }
+            if let row = presentation.row { ProgressRow(state: row, justFinished: model.justFinished) }
             if let problem = presentation.problem { StatusLine(text: problem, tone: .error) }
             ForEach(presentation.title == nil ? presentation.notes : Array(presentation.notes.dropFirst()), id: \.self) {
                 Text($0).font(.footnote.monospacedDigit()).foregroundStyle(AvaTheme.secondary)
@@ -233,10 +235,7 @@ private struct ChoiceUse: View {
 
     var body: some View {
         if model.isChosen {
-            StatusLine(
-                text: model.writesSummaries ? String(localized: "Chosen for summaries") : String(localized: "Chosen to find speakers"),
-                tone: .success
-            )
+            MarkLine.inUse.font(AvaTheme.metadata)
         } else {
             Button(model.writesSummaries ? "Use for summaries" : "Use to find speakers") {
                 if model.writesSummaries {

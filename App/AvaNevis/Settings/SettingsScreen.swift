@@ -147,6 +147,7 @@ private struct SettingsForm: View {
                         .foregroundStyle(AvaTheme.secondary)
                 }
             }
+            .modelRowLink()
         } header: { Text("Transcription").foregroundStyle(AvaTheme.secondary) }
     }
 
@@ -162,27 +163,51 @@ private struct SettingsForm: View {
 
     private var models: some View {
         Section {
-            NavigationLink { SpeakerSetupScreen() } label: {
-                // Before one is chosen, the one on its way.
-                if let model = preferences.speakerModel ?? preferences.wantedSpeakerModel {
-                    chosenRow(
-                        String(localized: "Find speakers"), model == ModelCatalogue.speakersNemotron ? nemotron : speakers,
-                        name: SpeakerModels.name(model)
-                    )
-                } else {
-                    statusRow(String(localized: "Find speakers"), String(localized: "Not set up"), symbol: "arrow.down.circle")
-                }
-            }
+            NavigationLink { SpeakerSetupScreen() } label: { speakerRow }
+                .modelRowLink(isTall: chosenSpeakerModel?.state?.needsWidth == true)
             NavigationLink { SummaryModelScreen() } label: { summaryRow }
+                .modelRowLink(isTall: chosenSummaryModel?.state?.needsWidth == true)
         } header: { Text("Models").foregroundStyle(AvaTheme.secondary) } footer: {
             Text("Nothing is downloaded until you agree to it.").foregroundStyle(AvaTheme.secondary)
         }
     }
 
+    private var speakerChoice: SpeakerRow {
+        SpeakerRow(
+            chosen: preferences.speakerModel, wanted: preferences.wantedSpeakerModel,
+            community: speakers.state, nemotron: nemotron.state
+        )
+    }
+
+    private var chosenSpeakerModel: ModelSetupModel? {
+        guard case .model(let id) = speakerChoice else { return nil }
+        return id == ModelCatalogue.speakersNemotron ? nemotron : speakers
+    }
+
+    @ViewBuilder private var speakerRow: some View {
+        let title = String(localized: "Find speakers")
+        if let model = chosenSpeakerModel {
+            chosenRow(title, model, name: SpeakerModels.name(model.model), isChosen: preferences.speakerModel == model.model)
+        } else if speakerChoice == .chooseOne {
+            markRow(title, MarkLine(
+                symbol: "internaldrive", text: String(localized: "Choose a model"),
+                symbolColor: AvaTheme.companion, textColor: AvaTheme.ink
+            ))
+        } else if speakerChoice == .checking {
+            statusRow(title, String(localized: "Checking"), symbol: "hourglass")
+        } else {
+            statusRow(title, String(localized: "Not set up"), symbol: "arrow.down.circle")
+        }
+    }
+
+    private var chosenSummaryModel: ModelSetupModel? {
+        summaries.first { $0.model == preferences.summaryWriter.downloadedModel }
+    }
+
     @ViewBuilder private var summaryRow: some View {
         let writer = preferences.summaryWriter
-        if let chosen = summaries.first(where: { $0.model == writer.downloadedModel }) {
-            chosenRow(String(localized: "Summary model"), chosen, name: SummaryModels.name(writer))
+        if let chosen = chosenSummaryModel {
+            chosenRow(String(localized: "Summary model"), chosen, name: SummaryModels.name(writer), isChosen: true)
         } else {
             ModelRow(name: String(localized: "Summary model")) {
                 Text(verbatim: SummaryModels.name(writer)).foregroundStyle(AvaTheme.secondary)
@@ -191,24 +216,26 @@ private struct SettingsForm: View {
     }
 
     /// The chosen model by name once it can be used, and until then what is missing.
-    @ViewBuilder private func chosenRow(_ title: String, _ model: ModelSetupModel, name: String) -> some View {
+    @ViewBuilder private func chosenRow(_ title: String, _ model: ModelSetupModel, name: String, isChosen: Bool) -> some View {
         if model.state?.isUsable == true {
             ModelRow(name: title) { Text(verbatim: name).foregroundStyle(AvaTheme.secondary) }
+        } else if model.state == .notInstalled, isChosen {
+            ModelRow(name: title, detail: model.facts?.downloadBytes.map(ModelSetupPresentation.bytes)) {
+                MarkLine.downloadNeeded.font(AvaTheme.metadata)
+            }
         } else if model.state == .notInstalled, model.presentation?.title == nil {
             statusRow(title, String(localized: "Not set up"), symbol: "arrow.down.circle")
+        } else if model.state == .notInstalled {
+            markRow(title, .partly)
+        } else if let state = model.state {
+            ModelRow(name: title, state: state)
         } else {
-            downloadRow(title, model)
+            statusRow(title, String(localized: "Checking"), symbol: "hourglass")
         }
     }
 
-    @ViewBuilder private func downloadRow(_ name: String, _ model: ModelSetupModel) -> some View {
-        if model.presentation?.title != nil, model.state == .notInstalled {
-            statusRow(name, String(localized: "Partly downloaded"), symbol: "arrow.down.circle.dotted")
-        } else if let state = model.state {
-            ModelRow(name: name, state: state)
-        } else {
-            statusRow(name, String(localized: "Checking"), symbol: "hourglass")
-        }
+    private func markRow(_ name: String, _ mark: MarkLine) -> some View {
+        ModelRow(name: name) { mark.font(AvaTheme.metadata) }
     }
 
     private func statusRow(_ name: String, _ status: String, symbol: String) -> some View {
@@ -305,7 +332,7 @@ private struct SettingsForm: View {
             explanation(Text("When the lock is on, AvaNevis locks after \(Int(AppLockController.gracePeriod.components.seconds)) seconds away. Recording continues while locked."))
             DisclosureGroup("What happens to your recordings", isExpanded: $showsPrivacy) {
                 ForEach(PrivacyWording.lines(device: device), id: \.self) { line in
-                    Label(line, systemImage: "checkmark").foregroundStyle(AvaTheme.secondary)
+                    Text(line).foregroundStyle(AvaTheme.secondary)
                 }
             }
         } header: { Text("Privacy").foregroundStyle(AvaTheme.secondary) }

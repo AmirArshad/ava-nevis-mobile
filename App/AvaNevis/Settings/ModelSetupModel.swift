@@ -239,6 +239,9 @@ final class ModelSetupModel {
 
     /// `nil` until the first answer.
     private(set) var state: ModelSetupState?
+    /// A download came to its end while this was followed.
+    private(set) var justFinished = false
+    @ObservationIgnored private var sawDownload = false
     private(set) var facts: ModelFacts?
     private(set) var details: ModelProgressDetails?
     private(set) var freeBytes: Int64?
@@ -320,7 +323,9 @@ final class ModelSetupModel {
 
     /// Below the name of a speaker model in the chooser.
     var speakerDetail: String {
-        guard model == ModelCatalogue.speakersNemotron else { return facts?.downloadBytes.map(ModelSetupPresentation.bytes) ?? "" }
+        guard model == ModelCatalogue.speakersNemotron else {
+            return ModelChoices.line(facts?.downloadBytes, SpeakerModels.reason(model))
+        }
         return SpeakerModels.nemotronDetail(
             facts?.downloadBytes, isInstalled: ownState?.isUsable == true, hasOther: dependencyState?.isUsable == true
         )
@@ -382,6 +387,7 @@ final class ModelSetupModel {
     /// Follows the model until the task is cancelled. Never starts anything.
     func observe() async {
         heardFrom = []
+        (justFinished, sawDownload) = (false, false)
         // Community-1 follows Nemotron 3 too: it cannot be removed while that one is there.
         let other = dependency ?? (model == Self.speakers ? ModelCatalogue.speakersNemotron : nil)
         await withTaskGroup(of: Void.self) { group in
@@ -409,6 +415,11 @@ final class ModelSetupModel {
         // "not installed" appears.
         if heardFrom.insert(ofOther).inserted || previous?.isSameKind(as: next) != true { await refresh() }
         state = combined
+        switch state {
+        case .downloading, .verifying: sawDownload = true
+        default: break
+        }
+        justFinished = sawDownload && state == .ready
         if next.isUsable { await ModelChoices.adopt(preferences, models: setup) }
     }
 

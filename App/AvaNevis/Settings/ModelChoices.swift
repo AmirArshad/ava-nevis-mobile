@@ -18,11 +18,12 @@ enum SummaryModels {
 
     static func size(_ id: ModelID) -> Int64? { catalogue?[id]?.totalSizeBytes }
 
-    /// Its size, and what it is better at.
+    /// Its size, and why one would take it.
     static func detail(_ writer: SummaryWriter) -> String {
-        guard let id = writer.downloadedModel else { return String(localized: "No download") }
-        let bytes = size(id).map(ModelSetupPresentation.bytes) ?? ""
-        return id == ModelCatalogue.summaryGemma ? bytes + " · " + String(localized: "Better for Persian") : bytes
+        guard let id = writer.downloadedModel else { return String(localized: "No download needed") }
+        let reason = id == ModelCatalogue.summaryGemma
+            ? String(localized: "Better for Persian") : String(localized: "Smaller download than Gemma")
+        return ModelChoices.line(size(id), reason)
     }
 
     /// Why no downloaded model is offered here. `nil` when they are.
@@ -58,25 +59,57 @@ enum SpeakerModels {
     static let all = [ModelCatalogue.speakers, ModelCatalogue.speakersNemotron]
 
     static func name(_ id: ModelID) -> String {
-        id == ModelCatalogue.speakersNemotron ? String(localized: "Nemotron 3 (trial)") : "Community-1"
+        id == ModelCatalogue.speakersNemotron ? "Nemotron 3" : "Community-1"
+    }
+
+    /// Why one would take it.
+    static func reason(_ id: ModelID) -> String {
+        id == ModelCatalogue.speakersNemotron
+            ? String(localized: "Best in our meeting tests, up to 8 speakers")
+            : String(localized: "Small, works with more than 8 speakers")
     }
 
     /// The size says what it includes: both models, what is still missing, or itself.
     static func nemotronDetail(_ bytes: Int64?, isInstalled: Bool, hasOther: Bool) -> String {
-        let limit = String(localized: "Up to 8 speakers")
-        guard let bytes else { return limit }
+        let reason = reason(ModelCatalogue.speakersNemotron)
+        guard let bytes else { return reason }
         let size = ModelSetupPresentation.bytes(bytes)
         let what = switch (isInstalled, hasOther) {
         case (true, true): size
         case (false, false): String(localized: "\(size) including Community-1")
         case (false, true), (true, false): String(localized: "\(size) more")
         }
-        return what + " · " + limit
+        return what + " · " + reason
     }
 
     /// What must be downloaded before this one works, and in which order.
     static func needed(for id: ModelID) -> [ModelID] {
         id == ModelCatalogue.speakersNemotron ? [ModelCatalogue.speakers, id] : [id]
+    }
+}
+
+/// What the row of Settings says about finding speakers.
+enum SpeakerRow: Hashable {
+    /// The chosen one or the one on its way, with what it still needs.
+    case model(ModelID)
+    /// Installed, and none is chosen.
+    case chooseOne
+    case notSetUp, checking
+
+    init(chosen: ModelID?, wanted: ModelID?, community: ModelSetupState?, nemotron: ModelSetupState?) {
+        let wantedState = wanted == ModelCatalogue.speakersNemotron ? nemotron : community
+        if let chosen {
+            self = .model(chosen)
+        } else if let wanted, wantedState?.isBusy != false {
+            self = .model(wanted)
+        } else if community?.isUsable == true || nemotron?.isUsable == true {
+            // Also after a download that stopped and left Community-1.
+            self = .chooseOne
+        } else if let wanted {
+            self = .model(wanted)
+        } else {
+            self = community == nil || nemotron == nil ? .checking : .notSetUp
+        }
     }
 }
 
@@ -130,13 +163,11 @@ enum ChoiceStatus: Hashable {
     case state(ModelSetupState)
     case checking
 
-    /// - Parameter isDefault: it is the choice before anybody has made one, so without its
-    ///   files nothing is wrong. Whether it was there before is not known.
-    init(state: ModelSetupState?, isPartly: Bool, isChosen: Bool, isDefault: Bool = false) {
+    init(state: ModelSetupState?, isPartly: Bool, isChosen: Bool) {
         self = switch state {
         case nil: .checking
         case .ready?, .preparing?: isChosen ? .chosen : .ready
-        case .notInstalled?: isChosen && !isDefault ? .chosenNeedsSetup : isPartly ? .partly : .notSetUp
+        case .notInstalled?: isChosen ? .chosenNeedsSetup : isPartly ? .partly : .notSetUp
         case let state?: .state(state)
         }
     }
@@ -150,6 +181,28 @@ enum ChoiceStatus: Hashable {
 }
 
 enum ModelChoices {
+    /// The line below a name.
+    static func line(_ bytes: Int64?, _ reason: String) -> String {
+        guard let bytes else { return reason }
+        return ModelSetupPresentation.bytes(bytes) + " · " + reason
+    }
+
+    /// What the model's own page says besides, for the models that find speakers or write
+    /// summaries. Only what our tests of 29 December 2026 showed.
+    static func about(_ id: ModelID) -> String? {
+        switch id {
+        case ModelCatalogue.speakers:
+            String(localized: "It has no set limit on speakers. In our tests with real meetings of 5 to 7 people, Nemotron 3 counted them right more often.")
+        case ModelCatalogue.speakersNemotron:
+            String(localized: "It tells up to 8 people apart. With more, it merges some without saying so.")
+        case ModelCatalogue.summaryBonsai:
+            String(localized: "In our tests it did about as well as Gemma in English. Its Persian often read unnaturally.")
+        case ModelCatalogue.summaryGemma:
+            String(localized: "In our tests its Persian was clearly better than Bonsai’s. It needs more memory.")
+        default: nil
+        }
+    }
+
     /// Chooses what a "Download and use" asked for, once its files are checked. The wish is
     /// kept across launches and dropped by a cancel or another choice.
     @MainActor

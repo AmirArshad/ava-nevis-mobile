@@ -91,6 +91,7 @@ struct ChoiceRow<Page: View>: View {
                 ChoiceStatusLine(status: status)
             }
         }
+        .modelRowLink(isTall: model.state?.needsWidth == true)
         .accessibilityAddTraits(status == .chosen ? .isSelected : [])
         .task { await model.observe() }
     }
@@ -98,7 +99,7 @@ struct ChoiceRow<Page: View>: View {
     private var status: ChoiceStatus {
         ChoiceStatus(
             state: model.state, isPartly: model.presentation?.title != nil && model.state == .notInstalled,
-            isChosen: model.isChosen, isDefault: model.model == ModelSetupModel.speakers
+            isChosen: model.isChosen
         )
     }
 }
@@ -109,11 +110,12 @@ struct ChoiceStatusLine: View {
     var body: some View {
         Group {
             switch status {
-            case .chosen: StatusLine(text: String(localized: "Chosen"), symbol: "checkmark")
-            case .chosenNeedsSetup: StatusLine(text: String(localized: "Chosen, not set up"), tone: .warning)
-            case .ready: StatusLine(text: String(localized: "Ready"), tone: .success)
-            case .notSetUp: StatusLine(text: String(localized: "Not set up"), symbol: "arrow.down.circle")
-            case .partly: StatusLine(text: String(localized: "Partly downloaded"), symbol: "arrow.down.circle.dotted")
+            case .chosen: MarkLine.inUse
+            case .chosenNeedsSetup: MarkLine.downloadNeeded
+            case .ready:
+                MarkLine.onDevice(spoken: String(localized: "Installed on this \(SettingsDependencies.deviceName), not in use"))
+            case .notSetUp: MarkLine.notDownloaded
+            case .partly: MarkLine.partly
             case .state(let state): ModelStatus(state: state)
             case .checking: StatusLine(text: String(localized: "Checking"), symbol: "hourglass")
             }
