@@ -59,6 +59,18 @@ private func job(
         #expect(model.actions(for: item(Scene.failed)) == [.retry, .dismiss])
     }
 
+    @Test func savedWorkThatCouldNotBeReadIsNeverCalledEmpty() async {
+        var snapshot = WorkSnapshot(isUnreadable: true)
+        #expect(!queueModelDouble(snapshot).isEmpty)
+        #expect(queueModelDouble(snapshot).row == QueueRowLine(text: "The list of tasks could not be read. Nothing was deleted.", hasFailure: true))
+        snapshot = WorkSnapshot(hasSetAside: true)
+        #expect(!queueModelDouble(snapshot).isEmpty)
+        #expect(queueModelDouble(snapshot).row?.text == "A saved task could not be read and was set aside.")
+        let (model, work) = page([])
+        await model.setAsideWasSeen()
+        #expect(await work.commands == [.setAsideWasSeen])
+    }
+
     @Test func aJobWithoutItsModelLeadsToTheSetup() {
         let (model, _) = page([])
         #expect(model.actions(for: item(job(.summary, .waiting(.needsModel(nil))))) == [.setUpModel, .pause, .cancel])

@@ -58,7 +58,7 @@ extension QueueModel {
     var waiting: [QueueItem] { unfinished.filter { !$0.isUnderWay }.map(QueueItem.job) }
     var downloading: [QueueItem] { downloads.filter { !$0.isFailed }.map(QueueItem.download) }
 
-    var isEmpty: Bool { snapshot.jobs.isEmpty && downloads.isEmpty }
+    var isEmpty: Bool { snapshot.jobs.isEmpty && downloads.isEmpty && !snapshot.isUnreadable && !snapshot.hasSetAside }
 
     /// Everything that could run was stopped by hand.
     var isQueuePaused: Bool { !unfinished.isEmpty && unfinished.allSatisfy { $0.state == .waiting(.paused) } }
@@ -186,6 +186,7 @@ extension QueueModel {
         }
     }
 
+    func setAsideWasSeen() async { await work.setAsideWasSeen() }
     func continueInLowPower() async { await work.continueInLowPower() }
 
     // MARK: - A row in words

@@ -35,6 +35,9 @@
     "%lld waiting" : {
 
     },
+    "A saved task could not be read and was set aside." : {
+
+    },
     "Add a word to narrow the search." : {
 
     },
@@ -183,6 +186,9 @@
 
     },
     "The change could not be saved. Check your free storage." : {
+
+    },
+    "The list of tasks could not be read. Nothing was deleted." : {
 
     },
     "The microphone was lost" : {

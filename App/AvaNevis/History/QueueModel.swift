@@ -152,11 +152,16 @@ final class QueueModel {
 
     // MARK: - The row
 
-    /// `nil`: nothing is unfinished, and there is no row. A failure alone does not keep it.
+    /// `nil`: nothing is unfinished, and there is no row. A failure alone does not keep it, but
+    /// saved work that could not be read does: nothing else tells of it.
     var row: QueueRowLine? {
+        // Jobs can be missing from the list then.
+        if snapshot.isUnreadable { return QueueRowLine(text: QueueWording.unreadable, hasFailure: true) }
         let jobs = unfinished
         let active = downloads.filter { !$0.isFailed }
-        guard !jobs.isEmpty || !active.isEmpty else { return nil }
+        guard !jobs.isEmpty || !active.isEmpty else {
+            return snapshot.hasSetAside ? QueueRowLine(text: QueueWording.setAside, hasFailure: true) : nil
+        }
 
         let failed = snapshot.jobs.count - jobs.count + downloads.count - active.count
         if failed > 0 {

@@ -7,7 +7,7 @@ import Foundation
 actor ScriptedWorkQueue: WorkQueueService {
     enum Command: Hashable, Sendable {
         case doNext(WorkJobID), pause(WorkJobID), resume(WorkJobID), cancel(WorkJobID), retry(WorkJobID), dismiss(WorkJobID)
-        case continueInLowPower
+        case continueInLowPower, setAsideWasSeen
     }
 
     private(set) var commands: [Command] = []
@@ -50,6 +50,7 @@ actor ScriptedWorkQueue: WorkQueueService {
     func retry(_ id: WorkJobID) throws(WorkQueueError) { try note(.retry(id)) }
     func dismiss(_ id: WorkJobID) throws(WorkQueueError) { try note(.dismiss(id)) }
     func continueInLowPower() { commands.append(.continueInLowPower) }
+    func setAsideWasSeen() { commands.append(.setAsideWasSeen) }
 
     private func note(_ command: Command) throws(WorkQueueError) {
         commands.append(command)
@@ -69,6 +70,8 @@ extension ScriptedWorkQueue {
         case waits
         case pausing, allPaused
         case failedBesideWork, onlyFailed
+        /// Saved work that cannot be read, and one damaged task beside work.
+        case unreadable, setAside
         case lowPower, hot
         /// Off screen in Low Power Mode: every job waits for it.
         case lowPowerPaused
@@ -92,6 +95,8 @@ extension ScriptedWorkQueue {
             })
             case .failedBesideWork: WorkSnapshot(jobs: [Self.running, Self.waiting[0], Self.failed])
             case .onlyFailed: WorkSnapshot(jobs: [Self.failed])
+            case .unreadable: WorkSnapshot(isUnreadable: true)
+            case .setAside: WorkSnapshot(jobs: [Self.running], hasSetAside: true)
             case .lowPower: WorkSnapshot(
                 jobs: ([Self.running] + Self.waiting).map { with($0) { $0.runsAfterLeaving = true } }, isLowPower: true
             )

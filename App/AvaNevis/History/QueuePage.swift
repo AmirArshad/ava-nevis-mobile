@@ -16,7 +16,19 @@ private struct QueuePageContent: View {
 
     var body: some View {
         List {
-            if let condition = model.condition { card(condition) }
+            if model.snapshot.isUnreadable { card(QueueWording.unreadable, tone: .warning) {} }
+            if model.snapshot.hasSetAside {
+                card(QueueWording.setAside, tone: .warning) {
+                    Button(QueueWording.button(.dismiss)) { Task { await model.setAsideWasSeen() } }.contentButton(.secondary)
+                }
+            }
+            if let condition = model.condition {
+                card(QueueWording.conditionTitle(condition, device: model.device), tone: condition == .lowPowerAhead ? .neutral : .warning) {
+                    if condition == .lowPowerAhead {
+                        Button(QueueWording.continueAnyway) { Task { await model.continueInLowPower() } }.contentButton(.secondary)
+                    }
+                }
+            }
             section(QueueWording.needsAttention, model.attention)
             section(QueueWording.inProgress, model.inProgress)
             if model.isQueuePaused {
@@ -70,20 +82,12 @@ private struct QueuePageContent: View {
     }
     #endif
 
-    private func card(_ condition: QueueCondition) -> some View {
+    private func card(_ title: String, tone: StatusLine.Tone, @ViewBuilder actions: @escaping () -> some View) -> some View {
         // A header and not a row: the list would cut a row's corners in its own shape.
         Section {} header: {
-            InfoCard(
-                title: QueueWording.conditionTitle(condition, device: model.device), purpose: "",
-                tone: condition == .lowPowerAhead ? .neutral : .warning
-            ) {
-                if condition == .lowPowerAhead {
-                    Button(QueueWording.continueAnyway) { Task { await model.continueInLowPower() } }
-                        .contentButton(.secondary)
-                }
-            }
-            .textCase(nil)
-            .listRowInsets(EdgeInsets())
+            InfoCard(title: title, purpose: "", tone: tone, actions: actions)
+                .textCase(nil)
+                .listRowInsets(EdgeInsets())
         }
     }
 

@@ -5,9 +5,9 @@ import AVModels
 /// `-HistoryPreview` pages for the queue: a scripted order over the preview's own
 /// recordings, and downloads from the scripted model store.
 enum QueuePreview: String, CaseIterable {
-    case queuerowone, queuerowseveral, queuerowdownloads, queuerowfailed
+    case queuerowone, queuerowseveral, queuerowdownloads, queuerowfailed, queuerowunreadable
     case queueone, queueunmeasured, queueseveral, queuewaits, queuepausing, queuepaused, queuefailed, queueonlyfailed
-    case queuelowpower, queuelowpowerpaused, queuehot, queueempty, queuenotsaved
+    case queuelowpower, queuelowpowerpaused, queuehot, queueempty, queuenotsaved, queueunreadable, queuesetaside
 
     var isPage: Bool { !rawValue.hasPrefix("queuerow") }
 
@@ -26,6 +26,8 @@ enum QueuePreview: String, CaseIterable {
         case .queuehot: .hot
         case .queueempty: .empty
         case .queuenotsaved: .notSaved
+        case .queuerowunreadable, .queueunreadable: .unreadable
+        case .queuesetaside: .setAside
         }
     }
 

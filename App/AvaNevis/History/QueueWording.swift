@@ -73,6 +73,8 @@ enum QueueWording {
     static var downloads: String { String(localized: "Downloads") }
     static var queuePaused: String { String(localized: "Queue paused") }
     static var nothing: String { String(localized: "Nothing in the queue") }
+    static var unreadable: String { String(localized: "The list of tasks could not be read. Nothing was deleted.") }
+    static var setAside: String { String(localized: "A saved task could not be read and was set aside.") }
     static var recording: String { String(localized: "Recording") }
     static var unexpected: String { String(localized: "That didn’t work.") }
 

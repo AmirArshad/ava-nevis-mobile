@@ -35,7 +35,7 @@ import SwiftUI
 /// `queuerowdownloads` (with two downloads) and `queuerowfailed` (a failure beside work).
 /// For the queue's page: `queueone`, `queueunmeasured`, `queueseveral` (with two downloads),
 /// `queuewaits`, `queuepausing`, `queuepaused`, `queuefailed` (also a download), `queueonlyfailed`,
-/// `queuelowpower`, `queuelowpowerpaused`, `queuehot`, `queueempty` and `queuenotsaved`.
+/// `queuelowpower`, `queuelowpowerpaused`, `queuehot`, `queueempty`, `queueunreadable`, `queuesetaside` and `queuenotsaved`.
 /// `-QueueAsk cancel` or `pause` presses that button on the job under way.
 /// For tags: `tagged` (the list, some recordings with a tag) and `taggeddetail` (a page with one).
 /// Add `-HistoryTag meeting`, `none` or another slug to filter the list (`music` matches nothing).
