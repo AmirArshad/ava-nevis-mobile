@@ -318,6 +318,72 @@ import Testing
         #expect(world.state.results(.speakers, of: a).map(\.job) == [job])
     }
 
+    enum Held: CaseIterable { case nothing, loading, piece }
+
+    /// The recorder says so before the order hears of it, and the start then fails: the order never
+    /// does. Nothing is admitted meanwhile, nobody asks again and again, and it goes on by itself.
+    @Test(arguments: WorkKind.allCases, Held.allCases) func aRecordingThatOnlyTheGateKnowsOf(_ kind: WorkKind, _ held: Held) async throws {
+        if kind != .transcription { transcribed(a, b) }
+        let launch = await Launch(world), performer = launch.performers[kind.rawValue], flag = world.gate.recording
+        func add(_ id: RecordingID) async -> WorkJobID { kind == .transcription ? await launch.transcribe(id) : await self.add(kind, id, launch) }
+        if held == .nothing { flag.set(true) }
+        await performer.set { $0.holdsLoading = held == .loading; $0.isHeld = held == .piece }
+        let first = await add(a), second = await add(b)
+        if held != .nothing {
+            try await eventually("it loads") { world.meter.events.first == "load \(kind)" }
+            if held == .piece { try await launch.runs(first) }
+            flag.set(true)
+        }
+        // Any other news, and the order knows why too. What must not be finished stops.
+        await launch.queue.setLowPower(true)
+        await performer.set { $0.holdsLoading = false; $0.isHeld = false }
+        for id in [first, second] { try await launch.waits(id, .recording) }
+        try await eventually("the model is gone") { await world.gate.holder == nil && world.meter.isEmpty }
+        let events = world.meter.events, turns = await performer.performed.count
+        #expect(events.count { $0.hasPrefix("load") } == (held == .nothing ? 0 : 1))
+        for _ in 0..<500 { await Task.yield() }
+        #expect(world.meter.events == events)
+        #expect(await performer.performed.count == turns && turns <= 1)
+
+        flag.set(false)
+        try await launch.isDone()
+        for id in [a, b] { #expect(world.state.results(kind, of: id).count == 1) }
+        #expect(world.meter.highest == 1)
+    }
+
+    /// The gate is told of the end first, and the order later: nothing runs before both are.
+    @Test func theEndOfARecordingIsToldTwice() async throws {
+        transcribed(a)
+        let launch = await Launch(world), flag = world.gate.recording
+        flag.set(true)
+        await launch.queue.setRecording(true)
+        let job = await add(.summary, a, launch)
+        try await launch.waits(job, .recording)
+        flag.set(false)
+        for _ in 0..<200 { await Task.yield() }
+        #expect(await launch.state(job) == .waiting(.recording) && world.meter.events.isEmpty)
+        await launch.queue.setRecording(false)
+        try await launch.isDone()
+        #expect(world.state.results(.summary, of: a).count == 1)
+    }
+
+    /// Short recordings without end, seen by nobody but the gate.
+    @Test func manyFailedStartsLoseNothing() async throws {
+        transcribed(a, b)
+        let launch = await Launch(world, wantsSpeakers: true), flag = world.gate.recording
+        let c = RecordingID("c"), first = await launch.transcribe(c)
+        for id in [a, b] { _ = await add(.summary, id, launch) }
+        for number in 0..<300 {
+            flag.set(number.isMultiple(of: 2))
+            if number.isMultiple(of: 7) { try await Task.sleep(for: .microseconds(200)) } else { await Task.yield() }
+        }
+        try await launch.isDone()
+        #expect(world.state.results(.transcription, of: c).map(\.job) == [first])
+        #expect(world.state.results(.speakers, of: c).count == 1)
+        for id in [a, b] { #expect(world.state.results(.summary, of: id).count == 1) }
+        #expect(world.meter.highest == 1)
+    }
+
     /// The step goes on after the first reason, and may not after the second.
     @Test func aStepIsToldOfANewReason() async throws {
         transcribed(a)

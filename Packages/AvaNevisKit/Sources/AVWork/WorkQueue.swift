@@ -118,6 +118,8 @@ public actor WorkQueue: WorkDesk {
         self.isTooHot = isTooHot
         self.sleep = sleep
         self.now = now
+        // A start that failed may never be told in another way.
+        gate.recording.whenOver { [weak self] in Task { await self?.changed() } }
     }
 
     deinit {
@@ -646,7 +648,8 @@ public actor WorkQueue: WorkDesk {
     /// model was loaded, or repeated warnings could keep it from ever getting on.
     private var commonHolds: [WorkWait] {
         var holds: [WorkWait] = []
-        if isRecording { holds.append(.recording) }
+        // The gate knows first. Without its word the pump would ask it again and again.
+        if isRecording || gate.recording.isOn { holds.append(.recording) }
         if isHot { holds.append(.tooHot) }
         if isShortOfMemory, running.map({ $0.pieces > 0 }) ?? true { holds.append(.lowMemory) }
         if !isActive {

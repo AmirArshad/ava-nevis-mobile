@@ -90,7 +90,10 @@ public actor CaptureRecorder: Recorder {
     private let events = Broadcaster<RecorderEvent>()
     private let log = Logger(subsystem: "AvaNevis", category: "capture")
 
-    private var current: Session?
+    /// Set before the microphone is asked to open, and gone with every end of it.
+    private var current: Session? { didSet { flag?.set(current != nil) } }
+    /// Keeps the heavy models away.
+    private let flag: RecordingFlag?
     private var microphoneWork: Task<Void, Never>?
     /// Captures from an earlier run that are being saved or discarded now.
     private var busy: Set<CaptureSessionID> = []
@@ -115,7 +118,9 @@ public actor CaptureRecorder: Recorder {
     private nonisolated let queue = DispatchSerialQueue(label: "AvaNevis.capture", qos: .userInitiated)
     public nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 
-    /// - Parameter makeSource: called once per recording.
+    /// - Parameters:
+    ///   - makeSource: called once per recording.
+    ///   - flag: set as long as there is a recording.
     public init(
         directories: AppDirectories,
         encoders: any AudioEncoderFactory,
@@ -123,11 +128,12 @@ public actor CaptureRecorder: Recorder {
         makeSource: @escaping @Sendable () -> any AudioSource,
         clock: any CaptureClock = SystemCaptureClock(),
         storage: any FreeStorageProvider = VolumeFreeStorage(),
-        configuration: CaptureConfiguration = CaptureConfiguration()
+        configuration: CaptureConfiguration = CaptureConfiguration(),
+        flag: RecordingFlag? = nil
     ) {
         self.init(
             directories: directories, encoders: encoders, library: library, makeSource: makeSource,
-            clock: clock, storage: storage, configuration: configuration, files: .live, hook: nil
+            clock: clock, storage: storage, configuration: configuration, files: .live, hook: nil, flag: flag
         )
     }
 
@@ -141,7 +147,8 @@ public actor CaptureRecorder: Recorder {
         storage: any FreeStorageProvider,
         configuration: CaptureConfiguration,
         files: CaptureFileOperations,
-        hook: (@Sendable (CaptureStep) async -> Void)?
+        hook: (@Sendable (CaptureStep) async -> Void)?,
+        flag: RecordingFlag? = nil
     ) {
         captures = directories.captures
         self.encoders = encoders
@@ -152,6 +159,7 @@ public actor CaptureRecorder: Recorder {
         self.configuration = configuration
         self.files = files
         self.hook = hook
+        self.flag = flag
         // A failure here is met again, and answered, at the first use.
         try? CaptureFolder.prepare(captures)
         _ = locks.takeRecorder(in: captures)

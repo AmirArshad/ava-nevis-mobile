@@ -96,7 +96,8 @@ final class LiveServices {
             directories: directories,
             encoders: OpusFileEncoderFactory(),
             library: library,
-            makeSource: Self.makeAudioSource
+            makeSource: Self.makeAudioSource,
+            flag: gate.recording
         )
         let transcription = TranscriptionQueue(
             library: library,
@@ -266,7 +267,8 @@ final class LiveServices {
                 self.needsAttention.follow()
                 self.imports.follow()
                 Task { [recorder = self.recorder, work = self.work] in
-                    // A recording goes first, from its first moment to the last.
+                    // A recording goes first, from its first moment to the last. The gate hears of it
+                    // from the recorder itself; this is for the list and what it says.
                     for await status in await recorder.statusStream() {
                         await work.setRecording(status.phase != .idle)
                     }

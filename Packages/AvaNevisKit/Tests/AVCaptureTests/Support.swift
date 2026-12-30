@@ -389,7 +389,7 @@ final class Bench: Sendable {
     /// A recorder after a launch; see `Launches`. With `whileOthersLive` it is a second
     /// one beside those that run.
     func recorder(
-        source: (any AudioSource)? = nil, whileOthersLive: Bool = false,
+        source: (any AudioSource)? = nil, whileOthersLive: Bool = false, flag: RecordingFlag? = nil,
         configure: (inout CaptureConfiguration) -> Void = { _ in },
         hook: (@Sendable (CaptureStep) async -> Void)? = nil
     ) -> CaptureRecorder {
@@ -401,7 +401,7 @@ final class Bench: Sendable {
         return launches.add(whileOthersLive: whileOthersLive) {
             CaptureRecorder(
                 directories: directories, encoders: encoders, library: library, makeSource: { source },
-                clock: clock, storage: storage, configuration: configuration, files: disk.operations, hook: hook
+                clock: clock, storage: storage, configuration: configuration, files: disk.operations, hook: hook, flag: flag
             )
         }
     }

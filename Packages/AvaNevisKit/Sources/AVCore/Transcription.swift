@@ -202,6 +202,9 @@ public actor HeavyWorkGate {
     /// The model of the current lease is gone, and the gate is kept for a while all the same.
     private var isResting = false
     private let sleep: @Sendable (Duration) async throws -> Void
+    /// While it is set nobody gets the gate, and the holder may not go on. The list says the same,
+    /// but a moment later. When it is over somebody has to call `arrange`.
+    public nonisolated let recording = RecordingFlag()
 
     public init(sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) { self.sleep = sleep }
 
@@ -293,6 +296,7 @@ public actor HeavyWorkGate {
     }
 
     private func mayTake(_ job: WorkJobID) -> Bool {
+        guard !recording.isOn else { return false }
         guard let order else { return true }
         return order.first == job
     }

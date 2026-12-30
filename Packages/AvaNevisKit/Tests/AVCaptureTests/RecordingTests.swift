@@ -1,5 +1,6 @@
 import AVCore
 import Foundation
+import Synchronization
 import Testing
 @testable import AVCapture
 
@@ -160,6 +161,70 @@ import Testing
         #expect(await start.value == .superseded)
         #expect(await recorder.recoverableCaptures().isEmpty)
         #expect(bench.library.calls == 0)
+    }
+
+    /// Says that a recording is on when its microphone is asked to open.
+    private struct ListeningSource: AudioSource {
+        let inner: any AudioSource, listen: @Sendable () -> Void
+        func open(deliver: @escaping @Sendable (AudioSourceEvent) -> Void) async throws(AudioSourceError) -> AudioInputDescriptor? {
+            listen()
+            return try await inner.open(deliver: deliver)
+        }
+        func close() async { await inner.close() }
+        func shutDown() async { await inner.shutDown() }
+    }
+
+    enum End: CaseIterable {
+        case stopped, discarded, noAudio, notSaved, storageRanOut, denied, neverOpens, stoppedWhileItOpens, discardedWhileItOpens, noStorage, noFolder
+    }
+
+    /// Model work waits from before the microphone opens until the recording is over, however that
+    /// comes about. It would wait for ever after one that left the flag behind.
+    @Test(arguments: End.allCases) func theFlagIsOnAsLongAsTheRecording(_ end: End) async throws {
+        let bench = Bench(), flag = RecordingFlag(), seen = Mutex<[Bool]>([])
+        let hangs = [.neverOpens, .stoppedWhileItOpens, .discardedWhileItOpens].contains(end)
+        let source = ListeningSource(inner: hangs ? HangingSource() : bench.source) { seen.withLock { $0.append(flag.isOn) } }
+        let recorder = bench.recorder(source: source, flag: flag, configure: { if end == .noStorage { $0.minimumRecordingTime = .infinity } })
+        #expect(!flag.isOn)
+        if end == .denied { bench.source.failNextOpens([.permissionDenied]) }
+        if end == .noFolder {
+            try FileManager.default.removeItem(at: bench.directories.captures)
+            try Data().write(to: bench.directories.captures)
+        }
+        let start = Task { await failure { () async throws(RecorderError) in try await recorder.start(RecordingOptions()) } }
+        if hangs {
+            try await until("the start") { await recorder.status().phase == .starting }
+            #expect(flag.isOn)
+        }
+        switch end {
+        case .neverOpens:
+            bench.clock.advance(16)
+            await recorder.tick()
+        case .stoppedWhileItOpens: _ = await failure { () async throws(RecorderError) in try await recorder.stop() }
+        case .discardedWhileItOpens: try await recorder.discard()
+        default: break
+        }
+        let refused = await start.value
+        let records = [.stopped, .discarded, .noAudio, .notSaved, .storageRanOut].contains(end)
+        #expect((refused == nil) == records)
+        #expect(flag.isOn == records)
+        #expect(seen.withLock { $0 }.allSatisfy { $0 })
+        guard records else { return }
+
+        if end != .noAudio { await bench.record(recorder, seconds: 1) }
+        try await recorder.pause()
+        #expect(flag.isOn)
+        try await recorder.resume()
+        if end == .notSaved { bench.library.failNext() }
+        if end == .storageRanOut {
+            bench.disk.failAllWrites(ENOSPC)
+            await bench.record(recorder, seconds: 1)
+        }
+        if end == .discarded { try await recorder.discard() } else if end != .storageRanOut || flag.isOn { _ = try? await recorder.stop() }
+        try await until("the end") { await recorder.status() == .idle }
+        #expect(!flag.isOn)
+        // And for the next one.
+        _ = try? await recorder.start(RecordingOptions())
     }
 
     @Test func stopWithoutAudioSavesNothing() async throws {

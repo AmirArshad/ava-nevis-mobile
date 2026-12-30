@@ -213,6 +213,22 @@ import Testing
         try await app.isTranscribed(id)
     }
 
+    /// The recorder begins, and the order has not heard of it when the model is about to load.
+    @Test func aRecordingThatHasJustBegunLoadsNothing() async throws {
+        let root = folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = try await App(root)
+        await app.engine.set { $0.beforeLoad = { app.gate.recording.set(true) } }
+        let id = try await app.record("a")
+        await app.transcription.resumePending()
+        try await eventually("it waits") { await app.jobs(.transcription).first?.state == .waiting(.recording) }
+        try await app.isIdle()
+        #expect(app.meter.events.isEmpty)
+        await app.engine.set { $0.beforeLoad = nil }
+        app.gate.recording.set(false)
+        try await app.isTranscribed(id)
+    }
+
     /// The model that was kept is not the one it needs now, and memory runs short in between.
     @Test func theDeviceRestsAlsoBetweenTwoModelsOfOneTurn() async throws {
         let root = folder()
