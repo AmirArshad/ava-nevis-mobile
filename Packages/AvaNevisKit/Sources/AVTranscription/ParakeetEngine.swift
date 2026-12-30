@@ -167,7 +167,8 @@ actor ParakeetEngine: TranscriptionEngine {
     nonisolated let id = EngineID.parakeetV3
     nonisolated let label = "Parakeet v3"
     nonisolated let hasWordTimings = true
-    /// It leaves out words, or writes wrong ones, where speech is much quieter than the speech beside it.
+    /// It leaves out words, or writes wrong ones, where speech is quiet: evened out it makes a
+    /// third as many mistakes there, for a few more in ordinary speech (4.4 to 5 in 100 words).
     nonisolated let hearsEvenedSound = true
 
     private let setup: any ModelSetupService
