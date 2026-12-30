@@ -679,8 +679,10 @@ public actor TranscriptionQueue: TranscriptionService {
             }
             return
         }
+        let isShortOfMemory = unloadRequested && loaded != nil
         unloadRequested = false
         await unloadModel()
+        if isShortOfMemory, lease != nil, await gate.isAwaited { try? await sleep(tuning.memoryPressureRest) }
         await releaseGate()
     }
 
@@ -772,6 +774,9 @@ public actor TranscriptionQueue: TranscriptionService {
             } catch {
                 return await failAudio(job, error)
             }
+            // Reading takes a moment, and nothing may be handed to the model for a job that is gone or off screen.
+            guard isLive(job) else { return }
+            if isPaused { return pause(job) }
             guard let heard = await transcribe(window, job: job, engine: engine, limit: limit) else { return }
             guard isLive(job) else { return }
 
@@ -1036,10 +1041,11 @@ public actor TranscriptionQueue: TranscriptionService {
         unloadRequested = false
         notePause(job)
         await unloadModel()
-        await releaseGate()
         // A state set for a job that has gone would stay for ever.
         if isLive(job) { setState(.waiting(.deviceBusy), for: job) }
+        // Before the gate is free: whoever waits for it would load the next model at once.
         try? await sleep(tuning.memoryPressureRest)
+        await releaseGate()
     }
 
     private func bounded<T: Sendable>(

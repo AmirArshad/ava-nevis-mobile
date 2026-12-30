@@ -135,6 +135,8 @@ struct FakeDecoder: AudioFileDecoding {
     var fails = false
     /// The file ends here although its header says otherwise.
     var truncatedAt: Double?
+    /// Runs in the middle of every read.
+    var whileReading: (@Sendable () -> Void)?
 
     func openReader(for url: URL) throws -> any AudioFileReader {
         if fails { throw LibraryError.damaged("not audio") }
@@ -156,6 +158,7 @@ struct FakeDecoder: AudioFileDecoding {
         func seek(toFrame frame: Int64) throws { position = frame }
 
         func read(maxFrames: Int) throws -> [Int16] {
+            source.whileReading?()
             let end = min(source.truncatedAt.map(format.frames(in:)) ?? frameCount, frameCount)
             // Short reads, as real decoders do.
             let count = max(0, min(Int64(min(maxFrames, 5_760)), end - position))
@@ -372,10 +375,31 @@ final class FakeTime: @unchecked Sendable {
         set { lock.withLock { through = newValue } }
     }
 
+    private var waiting = 0
+    /// How many wait for time to go on.
+    var sleepers: Int { lock.withLock { waiting } }
+
     func sleep(_ duration: Duration) async throws {
+        lock.withLock { waiting += 1 }
+        defer { lock.withLock { waiting -= 1 } }
         while !isRunning, letsThrough != duration { try await Task.sleep(for: .milliseconds(1)) }
         try Task.checkCancellation()
         await Task.yield()
+    }
+}
+
+/// Work that is done once, by whoever asks first.
+final class OnceBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var work: (@Sendable () async -> Void)?
+    private var taken = false
+    var isTaken: Bool { lock.withLock { taken } }
+    func set(_ work: @escaping @Sendable () async -> Void) { lock.withLock { self.work = work } }
+    func take() -> (@Sendable () async -> Void)? {
+        lock.withLock {
+            defer { if work != nil { taken = true }; work = nil }
+            return work
+        }
     }
 }
 

@@ -301,6 +301,48 @@ import Testing
         try await queue.wait(for: .completed)
     }
 
+    /// Nothing is handed to the model for a job that is gone, or while the app is off screen.
+    @Test(arguments: [true, false]) func whatChangesWhileTheSoundIsReadKeepsTheModelIdle(cancelled: Bool) async throws {
+        let world = try World(seconds: 10)
+        try await world.add()
+        let changed = DispatchSemaphore(value: 0), change = OnceBox()
+        world.decoder.whileReading = {
+            guard let work = change.take() else { return }
+            Task { await work(); changed.signal() }
+            changed.wait()
+        }
+        let queue = await world.launch()
+        change.set { if cancelled { await queue.cancel(World.id) } else { await queue.setAppActive(false) } }
+        try await queue.enqueue(World.id, request: World.request)
+        try await eventually("it has stopped") {
+            guard change.isTaken else { return false }
+            // Off screen the model stays for a moment.
+            return cancelled ? await world.gate.holder == nil : await queue.jobState(for: World.id) == .waiting(.appNotActive)
+        }
+        #expect(await world.engine.offsets.isEmpty)
+    }
+
+    /// Whoever waits for the device would load the next model into the memory that was just missing.
+    @Test(arguments: [10.0, 80]) func afterAMemoryWarningTheDeviceRestsBeforeSomeoneElseHasIt(seconds: Double) async throws {
+        let world = try World(seconds: seconds)
+        try await world.add()
+        let queue = await world.launch()
+        let turn = Task { [gate = world.gate] in
+            try await eventually("transcription has begun") { await gate.holder == "transcription" }
+            return try await gate.acquire(owner: "summary")
+        }
+        await world.engine.configure { [gate = world.gate] in
+            $0.beforeWindow = { if $0 == 0 { while await !gate.isAwaited { await Task.yield() }; await queue.handleMemoryPressure() } }
+        }
+        try await queue.enqueue(World.id, request: World.request)
+        try await eventually("the model is out") { world.log.count("unload") == 1 }
+        try await eventually("it rests") { world.time.sleepers > 0 }
+        #expect(await world.gate.holder == "transcription")
+        world.time.isRunning = true
+        await world.gate.release(try await turn.value)
+        try await queue.wait(for: .completed)
+    }
+
     @Test func aMemoryWarningDuringALoadCountsAfterTheFirstWindow() async throws {
         let world = try World()
         world.time.isRunning = true

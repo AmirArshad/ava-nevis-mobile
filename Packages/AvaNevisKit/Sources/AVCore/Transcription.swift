@@ -188,6 +188,9 @@ public actor HeavyWorkGate {
     /// The owner of the current lease, for "the device is busy with …".
     public var holder: String? { current?.owner }
 
+    /// Whether somebody waits for a turn.
+    public var isAwaited: Bool { !waiters.isEmpty }
+
     /// How many tasks are waiting for their turn.
     var waiterCount: Int { waiters.count }
 
