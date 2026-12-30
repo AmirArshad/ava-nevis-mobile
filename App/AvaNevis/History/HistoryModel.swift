@@ -132,6 +132,7 @@ final class HistoryModel {
         let turn = asked
         // A later reload that overtakes this one asks in its place.
         if askingAgain { askedAgain = turn }
+        var tries = 0
         while true {
             let changesBefore = changes
             let updatesBefore = updates
@@ -144,8 +145,13 @@ final class HistoryModel {
                 }
                 guard turn > answered else { return }
                 // Something was deleted or changed meanwhile. Not dropped: this may
-                // be the read that brings a new recording.
-                if changes != changesBefore { continue }
+                // be the read that brings a new recording. While changes keep coming, the
+                // library is not asked without a pause.
+                if changes != changesBefore {
+                    tries += 1
+                    if tries > 2 { try? await Task.sleep(for: .milliseconds(50)) }
+                    continue
+                }
                 answered = turn
                 changes += 1
                 if again { answeredAgain = turn }

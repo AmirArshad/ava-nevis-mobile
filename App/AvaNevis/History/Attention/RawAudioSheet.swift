@@ -35,11 +35,12 @@ final class RawAudioModel {
         discard()
         let folder: URL
         do {
-            folder = try ShareModel.newFolder(in: temporaryRoot)
+            folder = try await ShareModel.newFolder(in: temporaryRoot)
         } catch {
             phase = .failed(AttentionWording.message(for: .failed(ErrorReason.text(error))))
             return
         }
+        guard !isClosed else { return Self.remove(folder) }
         self.folder = folder
         do {
             let export = try await attention.exportRawAudio(of: capture.id, to: folder)

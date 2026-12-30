@@ -97,13 +97,13 @@ final class ShareModel {
             return try await library.exportTranscript(recording.id, as: format)
         case .originalAudio:
             let source = try await library.audioURL(for: recording.id)
-            let destination = try temporaryFile(recording, fileExtension: source.pathExtension, turn: turn, folder: &folder)
+            let destination = try await temporaryFile(recording, fileExtension: source.pathExtension, turn: turn, folder: &folder)
             // A copy, so that nothing outside can hold the library's own file.
             try await Task.detached { try FileManager.default.copyItem(at: source, to: destination) }.value
             return destination
         case .convertedAudio(let audio):
             let source = try await library.audioURL(for: recording.id)
-            let destination = try temporaryFile(recording, fileExtension: audio.fileExtension, turn: turn, folder: &folder)
+            let destination = try await temporaryFile(recording, fileExtension: audio.fileExtension, turn: turn, folder: &folder)
             phase = .preparing(format, fraction: 0)
             let (progress, continuation) = AsyncStream.makeStream(of: Double.self, bufferingPolicy: .bufferingNewest(1))
             let exporter = AudioExporter(decoder: decoder)
@@ -125,17 +125,20 @@ final class ShareModel {
     }
 
     /// A file in a new folder of this run. A run that is over makes none.
-    private func temporaryFile(_ recording: Recording, fileExtension: String, turn: Int, folder: inout URL?) throws -> URL {
+    private func temporaryFile(_ recording: Recording, fileExtension: String, turn: Int, folder: inout URL?) async throws -> URL {
         try Task.checkCancellation()
         guard turn == self.turn else { throw CancellationError() }
-        let made = try Self.newFolder(in: temporaryRoot)
+        let made = try await Self.newFolder(in: temporaryRoot)
+        // Whoever asked removes it, also when the run ended meanwhile.
         folder = made
+        guard turn == self.turn else { throw CancellationError() }
         temporary = made
         return made.appending(path: Self.fileName(recording.title) + "." + fileExtension, directoryHint: .notDirectory)
     }
 
-    /// An empty folder for one shared copy. Whoever asks for it removes it.
-    nonisolated static func newFolder(in root: URL) throws -> URL {
+    /// An empty folder for one shared copy. Whoever asks for it removes it. Not on the main
+    /// thread: large copies that were left behind can take a while to delete.
+    @concurrent nonisolated static func newFolder(in root: URL) async throws -> URL {
         removeLeftovers(in: root)
         let folder = root.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

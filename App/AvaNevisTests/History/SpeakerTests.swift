@@ -50,6 +50,7 @@ private actor SpeakersDouble: SpeakerLibrary, SpeakerService {
     func setAppActive(_ active: Bool) {}
     func setRecording(_ isRecording: Bool) {}
     func jobState(for id: RecordingID) -> SpeakerJobState? { job }
+    func jobStates() -> [RecordingID: SpeakerJobState] { job.map { [RecordingID("job"): $0] } ?? [:] }
     func jobUpdates() -> AsyncStream<SpeakerJobUpdate> {
         let (stream, continuation) = AsyncStream.makeStream(of: SpeakerJobUpdate.self)
         listeners.append(continuation)
@@ -376,6 +377,17 @@ private func speakers(_ names: [String?], lines: [String?], count: Int? = nil, m
         }
     }
 
+    /// Until nothing has moved for ten looks in a row, however long the page takes.
+    private func atRest(_ scroll: UIScrollView, _ place: ReadingPlace) async {
+        var last: [CGFloat] = [], same = 0
+        #expect(await eventually {
+            let now = [scroll.contentOffset.y, scroll.contentSize.height, place.top?.1.minY ?? 0]
+            same = now == last ? same + 1 : 0
+            last = now
+            return same >= 10
+        })
+    }
+
     /// Speakers arrive while the person reads: the passage at the top stays there.
     @Test func thePassageStaysWhereItIs() async throws {
         let page = Page()
@@ -386,26 +398,34 @@ private func speakers(_ names: [String?], lines: [String?], count: Int? = nil, m
         let scroll = try #require(hosted.first(UIScrollView.self))
 
         // With the header in view, what is new is meant to be seen.
+        let height = scroll.contentSize.height
         page.extra = 60
-        try await Task.sleep(for: .milliseconds(400))
-        #expect(abs(scroll.contentOffset.y + scroll.adjustedContentInset.top) < 2)
+        #expect(await eventually { scroll.contentSize.height != height })
+        #expect(await eventually { abs(scroll.contentOffset.y + scroll.adjustedContentInset.top) < 2 })
 
         scroll.contentOffset.y = 1_700
         #expect(await eventually { place.top != nil })
-        try await Task.sleep(for: .milliseconds(200))
+        await atRest(scroll, place)
         let (line, frame) = try #require(place.top)
         let start = page.timeline.lines[line].start
 
         page.extra = 0
         page.timeline = Page.timeline(split: true)
-        try await Task.sleep(for: .milliseconds(600))
+        #expect(await eventually {
+            guard let (now, moved) = place.top else { return false }
+            return page.timeline.lines[now].start == start && abs(moved.minY - frame.minY) < 12
+        })
+        await atRest(scroll, place)
         let (now, moved) = try #require(place.top)
         #expect(page.timeline.lines[now].start == start)
         #expect(abs(moved.minY - frame.minY) < 12, "\(frame) \(moved)")
 
         // The work has ended or failed: only the header changes.
+        let offset = scroll.contentOffset.y
         page.extra = 120
-        try await Task.sleep(for: .milliseconds(600))
+        // What is above the passage grew, so the page has moved under it.
+        #expect(await eventually { scroll.contentOffset.y > offset + 60 })
+        await atRest(scroll, place)
         let (last, after) = try #require(place.top)
         #expect(last == now)
         #expect(abs(after.minY - moved.minY) < 2, "\(moved) \(after)")

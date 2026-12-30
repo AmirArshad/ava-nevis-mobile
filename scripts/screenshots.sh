@@ -75,7 +75,7 @@ for size in ${AVANEVIS_TEXT_SIZES:-large}; do
             sleep "${AVANEVIS_SHOT_WAIT:-3}"
             name="$state-$look"
             [ "$size" = large ] || name="$name-$size"
-            xcrun simctl io "$device" screenshot "$shots/$name.png" >/dev/null 2>&1
+            xcrun simctl io "$device" screenshot "$shots/$name.png" >/dev/null
             echo "$shots/$name.png"
         done
     done

@@ -628,15 +628,13 @@ final class RecordModel {
 
     func mark() async {
         guard request == nil, !isMarking, display.waveform == .live else { return }
-        // Two at once would both count the same new marker as theirs.
+        // A second tap meanwhile is the same moment.
         isMarking = true
         defer { isMarking = false }
-        let before = await recorder.status().markers.count
-        await recorder.addMarker()
-        let after = await recorder.status()
-        receive(after)
-        // Confirm only what the recorder has really kept.
-        guard after.markers.count > before, let position = after.markers.last else { return }
+        let result = await recorder.markIfRecording()
+        receive(await recorder.status())
+        // Confirm only what the recorder has really kept, and at its own position: Shortcuts can mark too.
+        guard case .marked(let position) = result else { return }
         markedPosition = position
         pulse(.mark)
         announce(String(localized: "Moment marked at \(DurationText.spoken(position))"))

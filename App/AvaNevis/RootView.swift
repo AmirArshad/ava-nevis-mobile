@@ -120,9 +120,6 @@ struct RootView: View {
 
     /// What History asks the rest of the app for.
     private func makeHistoryHost() -> HistoryHost {
-        let preferences = preferences
-        return HistoryHost(
-            openModelSetup: { tab = .settings }
-        )
+        HistoryHost(openModelSetup: { tab = .settings })
     }
 }

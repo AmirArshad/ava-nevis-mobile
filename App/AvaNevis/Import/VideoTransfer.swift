@@ -129,9 +129,12 @@ struct HandedOverVideo: Transferable, Sendable {
     static func take(
         _ file: URL, isOriginal: Bool, into inbox: URL, isWanted: () -> Bool = { true }
     ) throws(ImportError) -> URL {
+        let name = file.lastPathComponent
+        // Such a name would lead out of the folder.
+        guard !["", ".", "..", "/"].contains(name) else { throw refusal("name", EINVAL) }
         // A folder of its own, because a transfer that was given up can still arrive.
         let folder = inbox.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        let copy = folder.appending(path: file.lastPathComponent, directoryHint: .notDirectory)
+        let copy = folder.appending(path: name, directoryHint: .notDirectory)
         let source = file.path(percentEncoded: false), target = copy.path(percentEncoded: false)
         guard mkdir(folder.path(percentEncoded: false), 0o700) == 0 else { throw refusal("folder", errno) }
         do { try bring(file, isOriginal: isOriginal, from: source, to: target, isWanted) } catch {

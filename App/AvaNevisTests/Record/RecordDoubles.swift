@@ -57,6 +57,8 @@ actor ScriptedRecorder: Recorder {
     func holdStart() { holdsStart = true }
     func holdStop() { holdsStop = true }
     func losesMarkers() { markersAreKept = false }
+    private var markOfAnother: TimeInterval?
+    func isAlsoMarkedByAnother(at position: TimeInterval) { markOfAnother = position }
     func release() { held?.resume(); held = nil }
 
     func set(_ status: RecorderStatus) {
@@ -138,7 +140,13 @@ actor ScriptedRecorder: Recorder {
     func markIfRecording() -> MarkResult {
         guard current.phase == .recording else { return .notMarked(current.phase) }
         addMarker()
-        return current.markers.last.map { .marked($0) } ?? .notMarked(current.phase)
+        guard let position = current.markers.last else { return .notMarked(current.phase) }
+        // A Shortcut marks right after it, before anybody else asks.
+        if let next = markOfAnother {
+            current.markers.append(next)
+            set(current)
+        }
+        return .marked(position)
     }
 
     func stop() async throws(RecorderError) -> StoppedRecording {

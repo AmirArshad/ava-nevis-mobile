@@ -194,6 +194,24 @@ import Testing
         #expect(model.rows.map(\.id.rawValue) == ["b"])
     }
 
+    /// Something is deleted during every read, several times in a row.
+    @Test(.timeLimit(.minutes(1))) func aReloadOutlastsChangesThatKeepComing() async throws {
+        let library = LibraryDouble((0..<6).map { sample("\($0)") })
+        let model = await loaded(library)
+        await library.set(items: [sample("new")] + (0..<6).map { sample("\($0)") })
+        var held = await library.holdNextList().makeAsyncIterator()
+        let reload = Task { await model.reload() }
+        for index in 0..<6 {
+            let answer = try #require(await held.next())
+            try await library.delete(RecordingID("\(index)"))
+            await model.apply(.deleted(RecordingID("\(index)")))
+            if index < 5 { held = await library.holdNextList().makeAsyncIterator() }
+            answer.resume()
+        }
+        await reload.value
+        #expect(model.rows.map(\.id.rawValue) == ["new"])
+    }
+
     @Test(.timeLimit(.minutes(1)), arguments: [false, true]) func anOlderReloadDoesNotUndoANewerOne(fails: Bool) async throws {
         let library = LibraryDouble([sample("a", title: "Old")])
         let model = await loaded(library)

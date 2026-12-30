@@ -301,6 +301,24 @@ import os
         #expect(await eventually { bench.model.markedPosition == nil })
     }
 
+    @Test func aMarkFromAShortcutIsNotTakenForThisOne() async {
+        let bench = await RecordBench.recording()
+        await bench.recorder.isAlsoMarkedByAnother(at: 13)
+        await bench.model.mark()
+        #expect(bench.model.markedPosition == 12)
+        #expect(bench.model.status.markers == [12, 13])
+    }
+
+    /// The recording was paused elsewhere, and the page does not know it yet.
+    @Test func whileItIsPausedNothingIsMarked() async {
+        let bench = await RecordBench.recording()
+        async let marked: Void = bench.model.mark()
+        try? await bench.recorder.pause()
+        await marked
+        let kept = await bench.recorder.status().markers
+        #expect(bench.model.markedPosition == kept.last)
+    }
+
     @Test func aSecondTapWhileAMomentIsBeingMarkedDoesNothing() async {
         let bench = await RecordBench.recording()
         let before = bench.model.haptic.count

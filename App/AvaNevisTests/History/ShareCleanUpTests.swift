@@ -35,7 +35,7 @@ import Testing
         for index in 0..<20 { try folder("old-\(index)", made: launch.addingTimeInterval(-60)) }
         let cleanUp = ShareModel.removeLeftoversInBackground(in: root, launchedAt: launch)
         // The user shares at once.
-        let new = try ShareModel.newFolder(in: root)
+        let new = try await ShareModel.newFolder(in: root)
         await cleanUp.value
         #expect(names() == [new.lastPathComponent])
     }

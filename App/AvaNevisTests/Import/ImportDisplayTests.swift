@@ -185,6 +185,15 @@ import UniformTypeIdentifiers
         }
     }
 
+    @Test func aVideoWithoutANameOfItsOwnIsRefused() throws {
+        let root = try handOverFolder(), inbox = root.appending(path: "Inbox", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for path in ["/", root.path + "/..", root.path + "/."] {
+            #expect(throws: ImportError.notReadable) { try HandedOverVideo.take(URL(fileURLWithPath: path), isOriginal: true, into: inbox) }
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: inbox.path).isEmpty)
+    }
+
     @Test func aHandedOverVideoIsMovedAndAnOriginalIsNot() throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "HandOver-\(UUID().uuidString)", directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: root) }
