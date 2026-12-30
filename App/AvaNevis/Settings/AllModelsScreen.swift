@@ -24,6 +24,8 @@ struct AllModelsScreen: View {
                         ForEach(section.entries) { row($0) }
                     } header: {
                         Text(verbatim: LanguageNames.engine(section.engine)).foregroundStyle(AvaTheme.secondary)
+                    } footer: {
+                        if let about = AllModels.about(section.engine) { Text(verbatim: about).foregroundStyle(AvaTheme.secondary) }
                     }
                 }
                 if sections.isEmpty, !model.entries.isEmpty {
@@ -48,12 +50,13 @@ struct AllModelsScreen: View {
             SpeechAssetScreen(asset: entry.asset, languages: users.isEmpty ? entry.languages : users, note: note(users))
         } label: {
             ModelRow(
-                name: entry.name, detail: AllModels.detail(entry.engine, bytes: model.assets.bytes(of: entry.asset)),
+                name: entry.name, detail: AllModels.rowDetail(entry.engine, bytes: model.assets.bytes(of: entry.asset)),
                 isTall: state?.needsWidth == true
             ) {
                 ChoiceStatusLine(status: status)
             }
         }
+        .modelRowLink(isTall: state?.needsWidth == true)
         .accessibilityAddTraits(status == .chosen ? .isSelected : [])
     }
 

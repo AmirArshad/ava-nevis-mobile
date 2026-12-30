@@ -117,14 +117,11 @@ struct LanguageList: View {
                         choose(code)
                         dismiss()
                     } label: {
-                        HStack {
-                            Text(verbatim: LanguageNames.name(code))
-                            Spacer()
-                            if code == selection { Image(systemName: "checkmark").foregroundStyle(AvaTheme.accent).accessibilityHidden(true) }
-                        }
-                        .contentShape(.rect)
+                        Text(verbatim: LanguageNames.name(code))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(.rect)
                     }
-                    .foregroundStyle(AvaTheme.ink)
+                    .foregroundStyle(code == selection ? AvaTheme.accent : AvaTheme.ink)
                     .accessibilityAddTraits(code == selection ? .isSelected : [])
                 }
             }

@@ -80,13 +80,28 @@ enum AllModels {
         }.flatMap(\.languages)
     }
 
+    /// Under a section with many rows, what its rows would all say.
+    static func about(_ engine: EngineID) -> String? {
+        switch engine {
+        case .appleSpeech:
+            String(localized: "The system keeps these packs up to date. Apple doesn’t report their size.")
+        case .tinyASR: String(localized: "Small models, each made for a few languages.")
+        default: nil
+        }
+    }
+
+    /// Below the name in the list of all models, without what stands under the section.
+    static func rowDetail(_ engine: EngineID, bytes: Int64?) -> String? {
+        about(engine) == nil ? detail(engine, bytes: bytes) : bytes.map { ImportWording.size($0) }
+    }
+
     /// Below the name: the size, and why one would take it.
     static func detail(_ engine: EngineID, bytes: Int64?) -> String {
         let size = bytes.map { ImportWording.size($0) } ?? String(localized: "Size unavailable")
         let reason = switch engine {
         case .parakeetV3: String(localized: "One download covers \(EngineTable.parakeetLanguages.count) languages")
         case .appleSpeech: String(localized: "The system keeps this pack up to date")
-        default: String(localized: "Small download for the languages shown")
+        default: String(localized: "Small, made for a few languages")
         }
         return size + " · " + reason
     }
