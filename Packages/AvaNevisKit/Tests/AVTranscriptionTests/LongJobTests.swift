@@ -141,7 +141,7 @@ import Testing
         // The rest after a warning passes. The seconds of the time limit do not.
         world.time.letsThrough = .seconds(10)
         let queue = await launch(world)
-        await world.engine.configure { $0.beforeWindow = { if [2, 6].contains($0) { await queue.handleMemoryPressure() } } }
+        await world.engine.configure { $0.beforeWindow = { if [2, 6].contains($0) { await world.desk.memoryWarning() } } }
         try await queue.enqueue(World.id, request: World.request)
         try await queue.wait(for: .completed)
         #expect(world.log.count("prepare") == 3)

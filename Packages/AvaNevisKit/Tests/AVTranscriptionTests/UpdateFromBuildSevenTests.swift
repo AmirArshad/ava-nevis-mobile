@@ -151,8 +151,8 @@ enum BuildSeven {
         let queue = await world.launch()
         await queue.resumePending()
         // Opened again, and still refused, as with a disk error on an unlocked iPhone.
-        await queue.setAppActive(false)
-        await queue.setAppActive(true)
+        await world.desk.setAppActive(false)
+        await world.desk.setAppActive(true)
         await queue.resumePending()
         await #expect(throws: TranscriptionError.self) { try await queue.enqueue(withoutJob, request: World.request) }
         await #expect(throws: TranscriptionError.self) { try await queue.enqueuePending(withoutJob, request: World.request) }
@@ -164,8 +164,8 @@ enum BuildSeven {
         try setReadable(true, refused, in: world)
         #expect(try contents(world) == before)
 
-        await queue.setAppActive(false)
-        await queue.setAppActive(true)
+        await world.desk.setAppActive(false)
+        await world.desk.setAppActive(true)
         for id in [World.id, withoutJob, other] { try await queue.wait(for: .completed, id) }
         #expect(await world.library.saves.count == 3)
         // The saved job goes on from its last window; the two others are new.
@@ -180,14 +180,14 @@ enum BuildSeven {
         await queue.resumePending()
         let before = try contents(world)
         try setReadable(false, .window, in: world)
-        await queue.setAppActive(true)
+        await world.desk.setAppActive(true)
         try await eventually("it was looked at") { await queue.hasNoAccess }
-        await queue.setAppActive(false)
+        await world.desk.setAppActive(false)
         try setReadable(true, .window, in: world)
         #expect(try contents(world) == before)
         #expect(world.log.events.isEmpty)
 
-        await queue.setAppActive(true)
+        await world.desk.setAppActive(true)
         try await queue.wait(for: .completed)
         #expect(await world.engine.offsets.count == 1)
         #expect(await world.library.saves.count == 1)

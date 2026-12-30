@@ -60,6 +60,8 @@ import Testing
             library: library, decoder: world.decoder, gate: gate, directories: directories, environment: World.environment,
             registrations: [.init(id: .parakeetV3) { engine }]
         )
+        let desk = await Desk.started(gate, queue)
+        defer { withExtendedLifetime(desk) {} }
         flush.isOn = true
         try await queue.enqueue(id, request: answered(try #require(await library.transcriptHandwork(for: id)).stamp, choice))
         try await eventually("the job ends") {

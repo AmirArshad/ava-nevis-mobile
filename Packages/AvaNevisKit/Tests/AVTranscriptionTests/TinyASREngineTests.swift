@@ -215,10 +215,13 @@ import Testing
         let model = Model(["fa"], [
             TinyASRWord(text: "می\u{200C}آیی؟", start: 1, end: 1.4), TinyASRWord(text: "کتاب\u{200C}ها", start: 2, end: 2.4), TinyASRWord(text: "اینجاست...", start: 2.5, end: 3),
         ])
+        let gate = HeavyWorkGate()
         let queue = TranscriptionQueue(
-            library: library, decoder: FakeDecoder(seconds: 10), gate: HeavyWorkGate(), directories: directories, environment: World.environment,
+            library: library, decoder: FakeDecoder(seconds: 10), gate: gate, directories: directories, environment: World.environment,
             registrations: [.init(id: .tinyASR) { TinyASREngine(setup: setup) { _, _ in model } }]
         )
+        let desk = await Desk.started(gate, queue)
+        defer { withExtendedLifetime(desk) {} }
         await #expect(throws: TranscriptionError.engineUnavailable(.tinyASR, .unsupportedLanguage)) {
             try await queue.enqueue(id, request: TranscriptionRequest(engine: .tinyASR))
         }
@@ -257,6 +260,8 @@ import Testing
             library: world.library, decoder: world.decoder, gate: world.gate, directories: world.directories, environment: World.environment,
             registrations: [.init(id: .tinyASR) { TinyASREngine(setup: setup) { _, _ in model } }, .init(id: .parakeetV3) { other }]
         )
+        let desk = await Desk.started(world.gate, queue)
+        defer { withExtendedLifetime(desk) {} }
         try await queue.enqueue(World.id, request: World.request)
         try await queue.wait(for: .completed)
         try await queue.enqueue(World.id, request: TranscriptionRequest(engine: .tinyASR, language: "fa-IR"))

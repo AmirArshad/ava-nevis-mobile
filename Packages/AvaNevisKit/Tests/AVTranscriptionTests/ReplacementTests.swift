@@ -109,7 +109,7 @@ import Testing
         await world.library.setRefusesPending(true)
         await #expect(throws: TranscriptionError.self) { try await queue.enqueue(World.id, request: Self.answered("one", .replace)) }
         #expect(try JobStore(root: world.directories.transcriptionJobs).loadAll().map(\.request) == [Self.answered("one")])
-        await queue.setAppActive(true)
+        await world.desk.setAppActive(true)
         try await queue.wait(for: .completed)
         #expect(await world.library.answers.map(\.?.choice) == [.keepAlongside])
     }
@@ -145,7 +145,7 @@ import Testing
         let queue = await world.launch(active: false)
         try await queue.enqueue(World.id, request: Self.answered())
         await world.library.setHandwork(Self.changed)
-        await queue.setAppActive(true)
+        await world.desk.setAppActive(true)
         try await queue.waitForFailure(TranscriptionFailureCode.replacementNotConfirmed)
         #expect(world.log.events.isEmpty)
         try await expectNotConfirmed(world, queue)
@@ -165,7 +165,7 @@ import Testing
         let queue = await world.launch(active: false)
         try await queue.enqueue(World.id, request: Self.answered())
         await world.library.setHandworkIsUnreadable(true)
-        await queue.setAppActive(true)
+        await world.desk.setAppActive(true)
         try await queue.waitForFailure(TranscriptionFailureCode.saveFailed)
         #expect(world.log.events.isEmpty)
         #expect(await world.library.saves.isEmpty)
@@ -262,15 +262,18 @@ import Testing
         rows[0]["ai"] = ["diarization": ["speakerNames": ["Speaker 1": "Sara"]]]
         try JSONSerialization.data(withJSONObject: rows).write(to: list)
 
-        func queue(active: Bool) -> TranscriptionQueue {
+        var desks: [Desk] = []
+        func queue(active: Bool) async -> TranscriptionQueue {
             let gate = HeavyWorkGate()
             let engine = ScriptedEngine(words: world.words, gate: gate)
-            return TranscriptionQueue(
+            let queue = TranscriptionQueue(
                 library: library(), decoder: world.decoder, gate: gate, directories: directories, environment: World.environment,
-                registrations: [.init(id: .parakeetV3) { engine }], initiallyActive: active
+                registrations: [.init(id: .parakeetV3) { engine }]
             )
+            desks.append(await Desk.started(gate, queue, isActive: active))
+            return queue
         }
-        let first = queue(active: false)
+        let first = await queue(active: false)
         guard case .replacementNeedsAnswer(let handwork)? = await #expect(throws: TranscriptionError.self, performing: {
             try await first.enqueue(id, request: World.request)
         }) else { return }
@@ -280,7 +283,7 @@ import Testing
         try await first.enqueue(id, request: request)
         // The job file is lost, so the answer comes back from the library.
         try FileManager.default.removeItem(at: directories.transcriptionJobs)
-        let second = queue(active: true)
+        let second = await queue(active: true)
         await second.resumePending()
         try await second.wait(for: .completed, id)
         let versions = try await library().transcriptVersions(for: id)
@@ -292,7 +295,7 @@ import Testing
         let record = JobRecord(id: UUID(), recordingID: id, request: request, sequence: 9)
         try store.create(record)
         try store.saveResult(saved, for: record.id)
-        let third = queue(active: true)
+        let third = await queue(active: true)
         await third.resumePending()
         try await third.wait(for: .completed, id)
         #expect(try await library().transcriptVersions(for: id) == versions)

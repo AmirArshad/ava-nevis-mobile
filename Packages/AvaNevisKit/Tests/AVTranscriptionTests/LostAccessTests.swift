@@ -30,8 +30,8 @@ import Testing
 
     private func reopen(_ queue: TranscriptionQueue, _ world: World) async throws {
         try setReadable(true, in: world)
-        await queue.setAppActive(false)
-        await queue.setAppActive(true)
+        await world.desk.setAppActive(false)
+        await world.desk.setAppActive(true)
         for id in [World.id, Self.other] { try await queue.wait(for: .completed, id) }
         #expect(await world.library.saves.count == 2)
         #expect(world.jobFolders.isEmpty)
@@ -64,7 +64,7 @@ import Testing
             case .sound: break
             }
         }
-        await queue.setAppActive(true)
+        await world.desk.setAppActive(true)
         if moment == .availability {
             let engine = world.engine
             try await eventually("it is asked") { await engine.hangingCalls == 1 }
@@ -72,13 +72,13 @@ import Testing
             await engine.endHangs()
         }
         try await eventually("access is lost") { await queue.hasNoAccess }
-        try await eventually("the queue is at rest") { await queue.isAtRest }
+        try await eventually("the queue is at rest") { await world.desk.isAtRest }
         #expect(await world.gate.holder == nil)
         #expect(world.log.count("window") == 0)
         // To read the sound, the model has to be there already, and it goes again.
         #expect(world.log.count("prepare") == (moment == .sound ? 1 : 0))
         #expect(world.log.count("unload") == (moment == .sound ? 1 : 0))
-        #expect(await queue.jobState(for: World.id) == .waiting(.queued))
+        try await queue.wait(for: .waiting(.deviceBusy))
         try await reopen(queue, world)
     }
 
@@ -93,16 +93,16 @@ import Testing
             $0.beforeWindow = {
                 guard $0 == 0 else { return }
                 await loseAccess(queue, world)
-                if leaves { await queue.setAppActive(false) }
+                if leaves { await world.desk.setAppActive(false) }
             }
         }
         // Both are there before the first one starts.
-        await queue.setAppActive(false)
+        await world.desk.setAppActive(false)
         try await queue.enqueue(World.id, request: World.request)
         try await queue.enqueue(Self.other, request: Self.otherRequest)
-        await queue.setAppActive(true)
+        await world.desk.setAppActive(true)
         try await eventually("access is lost") { await queue.hasNoAccess }
-        try await eventually("the queue is at rest") { await queue.isAtRest }
+        try await eventually("the queue is at rest") { await world.desk.isAtRest }
         #expect(await world.gate.holder == nil)
         #expect(world.log.events.map { String($0.prefix(6)) } == ["prepar", "window", "unload"])
         #expect(world.windowFiles == 1)
@@ -120,11 +120,11 @@ import Testing
         await world.engine.configure { $0.beforeWindow = { if $0 == 0 { await loseAccess(queue, world) } } }
         try await queue.enqueue(World.id, request: World.request)
         try await queue.enqueue(Self.other, request: Self.otherRequest)
-        await queue.setAppActive(true)
+        await world.desk.setAppActive(true)
         try await eventually("access is lost") { await queue.hasNoAccess }
-        try await eventually("the queue is at rest") { await queue.isAtRest }
+        try await eventually("the queue is at rest") { await world.desk.isAtRest }
         #expect(world.log.count("window") == 1)
-        #expect(await queue.jobState(for: World.id) == .waiting(.queued))
+        try await queue.wait(for: .waiting(.deviceBusy))
         try await reopen(queue, world)
     }
 
@@ -134,12 +134,12 @@ import Testing
         try await world.add()
         try await world.add(Self.other)
         let queue = await world.launch(active: false)
-        await world.engine.configure { $0.beforeWindow = { if $0 == 0 { await queue.setAppActive(false) } } }
+        await world.engine.configure { $0.beforeWindow = { if $0 == 0 { await world.desk.setAppActive(false) } } }
         try await queue.enqueue(World.id, request: World.request)
         try await queue.enqueue(Self.other, request: Self.otherRequest)
-        await queue.setAppActive(true)
+        await world.desk.setAppActive(true)
         try await eventually("it paused") { await queue.jobState(for: World.id) == .waiting(.appNotActive) && world.windowFiles == 1 }
-        try await eventually("the queue is at rest") { await queue.isAtRest }
+        try await eventually("the queue is at rest") { await world.desk.isAtRest }
         #expect(world.log.count("unload") == 0)
         await loseAccess(queue, world)
         try await eventually("the gate is free") { await world.gate.holder == nil }

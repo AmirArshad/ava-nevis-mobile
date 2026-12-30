@@ -130,7 +130,7 @@ import Testing
         let queue = await world.launch(active: false)
         try await queue.enqueue(World.id, request: World.request)
         try await queue.enqueue(second, request: World.request)
-        await queue.setAppActive(true)
+        await world.desk.setAppActive(true)
         try await queue.wait(for: .completed, second)
         #expect(world.log.count("prepare") == 1)
     }
@@ -178,8 +178,8 @@ import Testing
             return await queue.setupObserverCount == 0
         }
         // The queue looks at the job again, and has to listen again.
-        await queue.setAppActive(false)
-        await queue.setAppActive(true)
+        await world.desk.setAppActive(false)
+        await world.desk.setAppActive(true)
         try await eventually("the queue listens again") { await queue.setupObserverCount == 1 }
         await world.engine.becomeReady()
         try await queue.wait(for: .completed)
@@ -216,7 +216,7 @@ import Testing
         let world = try World()
         try await world.add()
         let queue = await world.launch()
-        await world.engine.configure { $0.beforeWindow = { if $0 == 0 { await queue.setAppActive(false) } } }
+        await world.engine.configure { $0.beforeWindow = { if $0 == 0 { await world.desk.setAppActive(false) } } }
         try await queue.enqueue(World.id, request: World.request)
         try await queue.wait(for: .waiting(.appNotActive))
         try await eventually("the window is finished") { world.windowFiles == 1 }
@@ -225,7 +225,7 @@ import Testing
         #expect(await world.gate.holder == "transcription")
         #expect(world.log.count("unload") == 0)
 
-        await queue.setAppActive(true)
+        await world.desk.setAppActive(true)
         try await queue.wait(for: .completed)
         let offsets = await world.engine.offsets
         #expect(offsets.count == 3 && Set(offsets).count == 3)
@@ -237,14 +237,14 @@ import Testing
         let world = try World()
         try await world.add()
         let queue = await world.launch()
-        await world.engine.configure { $0.beforeWindow = { if $0 == 0 { await queue.setAppActive(false) } } }
+        await world.engine.configure { $0.beforeWindow = { if $0 == 0 { await world.desk.setAppActive(false) } } }
         try await queue.enqueue(World.id, request: World.request)
         try await queue.wait(for: .waiting(.appNotActive))
         world.time.isRunning = true
         try await eventually("the gate is free") { await world.gate.holder == nil }
         #expect(world.log.count("unload") == 1)
         world.time.isRunning = false
-        await queue.setAppActive(true)
+        await world.desk.setAppActive(true)
         try await queue.wait(for: .completed)
         #expect(await world.engine.offsets.count == 3)
     }
@@ -255,29 +255,20 @@ import Testing
         let queue = await world.launch()
         await world.engine.configure {
             $0.behaviours = [1: .fail]
-            $0.beforeWindow = { if $0 == 1 { await queue.setAppActive(false) } }
+            $0.beforeWindow = { if $0 == 1 { await world.desk.setAppActive(false) } }
         }
         try await queue.enqueue(World.id, request: World.request)
         try await queue.wait(for: .waiting(.appNotActive))
-        await queue.setAppActive(true)
+        await world.desk.setAppActive(true)
         try await queue.wait(for: .completed)
         #expect(await world.engine.offsets.count == 4)
     }
 
-    @Test func theOtherPolicyKeepsRunning() async throws {
-        let world = try World()
-        try await world.add()
-        let queue = await world.launch(active: false, policy: .continueWhenInactive)
-        try await queue.enqueue(World.id, request: World.request)
-        try await queue.wait(for: .completed)
-    }
-
     @Test func aMemoryWarningFreesTheModelAndTheJobGoesOn() async throws {
         let world = try World()
-        world.time.isRunning = true
         try await world.add()
         let queue = await world.launch()
-        await world.engine.configure { $0.beforeWindow = { if $0 == 0 { await queue.handleMemoryPressure() } } }
+        await world.engine.configure { $0.beforeWindow = { if $0 == 0 { await world.desk.memoryWarning() } } }
         try await queue.enqueue(World.id, request: World.request)
         try await queue.wait(for: .completed)
         #expect(await world.engine.offsets.count == 3)
@@ -288,7 +279,7 @@ import Testing
         let world = try World(seconds: 10)
         try await world.add()
         let queue = await world.launch()
-        let leave: @Sendable () async -> Void = { await queue.setAppActive(false) }
+        let leave: @Sendable () async -> Void = { await world.desk.setAppActive(false) }
         await world.engine.configure { if early { $0.beforeIdentity = leave } else { $0.beforeLoadKey = leave } }
         try await queue.enqueue(World.id, request: World.request)
         try await eventually("the job was looked at") { await queue.jobState(for: World.id) != .waiting(.queued) }
@@ -297,7 +288,7 @@ import Testing
         #expect(world.log.events.isEmpty)
 
         await world.engine.configure { $0.beforeIdentity = nil; $0.beforeLoadKey = nil }
-        await queue.setAppActive(true)
+        await world.desk.setAppActive(true)
         try await queue.wait(for: .completed)
     }
 
@@ -312,7 +303,7 @@ import Testing
             changed.wait()
         }
         let queue = await world.launch()
-        change.set { if cancelled { await queue.cancel(World.id) } else { await queue.setAppActive(false) } }
+        change.set { if cancelled { await queue.cancel(World.id) } else { await world.desk.setAppActive(false) } }
         try await queue.enqueue(World.id, request: World.request)
         try await eventually("it has stopped") {
             guard change.isTaken else { return false }
@@ -322,54 +313,12 @@ import Testing
         #expect(await world.engine.offsets.isEmpty)
     }
 
-    /// Off screen the model is kept for a moment only. That it goes then has nothing to do with memory.
-    @Test func aModelThatGoesAfterAPauseMakesNobodyWait() async throws {
-        let world = try World(seconds: 10)
-        try await world.add()
-        let queue = await world.launch()
-        await world.engine.configure { $0.beforeWindow = { if $0 == 0 { await queue.setAppActive(false) } } }
-        try await world.add(RecordingID("20260101_130000"))
-        try await queue.enqueue(World.id, request: World.request)
-        try await queue.enqueue(RecordingID("20260101_130000"), request: World.request)
-        let turn = Task { [gate = world.gate] in
-            try await eventually("transcription has begun") { await gate.holder == "transcription" }
-            return try await gate.acquire(owner: "summary")
-        }
-        try await eventually("the next one waits") { await world.gate.isAwaited }
-        try await eventually("the model is kept") { world.time.sleepers > 0 && world.log.count("unload") == 0 }
-        world.time.letsThrough = .seconds(30)
-        await world.gate.release(try await turn.value)
-        #expect(world.log.count("unload") == 1)
-    }
-
-    /// Whoever waits for the device would load the next model into the memory that was just missing.
-    @Test(arguments: [10.0, 80]) func afterAMemoryWarningTheDeviceRestsBeforeSomeoneElseHasIt(seconds: Double) async throws {
-        let world = try World(seconds: seconds)
-        try await world.add()
-        let queue = await world.launch()
-        let turn = Task { [gate = world.gate] in
-            try await eventually("transcription has begun") { await gate.holder == "transcription" }
-            return try await gate.acquire(owner: "summary")
-        }
-        await world.engine.configure { [gate = world.gate] in
-            $0.beforeWindow = { if $0 == 0 { while await !gate.isAwaited { await Task.yield() }; await queue.handleMemoryPressure() } }
-        }
-        try await queue.enqueue(World.id, request: World.request)
-        try await eventually("the model is out") { world.log.count("unload") == 1 }
-        try await eventually("it rests") { world.time.sleepers > 0 }
-        #expect(await world.gate.holder == "transcription")
-        world.time.isRunning = true
-        await world.gate.release(try await turn.value)
-        try await queue.wait(for: .completed)
-    }
-
     @Test func aMemoryWarningDuringALoadCountsAfterTheFirstWindow() async throws {
         let world = try World()
-        world.time.isRunning = true
         try await world.add()
         let queue = await world.launch()
         await world.engine.configure { engine in
-            engine.duringPrepare = { [log = engine.log] in if log.count("prepare") == 1 { await queue.handleMemoryPressure() } }
+            engine.duringPrepare = { [log = engine.log] in if log.count("prepare") == 1 { await world.desk.memoryWarning() } }
         }
         try await queue.enqueue(World.id, request: World.request)
         try await queue.wait(for: .completed)
@@ -379,10 +328,9 @@ import Testing
 
     @Test func aMemoryWarningBeforeALoadDoesNotCostASecondLoad() async throws {
         let world = try World()
-        world.time.isRunning = true
         try await world.add()
         let queue = await world.launch()
-        await world.engine.configure { $0.beforeIdentity = { await queue.handleMemoryPressure() } }
+        await world.engine.configure { $0.beforeIdentity = { await world.desk.memoryWarning() } }
         try await queue.enqueue(World.id, request: World.request)
         try await queue.wait(for: .completed)
         #expect(world.log.count("prepare") == 1)
@@ -390,15 +338,14 @@ import Testing
 
     @Test func aMemoryWarningInTheLastWindowFreesTheModelBeforeTheNextJob() async throws {
         let world = try World(seconds: 10)
-        world.time.isRunning = true
         let second = RecordingID("20260101_130000")
         try await world.add()
         try await world.add(second)
         let queue = await world.launch(active: false)
-        await world.engine.configure { $0.beforeWindow = { if $0 == 0 { await queue.handleMemoryPressure() } } }
+        await world.engine.configure { $0.beforeWindow = { if $0 == 0 { await world.desk.memoryWarning() } } }
         try await queue.enqueue(World.id, request: World.request)
         try await queue.enqueue(second, request: World.request)
-        await queue.setAppActive(true)
+        await world.desk.setAppActive(true)
         try await queue.wait(for: .completed, second)
         #expect(world.log.events.prefix(4).map { $0.prefix(6) } == ["prepar", "window", "unload", "prepar"])
     }
@@ -407,7 +354,7 @@ import Testing
         let world = try World(seconds: 10)
         try await world.add()
         let queue = await world.launch()
-        await queue.handleMemoryPressure()
+        await world.desk.memoryWarning()
         try await queue.enqueue(World.id, request: World.request)
         try await queue.wait(for: .completed)
         #expect(world.log.count("prepare") == 1)

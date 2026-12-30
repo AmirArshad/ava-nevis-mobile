@@ -434,7 +434,12 @@ import Testing
         await launch.transcription.set { $0.isHeld = false }
         try await launch.waits(job, .leftApp)
         await launch.queue.memoryWarning()
-        try await eventually("the model is gone") { await world.gate.holder == nil && world.meter.isEmpty }
+        try await eventually("the model is gone") { world.meter.isEmpty }
+        // Whoever comes next would load into the memory that was just missing.
+        try await eventually("the device rests") { world.clock.sleepers.contains(.seconds(10)) }
+        #expect(await world.gate.holder != nil)
+        world.clock.pass()
+        try await eventually("the gate is free") { await world.gate.holder == nil }
         await launch.queue.setAppActive(true)
         try await launch.isDone()
     }

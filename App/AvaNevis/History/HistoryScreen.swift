@@ -91,7 +91,7 @@ private struct HistoryListContent: View {
         _model = State(initialValue: HistoryModel(library: services.library, transcription: services.transcription))
         _actions = State(initialValue: RecordingActions(
             library: services.library, transcription: services.transcription,
-            summaries: services.summaryService, speakers: services.speakerService
+            summaries: services.summaryService, speakers: services.speakerService, work: services.work
         ))
     }
 

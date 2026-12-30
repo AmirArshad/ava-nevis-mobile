@@ -68,6 +68,8 @@ struct SavedJob: Sendable {
     var result: Transcript?
     /// Whether a part of the recording has been transcribed already.
     var hasStarted: Bool
+    /// How much of the recording the finished windows cover.
+    var savedSeconds = 0.0
 }
 
 /// The queue's folder: one folder per job.
@@ -108,11 +110,13 @@ struct JobStore: Sendable {
         for name in try DurableFile.names(in: root) ?? [] {
             guard let id = UUID(uuidString: name) else { continue }
             let windows = (try DurableFile.names(in: folder(id)) ?? []).filter { $0.hasPrefix(Self.windowPrefix) }
-            for window in windows { _ = try DurableFile.contents(of: folder(id).appendingPathComponent(window)) }
+            var last: Data?
+            for window in windows.sorted() { last = try DurableFile.contents(of: folder(id).appendingPathComponent(window)) }
+            let end = last.flatMap { try? JSONDecoder().decode(WindowRecord.self, from: $0) }?.end ?? 0
             let result = try result(for: id)
             if let record = try decoded(JobRecord.self, at: job(id)), record.id == id {
                 let hasWindows = windows.contains(window(id, 0).lastPathComponent)
-                jobs.append(SavedJob(record: record, result: result, hasStarted: hasWindows || result != nil))
+                jobs.append(SavedJob(record: record, result: result, hasStarted: hasWindows || result != nil, savedSeconds: Double(end) / Double(AudioWindow.sampleRate)))
             } else {
                 garbage.append(id)
             }

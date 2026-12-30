@@ -56,6 +56,8 @@ struct RealTinyASRTrial {
         let queue = TranscriptionQueue(
             library: library, decoder: decoder, modelSetup: models, speechAssets: AppleSpeechAssets(), gate: gate, directories: directories
         )
+        let desk = await Desk.started(gate, queue)
+        defer { withExtendedLifetime(desk) {} }
         let before = Self.footprint
         let began = ContinuousClock.now
         try await queue.enqueue(id, request: TranscriptionRequest(engine: .tinyASR, language: "fa-IR"))

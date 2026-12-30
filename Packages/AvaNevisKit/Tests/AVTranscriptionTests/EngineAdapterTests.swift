@@ -282,10 +282,6 @@ import Testing
         )
         #expect(await queue.availability(of: .parakeetV3, language: "de") == .needsSetup)
         #expect(ParakeetEngine.networkIsOff)
-        // Nobody has said yet that the app is on screen.
-        try await world.add()
-        try await queue.enqueue(World.id, request: World.request)
-        #expect(await queue.jobState(for: World.id) == .waiting(.appNotActive))
     }
 
     @Test func availabilityFollowsSetupAndLanguage() async {
@@ -411,14 +407,14 @@ import Testing
         let queue = await world.launch(parakeet: engine, scriptsModel: false)
         try await queue.enqueue(World.id, request: World.request)
         try await eventually("a window runs") { await model.windows == 1 }
-        await queue.setAppActive(false)
+        await world.desk.setAppActive(false)
         await model.endHang()
         try await queue.wait(for: .waiting(.appNotActive))
         #expect(await setup.held.count == 1)
         world.time.letsThrough = .seconds(30)
         try await eventually("a paused queue lets go") { await setup.held.isEmpty }
 
-        await queue.setAppActive(true)
+        await world.desk.setAppActive(true)
         try await queue.wait(for: .completed)
         try await eventually("an idle queue lets go") { await setup.held.isEmpty }
         #expect(await model.loads == 2)

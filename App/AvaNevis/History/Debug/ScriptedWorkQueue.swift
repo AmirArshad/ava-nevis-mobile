@@ -8,6 +8,7 @@ actor ScriptedWorkQueue: WorkQueueService {
     enum Command: Hashable, Sendable {
         case doNext(WorkJobID), pause(WorkJobID), resume(WorkJobID), cancel(WorkJobID), retry(WorkJobID), dismiss(WorkJobID)
         case continueInLowPower, setAsideWasSeen
+        case recordingWasDeleted(RecordingID)
     }
 
     private(set) var commands: [Command] = []
@@ -50,6 +51,7 @@ actor ScriptedWorkQueue: WorkQueueService {
     func retry(_ id: WorkJobID) throws(WorkQueueError) { try note(.retry(id)) }
     func dismiss(_ id: WorkJobID) throws(WorkQueueError) { try note(.dismiss(id)) }
     func continueInLowPower() { commands.append(.continueInLowPower) }
+    func recordingWasDeleted(_ id: RecordingID) { commands.append(.recordingWasDeleted(id)) }
     func setAsideWasSeen() { commands.append(.setAsideWasSeen) }
 
     private func note(_ command: Command) throws(WorkQueueError) {

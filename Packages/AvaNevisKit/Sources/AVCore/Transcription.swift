@@ -132,8 +132,8 @@ public protocol TranscriptionService: Sendable {
     /// Queues every `pending` recording that has a stored request. Called at launch.
     func resumePending() async
 
-    /// The app tells the service when it is on screen. Off screen on iPhone the
-    /// running job stops after its current window and waits.
+    /// The app tells the service when it is on screen: then saved jobs that could not be read are
+    /// read again. Who may work is told to the order of all model work.
     func setAppActive(_ active: Bool) async
 
     func jobState(for id: RecordingID) async -> TranscriptionJobState?

@@ -19,6 +19,8 @@ public actor WorkQueue: WorkDesk {
     static let maximumStarts = 5
     /// How long until a hot device is looked at again.
     static let coolingPause = Duration.seconds(10)
+    /// How long the gate stays taken after a model closed because memory ran short.
+    static let memoryRest = Duration.seconds(10)
     /// How long a model stays loaded after the app is left.
     static let awayModelRetention = Duration.seconds(30)
 
@@ -202,6 +204,8 @@ public actor WorkQueue: WorkDesk {
         isActive = active
         awayPause?.cancel()
         (awayPause, awayTooLong) = (nil, false)
+        // A model of the system can have come or gone while the person was in Settings.
+        if active { for entry in entries.values where entry.failure == nil && readiness[entry.id] != .ready { ask(entry.id) } }
         await changed()
         if active, couldNotBeRead { await start() }
     }
@@ -395,6 +399,8 @@ public actor WorkQueue: WorkDesk {
 
     public func willLoad(_ id: WorkJobID) async -> Bool {
         guard var entry = entries[id], entry.failure == nil else { return false }
+        // Nothing is loaded, so an earlier warning is dealt with.
+        if running?.id == id { isShortOfMemory = false }
         guard entry.kind != .transcription else { return true }
         guard entry.starts < Self.maximumStarts else {
             fail(id, WorkFailure(
@@ -802,7 +808,11 @@ public actor WorkQueue: WorkDesk {
 
     private func free(_ holder: Kept) async {
         kept = nil
-        if await performers[holder.kind]?.letGo() == false { await leave(holder.lease) } else { await gate.release(holder.lease) }
+        if await performers[holder.kind]?.letGo(holder.lease) == false { await leave(holder.lease) } else {
+            // Whoever comes next would load its model into the memory that was just missing.
+            if isShortOfMemory { try? await sleep(Self.memoryRest) }
+            await gate.release(holder.lease)
+        }
         // Nothing is loaded any more.
         guard isShortOfMemory else { return }
         isShortOfMemory = false

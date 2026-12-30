@@ -188,8 +188,11 @@ public protocol WorkQueueService: Sendable {
     /// The person closed the message about `WorkSnapshot.hasSetAside`. It never comes back for the
     /// same task.
     func setAsideWasSeen() async
+    /// The recording was deleted. Its jobs of every kind go without a failure.
+    func recordingWasDeleted(_ id: RecordingID) async
 }
 
 public extension WorkQueueService {
     func setAsideWasSeen() async {}
+    func recordingWasDeleted(_ id: RecordingID) async {}
 }

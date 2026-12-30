@@ -325,7 +325,8 @@ import Testing
 @MainActor @Suite struct RecordingActionsTests {
     private let library = LibraryDouble([sample("a", title: "Old")])
     private let jobs = TranscriptionDouble()
-    private func actions() -> RecordingActions { RecordingActions(library: library, transcription: jobs) }
+    private let work = ScriptedWorkQueue()
+    private func actions() -> RecordingActions { RecordingActions(library: library, transcription: jobs, work: work) }
     private func engine(_ id: EngineID, _ languages: [String] = []) -> EngineDescriptor {
         EngineDescriptor(id: id, name: id.rawValue, summary: "", languages: languages, requiredModel: nil)
     }
@@ -354,6 +355,7 @@ import Testing
         let actions = actions()
         await actions.delete(sample("a"))
         #expect(await log.calls == ["library delete a", "queue drop a"])
+        #expect(await work.commands == [.recordingWasDeleted(RecordingID("a"))])
         #expect(await library.items.isEmpty)
         #expect(await library.entries.map(\.recording.id.rawValue) == ["a"])
         #expect(actions.question == nil)
@@ -371,6 +373,7 @@ import Testing
         await library.set(failure: .writeFailed("Full"))
         await actions.delete(sample("a"))
         #expect(await jobs.calls.isEmpty)
+        #expect(await work.commands.isEmpty)
         guard case .problem(_, "Full") = actions.question else { Issue.record("no message"); return }
     }
 

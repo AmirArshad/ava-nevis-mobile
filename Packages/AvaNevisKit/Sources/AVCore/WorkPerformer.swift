@@ -128,8 +128,9 @@ public protocol WorkPerformer: Sendable {
     /// can work off screen. Must not wait for the step.
     func interrupt(_ id: WorkJobID, for reason: WorkInterruption) async
 
-    /// Closes a model that was kept `loaded`. `false`: it does not leave, as with `stuck`.
-    func letGo() async -> Bool
+    /// Closes a model that was kept `loaded`. `false`: it does not leave, as with `stuck`, and
+    /// `lease` is the one that `WorkDesk.stuckCallEnded` gets.
+    func letGo(_ lease: HeavyWorkGate.Lease) async -> Bool
 
     /// Ends the job for good and drops what it has done so far. Its order file is gone already,
     /// except for a transcription: that is over once its own file says so, and `false` means that
@@ -149,7 +150,7 @@ public protocol WorkPerformer: Sendable {
 }
 
 public extension WorkPerformer {
-    func letGo() async -> Bool { true }
+    func letGo(_ lease: HeavyWorkGate.Lease) async -> Bool { true }
     func isWantedUnasked(for id: RecordingID) async -> Bool { false }
     func savedJobs() async -> [SavedTranscription]? { [] }
     func askAgain(_ job: WorkTicket) async -> Bool { false }
@@ -157,7 +158,7 @@ public extension WorkPerformer {
 
 /// What a service tells the order. No call waits for a service, except `isWantedUnasked`, which
 /// must not wait for a transcription.
-public protocol WorkDesk: WorkQueueService {
+public protocol WorkDesk: WorkQueueService, AnyObject {
     /// Speakers or a summary was asked for. The job is on disk when this returns. Nothing changes
     /// when the recording has one already. When it cannot be written it is shown as failed.
     @discardableResult
@@ -170,8 +171,9 @@ public protocol WorkDesk: WorkQueueService {
     /// A model was set up, checked or removed, or a setting changed.
     func readinessChanged(_ kind: WorkKind) async
 
-    /// Before a model loads for speakers or a summary: counts the start. `false`: the app ended too
-    /// often at it, and the job has failed. A transcription counts in its own file.
+    /// Before a model loads, with no other one in memory. Counts the start of speakers and a summary.
+    /// `false`: the app ended too often at it, and the job has failed. A transcription counts in its
+    /// own file.
     func willLoad(_ id: WorkJobID) async -> Bool
     func isRunning(_ id: WorkJobID, fraction: Double?) async
     /// A piece is on disk. Before the service asks whether it may go on.
@@ -192,7 +194,4 @@ public protocol WorkDesk: WorkQueueService {
     /// Its job file is gone, or, for a failure, just before the library is told. `nil`: the
     /// recording was deleted, or the job was replaced.
     func transcriptionEnded(_ id: WorkJobID, _ result: WorkEnding.Result?) async
-
-    /// The recording was deleted. Its jobs of every kind go without a failure.
-    func recordingWasDeleted(_ id: RecordingID) async
 }

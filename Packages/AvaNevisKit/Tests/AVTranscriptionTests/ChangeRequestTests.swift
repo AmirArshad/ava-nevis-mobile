@@ -40,7 +40,7 @@ import Testing
         #expect(try await queue.change(World.id, to: german))
         #expect(try await world.library.recording(World.id)?.transcriptionRequest == german)
         #expect(world.jobFolders.count == 1)
-        await queue.setAppActive(true)
+        await world.desk.setAppActive(true)
         try await queue.wait(for: .completed)
         #expect(await world.library.saves.map(\.language) == ["de"])
     }

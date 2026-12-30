@@ -70,7 +70,7 @@ import Testing
         }
         try await queue.enqueue(World.id, request: World.request)
         let reports = await Reports(queue)
-        await queue.setAppActive(true)
+        await world.desk.setAppActive(true)
         try await expectNoTrace(world, queue, reports)
     }
 

@@ -227,7 +227,7 @@ actor ScriptedPerformer: WorkPerformer {
         interruptions.append(reason)
     }
 
-    func letGo() -> Bool {
+    func letGo(_ lease: HeavyWorkGate.Lease) -> Bool {
         closeModel()
         return true
     }
@@ -408,6 +408,9 @@ struct Launch: Sendable {
     /// Nothing is left to do, and nobody holds the gate or a model.
     func isDone() async throws {
         // What is left stands in the message.
+        // Every rest and pause is over at once.
+        let time = Task { while !Task.isCancelled { world.clock.pass(); try? await Task.sleep(for: .milliseconds(1)) } }
+        defer { time.cancel() }
         try await eventually("everything is done", { "\(await queue.snapshot().jobs.map { "\($0.kind) \($0.recordingID) \($0.state)" }), gate: \(await world.gate.holder ?? "free")" }) {
             let snapshot = await queue.snapshot()
             let isFree = await world.gate.holder == nil

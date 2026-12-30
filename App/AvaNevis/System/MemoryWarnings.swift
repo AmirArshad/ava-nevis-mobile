@@ -1,5 +1,5 @@
 import AVLibrary
-import AVTranscription
+import AVWork
 import UIKit
 
 /// Something that can give memory back when the system runs short of it.
@@ -7,7 +7,9 @@ protocol MemoryPressureHandling: Sendable {
     func handleMemoryPressure() async
 }
 
-extension TranscriptionQueue: MemoryPressureHandling {}
+extension WorkQueue: MemoryPressureHandling {
+    func handleMemoryPressure() async { await memoryWarning() }
+}
 
 extension FileRecordingLibrary: MemoryPressureHandling {
     func handleMemoryPressure() { releaseCaches() }

@@ -208,7 +208,7 @@ import Testing
             try await eventually("the window runs") { await engine.offsets.count == 1 }
         }
         let paused = await world.launch()
-        await world.engine.configure { $0.beforeIdentity = { await paused.setAppActive(false) } }
+        await world.engine.configure { $0.beforeIdentity = { await world.desk.setAppActive(false) } }
         await paused.resumePending()
         try await paused.wait(for: .waiting(.appNotActive))
         let last = await world.launch()
@@ -268,7 +268,7 @@ import Testing
         try await queue.enqueue(World.id, request: World.request)
         #expect(world.jobFolders.count == 1)
         await queue.resumePending()
-        await queue.setAppActive(true)
+        await world.desk.setAppActive(true)
         try await queue.wait(for: .completed)
         try await expectWholeTranscript(world)
     }

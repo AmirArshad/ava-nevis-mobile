@@ -9,6 +9,7 @@ import AVSharedFiles
 import AVSpeakers
 import AVSummaries
 import AVTranscription
+import AVWork
 import Foundation
 import SwiftUI
 import UserNotifications
@@ -31,6 +32,8 @@ final class LiveServices {
     let speakerService: DeviceSpeakers
     let speechAssets: AppleSpeechAssets
     let gate = HeavyWorkGate()
+    /// The order of all model work.
+    let work: WorkQueue
     let backup: DeviceBackupSetting
 
     /// Starts asked for by Siri, a shortcut, the Action Button or Control Center,
@@ -95,7 +98,14 @@ final class LiveServices {
             parakeetEncoder: parakeetEncoder,
             outstanding: LateLanguages(preferences: preferences, library: library)
         )
-        // The order of all model work is built here.
+        let work = WorkQueue(gate: gate, directories: directories) { id in
+            do {
+                guard let recording = try await library.recording(id) else { return .gone }
+                if recording.transcription == .completed { return .withTranscript }
+                // An earlier transcript stays while a new one is made.
+                return try await library.transcript(for: id) == nil ? .withoutTranscript : .withTranscript
+            } catch { return .unknown }
+        }
 
         let sharedFolder: SharedFileFolder? = (Bundle.main.object(forInfoDictionaryKey: "AvaNevisAppGroup") as? String)
             .flatMap { SharedFileFolder(appGroup: $0) }
@@ -105,6 +115,7 @@ final class LiveServices {
         self.recorder = recorder
         self.library = library
         self.transcription = transcription
+        self.work = work
         self.models = models
         self.speechAssets = speechAssets
         backup = DeviceBackupSetting(library: library, directories: directories, sharedFiles: sharedFolder)
@@ -114,10 +125,12 @@ final class LiveServices {
         )
         summaryService = DeviceSummaries(library: library, gate: gate, models: models, device: device)
         speakerService = DeviceSpeakers(library: library, gate: gate, models: models, decoder: decoder, device: device)
-        screenState = AppActivity { [transcription, summaryService, speakerService] isActive in
-            await transcription.setAppActive(isActive)
+        screenState = AppActivity { [work, transcription, summaryService, speakerService] isActive in
+            // An empty order gives the device to whoever waits outside it, so those hear it first.
             await summaryService.setAppActive(isActive)
             await speakerService.setAppActive(isActive)
+            await work.setAppActive(isActive)
+            await transcription.setAppActive(isActive)
         }
         services = AppServices(
             recorder: recorder,
@@ -129,9 +142,10 @@ final class LiveServices {
             summaries: library,
             summaryService: summaryService,
             speakers: library,
-            speakerService: speakerService
+            speakerService: speakerService,
+            work: work
         )
-        memoryWarnings = MemoryWarnings(handlers: [transcription, library])
+        memoryWarnings = MemoryWarnings(handlers: [work, library])
         needsAttention = NeedsAttentionModel(services: services)
 
         let launchSequence = LaunchSequence()
@@ -220,6 +234,10 @@ final class LiveServices {
     private var alerts: RecordingAlerts?
 
     func launch() async {
+        // Before anything can ask for a transcription. Nothing runs until the order has been read.
+        await work.connect(transcription, for: .transcription)
+        await transcription.follow(work)
+        followPowerMode()
         await launchSequence.run(LaunchSequence.Steps(
             startLibrary: { self.libraryReport = try? await self.library.start() },
             applyBackupChoice: { await self.backup.applyAtLaunch(self.preferences.includeRecordingsInDeviceBackup) },
@@ -231,11 +249,12 @@ final class LiveServices {
                 self.alerts = alerts
                 self.needsAttention.follow()
                 self.imports.follow()
-                Task { [recorder = self.recorder, summaryService = self.summaryService, speakerService = self.speakerService] in
+                Task { [recorder = self.recorder, work = self.work, summaryService = self.summaryService, speakerService = self.speakerService] in
                     // A recording goes first, from its first moment to the last.
                     for await status in await recorder.statusStream() {
                         await summaryService.setRecording(status.phase != .idle)
                         await speakerService.setRecording(status.phase != .idle)
+                        await work.setRecording(status.phase != .idle)
                     }
                 }
                 // Listens before the first transcript of this launch can be saved.
@@ -274,9 +293,19 @@ final class LiveServices {
                 Task { [preferences = self.preferences, transcription = self.transcription] in
                     await preferences.followLanguages(transcription)
                 }
+                await self.work.start()
                 await self.transcription.resumePending()
             }
         ))
+    }
+
+    private func followPowerMode() {
+        // Listens before it looks, so that no change falls in between.
+        let changes = NotificationCenter.default.notifications(named: .NSProcessInfoPowerStateDidChange).map { _ in () }
+        Task { [work] in
+            await work.setLowPower(ProcessInfo.processInfo.isLowPowerModeEnabled)
+            for await _ in changes { await work.setLowPower(ProcessInfo.processInfo.isLowPowerModeEnabled) }
+        }
     }
 
     /// Called whenever a window becomes active or leaves the screen.

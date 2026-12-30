@@ -428,6 +428,7 @@ final class World: @unchecked Sendable {
     let time = FakeTime()
     /// Of the newest launch.
     private(set) var gate = HeavyWorkGate()
+    private(set) var desk: Desk!
     private(set) var engine: ScriptedEngine
     private(set) var other: ScriptedEngine
     var decoder: FakeDecoder
@@ -465,7 +466,6 @@ final class World: @unchecked Sendable {
 
     func launch(
         active: Bool = true,
-        policy: TranscriptionActivityPolicy = .pauseWhenInactive,
         parakeet: ParakeetEngine? = nil,
         scriptsModel: Bool = true,
         hearsEvenedSound: Bool = false,
@@ -482,7 +482,7 @@ final class World: @unchecked Sendable {
         } else {
             parakeet ?? engine
         }
-        return TranscriptionQueue(
+        let queue = TranscriptionQueue(
             library: library,
             decoder: decoder,
             gate: gate,
@@ -492,12 +492,14 @@ final class World: @unchecked Sendable {
                 .init(id: .parakeetV3) { first },
                 .init(id: .appleSpeech) { other },
             ],
-            activityPolicy: policy,
-            initiallyActive: active,
             outstanding: outstanding,
             sleep: { [time] in try await time.sleep($0) },
             now: { Date(timeIntervalSince1970: 1_700_000_000.75) }
         )
+        desk = Desk(gate: gate, service: queue, isActive: active) { [time] in try await time.sleep($0) }
+        await queue.follow(desk)
+        await desk.start()
+        return queue
     }
 
     var jobFolders: [URL] {

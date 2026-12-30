@@ -1,0 +1,357 @@
+import AVCore
+@testable import AVLibrary
+@testable import AVTranscription
+import Foundation
+import Testing
+@testable import AVWork
+
+/// The real order, the real transcription and the real library together. Only the engine, the
+/// sound and the speakers are made up.
+@Suite(.timeLimit(.minutes(1))) struct TranscriptionInTheOrderTests {
+    private actor Engine: TranscriptionEngine {
+        nonisolated let id = EngineID.parakeetV3, label = "Parakeet", hasWordTimings = true, hearsEvenedSound = false
+        private let meter: ModelMeter
+        private(set) var windows: [Double] = []
+        private var isLoaded = false
+        var isHeld = false, fails = false, hangs = false
+        var beforeLoad: (@Sendable () async -> Void)?
+        private var hung: CheckedContinuation<Void, Never>?
+
+        init(_ meter: ModelMeter) { self.meter = meter }
+        func set(_ change: @Sendable (isolated Engine) -> Void) { change(self) }
+        func descriptor() -> EngineDescriptor { EngineDescriptor(id: id, name: label, summary: "", languages: [], requiredModel: nil) }
+        func availability(language: String?) -> EngineAvailability { .ready }
+        func readySignals(language: String?) -> AsyncStream<Void> { AsyncStream { $0.finish() } }
+        func identity(language: String?) -> EngineModelIdentity { EngineModelIdentity(model: "m", revision: "1") }
+        func loadKey(language: String?) async -> String {
+            await beforeLoad?()
+            return "one"
+        }
+        func prepare(language: String?) -> EngineCompute {
+            isLoaded = true
+            meter.open(.transcription)
+            return EngineCompute(requested: "cpu", actual: nil)
+        }
+        func transcribe(_ window: AudioWindow) async throws -> EngineOutput {
+            windows.append(window.offset)
+            while isHeld { try await Task.sleep(for: .microseconds(300)) }
+            if hangs { await withCheckedContinuation { hung = $0 } }
+            if fails { throw EngineFailure.windowFailed("no") }
+            return EngineOutput(pieces: [TimedPiece(start: 1, end: 2, text: "w\(Int(window.offset))")])
+        }
+        func endHang() {
+            hangs = false
+            hung?.resume()
+            hung = nil
+        }
+        func unload() {
+            if isLoaded { meter.close(.transcription) }
+            isLoaded = false
+        }
+    }
+
+    private struct Sound: AudioFileDecoding {
+        func openReader(for url: URL) throws -> any AudioFileReader { Reader() }
+        final class Reader: AudioFileReader {
+            let format = PCMFormat(sampleRate: 16_000, channels: 1), frameCount: Int64 = 80 * 16_000
+            private var position: Int64 = 0
+            func seek(toFrame frame: Int64) { position = frame }
+            func read(maxFrames: Int) -> [Int16] {
+                let count = min(Int64(maxFrames), frameCount - position)
+                position += count
+                return (0..<Int(count)).map { $0 / 40 % 2 == 0 ? 8_000 : -8_000 }
+            }
+            func close() {}
+        }
+    }
+
+    /// Wanted after each transcript, and never found.
+    private struct Speakers: WorkPerformer {
+        func readiness(of job: WorkTicket) -> WorkReadiness { .checking }
+        func perform(_ job: WorkTicket, _ lease: HeavyWorkGate.Lease) -> WorkTurn { WorkTurn(.gaveWay(losesProgress: true)) }
+        func interrupt(_ id: WorkJobID, for reason: WorkInterruption) {}
+        func discard(_ job: WorkTicket) -> Bool { true }
+        func isWantedUnasked(for id: RecordingID) -> Bool { true }
+    }
+
+    /// One start of the app on a folder.
+    private final class App: @unchecked Sendable {
+        let directories: AppDirectories
+        let library: FileRecordingLibrary
+        let gate = HeavyWorkGate(), meter = ModelMeter(), clock = HandClock()
+        let engine: Engine
+        let queue: WorkQueue
+        let transcription: TranscriptionQueue
+        private let lock = NSLock()
+        private var hot = false, full = false
+        var isHot: Bool { get { lock.withLock { hot } } set { lock.withLock { hot = newValue } } }
+        var isFull: Bool { get { lock.withLock { full } } set { lock.withLock { full = newValue } } }
+
+        init(_ root: URL, isActive: Bool = true, onWrite: (@Sendable () -> Void)? = nil) async throws {
+            directories = AppDirectories(root: root, exports: root.appendingPathComponent("Exports"))
+            for folder in [directories.captures, directories.recordings] {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            }
+            let library = FileRecordingLibrary(directories: directories)
+            _ = try await library.start()
+            self.library = library
+            let engine = Engine(meter)
+            self.engine = engine
+            transcription = TranscriptionQueue(
+                library: library, decoder: Sound(), gate: gate, directories: directories,
+                environment: RunEnvironment(deviceModel: "", deviceName: "", osVersion: "", appVersion: ""),
+                registrations: [.init(id: .parakeetV3) { engine }]
+            )
+            let box = Box()
+            queue = WorkQueue(
+                gate: gate,
+                store: WorkStore(root: directories.workQueue, writeFile: { data, url in
+                    if box.app?.isFull == true { throw POSIXError(.ENOSPC) }
+                    onWrite?()
+                    try data.write(to: url, options: .atomic)
+                    onWrite?()
+                }),
+                recording: { id in
+                    guard let recording = try? await library.recording(id) else { return .gone }
+                    return recording.transcription == .completed ? .withTranscript : .withoutTranscript
+                },
+                isTooHot: { box.app?.isHot == true }, sleep: { [clock] in try await clock.sleep($0) }
+            )
+            box.app = self
+            await queue.connect(transcription, for: .transcription)
+            await queue.connect(Speakers(), for: .speakers)
+            await transcription.follow(queue)
+            await queue.setAppActive(isActive)
+            await queue.start()
+            await transcription.resumePending()
+        }
+
+        private final class Box: @unchecked Sendable { weak var app: App? }
+
+        func record(_ name: String) async throws -> RecordingID {
+            let audio = directories.captures.appendingPathComponent("\(name).opus")
+            try Data("audio".utf8).write(to: audio)
+            return try await library.commit(FinishedCapture(
+                sessionID: CaptureSessionID(rawValue: name), audioFile: audio, startedAt: Date(timeIntervalSince1970: 1_000), duration: 80,
+                audioOnly: false, endReason: .stopped, gaps: [], markers: [], input: nil,
+                transcription: TranscriptionRequest(engine: .parakeetV3, language: "en")
+            ))
+        }
+
+        func jobs(_ kind: WorkKind) async -> [WorkJob] { await queue.snapshot().jobs.filter { $0.kind == kind } }
+        var jobFolders: [String] { (try? FileManager.default.contentsOfDirectory(atPath: directories.transcriptionJobs.path)) ?? [] }
+        func isTranscribed(_ id: RecordingID) async throws {
+            try await eventually("there is a transcript") { try await library.recording(id)?.transcription == .completed }
+            try await eventually("its job is gone") { await jobs(.transcription).isEmpty && jobFolders.isEmpty }
+        }
+        func isIdle() async throws {
+            try await eventually("nothing is loaded") { await gate.holder == nil && meter.isEmpty }
+        }
+    }
+
+    private func folder() -> URL { FileManager.default.temporaryDirectory.appendingPathComponent("pair-\(UUID().uuidString)") }
+
+    enum Reason: CaseIterable { case recording, heat }
+
+    /// The window that runs is saved, the model goes, nothing else is admitted, and then it goes on.
+    @Test(arguments: Reason.allCases) func aRecordingAndGreatHeatGoFirst(_ reason: Reason) async throws {
+        let root = folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = try await App(root)
+        await app.engine.set { $0.isHeld = true }
+        let first = try await app.record("a"), second = try await app.record("b")
+        await app.transcription.resumePending()
+        try await eventually("a window runs") { await app.engine.windows.count == 1 }
+        if reason == .recording { await app.queue.setRecording(true) } else {
+            app.isHot = true
+            app.clock.pass()
+            try await eventually("it was looked at") { await app.jobs(.transcription).contains { $0.state == .waiting(.tooHot) } }
+        }
+        await app.engine.set { $0.isHeld = false }
+        try await app.isIdle()
+        #expect(await app.engine.windows.count == 1)
+        #expect(await app.jobs(.transcription).allSatisfy { $0.state == .waiting(reason == .recording ? .recording : .tooHot) })
+        try await eventually("the rows say so") { await app.transcription.jobStates().values.allSatisfy { $0 == .waiting(.deviceBusy) } }
+
+        if reason == .recording { await app.queue.setRecording(false) } else {
+            app.isHot = false
+            app.clock.pass()
+        }
+        for id in [first, second] { try await eventually("done") { try await app.library.recording(id)?.transcription == .completed } }
+        #expect(await app.engine.windows.count == 6)
+        #expect(app.meter.highest == 1)
+    }
+
+    /// The recording begins while the model is about to load.
+    @Test func aRecordingDuringThePreparationsLoadsNothing() async throws {
+        let root = folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = try await App(root)
+        await app.engine.set { $0.beforeLoad = { await app.queue.setRecording(true) } }
+        let id = try await app.record("a")
+        await app.transcription.resumePending()
+        try await eventually("it waits") { await app.jobs(.transcription).first?.state == .waiting(.recording) }
+        try await app.isIdle()
+        #expect(app.meter.events.isEmpty)
+        await app.engine.set { $0.beforeLoad = nil }
+        await app.queue.setRecording(false)
+        try await app.isTranscribed(id)
+    }
+
+    /// A full disk after the transcript is saved: it is there to read, and its job stays until the
+    /// speakers' job is written. It is never transcribed again.
+    @Test(arguments: [false, true]) func theSpeakersAreNotLostOnAFullDisk(restarts: Bool) async throws {
+        let root = folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var app = try await App(root)
+        await app.engine.set { $0.isHeld = true }
+        let id = try await app.record("a")
+        await app.transcription.resumePending()
+        try await eventually("a window runs") { await app.engine.windows.count == 1 }
+        app.isFull = true
+        await app.engine.set { $0.isHeld = false }
+        try await eventually("there is a transcript") { try await app.library.recording(id)?.transcription == .completed }
+        try await app.isIdle()
+        #expect(app.jobFolders.count == 1)
+        #expect(await app.jobs(.speakers).isEmpty)
+        #expect(await app.transcription.jobState(for: id) == .completed)
+        if restarts { app = try await App(root) } else {
+            app.isFull = false
+            await app.transcription.resumePending()
+        }
+        try await app.isTranscribed(id)
+        #expect(await app.jobs(.speakers).map(\.recordingID) == [id])
+        #expect(await app.engine.windows.count == (restarts ? 0 : 3))
+    }
+
+    @Test func aFailureStaysOnTheListOverARestartAndCanBeTriedAgain() async throws {
+        let root = folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = try await App(root)
+        await app.engine.set { $0.fails = true }
+        let id = try await app.record("a")
+        await app.transcription.resumePending()
+        try await eventually("it fails") { if case .failed? = await app.jobs(.transcription).first?.state { true } else { false } }
+        try await eventually("the library knows") { if case .failed? = try await app.library.recording(id)?.transcription { true } else { false } }
+
+        let next = try await App(root)
+        let row = try #require(await next.jobs(.transcription).first)
+        guard case .failed(let failure) = row.state else {
+            Issue.record("It is not listed")
+            return
+        }
+        #expect(failure.code == TranscriptionFailureCode.engineFailed && failure.remedy == .retry)
+        try await next.queue.retry(row.id)
+        try await next.isTranscribed(id)
+    }
+
+    @Test func aCancelAndADeletionThroughTheOrder() async throws {
+        let root = folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = try await App(root)
+        await app.engine.set { $0.isHeld = true }
+        let first = try await app.record("a"), second = try await app.record("b")
+        await app.transcription.resumePending()
+        try await eventually("a window runs") { await app.engine.windows.count == 1 }
+        let running = try #require(await app.jobs(.transcription).first)
+        try await app.queue.cancel(running.id)
+        #expect(try await app.library.recording(running.recordingID)?.transcription.failureCode == TranscriptionFailureCode.cancelled)
+        let other = running.recordingID == first ? second : first
+        try await app.library.delete(other)
+        await app.queue.recordingWasDeleted(other)
+        await app.transcription.dropJobIfDeleted(other)
+        await app.engine.set { $0.isHeld = false }
+        try await app.isIdle()
+        #expect(await app.queue.snapshot().jobs.isEmpty)
+        #expect(app.jobFolders.isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: app.directories.workQueue.path).filter { $0.hasSuffix(".json") }.isEmpty)
+    }
+
+    /// The model of a call that does not come back is still in memory.
+    @Test func aCallThatHangsKeepsTheGate() async throws {
+        let root = folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = try await App(root)
+        await app.engine.set { $0.hangs = true }
+        _ = try await app.record("a")
+        let other = try await app.record("b")
+        await app.transcription.resumePending()
+        try await eventually("a call hangs") { await app.engine.windows.count == 1 }
+        let running = try #require(await app.jobs(.transcription).first)
+        try await app.queue.cancel(running.id)
+        // It gets a minute to come back.
+        try await eventually("it is given up") {
+            app.clock.pass()
+            return await app.queue.snapshot().jobs.allSatisfy { if case .waiting = $0.state { true } else { false } }
+        }
+        for _ in 0..<200 { await Task.yield() }
+        #expect(await app.gate.holder != nil)
+        #expect(await app.engine.windows.count == 1)
+        await app.engine.endHang()
+        let left = running.recordingID == other ? nil : other
+        if let left { try await eventually("the other runs") { try await app.library.recording(left)?.transcription == .completed } }
+        #expect(app.meter.highest == 1)
+    }
+
+    /// Work outside the order, as speakers and summaries are until they are in it: it gets its turn
+    /// once no transcription can run, keeps it to the end, and one that comes meanwhile waits.
+    @Test func workWithoutAJobIsNeitherStarvedNorDisturbed() async throws {
+        let root = folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = try await App(root)
+        await app.engine.set { $0.isHeld = true }
+        let first = try await app.record("a")
+        await app.transcription.resumePending()
+        try await eventually("a window runs") { await app.engine.windows.count == 1 }
+        let other = Task { try await app.gate.acquire(owner: "summary") }
+        try await eventually("it waits") { await app.gate.isAwaited }
+        await app.engine.set { $0.isHeld = false }
+        let lease = try await other.value
+        #expect(app.meter.isEmpty)
+        #expect(try await app.library.recording(first)?.transcription == .completed)
+
+        let second = try await app.record("b")
+        await app.transcription.resumePending()
+        try await eventually("it is ready") { await app.jobs(.transcription).first?.state == .waiting(.turn) }
+        #expect(await app.gate.mayGoOn(lease))
+        #expect(await app.engine.windows.count == 3)
+        await app.gate.release(lease)
+        try await app.isTranscribed(second)
+    }
+
+    /// The app ends before or after any write of the order. Every time there
+    /// is one transcript in the end, and one job for the speakers.
+    @Test func aKillAtAnyMoment() async throws {
+        let root = folder(), copies = folder()
+        defer { for folder in [root, copies] { try? FileManager.default.removeItem(at: folder) } }
+        try FileManager.default.createDirectory(at: copies, withIntermediateDirectories: true)
+        let count = Counter()
+        let copy: @Sendable () -> Void = {
+            // A file can go while it is copied, as it could at a kill.
+            try? FileManager.default.copyItem(at: root, to: copies.appendingPathComponent("\(count.next())"))
+        }
+        let app = try await App(root, onWrite: copy)
+        let id = try await app.record("a")
+        await app.transcription.resumePending()
+        try await app.isTranscribed(id)
+
+        let moments = try FileManager.default.contentsOfDirectory(atPath: copies.path)
+        #expect(moments.count >= 4)
+        for moment in moments {
+            let next = try await App(copies.appendingPathComponent(moment))
+            try await next.isTranscribed(id)
+            #expect(await next.jobs(.speakers).count == 1, "\(moment)")
+            #expect(try await next.library.transcriptVersions(for: id).isEmpty, "\(moment)")
+        }
+    }
+
+    private final class Counter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = 0
+        func next() -> Int { lock.withLock { value += 1; return value } }
+    }
+}
+
+private extension TranscriptionStatus {
+    var failureCode: String? { if case .failed(let code, _) = self { code } else { nil } }
+}
