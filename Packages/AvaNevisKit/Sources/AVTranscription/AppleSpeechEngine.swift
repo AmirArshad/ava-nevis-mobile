@@ -22,7 +22,8 @@ actor AppleSpeechEngine: TranscriptionEngine {
     nonisolated let id = EngineID.appleSpeech
     nonisolated let label: String
     nonisolated let hasWordTimings = true
-    nonisolated let hearsEvenedSound = false
+    /// It leaves out words, or writes wrong ones, where speech is much quieter than the speech beside it.
+    nonisolated let hearsEvenedSound = true
 
     private let assets: AppleSpeechAssets
     private let osVersion: String
