@@ -21,6 +21,8 @@ struct SettingsDebugHost: View {
         case speakers, speakersready
         /// The second speaker model: alone, with Community-1 already there, chosen.
         case nemotron, nemotronmore, nemotronchosen
+        /// Community-1 installed and none chosen, as a stopped Nemotron 3 download leaves it.
+        case speakersunchosen
         /// The chooser of the summary model: nothing set up, one ready and chosen, too little memory.
         case summarymodels, summarymodelsready, summarymodelslow
         /// The setup of one summary model: to agree to, downloading, chosen.
@@ -83,7 +85,7 @@ struct SettingsDebugHost: View {
                     finished = true
                 }
             }
-        case .speakers, .speakersready, .nemotronchosen: NavigationStack { SpeakerSetupScreen() }
+        case .speakers, .speakersready, .nemotronchosen, .speakersunchosen: NavigationStack { SpeakerSetupScreen() }
         case .nemotron, .nemotronmore: NavigationStack { ModelChoicePage(model: ModelCatalogue.speakersNemotron) }
         case .summarymodels, .summarymodelsready: NavigationStack { SummaryModelScreen(fit: .fits) }
         case .summarymodelslow: NavigationStack { SummaryModelScreen(fit: .tooLittleMemory) }
@@ -129,6 +131,8 @@ struct SettingsDebugHost: View {
         case .languageskept:
             return SettingsScript(models: ScriptedModelStore(.ready)) { $0.keep(engine: .parakeetV3, language: "fa") }
         case .consent, .speakers, .nemotron, .summarymodels, .summarymodelslow, .summaryconsent: return SettingsScript()
+        case .speakersunchosen:
+            return SettingsScript(models: ScriptedModelStore(separate: [ModelCatalogue.speakers: .ready]))
         case .nemotronmore: return SettingsScript(models: ScriptedModelStore(separate: [ModelCatalogue.speakers: .ready]))
         case .nemotronchosen:
             return SettingsScript(models: ScriptedModelStore(separate: [

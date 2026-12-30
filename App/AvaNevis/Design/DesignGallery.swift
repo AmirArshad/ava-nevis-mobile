@@ -116,6 +116,10 @@ struct ComponentsPreview: View {
                     StatusLine(text: "Recording saved", tone: .success)
                     StatusLine(text: "Recording not saved", tone: .error)
                     Hairline()
+                    ForEach([ChoiceStatus.chosen, .ready, .notSetUp, .partly, .chosenNeedsSetup], id: \.self) {
+                        ChoiceStatusLine(status: $0)
+                    }
+                    Hairline()
                     RecordingRow(recording: DesignSamples.rows[0].0)
                     EmptyState(title: "No recordings", symbol: "waveform", message: "Your recordings will appear here.")
                 case .downloads:
