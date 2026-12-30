@@ -232,6 +232,8 @@ actor ScriptedPerformer: WorkPerformer {
 
     func isWantedUnasked(for id: RecordingID) -> Bool { isWanted && world.state.results(.speakers, of: id).count < world.state.results(.transcription, of: id).count }
 
+    func followsUnasked() -> WorkFollowing { isWanted ? uses.map(WorkFollowing.engine) ?? .unknown : .nothing }
+
     func savedJobs() -> [SavedTranscription]? {
         cannotRead ? nil : world.state.transcriptions.map { SavedTranscription(id: $0, recordingID: $1.recording, sequence: $1.sequence) }
     }

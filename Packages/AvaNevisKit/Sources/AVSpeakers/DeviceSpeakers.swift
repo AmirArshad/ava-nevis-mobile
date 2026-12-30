@@ -147,6 +147,13 @@ public actor DeviceSpeakers: SpeakerService, WorkPerformer {
         return startsByItself != false
     }
 
+    public func followsUnasked() async -> WorkFollowing {
+        guard let startsByItself else { return .unknown }
+        guard startsByItself else { return .nothing }
+        if case .missing = await modelReadiness() { return .nothing }
+        return choice?.model.flatMap(Self.workEngine).map(WorkFollowing.engine) ?? .unknown
+    }
+
     /// Asks the order to look again each time the model can have become ready.
     private func observe(_ engine: any SpeakerEngine, _ model: ModelID) {
         guard observers[model] == nil else { return }

@@ -56,8 +56,9 @@ final class BackgroundRun {
     let id = UUID()
     let hasGraphics: Bool
     var isAskedFor = false
-    /// Then its model has to go, or its time to pass, before it is completed.
-    var endedOffScreen = false
+    /// Its work had to stop when it ended. Then the model has to go, or the time to pass, before it is
+    /// completed. Otherwise the work goes on on screen without a task.
+    var mustClose = false
     /// What the person acted on since it began, and the speakers that follow from it.
     private(set) var unfinished: [WorkJobID] = []
     /// Of the unfinished ones.

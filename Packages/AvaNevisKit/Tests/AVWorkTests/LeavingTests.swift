@@ -374,6 +374,21 @@ extension OffScreenRules {
         try await eventually("it may go on") { await launch.job(summary)?.runsAfterLeaving == true }
     }
 
+    /// The speakers come by themselves once there is a transcript, and the summary waits for them.
+    @Test func nothingIsPromisedThatWillWaitForSpeakers() async throws {
+        let rules = OffScreenRules(table: OffScreenRules.allProved.table.filter { $0.engine != .communityOne }, system: 26, hasInferenceEntitlement: false)
+        let launch = await launch(rules, wantsSpeakers: true)
+        await hold(launch, true)
+        let transcription = await ask(.transcription, a, launch), summary = await ask(.summary, a, launch)
+        _ = try await granted(launch, transcription)
+        try await eventually("both belong to it") { system.runs[0].last?.total == 200 }
+        #expect(await launch.job(summary)?.runsAfterLeaving == false)
+        // Nobody wants them any more.
+        await launch.speakers.set { $0.isWanted = false }
+        await launch.queue.readinessChanged(.speakers)
+        try await eventually("it may go on") { await launch.job(summary)?.runsAfterLeaving == true }
+    }
+
     /// The person acted off screen, or the system must not be asked.
     @Test func whatIsAskedForOffScreenBeginsNoRun() async throws {
         let launch = await launch()
@@ -548,6 +563,30 @@ extension OffScreenRules {
         #expect(run.completions == [false])
     }
 
+    /// What has to stop on screen has a model to close too.
+    @Test(arguments: [true, false], [true, false]) func aStopOnScreenWaitsForTheModel(byHeat: Bool, itCloses: Bool) async throws {
+        transcribed(a)
+        let launch = await launch()
+        await launch.speakers.set { ($0.isDeaf, $0.isHeld) = (true, true) }
+        let job = await ask(.speakers, a, launch)
+        let run = try await granted(launch, job)
+        try await launch.runs(job)
+        if byHeat {
+            world.isHot = true
+            try await eventually("heat is looked at") { world.clock.sleepers.contains(WorkQueue.coolingPause) }
+            world.clock.pass()
+        } else { await launch.queue.setRecording(true) }
+        try await eventually("the time runs") { world.clock.sleepers.contains(WorkQueue.closingTime) }
+        // Over before the model is gone: that changes nothing about it.
+        world.isHot = false
+        await launch.queue.setRecording(false)
+        for _ in 0..<50 { await Task.yield() }
+        #expect(run.completions.isEmpty)
+        if itCloses { await hold(launch, false) } else { world.clock.pass() }
+        try await completed(run)
+        #expect(run.completions == [false])
+    }
+
     @Test func aRunWithOneFailureIsNoSuccess() async throws {
         transcribed(a)
         let launch = await launch()
@@ -661,9 +700,10 @@ extension OffScreenRules {
         world.isHot = true
         try await eventually("heat is looked at") { world.clock.sleepers.contains(WorkQueue.coolingPause) }
         world.clock.pass()
+        try await eventually("it is told") { await launch.job(job)?.runsAfterLeaving == false }
+        await hold(launch, false)
         try await completed(run)
         #expect(run.completions == [false])
-        await hold(launch, false)
         try await launch.waits(job, .tooHot)
         world.isHot = false
         try await launch.isDone()

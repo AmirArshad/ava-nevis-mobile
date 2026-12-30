@@ -72,6 +72,9 @@ public actor WorkQueue: WorkDesk {
     private var fractions: [WorkJobID: Double] = [:]
     private var transcripts: [RecordingID: Bool] = [:]
     private var engines: [WorkJobID: WorkEngine] = [:]
+    /// Of the speakers that would follow a transcription, and the latest question about them.
+    private var following = WorkFollowing.unknown
+    private var followingQuestion = 0
 
     private var isRead = false
     /// The last try to read the files failed. Nothing runs, and nothing is thrown away.
@@ -252,6 +255,7 @@ public actor WorkQueue: WorkDesk {
         isRead = true
         for job in saved.sorted(by: { $0.sequence < $1.sequence }) { join(job) }
         for entry in entries.values where entry.failure == nil { ask(entry.id) }
+        askWhatFollows()
         return true
     }
 
@@ -478,6 +482,7 @@ public actor WorkQueue: WorkDesk {
 
     public func readinessChanged(_ kind: WorkKind) async {
         if running?.kind == kind { running?.readinessIsOld = true }
+        if kind == .speakers { askWhatFollows() }
         for entry in entries.values where entry.kind == kind && entry.failure == nil { ask(entry.id) }
     }
 
@@ -727,6 +732,21 @@ public actor WorkQueue: WorkDesk {
             let engine = await performer.engine(of: entry.ticket)
             await self?.answered(answer, engine, to: question, about: id)
         }
+    }
+
+    private func askWhatFollows() {
+        guard scheduler != nil, let speakers = performers[.speakers] else { return following = .nothing }
+        followingQuestion += 1
+        Task { [weak self, question = followingQuestion] in
+            let answer = await speakers.followsUnasked()
+            await self?.follows(answer, to: question)
+        }
+    }
+
+    private func follows(_ answer: WorkFollowing, to question: Int) async {
+        guard question == followingQuestion, answer != following else { return }
+        following = answer
+        await changed()
     }
 
     private func answered(_ answer: WorkReadiness, _ engine: WorkEngine?, to question: Int, about id: WorkJobID) async {
@@ -1047,6 +1067,16 @@ public actor WorkQueue: WorkDesk {
     private func isPromised(_ id: WorkJobID, in run: BackgroundRun) -> Bool {
         guard run.isGranted, canGoOn(id, in: run), let entry = entries[id], running?.id == id || readiness[id] == .ready,
               mayGoOn(id, in: run), running != nil || stuck.isEmpty else { return false }
+        // Speakers that begin by themselves after the transcription come before a summary.
+        if entry.kind == .summary, need(of: entry) == .transcription, job(.speakers, for: entry.recordingID, failed: false) == nil {
+            switch following {
+            case .nothing: break
+            case .unknown: return false
+            case .engine(let engine):
+                guard let scheduler, case .runs(let needsGraphics) = rules.answer(for: engine, offersGraphics: scheduler.offersGraphics),
+                      !needsGraphics || run.hasGraphics else { return false }
+            }
+        }
         return whatHolds(entry).allSatisfy { isPromised($0, in: run) }
     }
 
@@ -1163,7 +1193,8 @@ public actor WorkQueue: WorkDesk {
             scheduler?.withdraw(run.id)
             return
         }
-        run.endedOffScreen = !isActive
+        // Settled now: what comes later changes nothing about the model that has to go.
+        run.mustClose = !isActive || !commonHolds.isEmpty
         endedRuns.append(run)
         Task { [weak self, sleep, id = run.id] in
             try? await sleep(Self.closingTime)
@@ -1177,13 +1208,11 @@ public actor WorkQueue: WorkDesk {
         candidates = candidates.filter { $0.value != .follows(run.id) }
     }
 
-    /// The model is gone, or nothing has to go: a run that ends on screen leaves its work running there
-    /// without a task. One that ended off screen waits for its model also after the app came back.
+    /// The model is gone, or none has to go.
     private func completeEndedRuns() {
         guard !endedRuns.isEmpty else { return }
         let isClosed = running == nil && kept == nil && stuck.isEmpty
-        let mayStay = isActive && !isRecording && !gate.recording.isOn
-        for run in endedRuns where isClosed || mayStay && !run.endedOffScreen { run.complete() }
+        for run in endedRuns where isClosed || !run.mustClose { run.complete() }
         endedRuns.removeAll(where: \.isCompleted)
     }
 

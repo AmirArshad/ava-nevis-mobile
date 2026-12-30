@@ -49,6 +49,12 @@ public struct WorkTicket: Hashable, Sendable {
     }
 }
 
+/// What would begin by itself after a transcription.
+public enum WorkFollowing: Hashable, Sendable {
+    case nothing, unknown
+    case engine(WorkEngine)
+}
+
 /// An unfinished transcription, as its own job file says.
 public struct SavedTranscription: Hashable, Sendable {
     public var id: WorkJobID
@@ -151,6 +157,10 @@ public protocol WorkPerformer: Sendable {
     /// the setting is on, and the model is there, being checked or not known yet.
     func isWantedUnasked(for id: RecordingID) async -> Bool
 
+    /// Of speakers only: what would follow a transcription that ends now. Asked again after
+    /// `WorkDesk.readinessChanged`.
+    func followsUnasked() async -> WorkFollowing
+
     /// Of transcription only: the jobs in its own files. `nil`: they cannot be read now.
     func savedJobs() async -> [SavedTranscription]?
 
@@ -163,6 +173,7 @@ public extension WorkPerformer {
     func engine(of job: WorkTicket) async -> WorkEngine? { nil }
     func letGo(_ lease: HeavyWorkGate.Lease) async -> Bool { true }
     func isWantedUnasked(for id: RecordingID) async -> Bool { false }
+    func followsUnasked() async -> WorkFollowing { .nothing }
     func savedJobs() async -> [SavedTranscription]? { [] }
     func askAgain(_ job: WorkTicket) async -> Bool { false }
 }
