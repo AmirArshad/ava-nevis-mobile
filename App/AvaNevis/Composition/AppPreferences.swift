@@ -104,9 +104,10 @@ final class AppPreferences {
     /// takes the tag away. Each goes once the saved recording has it, or was discarded.
     var lateTags: [String: String] { didSet { defaults.set(lateTags, forKey: Key.lateTags) } }
 
-    /// Who was asked for the latest summary of a recording, and whether only this once.
-    /// The page says why it failed, also after it was left and opened again.
-    @ObservationIgnored var askedSummaries: [RecordingID: (writer: SummaryWriter, isOnce: Bool)] = [:]
+    /// Who was asked for the latest summary of a recording, and whether only this once, and the
+    /// format that was picked; `nil` follows the tag. The page says why it failed and asks
+    /// again, also after it was left and opened again.
+    @ObservationIgnored var askedSummaries: [RecordingID: (writer: SummaryWriter, isOnce: Bool, format: SummaryFormat?)] = [:]
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults

@@ -12,15 +12,71 @@ enum SummaryWording {
         return String(localized: "Made on another \(device.name)")
     }
 
+    /// The tag's label, the desktop's. What goes with "Other" is "General".
+    static func formatName(_ format: SummaryFormat) -> String {
+        format == .other ? String(localized: "General") : TagWording.label(format.rawValue) ?? format.rawValue
+    }
+
+    static func formatLine(_ format: SummaryFormat) -> String { String(localized: "\(formatName(format)) format") }
+
+    /// What sets one choice apart: the format a plain tap makes.
+    static func formatMark(_ format: SummaryFormat, tag: String?) -> String? {
+        guard format == SummaryFormat(tag: tag) else { return nil }
+        return TagWording.label(tag) == nil ? String(localized: "Default") : String(localized: "Recording tag")
+    }
+
+    static func spokenChoice(_ format: SummaryFormat, tag: String?) -> String {
+        let name = formatName(format)
+        guard format == SummaryFormat(tag: tag) else { return name }
+        return TagWording.label(tag) == nil ? String(localized: "\(name), default") : String(localized: "\(name), recording tag")
+    }
+
+    /// The desktop's words for every part of its formats, in sentence case.
     static func section(_ key: String) -> String {
         switch key {
         case SummarySection.keyPoints: return String(localized: "Key points")
         case SummarySection.outcomes: return String(localized: "Outcomes and takeaways")
         case SummarySection.nextSteps: return String(localized: "Next steps")
         case SummarySection.openQuestions: return String(localized: "Open questions")
+        case "topics": return String(localized: "Topics")
+        case "decisions": return String(localized: "Decisions")
+        case "action_items": return String(localized: "Action items")
+        case "risks": return String(localized: "Risks")
+        case "key_findings": return String(localized: "Key findings")
+        case "advice_and_guidance": return String(localized: "Advice and guidance")
+        case "instructions_or_prep": return String(localized: "Prep and instructions")
+        case "questions_to_follow_up": return String(localized: "Questions to follow up")
+        case "call_details": return String(localized: "Call details")
+        case "outcomes_and_commitments": return String(localized: "Outcomes and commitments")
+        case "unresolved_issues": return String(localized: "Unresolved issues")
+        case "background_and_themes": return String(localized: "Background and themes")
         case "key_qa": return String(localized: "Key questions and answers")
+        case "notable_quotes": return String(localized: "Notable quotes")
+        case "signals_and_highlights": return String(localized: "Signals and highlights")
+        case "follow_up_questions": return String(localized: "Follow-up questions")
+        case "core_concepts": return String(localized: "Core concepts")
+        case "examples_and_cases": return String(localized: "Examples and cases")
+        case "key_takeaways": return String(localized: "Key takeaways")
+        case "study_questions": return String(localized: "Study questions")
+        case "chapters_and_segments": return String(localized: "Chapters and segments")
+        case "key_insights": return String(localized: "Key insights")
+        case "references_mentioned": return String(localized: "References mentioned")
+        case "sections": return String(localized: "Sections")
+        case "demos_or_steps": return String(localized: "Demos and steps")
+        case "key_thoughts": return String(localized: "Key thoughts")
+        case "ideas": return String(localized: "Ideas")
+        case "reminders_and_todos": return String(localized: "Reminders and to-dos")
+        case "problem_or_goal": return String(localized: "Problem or goal")
+        case "ideas_explored": return String(localized: "Ideas explored")
+        case "standout_concepts": return String(localized: "Standout concepts")
+        case "tradeoffs_and_concerns": return String(localized: "Tradeoffs and concerns")
+        case "next_experiments": return String(localized: "Next experiments")
+        case "musical_ideas": return String(localized: "Musical ideas")
+        case "lyrics_and_themes": return String(localized: "Lyrics and themes")
+        case "mix_and_arrangement": return String(localized: "Mix and arrangement")
+        case "next_takes": return String(localized: "Next takes")
         default:
-            // The desktop has more, and can have new ones.
+            // The desktop can have new ones.
             let words = key.replacingOccurrences(of: "_", with: " ")
             return words.prefix(1).uppercased() + words.dropFirst()
         }

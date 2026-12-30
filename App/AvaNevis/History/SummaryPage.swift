@@ -98,6 +98,7 @@ struct SummaryPage<Header: View>: View {
 /// The offer, the work, or why there is neither.
 private struct SummaryStatus: View {
     let model: RecordingSummaryModel
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         if let job = model.job, model.isWorking {
@@ -134,13 +135,13 @@ private struct SummaryStatus: View {
                 .accessibilityHint("Opens summary model choices in AvaNevis")
         case .models(let ids):
             if let only = ids.first, ids.count == 1 {
-                Button("Summarise with \(SummaryModels.name(.downloaded(only)))") { model.askToMake(with: .downloaded(only)) }
+                Button("Summarise with \(SummaryModels.name(.downloaded(only)))") { model.askToMake(instead: .downloaded(only)) }
                     .contentButton(.secondary, maxWidth: .infinity)
-                    .accessibilityHint("Uses this model for this summary only")
+                    .accessibilityHint("Uses this model for this summary only, in \(askedFormatName) format.")
             } else {
                 Menu {
                     ForEach(ids, id: \.self) { id in
-                        Button(SummaryModels.name(.downloaded(id))) { model.askToMake(with: .downloaded(id)) }
+                        Button(SummaryModels.name(.downloaded(id))) { model.askToMake(instead: .downloaded(id)) }
                     }
                 } label: {
                     HStack(spacing: AvaTheme.gap) {
@@ -150,10 +151,12 @@ private struct SummaryStatus: View {
                     .contentLinkLabel(maxWidth: .infinity)
                 }
                 .contentLink()
-                .accessibilityHint("Uses the model you pick for this summary only")
+                .accessibilityHint("Uses the model you pick for this summary only, in \(askedFormatName) format.")
             }
         }
     }
+
+    private var askedFormatName: String { SummaryWording.formatName(model.askedFormat ?? model.nextFormat) }
 
     private var tryAgain: some View {
         Button("Try again", systemImage: "arrow.clockwise") { model.tryAgain() }.contentButton(.secondary)
@@ -202,17 +205,58 @@ private struct SummaryStatus: View {
             } else {
                 Button("Make a summary", systemImage: "text.alignleft") { model.askToMake() }
                     .contentButton(.primary, maxWidth: .infinity)
+                    .accessibilityValue(SummaryWording.formatLine(model.nextFormat))
                 VStack(alignment: .leading, spacing: AvaTheme.small) {
-                    Text("Uses \(SummaryModels.name(model.writer)) on this \(HistoryText.device).")
+                    formatAndModel
                     Text(verbatim: SummaryWording.disclaimer)
                 }
                 .font(.subheadline)
                 .foregroundStyle(AvaTheme.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+                Menu {
+                    FormatChoices(model: model)
+                } label: {
+                    HStack(spacing: AvaTheme.gap) {
+                        Text("Summarise as…")
+                        Image(systemName: "chevron.down").font(.caption).accessibilityHidden(true)
+                    }
+                    .contentLinkLabel(maxWidth: .infinity)
+                }
+                .contentLink()
+                .accessibilityHint(FormatChoices.hint)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.top, AvaTheme.gap)
+    }
+
+    /// One line, or two at the largest text.
+    @ViewBuilder private var formatAndModel: some View {
+        let format = SummaryWording.formatLine(model.nextFormat)
+        let uses = String(localized: "Uses \(SummaryModels.name(model.writer)) on this \(HistoryText.device).")
+        if typeSize.isAccessibilitySize {
+            Text(verbatim: format)
+            Text(verbatim: uses)
+        } else {
+            Text(verbatim: "\(format) · \(uses)")
+        }
+    }
+}
+
+/// Every format, for one summary. The recording's tag stays.
+private struct FormatChoices: View {
+    let model: RecordingSummaryModel
+
+    static var hint: Text { Text("Choose a format for this summary only. The recording tag stays the same.") }
+
+    var body: some View {
+        ForEach(SummaryFormat.allCases, id: \.self) { format in
+            Button { model.askToMake(as: format) } label: {
+                Text(verbatim: SummaryWording.formatName(format))
+                if let mark = SummaryWording.formatMark(format, tag: model.tag) { Text(verbatim: mark) }
+            }
+            .accessibilityLabel(SummaryWording.spokenChoice(format, tag: model.tag))
+        }
     }
 }
 
@@ -235,6 +279,7 @@ private struct SummarySourceRow: View {
                         Text(verbatim: SummaryWording.madeOn(summary, thisModel: thisModel)).foregroundStyle(AvaTheme.ink)
                     }
                     Group {
+                        if let format = summary.format { Text(verbatim: SummaryWording.formatLine(format)) }
                         if !summary.model.isEmpty { Text(verbatim: summary.model) }
                         if let date = summary.madeAt { Text(verbatim: HistoryText.date(date)) }
                     }
@@ -255,6 +300,7 @@ private struct SummarySourceRow: View {
             if !hasOwn, model.availability == .ready, !model.isWorking, model.failure == nil {
                 Button("Make a summary on this \(HistoryText.device)", systemImage: "text.alignleft") { model.askToMake() }
                     .contentButton(.secondary, maxWidth: typeSize.isAccessibilitySize ? .infinity : nil)
+                    .accessibilityValue(SummaryWording.formatLine(model.nextFormat))
             }
         }
         .padding(.top, AvaTheme.gap)
@@ -286,11 +332,26 @@ private struct SummarySourceRow: View {
             Button("Copy summary", systemImage: "doc.on.doc") { Task { await model.copy(summary) } }
             Button("Share", systemImage: "square.and.arrow.up") { Task { await model.share(summary) } }
         }
-        if hasOwn, !model.isWorking {
-            Button("Make again", systemImage: "arrow.clockwise") { model.askToMake() }.disabled(model.availability != .ready)
+        if !model.isWorking {
+            Group {
+                if hasOwn { makeAgain }
+                Menu("Summarise as…", systemImage: "list.bullet") { FormatChoices(model: model) }
+                    .accessibilityHint(FormatChoices.hint)
+            }
+            .disabled(model.availability != .ready)
         }
         Divider()
         Button("Delete this summary", systemImage: "trash", role: .destructive) { model.question = .delete(summary) }
+    }
+
+    /// Names the format: in words when it is another one, else for VoiceOver.
+    @ViewBuilder private var makeAgain: some View {
+        if let format = model.otherFormat {
+            Button("Make again as \(SummaryWording.formatName(format))", systemImage: "arrow.clockwise") { model.askToMake() }
+        } else {
+            Button("Make again", systemImage: "arrow.clockwise") { model.askToMake() }
+                .accessibilityLabel("Make again, \(SummaryWording.formatLine(model.nextFormat))")
+        }
     }
 }
 
@@ -303,7 +364,7 @@ private struct SummaryBody: View {
         self.summary = summary
         self.player = player
         // The first list says what it was about. The rest is there with its number.
-        _open = State(initialValue: Set(summary.text?.sections.prefix(1).map(\.key) ?? []))
+        _open = State(initialValue: Set([summary.text?.sections.first { !$0.items.isEmpty }?.key].compactMap(\.self)))
     }
 
     var body: some View {

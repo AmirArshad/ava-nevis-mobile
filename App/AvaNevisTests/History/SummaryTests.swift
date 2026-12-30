@@ -1,7 +1,13 @@
 import AVCore
+import AVModels
 import Foundation
 import Testing
 @testable import AvaNevis
+
+private struct Request: Equatable {
+    var writer = SummaryWriter.apple
+    var format: SummaryFormat?
+}
 
 private actor SummariesDouble: SummaryLibrary, SummaryService {
     var kept: [RecordingSummary] = []
@@ -9,6 +15,7 @@ private actor SummariesDouble: SummaryLibrary, SummaryService {
     var job: SummaryJobState?
     var failure: (any Error)?
     private(set) var calls: [String] = []
+    private(set) var started: [Request] = []
     private var listener: AsyncStream<SummaryJobUpdate>.Continuation?
 
     func set(kept: [RecordingSummary]) { self.kept = kept }
@@ -40,7 +47,10 @@ private actor SummariesDouble: SummaryLibrary, SummaryService {
         return "Words of \(summary.rawValue)"
     }
     func availability(for id: RecordingID, with writer: SummaryWriter) -> SummaryAvailability { state }
-    func start(_ id: RecordingID, with writer: SummaryWriter, as format: SummaryFormat?) { calls.append("start") }
+    func start(_ id: RecordingID, with writer: SummaryWriter, as format: SummaryFormat?) {
+        calls.append("start")
+        started.append(Request(writer: writer, format: format))
+    }
     func cancel(_ id: RecordingID) { calls.append("cancel") }
     func setAppActive(_ active: Bool) {}
     func setRecording(_ isRecording: Bool) {}
@@ -56,23 +66,35 @@ private actor SummariesDouble: SummaryLibrary, SummaryService {
 @MainActor @Suite struct RecordingSummaryModelTests {
     private let id = RecordingID("1")
     private let double = SummariesDouble()
+    private let library = LibraryDouble([sample("1")])
+    private let preferences = AppPreferences(defaults: UserDefaults(suiteName: "summary-\(UUID().uuidString)")!)
     private let spoken = RecordBench.Spoken()
     private let model: RecordingSummaryModel
 
     init() {
         let services = AppServices(
-            recorder: RecorderDouble(), library: LibraryDouble([sample("1")]), transcription: TranscriptionDouble(), models: UnusedModels(),
+            recorder: RecorderDouble(), library: library, transcription: TranscriptionDouble(), models: UnusedModels(),
             audioDecoder: NoAudioDecoder(), directories: .temporary(), summaries: double, summaryService: double
         )
         model = RecordingSummaryModel(id: id, services: services) { [spoken] in spoken.texts.append($0) }
     }
 
-    private func summary(_ name: String, own: Bool) -> RecordingSummary {
+    private func summary(_ name: String, own: Bool, format: SummaryFormat? = nil) -> RecordingSummary {
         RecordingSummary(
             id: SummaryID(name), text: SummaryText(overview: "Secret words of \(name)", sections: []), model: "Model",
             device: own ? SummaryDevice(model: "iPhone18,2", name: "iPhone", osVersion: "", appVersion: "") : nil, madeAt: nil,
-            isOutdated: false, missing: [], languageIsUnsure: false
+            isOutdated: false, missing: [], languageIsUnsure: false, format: format
         )
+    }
+
+    private func tag(_ tag: String?) async throws {
+        try await library.setTag(tag, for: id)
+        await model.load()
+    }
+
+    private func started(_ count: Int) async -> [Request] {
+        #expect(await eventually { await double.started.count == count })
+        return await double.started
     }
 
     private func following(_ body: () async throws -> Void) async throws {
@@ -179,5 +201,126 @@ private actor SummariesDouble: SummaryLibrary, SummaryService {
         #expect(SummaryWording.madeOn(summary("a", own: false), thisModel: "x") == "Made on your computer")
         #expect(SummaryWording.madeOn(summary("a", own: true), thisModel: "iPhone18,2") == "Made on this \(HistoryText.device)")
         #expect(SummaryWording.madeOn(summary("a", own: true), thisModel: "iPhone17,1") == "Made on another iPhone")
+    }
+
+    @Test func aPlainTapFollowsTheTagAndAChosenFormatIsForOneSummary() async throws {
+        try await tag("meeting")
+        model.askToMake()
+        _ = await started(1)
+        model.askToMake(as: .interview)
+        #expect(await started(2) == [Request(), Request(format: .interview)])
+        #expect(await library.calls == ["tag 1 meeting"])
+        #expect(model.tag == "meeting")
+    }
+
+    @Test func aTagChangedWhileThePageIsOpenIsFollowed() async throws {
+        try await following {
+            #expect(model.nextFormat == .other)
+            try await library.setTag("lecture", for: id)
+            #expect(await eventually { model.nextFormat == .lecture })
+        }
+    }
+
+    @Test func anotherFormatIsNamedInTheQuestion() async throws {
+        let own = summary("own", own: true, format: .meeting)
+        await double.set(kept: [summary("computer", own: false, format: .call), own])
+        try await tag("meeting")
+        model.askToMake()
+        #expect(model.question == .makeAgain)
+        #expect(model.otherFormat == nil)
+        model.askToMake(as: .interview)
+        // About the one made here, also while the computer's is shown.
+        #expect(model.question == .makeInFormat(.interview, replacing: .meeting))
+        try await tag("interview")
+        #expect(model.otherFormat == .interview)
+        model.askToMake()
+        #expect(model.question == .makeInFormat(.interview, replacing: .meeting))
+
+        // One that does not say its format.
+        await double.set(kept: [summary("own", own: true)])
+        await model.load()
+        #expect(model.otherFormat == nil)
+        model.askToMake()
+        #expect(model.question == .makeAgain)
+
+        await double.set(kept: [summary("computer", own: false, format: .call)])
+        await model.load()
+        #expect(model.otherFormat == nil)
+        model.askToMake(as: .interview)
+        #expect(model.question == .makeBeside)
+        #expect(await double.calls.isEmpty)
+        model.make()
+        #expect(await started(1) == [Request(format: .interview)])
+    }
+
+    @Test func aCancelledQuestionLeavesNoFormatBehind() async throws {
+        await double.set(kept: [summary("own", own: true, format: .other)])
+        await model.load()
+        model.askToMake(as: .music)
+        // Cancel only closes the question.
+        model.question = nil
+        model.askToMake()
+        model.make()
+        #expect(await started(1) == [Request()])
+    }
+
+    @Test func tryAgainAsksForTheSameFormat() async throws {
+        model.preferences = preferences
+        model.askToMake(as: .podcast)
+        model.tryAgain()
+        #expect(await started(2) == [Request(format: .podcast), Request(format: .podcast)])
+        #expect(model.question == nil)
+        // A plain tap stays plain, and so follows the tag.
+        model.askToMake()
+        model.tryAgain()
+        #expect(await started(4).suffix(2) == [Request(), Request()])
+    }
+
+    @Test func anotherModelKeepsTheFormat() async throws {
+        model.preferences = preferences
+        let gemma = SummaryWriter.downloaded(ModelCatalogue.summaryGemma)
+        model.askToMake(as: .video)
+        model.askToMake(instead: gemma)
+        model.tryAgain()
+        #expect(await started(3) == [Request(format: .video), Request(writer: gemma, format: .video), Request(writer: gemma, format: .video)])
+        #expect(model.askedFormat == .video)
+    }
+
+    @Test func formatsHaveTheDesktopsNamesAndGeneral() {
+        #expect(SummaryFormat.allCases.map(SummaryWording.formatName) == [
+            "Meeting", "Appointment", "Phone / Support Call", "Interview", "Lecture / Study", "Podcast", "Video",
+            "Voice Note", "Brainstorm", "Music", "General",
+        ])
+        #expect(SummaryWording.formatMark(.meeting, tag: "meeting") == "Recording tag")
+        #expect(SummaryWording.formatMark(.other, tag: "other") == "Recording tag")
+        #expect(SummaryWording.formatMark(.other, tag: nil) == "Default")
+        #expect(SummaryWording.formatMark(.other, tag: "made-up") == "Default")
+        #expect(SummaryWording.formatMark(.meeting, tag: nil) == nil)
+        #expect(SummaryWording.formatMark(.other, tag: "meeting") == nil)
+    }
+
+    @Test func everyPartHasAHeading() {
+        let words = [
+            "topics": "Topics", "decisions": "Decisions", "action_items": "Action items", "risks": "Risks",
+            "open_questions": "Open questions", "key_findings": "Key findings", "advice_and_guidance": "Advice and guidance",
+            "next_steps": "Next steps", "instructions_or_prep": "Prep and instructions",
+            "questions_to_follow_up": "Questions to follow up", "call_details": "Call details",
+            "outcomes_and_commitments": "Outcomes and commitments", "unresolved_issues": "Unresolved issues",
+            "background_and_themes": "Background and themes", "key_qa": "Key questions and answers",
+            "notable_quotes": "Notable quotes", "signals_and_highlights": "Signals and highlights",
+            "follow_up_questions": "Follow-up questions", "core_concepts": "Core concepts",
+            "examples_and_cases": "Examples and cases", "key_takeaways": "Key takeaways", "study_questions": "Study questions",
+            "chapters_and_segments": "Chapters and segments", "key_insights": "Key insights",
+            "references_mentioned": "References mentioned", "sections": "Sections", "demos_or_steps": "Demos and steps",
+            "key_thoughts": "Key thoughts", "ideas": "Ideas", "reminders_and_todos": "Reminders and to-dos",
+            "problem_or_goal": "Problem or goal", "ideas_explored": "Ideas explored", "standout_concepts": "Standout concepts",
+            "tradeoffs_and_concerns": "Tradeoffs and concerns", "next_experiments": "Next experiments",
+            "musical_ideas": "Musical ideas", "lyrics_and_themes": "Lyrics and themes",
+            "mix_and_arrangement": "Mix and arrangement", "next_takes": "Next takes", "key_points": "Key points",
+            "outcomes_and_takeaways": "Outcomes and takeaways",
+        ]
+        let keys = Set(SummaryFormat.allCases.flatMap(\.parts).map(\.key))
+        #expect(keys == Set(words.keys))
+        for key in keys { #expect(SummaryWording.section(key) == words[key]) }
     }
 }

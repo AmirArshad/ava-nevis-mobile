@@ -13,6 +13,8 @@ final class RecordingSummaryModel {
         case makeBeside
         /// The one made here goes when the new one is saved.
         case makeAgain
+        /// The same, and the new one has another format.
+        case makeInFormat(SummaryFormat, replacing: SummaryFormat)
         case delete(RecordingSummary)
         case problem(title: String, message: String)
     }
@@ -34,8 +36,10 @@ final class RecordingSummaryModel {
     /// The downloaded models that can write one now.
     private(set) var readyModels: [ModelID] = []
     var isSettingUp = false
-    /// Who was tapped for a summary that is still being asked about.
-    @ObservationIgnored private var pending: SummaryWriter?
+    /// What was tapped for a summary that is still being asked about.
+    @ObservationIgnored private var pending: (once: SummaryWriter?, format: SummaryFormat?) = (nil, nil)
+    /// The recording's, as the library has it now.
+    private(set) var tag: String?
     /// The current one first.
     private(set) var summaries: [RecordingSummary] = []
     /// Why saved summaries cannot be read.
@@ -79,6 +83,20 @@ final class RecordingSummaryModel {
 
     /// Who was asked for the latest one: what its failure is about.
     var asked: SummaryWriter { preferences?.askedSummaries[id]?.writer ?? writer }
+
+    /// The format picked for the latest one. `nil` where it follows the tag.
+    var askedFormat: SummaryFormat? { preferences?.askedSummaries[id]?.format }
+
+    /// What a plain tap makes.
+    var nextFormat: SummaryFormat { SummaryFormat(tag: tag) }
+
+    private var ownSummary: RecordingSummary? { summaries.first { !$0.isFromDesktop } }
+
+    /// Set when the next one differs in format from the one it replaces.
+    var otherFormat: SummaryFormat? {
+        guard let old = ownSummary?.format, old != nextFormat else { return nil }
+        return nextFormat
+    }
 
     func offer(after failure: SummaryFailure, asked: SummaryWriter) -> Offer {
         switch failure {
@@ -150,6 +168,8 @@ final class RecordingSummaryModel {
     }
 
     func load() async {
+        // What could not be read leaves the tag as it was.
+        if let recording = try? await library.recording(id), tag != recording.tag { tag = recording.tag }
         do {
             let loaded = try await store.summaries(for: id)
             if summaries != loaded { summaries = loaded }
@@ -206,25 +226,38 @@ final class RecordingSummaryModel {
     // MARK: - Making
 
     /// Asks first when there is a summary already.
-    /// - Parameter once: a model for this summary only. The setting stays.
-    func askToMake(with once: SummaryWriter? = nil) {
-        pending = once
+    /// - Parameters:
+    ///   - once: a model for this summary only. The setting stays.
+    ///   - format: for this summary only. The tag stays. `nil` follows the tag.
+    func askToMake(with once: SummaryWriter? = nil, as format: SummaryFormat? = nil) {
+        pending = (once, format)
         guard let shown else { return make() }
-        question = summaries.contains { !$0.isFromDesktop } ? .makeAgain : shown.isFromDesktop ? .makeBeside : .makeAgain
+        if let own = ownSummary {
+            let new = format ?? nextFormat
+            question = if let old = own.format, old != new { .makeInFormat(new, replacing: old) } else { .makeAgain }
+        } else {
+            question = shown.isFromDesktop ? .makeBeside : .makeAgain
+        }
+    }
+
+    /// The failed request again, with only its model changed.
+    func askToMake(instead writer: SummaryWriter) {
+        askToMake(with: writer, as: askedFormat)
     }
 
     func make() {
-        let once = pending
-        pending = nil
+        let (once, format) = pending
+        pending = (nil, nil)
         let writer = once ?? writer
         // Asking again while one is made changes nothing.
-        if !isWorking { preferences?.askedSummaries[id] = (writer, once != nil) }
-        Task { await service.start(id, with: writer, as: nil) }
+        if !isWorking { preferences?.askedSummaries[id] = (writer, once != nil, format) }
+        Task { await service.start(id, with: writer, as: format) }
     }
 
-    /// The same model again where it was chosen for one summary only.
+    /// The same format again, and the same model where it was chosen for one summary only.
     func tryAgain() {
-        pending = preferences?.askedSummaries[id].flatMap { $0.isOnce ? $0.writer : nil }
+        let asked = preferences?.askedSummaries[id]
+        pending = (asked.flatMap { $0.isOnce ? $0.writer : nil }, asked?.format)
         make()
     }
 
@@ -305,6 +338,7 @@ private struct SummaryQuestions: ViewModifier {
         switch model.question {
         case .makeBeside: Text("Make another summary?")
         case .makeAgain: Text("Make the summary again?")
+        case .makeInFormat(let format, _): Text("Make a new summary in \(SummaryWording.formatName(format)) format?")
         case .delete: Text("Delete this summary?")
         case .problem(let title, _): Text(verbatim: title)
         case nil: Text(verbatim: "")
@@ -313,8 +347,8 @@ private struct SummaryQuestions: ViewModifier {
 
     @ViewBuilder private func buttons(_ question: RecordingSummaryModel.Question) -> some View {
         switch question {
-        case .makeBeside, .makeAgain:
-            Button(question == .makeAgain ? "Make again" : "Make a summary") { model.make() }
+        case .makeBeside, .makeAgain, .makeInFormat:
+            Button(question == .makeBeside ? "Make a summary" : "Make again") { model.make() }
             Button("Cancel", role: .cancel) {}
         case .delete(let summary):
             Button("Delete", role: .destructive) {
@@ -331,6 +365,8 @@ private struct SummaryQuestions: ViewModifier {
         switch question {
         case .makeBeside: Text("Your computer’s summary is kept. You can switch between the two.")
         case .makeAgain: Text("Replaces the summary made in this app once the new one is saved.")
+        case .makeInFormat(_, let old):
+            Text("This replaces the \(SummaryWording.formatName(old)) summary made in this app once the new one is saved.")
         case .delete(let summary):
             if summary.isFromDesktop {
                 Text("Permanently deletes the summary made on your computer. The recording and transcript stay.")
