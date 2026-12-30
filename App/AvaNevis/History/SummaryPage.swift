@@ -126,10 +126,21 @@ private struct SummaryStatus: View {
     private func work(_ job: SummaryJobState) -> some View {
         VStack(alignment: .leading, spacing: AvaTheme.inset) {
             line(job)
-            if job != .saving {
+            if job == .waiting(.needsSetup) {
+                if model.asked != .apple {
+                    Button("Set up") { model.isSettingUp = true }.contentButton(.secondary, maxWidth: .infinity)
+                } else if let reason = model.unavailableInSettings {
+                    Text(verbatim: reason)
+                        .font(.subheadline).foregroundStyle(AvaTheme.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    SettingsButton()
+                }
+            } else if job != .saving, job != .waiting(.paused) {
                 Text("Pauses when you leave the app and continues when you return.")
                     .font(.subheadline).foregroundStyle(AvaTheme.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if job != .saving {
                 Button("Cancel") { model.cancel() }.contentButton(.secondary, maxWidth: .infinity)
                     .accessibilityLabel("Cancel summary")
             }
@@ -142,7 +153,7 @@ private struct SummaryStatus: View {
     @ViewBuilder private func line(_ job: SummaryJobState) -> some View {
         switch job {
         case .waiting(let reason):
-            StatusLine(text: SummaryWording.waiting(reason), symbol: reason == .appNotActive ? "pause.circle" : "clock")
+            StatusLine(text: SummaryWording.waiting(reason), symbol: [.appNotActive, .paused].contains(reason) ? "pause.circle" : "clock")
         case .preparing: StatusLine(text: String(localized: "Preparing summary"), symbol: "hourglass")
         case .running(let piece, let count):
             ProgressView(value: Double(piece - 1), total: Double(count)) {

@@ -205,8 +205,7 @@ private struct RecordingDetailContent: View {
         _speakers = State(initialValue: RecordingSpeakersModel(page: model, services: services))
         _player = State(initialValue: PlayerModel(services: services))
         _actions = State(initialValue: RecordingActions(
-            library: services.library, transcription: services.transcription,
-            summaries: services.summaryService, work: services.work
+            library: services.library, transcription: services.transcription, work: services.work
         ))
         #if DEBUG
         debugSummaries = services.summaries as? SummaryFixture

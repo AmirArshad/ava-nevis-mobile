@@ -112,7 +112,8 @@ actor SummaryFixture: SummaryLibrary, SummaryService {
 
     func summaries(for id: RecordingID) -> [RecordingSummary] { kept }
     func summarySource(for id: RecordingID) -> SummarySource? { nil }
-    func saveSummary(_ summary: FinishedSummary, for id: RecordingID) {}
+    func saveSummary(_ summary: FinishedSummary, for id: RecordingID, replacing replaced: SummaryID?) {}
+    func summaryIsSaved(by job: WorkJobID, for id: RecordingID) -> Bool { false }
     func deleteSummary(_ summary: SummaryID, for id: RecordingID) { kept.removeAll { $0.id == summary } }
     func exportSummary(_ summary: SummaryID, for id: RecordingID) throws -> URL {
         let file = FileManager.default.temporaryDirectory.appending(path: "Garden interview summary.md")
@@ -132,10 +133,9 @@ actor SummaryFixture: SummaryLibrary, SummaryService {
         default: .ready
         }
     }
-    func start(_ id: RecordingID, with writer: SummaryWriter, as format: SummaryFormat?) { set(.running(piece: 1, of: 4), id) }
+    func start(_ id: RecordingID, _ request: SummaryRequest) { set(.running(piece: 1, of: 4), id) }
+    func request(for id: RecordingID) -> SummaryRequest? { nil }
     func cancel(_ id: RecordingID) { set(nil, id) }
-    func setAppActive(_ active: Bool) {}
-    func setRecording(_ isRecording: Bool) {}
     func jobState(for id: RecordingID) -> SummaryJobState? { job }
     func jobStates() -> [RecordingID: SummaryJobState] { job.map { [RecordingID("job"): $0] } ?? [:] }
     func jobUpdates() -> AsyncStream<SummaryJobUpdate> {

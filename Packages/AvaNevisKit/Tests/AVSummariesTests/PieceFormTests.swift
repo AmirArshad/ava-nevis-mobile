@@ -318,8 +318,10 @@ import Testing
 
     private func saved(_ asked: SummaryFormat?, _ library: StandInLibrary, _ model: StandInModel) async throws -> FinishedSummary {
         let device = SummaryDevice(model: "", name: "", osVersion: "", appVersion: "")
-        let service = DeviceSummaries(library: library, gate: HeavyWorkGate(), device: device, model: model)
-        await service.start(id, with: .apple, as: asked)
+        let gate = HeavyWorkGate(), service = DeviceSummaries(library: library, gate: gate, device: device, model: model)
+        let order = await Order(service, gate)
+        defer { order.remove() }
+        await service.start(id, SummaryRequest(writer: .apple, format: asked))
         await eventually("It is not saved") { await !library.saved.isEmpty }
         return try #require(await library.saved.first)
     }

@@ -38,17 +38,14 @@ final class RecordingActions {
 
     @ObservationIgnored private let library: any RecordingLibrary
     @ObservationIgnored private let transcription: any TranscriptionService
-    @ObservationIgnored private let summaries: any SummaryService
     @ObservationIgnored private let work: any WorkQueueService
 
     init(
         library: any RecordingLibrary, transcription: any TranscriptionService,
-        summaries: any SummaryService = NoSummaries(),
         work: any WorkQueueService = NoWork()
     ) {
         self.library = library
         self.transcription = transcription
-        self.summaries = summaries
         self.work = work
     }
 
@@ -101,10 +98,7 @@ final class RecordingActions {
         // Recently Deleted is still waiting when it is restored. When it has been restored
         // by now, the job goes on.
         await transcription.dropJobIfDeleted(recording.id)
-        if await !isListed(recording.id) {
-            await summaries.cancel(recording.id)
-            await work.recordingWasDeleted(recording.id)
-        }
+        if await !isListed(recording.id) { await work.recordingWasDeleted(recording.id) }
     }
 
     /// Also when that cannot be told.

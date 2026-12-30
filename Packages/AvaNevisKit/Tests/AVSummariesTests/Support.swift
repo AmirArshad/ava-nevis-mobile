@@ -1,5 +1,6 @@
 import AVCore
 @testable import AVSummaries
+@testable import AVWork
 import Foundation
 import Testing
 
@@ -189,12 +190,15 @@ actor StandInLibrary: SummaryLibrary {
     private(set) var isSaving = false
     func holdSaving(_ held: Bool) { holdsSaving = held }
 
-    func saveSummary(_ summary: FinishedSummary, for id: RecordingID) async throws {
+    private(set) var replaced: [SummaryID?] = []
+    func summaryIsSaved(by job: WorkJobID, for id: RecordingID) -> Bool { saved.contains { $0.job == job } }
+    func saveSummary(_ summary: FinishedSummary, for id: RecordingID, replacing replaced: SummaryID?) async throws {
         isSaving = true
         defer { isSaving = false }
         while holdsSaving { try? await Task.sleep(for: .milliseconds(2)) }
         if let refusal { throw refusal }
         saved.append(summary)
+        self.replaced.append(replaced)
     }
     func deleteSummary(_ summary: SummaryID, for id: RecordingID) {}
     func exportSummary(_ summary: SummaryID, for id: RecordingID) throws -> URL { throw SummarySaveError.notFound }
@@ -225,6 +229,50 @@ func eventually(_ what: Comment, _ condition: () async -> Bool) async {
 
 extension SummaryService {
     /// Most tests are about any writer.
-    func start(_ id: RecordingID, with writer: SummaryWriter = .apple) async { await start(id, with: writer, as: nil) }
+    func start(_ id: RecordingID, with writer: SummaryWriter = .apple) async { await start(id, SummaryRequest(writer: writer)) }
     func availability(for id: RecordingID) async -> SummaryAvailability { await availability(for: id, with: .apple) }
+}
+
+/// Has the device for as long as a test wants.
+actor Occupier: WorkPerformer {
+    private var isHeld = true
+    func end() { isHeld = false }
+    func readiness(of job: WorkTicket) -> WorkReadiness { .ready }
+    func perform(_ job: WorkTicket, _ lease: HeavyWorkGate.Lease) async -> WorkTurn {
+        while isHeld { try? await Task.sleep(for: .milliseconds(2)) }
+        return WorkTurn(.done)
+    }
+    func interrupt(_ id: WorkJobID, for reason: WorkInterruption) {}
+    func discard(_ job: WorkTicket) -> Bool { true }
+}
+
+/// The real order on a folder of its own, with nothing but summaries in it.
+struct Order: Sendable {
+    let queue: WorkQueue
+    let root: URL
+    let occupier = Occupier()
+
+    init(
+        _ service: DeviceSummaries, _ gate: HeavyWorkGate, root: URL? = nil, isActive: Bool = true, isTooHot: @escaping @Sendable () -> Bool = { false }
+    ) async {
+        self.root = root ?? FileManager.default.temporaryDirectory.appending(path: "summaries-\(UUID().uuidString)")
+        queue = WorkQueue(
+            gate: gate, store: WorkStore(root: self.root), recording: { _ in .withTranscript }, isTooHot: isTooHot,
+            sleep: { _ in try await Task.sleep(for: .milliseconds(1)) }
+        )
+        await queue.connect(service, for: .summary)
+        await queue.connect(occupier, for: .speakers)
+        await service.follow(queue)
+        await queue.setAppActive(isActive)
+        await queue.start()
+    }
+
+    /// Something else has the device, until `occupier.end`.
+    func occupy(_ gate: HeavyWorkGate) async {
+        await queue.add(.speakers, for: RecordingID("elsewhere"), WorkRequest(), origin: .person)
+        await eventually("The device is free") { await gate.holder == "speakers" }
+    }
+
+    var files: [String] { ((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []).filter { $0.hasSuffix(".json") } }
+    func remove() { try? FileManager.default.removeItem(at: root) }
 }

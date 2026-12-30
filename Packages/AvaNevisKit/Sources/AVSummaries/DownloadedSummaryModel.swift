@@ -79,6 +79,22 @@ actor DownloadedSummaryModel: SummaryModel {
         return await files.installedLocation(of: profile.id) == nil ? .needsSetup : .ready
     }
 
+    func readiness() async -> WorkReadiness {
+        if fit == .fits, await files.state(of: profile.id) == .verifying { return .checking }
+        return await availability().missing(id) ?? .ready
+    }
+
+    func changes() async -> AsyncStream<WorkReadiness> {
+        let states = await files.stateStream(of: profile.id)
+        let (changes, sender) = AsyncStream.makeStream(of: WorkReadiness.self)
+        let task = Task {
+            for await _ in states { sender.yield(await readiness()) }
+            sender.finish()
+        }
+        sender.onTermination = { _ in task.cancel() }
+        return changes
+    }
+
     /// Both know well over a hundred languages, and their makers give no list that a program could
     /// ask. The language needs a name, because the instructions name it.
     func supports(language: String) -> Bool { Locale(identifier: "en").localizedString(forIdentifier: language) != nil }

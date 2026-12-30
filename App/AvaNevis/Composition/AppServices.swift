@@ -54,14 +54,14 @@ final class AppServices {
 struct NoSummaries: SummaryLibrary, SummaryService {
     func summaries(for id: RecordingID) async throws -> [RecordingSummary] { [] }
     func summarySource(for id: RecordingID) async throws -> SummarySource? { nil }
-    func saveSummary(_ summary: FinishedSummary, for id: RecordingID) async throws { throw SummarySaveError.notFound }
+    func saveSummary(_ summary: FinishedSummary, for id: RecordingID, replacing replaced: SummaryID?) async throws { throw SummarySaveError.notFound }
+    func summaryIsSaved(by job: WorkJobID, for id: RecordingID) async throws -> Bool { false }
     func deleteSummary(_ summary: SummaryID, for id: RecordingID) async throws { throw SummarySaveError.notFound }
     func exportSummary(_ summary: SummaryID, for id: RecordingID) async throws -> URL { throw SummarySaveError.notFound }
     func availability(for id: RecordingID, with writer: SummaryWriter) async -> SummaryAvailability { .deviceNotEligible }
-    func start(_ id: RecordingID, with writer: SummaryWriter, as format: SummaryFormat?) async {}
+    func start(_ id: RecordingID, _ request: SummaryRequest) async {}
+    func request(for id: RecordingID) async -> SummaryRequest? { nil }
     func cancel(_ id: RecordingID) async {}
-    func setAppActive(_ active: Bool) async {}
-    func setRecording(_ isRecording: Bool) async {}
     func jobState(for id: RecordingID) async -> SummaryJobState? { nil }
     func jobStates() async -> [RecordingID: SummaryJobState] { [:] }
     func jobUpdates() async -> AsyncStream<SummaryJobUpdate> { AsyncStream { _ in } }

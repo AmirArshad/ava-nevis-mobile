@@ -139,7 +139,7 @@ import Testing
         let world = try World(seconds: 10)
         try await world.add()
         let queue = await world.launch()
-        let summary = try #require(await world.gate.tryAcquire(owner: "summary"))
+        let summary = try #require(await world.gate.occupy())
         try await queue.enqueue(World.id, request: World.request)
         try await queue.wait(for: .waiting(.deviceBusy))
         #expect(world.log.events.isEmpty)

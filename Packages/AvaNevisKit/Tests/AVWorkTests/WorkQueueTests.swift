@@ -1,4 +1,4 @@
-import AVCore
+@testable import AVCore
 import Foundation
 import Testing
 @testable import AVWork
@@ -479,10 +479,10 @@ import Testing
     /// Somebody else has the gate, and meanwhile another job becomes the first one.
     @Test(arguments: [false, true]) func theFirstJobGetsTheGateAndNotTheOneThatWaitedLonger(byPause: Bool) async throws {
         transcribed(b)
-        let lease = try await world.gate.acquire(owner: "other")
+        let lease = try await world.gate.acquire(owner: "other", for: WorkJobID())
         let launch = await Launch(world)
         let first = await launch.transcribe(a), second = await launch.transcribe(c), third = await add(.summary, b, launch)
-        try await eventually("it stands in line") { await world.gate.isAwaited }
+        try await eventually("it stands in line") { await world.gate.waiterCount > 0 }
         try await eventually("it can go first") { await launch.job(third)?.canDoNext == true }
         if byPause {
             try await launch.queue.pause(first)

@@ -8,12 +8,14 @@ import Testing
 /// The real order, the real transcription and the real library together. Only the engine, the
 /// sound and the speakers are made up.
 @Suite(.timeLimit(.minutes(1))) struct TranscriptionInTheOrderTests {
-    private actor Engine: TranscriptionEngine {
+    actor Engine: TranscriptionEngine {
         nonisolated let id = EngineID.parakeetV3, label = "Parakeet", hasWordTimings = true, hearsEvenedSound = false
         private let meter: ModelMeter
         private(set) var windows: [Double] = []
         private var isLoaded = false
         var isHeld = false, fails = false, hangs = false
+        /// What is said in each window.
+        var said = "w"
         var beforeLoad: (@Sendable () async -> Void)?
         private var hung: CheckedContinuation<Void, Never>?
 
@@ -37,7 +39,7 @@ import Testing
             while isHeld { try await Task.sleep(for: .microseconds(300)) }
             if hangs { await withCheckedContinuation { hung = $0 } }
             if fails { throw EngineFailure.windowFailed("no") }
-            return EngineOutput(pieces: [TimedPiece(start: 1, end: 2, text: "w\(Int(window.offset))")])
+            return EngineOutput(pieces: [TimedPiece(start: 1, end: 2, text: "\(said)\(Int(window.offset))")])
         }
         func endHang() {
             hangs = false
@@ -50,7 +52,7 @@ import Testing
         }
     }
 
-    private struct Sound: AudioFileDecoding {
+    struct Sound: AudioFileDecoding {
         func openReader(for url: URL) throws -> any AudioFileReader { Reader() }
         final class Reader: AudioFileReader {
             let format = PCMFormat(sampleRate: 16_000, channels: 1), frameCount: Int64 = 80 * 16_000
@@ -291,32 +293,6 @@ import Testing
         let left = running.recordingID == other ? nil : other
         if let left { try await eventually("the other runs") { try await app.library.recording(left)?.transcription == .completed } }
         #expect(app.meter.highest == 1)
-    }
-
-    /// Work outside the order, as speakers and summaries are until they are in it: it gets its turn
-    /// once no transcription can run, keeps it to the end, and one that comes meanwhile waits.
-    @Test func workWithoutAJobIsNeitherStarvedNorDisturbed() async throws {
-        let root = folder()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let app = try await App(root)
-        await app.engine.set { $0.isHeld = true }
-        let first = try await app.record("a")
-        await app.transcription.resumePending()
-        try await eventually("a window runs") { await app.engine.windows.count == 1 }
-        let other = Task { try await app.gate.acquire(owner: "summary") }
-        try await eventually("it waits") { await app.gate.isAwaited }
-        await app.engine.set { $0.isHeld = false }
-        let lease = try await other.value
-        #expect(app.meter.isEmpty)
-        #expect(try await app.library.recording(first)?.transcription == .completed)
-
-        let second = try await app.record("b")
-        await app.transcription.resumePending()
-        try await eventually("it is ready") { await app.jobs(.transcription).first?.state == .waiting(.turn) }
-        #expect(await app.gate.mayGoOn(lease))
-        #expect(await app.engine.windows.count == 3)
-        await app.gate.release(lease)
-        try await app.isTranscribed(second)
     }
 
     /// The app ends before or after any write of the order. Every time there

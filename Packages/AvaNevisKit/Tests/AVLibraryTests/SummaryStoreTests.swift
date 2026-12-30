@@ -24,7 +24,7 @@ import Testing
         var text = Self.text
         if let overview { text.overview = overview }
         return FinishedSummary(
-            text: text, source: try #require(await library.summarySource(for: id ?? self.id)), language: "de", languageIsUnsure: false,
+            job: WorkJobID(), text: text, source: try #require(await library.summarySource(for: id ?? self.id)), language: "de", languageIsUnsure: false,
             model: "Apple on-device model",
             device: SummaryDevice(model: "iPhone18,2", name: "iPhone", osVersion: "27.0", appVersion: "0.1"), madeAt: TestLibrary.clock,
             missing: [SummaryRange(start: 750, end: 845)],
@@ -45,7 +45,7 @@ import Testing
     @Test func savedAndReadAgain() async throws {
         let (files, library) = try await made()
         #expect(try await library.summaries(for: id).isEmpty)
-        try await library.saveSummary(finished(library), for: id)
+        try await library.saveSummary(finished(library), for: id, replacing: nil)
 
         let summary = try #require(await files.open().summaries(for: id).first)
         #expect(summary.text?.overview == "The show moves.")
@@ -62,7 +62,7 @@ import Testing
     /// The fields and the shapes of the desktop's `save_summary_outputs` and `ai.summary`.
     @Test func theFilesAreTheDesktops() async throws {
         let (files, library) = try await made()
-        try await library.saveSummary(finished(library), for: id)
+        try await library.saveSummary(finished(library), for: id, replacing: nil)
         let row = try files.rows()[0]
         let stored = try #require(row["ai"]?.objectValue?["summary"]?.objectValue)
         #expect(stored["status"] == .string("completed") && stored["template"] == .string("other"))
@@ -104,7 +104,7 @@ import Testing
     private func save(_ text: SummaryText, _ format: SummaryFormat, tag: String?, in files: TestLibrary, _ library: FileRecordingLibrary) async throws -> (JSONObject, String) {
         var summary = try await finished(library)
         (summary.text, summary.format, summary.tag, summary.language) = (text, format, tag, "en")
-        try await library.saveSummary(summary, for: id)
+        try await library.saveSummary(summary, for: id, replacing: nil)
         let stored = try #require(files.rows()[0]["ai"]?.objectValue?["summary"]?.objectValue)
         let name = try #require(RecordMapping.fileName(stored, "jsonPath")), pageName = try #require(RecordMapping.fileName(stored, "markdownPath"))
         let json = try #require(JSONValue.parse(Data(contentsOf: files[name])).value.objectValue)
@@ -160,7 +160,7 @@ import Testing
         var summary = try await finished(library)
         (summary.format, summary.tag) = (.call, "lecture")
         try await library.setTag("music", for: id)
-        try await library.saveSummary(summary, for: id)
+        try await library.saveSummary(summary, for: id, replacing: nil)
         let row = try files.rows()[0]
         #expect(row["tag"] == .string("music") && row["ai"]?.objectValue?["summary"]?.objectValue?["tag"] == .string("lecture"))
     }
@@ -210,11 +210,48 @@ import Testing
         #expect(SummaryLabels(language: "zh", prose: "會議").section("key_points") == "要點")
     }
 
+    /// The one that the page shows first.
+    private func current(_ library: FileRecordingLibrary, _ id: RecordingID? = nil) async throws -> SummaryID {
+        try #require(await library.summaries(for: id ?? self.id).first?.id)
+    }
+
+    /// Whoever agreed to replace one has not seen what came later.
+    @Test func onlyTheOneThatSomebodyAgreedToReplaceGoes() async throws {
+        let (files, library) = try await made()
+        try await library.saveSummary(finished(library, overview: "First."), for: id, replacing: nil)
+        let first = try await current(library)
+        try await library.saveSummary(finished(library, overview: "Second."), for: id, replacing: nil)
+        try await library.saveSummary(finished(library, overview: "Third."), for: id, replacing: first)
+        #expect(try await files.open().summaries(for: id).map(\.text?.overview) == ["Third.", "Second."])
+        #expect(try summaryFiles(files).count == 4)
+        // It is gone already.
+        try await library.saveSummary(finished(library, overview: "Fourth."), for: id, replacing: first)
+        #expect(try await library.summaries(for: id).map(\.text?.overview) == ["Fourth.", "Third.", "Second."])
+    }
+
+    /// The app ended between saving it and removing its job.
+    @Test func theSummaryOfAJobIsSavedOnce() async throws {
+        let (files, library) = try await made()
+        let summary = try await finished(library)
+        #expect(try await !library.summaryIsSaved(by: summary.job, for: id))
+        try await library.saveSummary(summary, for: id, replacing: nil)
+        let before = try (files.rows(), summaryFiles(files))
+        #expect(before.1.allSatisfy { $0.contains(summary.job.rawValue.uuidString.lowercased()) })
+        let reopened = files.open()
+        #expect(try await reopened.summaryIsSaved(by: summary.job, for: id))
+        #expect(try await !reopened.summaryIsSaved(by: WorkJobID(), for: id))
+        // Labels gave the transcript another hash since.
+        try await reopened.saveTranscript(transcript([(0, 5, "Something else.")]), for: id)
+        let changed = try files.rows()
+        try await reopened.saveSummary(summary, for: id, replacing: nil)
+        #expect(try files.rows() == changed && summaryFiles(files) == before.1)
+    }
+
     @Test func aNewOneTakesThePlaceOfTheEarlier() async throws {
         let (files, library) = try await made()
-        try await library.saveSummary(finished(library), for: id)
+        try await library.saveSummary(finished(library), for: id, replacing: nil)
         let first = try summaryFiles(files)
-        try await library.saveSummary(finished(library, overview: "Second."), for: id)
+        try await library.saveSummary(finished(library, overview: "Second."), for: id, replacing: current(library))
         #expect(try await library.summaries(for: id).map(\.text?.overview) == ["Second."])
         #expect(try summaryFiles(files).count == 2 && Set(summaryFiles(files)).isDisjoint(with: first))
     }
@@ -224,10 +261,10 @@ import Testing
         let library = files.open()
         var summary = try await finished(library, Self.desktopID)
         (summary.model, summary.modelID) = ("Gemma 4 E4B", ModelID(rawValue: "gemma-4-e4b-it-gguf"))
-        try await library.saveSummary(summary, for: Self.desktopID)
+        try await library.saveSummary(summary, for: Self.desktopID, replacing: nil)
         let stored = try files.rows()[0]["ai"]?.objectValue?["summary"]?.objectValue
         #expect(stored?["modelId"] == .string("mobile-gemma-4-e4b-it-gguf") && stored?["model"] == .string("Gemma 4 E4B"))
-        try await library.saveSummary(finished(library, Self.desktopID, overview: "Second."), for: Self.desktopID)
+        try await library.saveSummary(finished(library, Self.desktopID, overview: "Second."), for: Self.desktopID, replacing: current(library, Self.desktopID))
         #expect(try await library.summaries(for: Self.desktopID).map(\.isFromDesktop) == [false, true])
         #expect(try await library.summaries(for: Self.desktopID).first?.text?.overview == "Second.")
         #expect(try summaryFiles(files).count == 4)
@@ -237,23 +274,23 @@ import Testing
         let files = try desktop()
         let library = files.open()
         #expect(try await library.summaries(for: Self.desktopID).map(\.writer) == [nil])
-        try await library.saveSummary(finished(library, Self.desktopID), for: Self.desktopID)
+        try await library.saveSummary(finished(library, Self.desktopID), for: Self.desktopID, replacing: nil)
         #expect(try await library.summaries(for: Self.desktopID).map(\.writer) == [.apple, nil])
         var summary = try await finished(library, Self.desktopID)
         (summary.model, summary.modelID) = ("Gemma 4 E4B", ModelID(rawValue: "gemma-4-e4b-it-gguf"))
-        try await library.saveSummary(summary, for: Self.desktopID)
+        try await library.saveSummary(summary, for: Self.desktopID, replacing: current(library, Self.desktopID))
         #expect(try await files.open().summaries(for: Self.desktopID).map(\.writer) == [.downloaded(ModelID(rawValue: "gemma-4-e4b-it-gguf")), nil])
     }
 
     @Test func outdatedAfterTheTranscriptChanges() async throws {
         let (files, library) = try await made()
-        let early = try await finished(library)
-        try await library.saveSummary(early, for: id)
+        let early = try await finished(library), late = try await finished(library)
+        try await library.saveSummary(early, for: id, replacing: nil)
         try await library.saveTranscript(transcript([(0, 5, "Something else.")]), for: id)
         #expect(try await library.summaries(for: id).map(\.isOutdated) == [true])
         #expect(try summaryFiles(files).count == 2)
         // Made from the old transcript and finished too late.
-        await #expect(throws: SummarySaveError.transcriptChanged) { try await library.saveSummary(early, for: self.id) }
+        await #expect(throws: SummarySaveError.transcriptChanged) { try await library.saveSummary(late, for: self.id, replacing: nil) }
         #expect(try await library.summaries(for: id).count == 1 && files.notes().isEmpty)
     }
 
@@ -306,8 +343,9 @@ import Testing
         let files = try desktop()
         let library = files.open()
         let before = try files.rows()[0]
-        try await library.saveSummary(finished(library, Self.desktopID), for: Self.desktopID)
-        try await library.saveSummary(finished(library, Self.desktopID, overview: "Second."), for: Self.desktopID)
+        // Nobody can agree to replace the desktop's, and it stays even then.
+        try await library.saveSummary(finished(library, Self.desktopID), for: Self.desktopID, replacing: current(library, Self.desktopID))
+        try await library.saveSummary(finished(library, Self.desktopID, overview: "Second."), for: Self.desktopID, replacing: current(library, Self.desktopID))
         #expect(try await library.summaries(for: Self.desktopID).map(\.isFromDesktop) == [false, true])
         #expect(try files.text("meeting_20260302_101500.summary.json") == Self.desktopSummary)
         #expect(try summaryFiles(files).count == 4)
@@ -327,7 +365,7 @@ import Testing
     @Test func deletingTheDesktopsKeepsOurs() async throws {
         let files = try desktop()
         let library = files.open()
-        try await library.saveSummary(finished(library, Self.desktopID), for: Self.desktopID)
+        try await library.saveSummary(finished(library, Self.desktopID), for: Self.desktopID, replacing: nil)
         let theirs = try #require(await library.summaries(for: Self.desktopID).last)
         try await library.deleteSummary(theirs.id, for: Self.desktopID)
         #expect(try await library.summaries(for: Self.desktopID).map(\.isFromDesktop) == [false])
@@ -350,10 +388,10 @@ import Testing
     @Test(arguments: [LibraryStep.transcriptFilesNoted, .transcriptWritten, .metadataSaved, .transcriptFilesDropped])
     func aCrashLeavesOneWholeSummary(at step: LibraryStep) async throws {
         let (files, library) = try await made()
-        try await library.saveSummary(finished(library), for: id)
-        let second = try await finished(library, overview: "Second.")
+        try await library.saveSummary(finished(library), for: id, replacing: nil)
+        let second = try await finished(library, overview: "Second."), first = try await current(library)
         files.failures.cut(at: step)
-        await #expect(throws: PowerCut.self) { try await library.saveSummary(second, for: self.id) }
+        await #expect(throws: PowerCut.self) { try await library.saveSummary(second, for: self.id, replacing: first) }
         files.failures.cut(at: nil)
         let reopened = files.open()
         let saved = step == .metadataSaved || step == .transcriptFilesDropped
@@ -366,7 +404,7 @@ import Testing
         let (files, library) = try await made()
         let summary = try await finished(library)
         files.failures.cut(at: .transcriptWritten)
-        await #expect(throws: PowerCut.self) { try await library.saveSummary(summary, for: self.id) }
+        await #expect(throws: PowerCut.self) { try await library.saveSummary(summary, for: self.id, replacing: nil) }
         files.failures.cut(at: nil)
         let note = try #require(try files.notes().first)
         let path = files.directories.recordings.appendingPathComponent(note).path
@@ -381,11 +419,11 @@ import Testing
     @Test(arguments: [".json", ".md", "meetings.json"])
     func aFullDiskKeepsTheEarlierOne(refusing suffix: String) async throws {
         let (files, library) = try await made()
-        try await library.saveSummary(finished(library), for: id)
+        try await library.saveSummary(finished(library), for: id, replacing: nil)
         let before = try summaryFiles(files)
-        let second = try await finished(library, overview: "Second.")
+        let second = try await finished(library, overview: "Second."), first = try await current(library)
         files.failures.refuse { $0.hasSuffix(suffix) && ($0.contains("summary-") || suffix == "meetings.json") }
-        await #expect(throws: LibraryError.self) { try await library.saveSummary(second, for: self.id) }
+        await #expect(throws: LibraryError.self) { try await library.saveSummary(second, for: self.id, replacing: first) }
         files.failures.refuse { _ in false }
         #expect(try await library.summaries(for: id).map(\.text?.overview) == ["The show moves."])
         #expect(try summaryFiles(files) == before)
@@ -396,7 +434,7 @@ import Testing
     @Test func deletedAndRestoredWithTheRecording() async throws {
         let files = try desktop()
         let library = files.open()
-        try await library.saveSummary(finished(library, Self.desktopID), for: Self.desktopID)
+        try await library.saveSummary(finished(library, Self.desktopID), for: Self.desktopID, replacing: nil)
         let before = try summaryFiles(files)
         try await library.delete(Self.desktopID)
         #expect(try summaryFiles(files).isEmpty)
@@ -421,7 +459,7 @@ import Testing
 
     @Test func aSpeakerIsRenamedLater() async throws {
         let (files, library) = try await made()
-        try await library.saveSummary(finished(library), for: id)
+        try await library.saveSummary(finished(library), for: id, replacing: nil)
         #expect(try await library.summaries(for: id).first?.isOutdated == false)
         try files.name([("Speaker 1", "Sara")])
         #expect(try await files.open().summaries(for: id).first?.isOutdated == true)
@@ -429,7 +467,7 @@ import Testing
 
     @Test func aFileFarTooLargeIsNotRead() async throws {
         let (files, library) = try await made()
-        try await library.saveSummary(finished(library), for: id)
+        try await library.saveSummary(finished(library), for: id, replacing: nil)
         let name = try #require(summaryFiles(files).first { $0.hasSuffix(".json") })
         try files.write(files.text(name) + String(repeating: " ", count: Int(SummaryFile.largest)), to: name)
         let summary = try #require(await files.open().summaries(for: id).first)
@@ -438,7 +476,7 @@ import Testing
 
     @Test func shared() async throws {
         let (_, library) = try await made()
-        try await library.saveSummary(finished(library), for: id)
+        try await library.saveSummary(finished(library), for: id, replacing: nil)
         let summary = try #require(await library.summaries(for: id).first)
         let url = try await library.exportSummary(summary.id, for: id)
         #expect(url.lastPathComponent.hasSuffix("(summary).md"))

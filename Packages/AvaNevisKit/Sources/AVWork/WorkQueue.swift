@@ -386,6 +386,8 @@ public actor WorkQueue: WorkDesk {
         entries.values.first { $0.recordingID == id && $0.kind == kind && ($0.failure != nil) == failed }?.id
     }
 
+    public func request(of id: WorkJobID) -> WorkRequest? { entries[id]?.request }
+
     public func setRequest(_ request: WorkRequest, of id: WorkJobID) throws(WorkQueueError) {
         var entry = try unfinished(id)
         guard entry.request != request else { return }
@@ -423,6 +425,12 @@ public actor WorkQueue: WorkDesk {
         running?.pieces += 1
         fractions[id] = fraction
         resetStarts(id)
+        await report(id, .running(fraction: fraction))
+    }
+
+    public func finishedPiece(of id: WorkJobID, fraction: Double?) async {
+        guard running?.id == id else { return }
+        running?.pieces += 1
         await report(id, .running(fraction: fraction))
     }
 

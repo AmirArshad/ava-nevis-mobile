@@ -50,6 +50,11 @@ protocol SummaryModel: Sendable {
     var id: ModelID? { get }
     /// `ready`, or why the model cannot be used on this device at all.
     func availability() async -> SummaryAvailability
+    /// Whether a job could run with it. A device that can never run it is `ready`: the job then
+    /// fails with the reason when its turn comes.
+    func readiness() async -> WorkReadiness
+    /// Something each time the answer can have changed.
+    func changes() async -> AsyncStream<WorkReadiness>
     func supports(language: String) async -> Bool
     /// It cannot work while the app is off screen, not even to finish what it began.
     var stopsOffScreen: Bool { get }
@@ -74,6 +79,8 @@ protocol SummaryModel: Sendable {
 /// The system keeps its own model and takes care of its memory.
 extension SummaryModel {
     var id: ModelID? { nil }
+    func readiness() async -> WorkReadiness { await availability().missing(id) ?? .ready }
+    func changes() async -> AsyncStream<WorkReadiness> { AsyncStream { $0.finish() } }
     var stopsOffScreen: Bool { false }
     var isOpen: Bool { get async { true } }
     func tokens(in texts: [String]) async -> [Int] {
@@ -83,4 +90,14 @@ extension SummaryModel {
     }
     func open() async throws(SummaryModelError) {}
     func close() async {}
+}
+
+extension SummaryAvailability {
+    /// What a job waits for. `nil` for what stays as it is.
+    func missing(_ model: ModelID?) -> WorkReadiness? {
+        switch self {
+        case .needsSetup, .turnedOff, .notReady: .missing(model)
+        case .ready, .deviceNotEligible, .tooLittleMemory, .unsupportedLanguage, .tooLittleSpeech: nil
+        }
+    }
 }

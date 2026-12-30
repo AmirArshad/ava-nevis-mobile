@@ -179,6 +179,8 @@ public struct SummarySource: Hashable, Sendable {
 
 /// A finished summary on its way into the library.
 public struct FinishedSummary: Hashable, Sendable {
+    /// The job that made it. Its files are named after it, so that it is known to be done.
+    public var job: WorkJobID
     public var text: SummaryText
     public var source: SummarySource
     public var format: SummaryFormat
@@ -196,9 +198,10 @@ public struct FinishedSummary: Hashable, Sendable {
     public var facts: SummaryRunFacts
 
     public init(
-        text: SummaryText, source: SummarySource, format: SummaryFormat = .other, tag: String? = nil, language: String, languageIsUnsure: Bool, model: String, modelID: ModelID? = nil, device: SummaryDevice,
+        job: WorkJobID, text: SummaryText, source: SummarySource, format: SummaryFormat = .other, tag: String? = nil, language: String, languageIsUnsure: Bool, model: String, modelID: ModelID? = nil, device: SummaryDevice,
         madeAt: Date, missing: [SummaryRange], facts: SummaryRunFacts
     ) {
+        self.job = job
         self.text = text
         self.source = source
         self.format = format
@@ -224,12 +227,17 @@ public protocol SummaryLibrary: Sendable {
     func summarySource(for id: RecordingID) async throws -> SummarySource?
 
     /// Saves both files of the summary and then, with one metadata write, makes it the
-    /// current one. It takes the place of an earlier one made by this app; any other stays
-    /// beside it. When this throws, the earlier one is as it was.
+    /// current one. When this throws, everything is as it was. Saving the summary of the same
+    /// job again changes nothing.
     ///
     /// Throws `SummarySaveError.transcriptChanged` when the transcript is no longer the one
     /// the summary was made from.
-    func saveSummary(_ summary: FinishedSummary, for id: RecordingID) async throws
+    /// - Parameter replaced: the one that a person agreed to replace. It goes if it is still there
+    ///   and this app made it. Every other one stays beside the new one.
+    func saveSummary(_ summary: FinishedSummary, for id: RecordingID, replacing replaced: SummaryID?) async throws
+
+    /// Whether the summary that this job made is there.
+    func summaryIsSaved(by job: WorkJobID, for id: RecordingID) async throws -> Bool
 
     /// Removes one summary permanently, with its files. The others stay.
     func deleteSummary(_ summary: SummaryID, for id: RecordingID) async throws
@@ -316,6 +324,7 @@ public enum SummaryAvailability: Hashable, Sendable {
 }
 
 public enum SummaryFailure: Error, Hashable, Sendable {
+    case noTranscript
     /// Something the summary needs was not, or is no longer, there.
     case unavailable(SummaryAvailability)
     /// The model took no part of the transcript.
@@ -341,6 +350,15 @@ public enum SummaryWaitReason: Hashable, Sendable {
     case appNotActive
     /// The device is so hot that the system would soon stop the app.
     case deviceTooHot
+    /// The transcription of the same recording.
+    case transcript
+    /// The speakers of the same recording.
+    case speakers
+    /// The model is not on this device, or not ready. The summary is made once it is.
+    case needsSetup
+    case lowMemory
+    /// By hand. Only the person goes on with it.
+    case paused
 }
 
 public enum SummaryJobState: Hashable, Sendable {
@@ -365,24 +383,127 @@ public struct SummaryJobUpdate: Hashable, Sendable {
     }
 }
 
-/// Makes summaries on this device, one at a time, and only when asked to. A job that has
-/// not finished does not outlive the app.
+/// What was asked for.
+public struct SummaryRequest: Hashable, Sendable {
+    public var writer: SummaryWriter
+    /// `nil` for the one that goes with the recording's tag when the work begins.
+    public var format: SummaryFormat?
+    /// The summary that the person saw when they agreed to replace it.
+    public var replaces: SummaryID?
+
+    public init(writer: SummaryWriter, format: SummaryFormat? = nil, replaces: SummaryID? = nil) {
+        self.writer = writer
+        self.format = format
+        self.replaces = replaces
+    }
+}
+
+/// Makes summaries on this device, one at a time, and only when asked to. A job is on disk before
+/// anything is done, and goes on after the app was closed.
 public protocol SummaryService: Sendable {
     func availability(for id: RecordingID, with writer: SummaryWriter) async -> SummaryAvailability
     /// Asking again for a recording whose summary is being made changes nothing, also with
-    /// another model or format.
-    /// - Parameter format: `nil` for the one that goes with the recording's tag.
-    func start(_ id: RecordingID, with writer: SummaryWriter, as format: SummaryFormat?) async
+    /// another model or format. Without the model the job waits until there is one.
+    func start(_ id: RecordingID, _ request: SummaryRequest) async
+    /// Of the job that is not finished, or that failed last. Also after a restart.
+    func request(for id: RecordingID) async -> SummaryRequest?
     /// What was made so far is dropped. An earlier summary stays.
     func cancel(_ id: RecordingID) async
-    /// The app left the screen or is back.
-    func setAppActive(_ active: Bool) async
-    /// A recording has started or is over.
-    func setRecording(_ isRecording: Bool) async
     func jobState(for id: RecordingID) async -> SummaryJobState?
     /// The state of every job the service knows, read in one step, also of a recording that
     /// the library cannot read now. One without a job is not in it.
     func jobStates() async -> [RecordingID: SummaryJobState]
     /// A new stream for each caller.
     func jobUpdates() async -> AsyncStream<SummaryJobUpdate>
+}
+
+// MARK: - In the order of all model work
+
+public extension WorkRequest {
+    init(_ request: SummaryRequest) {
+        self.init(writer: request.writer.stored, format: request.format?.rawValue, replaces: request.replaces?.rawValue)
+    }
+}
+
+public extension SummaryRequest {
+    init(_ kept: WorkRequest) {
+        self.init(
+            writer: SummaryWriter(stored: kept.writer), format: kept.format.flatMap(SummaryFormat.init(rawValue:)),
+            replaces: kept.replaces.map(SummaryID.init(rawValue:))
+        )
+    }
+}
+
+public extension SummaryFailure {
+    private static let language = "SUMMARY_LANGUAGE_"
+
+    /// As it is kept with the job.
+    /// - Parameters:
+    ///   - writer: the name of who was asked, for people.
+    ///   - device: "iPhone", "iPad".
+    func kept(writer name: String, model: ModelID?, device: String, technical: String? = nil) -> WorkFailure {
+        let (code, message, canRetry) = switch self {
+        case .noTranscript: ("SUMMARY_NO_TRANSCRIPT", "This recording has no transcript.", true)
+        case .refused: ("SUMMARY_REFUSED", "\(name) declined to summarise this recording.", true)
+        case .busy: ("SUMMARY_BUSY", "\(name) is busy. Try again later.", true)
+        case .transcriptChanged: ("SUMMARY_TRANSCRIPT_CHANGED", "The transcript changed while the summary was being made.", true)
+        case .unusable: ("SUMMARY_UNUSABLE", "\(name) didn’t return a usable summary.", true)
+        case .notLoaded: ("SUMMARY_NOT_LOADED", "\(name) couldn’t be loaded. Close other apps and try again.", true)
+        case .storage(let reason): ("SUMMARY_STORAGE", reason, true)
+        case .unavailable(let reason):
+            switch reason {
+            case .deviceNotEligible: ("SUMMARY_NOT_ELIGIBLE", "This \(device) can’t run Apple Intelligence.", false)
+            case .tooLittleMemory: ("SUMMARY_TOO_LITTLE_MEMORY", "This \(device) doesn’t have enough memory for \(name).", false)
+            case .tooLittleSpeech: ("SUMMARY_TOO_LITTLE_SPEECH", "There isn’t enough speech to summarise.", false)
+            case .unsupportedLanguage(let code):
+                (Self.language + code, "\(name) can’t summarise "
+                    + (code.isEmpty ? "this language" : Locale.current.localizedString(forIdentifier: code) ?? code) + " on this \(device).", false)
+            // The job waits for these.
+            case .turnedOff, .notReady, .needsSetup, .ready: ("SUMMARY_NEEDS_SETUP", "\(name) isn’t set up.", true)
+            }
+        }
+        return WorkFailure(code: code, message: message, technical: technical, model: model, remedy: canRetry ? .retry : .none)
+    }
+
+    init(_ kept: WorkFailure) {
+        self = switch kept.code {
+        case "SUMMARY_NO_TRANSCRIPT": .noTranscript
+        case "SUMMARY_REFUSED": .refused
+        case "SUMMARY_BUSY": .busy
+        case "SUMMARY_TRANSCRIPT_CHANGED": .transcriptChanged
+        case "SUMMARY_UNUSABLE": .unusable
+        case "SUMMARY_NOT_LOADED": .notLoaded
+        case "SUMMARY_NOT_ELIGIBLE": .unavailable(.deviceNotEligible)
+        case "SUMMARY_TOO_LITTLE_MEMORY": .unavailable(.tooLittleMemory)
+        case "SUMMARY_TOO_LITTLE_SPEECH": .unavailable(.tooLittleSpeech)
+        case "SUMMARY_NEEDS_SETUP": .unavailable(.needsSetup)
+        case let code where code.hasPrefix(Self.language): .unavailable(.unsupportedLanguage(String(code.dropFirst(Self.language.count))))
+        // Also what the order itself says.
+        default: .storage(kept.message ?? "")
+        }
+    }
+}
+
+public extension SummaryJobState {
+    /// - Parameter runs: the kind of the job that has the device now.
+    init(_ job: WorkJob, runs: WorkKind?) {
+        self = switch job.state {
+        // Which piece runs is only known to the service.
+        case .preparing, .running: .preparing
+        case .saving: .saving
+        case .failed(let failure): .failed(SummaryFailure(failure))
+        case .waiting(let wait):
+            switch wait {
+            case .recording: .waiting(.recording)
+            case .tooHot: .waiting(.deviceTooHot)
+            case .lowMemory: .waiting(.lowMemory)
+            case .paused: .waiting(.paused)
+            case .needs(let kind): .waiting(kind == .speakers ? .speakers : .transcript)
+            case .needsModel: .waiting(.needsSetup)
+            case .lowPower, .leftApp, .endedBySystem: .waiting(.appNotActive)
+            case .checkingModel: .preparing
+            case .turn: runs == nil ? .preparing : .waiting(.deviceBusy)
+            }
+        }
+    }
 }

@@ -37,7 +37,20 @@ final class RecordingSummaryModel {
     private(set) var readyModels: [ModelID] = []
     var isSettingUp = false
     /// What was tapped for a summary that is still being asked about.
-    @ObservationIgnored private var pending: (once: SummaryWriter?, format: SummaryFormat?)?
+    @ObservationIgnored private var pending: Pending?
+
+    private struct Pending {
+        var once: SummaryWriter?
+        /// The picked one.
+        var format: SummaryFormat?
+        /// The one that the question names. It counts, whatever tag the recording gets later.
+        var named: SummaryFormat?
+        /// The summary that the question is about.
+        var replaces: SummaryID?
+    }
+
+    /// Of the job that is not finished, or that failed last, as it is kept with the job.
+    private var request: SummaryRequest?
     /// The recording's, as the library has it now.
     private(set) var tag: String?
     /// The current one first.
@@ -84,15 +97,19 @@ final class RecordingSummaryModel {
     var writer: SummaryWriter { preferences?.summaryWriter ?? .apple }
 
     /// Who was asked for the latest one: what its failure is about.
-    var asked: SummaryWriter { preferences?.askedSummaries[id]?.writer ?? writer }
+    var asked: SummaryWriter { request?.writer ?? preferences?.askedSummaries[id]?.request.writer ?? writer }
 
-    /// The format picked for the latest one. `nil` where it follows the tag.
-    var askedFormat: SummaryFormat? { preferences?.askedSummaries[id]?.format }
+    /// The format of the latest one, where it was picked or settled. `nil` where it follows the tag.
+    var askedFormat: SummaryFormat? { preferences?.askedSummaries[id]?.request.format ?? request?.format }
 
     /// What a plain tap makes.
     var nextFormat: SummaryFormat { SummaryFormat(tag: tag) }
 
-    private var ownSummary: RecordingSummary? { summaries.first { !$0.isFromDesktop } }
+    /// The summary of this app that a new one would replace: the one on screen, else the latest.
+    private var ownSummary: RecordingSummary? {
+        if let shown, !shown.isFromDesktop { return shown }
+        return summaries.first { !$0.isFromDesktop }
+    }
 
     /// Set when the next one differs in format from the one it replaces.
     var otherFormat: SummaryFormat? {
@@ -163,6 +180,12 @@ final class RecordingSummaryModel {
         }
     }
 
+    /// Why a job waits for Apple's model, where the person can change it.
+    var unavailableInSettings: String? {
+        guard writer == .apple, availability == .turnedOff else { return nil }
+        return SummaryWording.unavailable(.turnedOff)
+    }
+
     var failure: SummaryFailure? { if case .failed(let failure) = job { failure } else { nil } }
 
     /// Loads and follows until the task is cancelled.
@@ -172,6 +195,7 @@ final class RecordingSummaryModel {
         let changes = await library.changes().dropFirst()
         let updates = await service.jobUpdates()
         job = await service.jobState(for: id)
+        request = await service.request(for: id)
         var setups: [AsyncStream<ModelSetupState>] = []
         for model in ModelCatalogue.summaryModels { setups.append(await models.stateStream(of: model)) }
         await refreshModels()
@@ -253,6 +277,8 @@ final class RecordingSummaryModel {
 
     private func apply(_ state: SummaryJobState?) async {
         let before = job
+        // Another window, or the page of all tasks, can have asked.
+        request = await service.request(for: id)
         switch state {
         case .completed:
             chosen = nil
@@ -282,14 +308,16 @@ final class RecordingSummaryModel {
     ///   - once: a model for this summary only. The setting stays.
     ///   - format: for this summary only. The tag stays. `nil` follows the tag.
     func askToMake(with once: SummaryWriter? = nil, as format: SummaryFormat? = nil) {
-        pending = (once, format)
-        guard let shown else { return make() }
+        pending = Pending(once: once, format: format)
+        guard !summaries.isEmpty else { return make() }
         if let own = ownSummary {
+            pending?.replaces = own.id
             let new = format ?? nextFormat
-            question = if let old = own.format, old != new { .makeInFormat(new, replacing: old) } else { .makeAgain }
-        } else {
-            question = shown.isFromDesktop ? .makeBeside : .makeAgain
-        }
+            if let old = own.format, old != new {
+                pending?.named = new
+                question = .makeInFormat(new, replacing: old)
+            } else { question = .makeAgain }
+        } else { question = .makeBeside }
     }
 
     /// The failed request again, with only its model changed.
@@ -305,21 +333,25 @@ final class RecordingSummaryModel {
 
     func make() {
         // Nothing where the question went meanwhile.
-        guard let (once, format) = pending else { return }
+        guard let asked = pending else { return }
         pending = nil
-        let writer = once ?? writer
+        let request = SummaryRequest(writer: asked.once ?? writer, format: asked.format ?? asked.named, replaces: asked.replaces)
         // Asking again while one is made changes nothing, nor does it in the moment before the
         // service says that it has begun: what is remembered is what it was really asked for.
         guard !isWorking else { return }
         job = .preparing
-        preferences?.askedSummaries[id] = (writer, once != nil, format)
-        Task { await service.start(id, with: writer, as: format) }
+        self.request = request
+        preferences?.askedSummaries[id] = (request, asked.once != nil)
+        Task { await service.start(id, request) }
     }
 
-    /// The same format again, and the same model where it was chosen for one summary only.
+    /// The same again, and with the same model where it was chosen for one summary only. After a
+    /// restart nobody knows that any more: then with the model that was asked.
     func tryAgain() {
         let asked = preferences?.askedSummaries[id]
-        pending = (asked.flatMap { $0.isOnce ? $0.writer : nil }, asked?.format)
+        let request = asked?.request ?? request
+        let isOnce = asked?.isOnce ?? true
+        pending = Pending(once: isOnce ? request?.writer : nil, format: request?.format, replaces: request?.replaces)
         make()
     }
 

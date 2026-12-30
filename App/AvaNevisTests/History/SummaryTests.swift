@@ -4,9 +4,8 @@ import Foundation
 import Testing
 @testable import AvaNevis
 
-private struct Request: Equatable {
-    var writer = SummaryWriter.apple
-    var format: SummaryFormat?
+private func Request(writer: SummaryWriter = .apple, format: SummaryFormat? = nil, replaces: String? = nil) -> SummaryRequest {
+    SummaryRequest(writer: writer, format: format, replaces: replaces.map(SummaryID.init(rawValue:)))
 }
 
 private actor SummariesDouble: SummaryLibrary, SummaryService {
@@ -17,7 +16,11 @@ private actor SummariesDouble: SummaryLibrary, SummaryService {
     var job: SummaryJobState?
     var failure: (any Error)?
     private(set) var calls: [String] = []
-    private(set) var started: [Request] = []
+    private(set) var started: [SummaryRequest] = []
+    private var request: SummaryRequest?
+    /// As it comes back from disk after a restart.
+    func set(request: SummaryRequest?) { self.request = request }
+    func request(for id: RecordingID) -> SummaryRequest? { request }
     private var listener: AsyncStream<SummaryJobUpdate>.Continuation?
 
     func set(kept: [RecordingSummary]) { self.kept = kept }
@@ -35,7 +38,8 @@ private actor SummariesDouble: SummaryLibrary, SummaryService {
         return kept
     }
     func summarySource(for id: RecordingID) -> SummarySource? { nil }
-    func saveSummary(_ summary: FinishedSummary, for id: RecordingID) {}
+    func saveSummary(_ summary: FinishedSummary, for id: RecordingID, replacing replaced: SummaryID?) {}
+    func summaryIsSaved(by job: WorkJobID, for id: RecordingID) -> Bool { false }
     func deleteSummary(_ summary: SummaryID, for id: RecordingID) throws {
         calls.append("delete \(summary.rawValue)")
         if let failure { throw failure }
@@ -52,13 +56,11 @@ private actor SummariesDouble: SummaryLibrary, SummaryService {
     func availability(for id: RecordingID, with writer: SummaryWriter) -> SummaryAvailability {
         withoutTheLanguage.contains(writer) ? .unsupportedLanguage("fa") : state
     }
-    func start(_ id: RecordingID, with writer: SummaryWriter, as format: SummaryFormat?) {
+    func start(_ id: RecordingID, _ request: SummaryRequest) {
         calls.append("start")
-        started.append(Request(writer: writer, format: format))
+        started.append(request)
     }
     func cancel(_ id: RecordingID) { calls.append("cancel") }
-    func setAppActive(_ active: Bool) {}
-    func setRecording(_ isRecording: Bool) {}
     func jobState(for id: RecordingID) -> SummaryJobState? { job }
     func jobStates() -> [RecordingID: SummaryJobState] { job.map { [RecordingID("job"): $0] } ?? [:] }
     func jobUpdates() -> AsyncStream<SummaryJobUpdate> {
@@ -98,7 +100,7 @@ private actor SummariesDouble: SummaryLibrary, SummaryService {
         await model.load()
     }
 
-    private func started(_ count: Int) async -> [Request] {
+    private func started(_ count: Int) async -> [SummaryRequest] {
         #expect(await eventually { await double.started.count == count })
         return await double.started
     }
@@ -168,7 +170,7 @@ private actor SummariesDouble: SummaryLibrary, SummaryService {
             await double.send(.failed(.unavailable(.turnedOff)), for: id)
             #expect(await eventually { model.failure != nil && model.availability == .turnedOff })
         }
-        let all: [SummaryFailure] = [.unavailable(.notReady), .refused, .busy, .transcriptChanged, .unusable, .storage("Full.")]
+        let all: [SummaryFailure] = [.noTranscript, .unavailable(.notReady), .refused, .busy, .transcriptChanged, .unusable, .storage("Full.")]
         #expect(Set(all.map(SummaryWording.failure)).count == all.count)
         let reasons: [SummaryAvailability] = [.deviceNotEligible, .turnedOff, .notReady, .unsupportedLanguage("fa"), .tooLittleSpeech]
         #expect(Set(reasons.compactMap(SummaryWording.unavailable)).count == reasons.count)
@@ -276,7 +278,46 @@ private actor SummariesDouble: SummaryLibrary, SummaryService {
         model.question = nil
         model.askToMake()
         model.make()
+        #expect(await started(1) == [Request(replaces: "own")])
+    }
+
+    /// The person agreed to that one and that format, whatever happens before the work begins.
+    @Test func whatTheQuestionNamesIsAskedFor() async throws {
+        await double.set(kept: [summary("new", own: true, format: .meeting), summary("old", own: true, format: .meeting), summary("computer", own: false)])
+        try await tag("lecture")
+        model.shown = summary("old", own: true)
+        model.askToMake()
+        #expect(model.question == .makeInFormat(.lecture, replacing: .meeting))
+        model.make()
+        #expect(await started(1) == [Request(format: .lecture, replaces: "old")])
+    }
+
+    @Test func oneBesideTheComputersReplacesNothing() async throws {
+        await double.set(kept: [summary("computer", own: false, format: .meeting)])
+        try await tag("lecture")
+        model.askToMake()
+        model.make()
         #expect(await started(1) == [Request()])
+    }
+
+    /// The app was closed since. The job on disk says who was asked and what for.
+    @Test func afterARestartTheSameIsAskedAgain() async throws {
+        model.preferences = preferences
+        let asked = Request(writer: .downloaded(gemma), format: .video, replaces: "own")
+        await double.set(request: asked)
+        await double.send(.failed(.unusable), for: id)
+        try await following {
+            #expect(model.failure == .unusable && model.asked == .downloaded(gemma) && model.askedFormat == .video)
+            model.tryAgain()
+            #expect(await started(1) == [asked])
+        }
+    }
+
+    @Test func everyReasonToWaitHasItsWords() {
+        let reasons: [SummaryWaitReason] = [
+            .deviceBusy, .recording, .appNotActive, .deviceTooHot, .transcript, .speakers, .needsSetup, .lowMemory, .paused,
+        ]
+        #expect(Set(reasons.map(SummaryWording.waiting)).count == reasons.count)
     }
 
     @Test func aQuestionFollowsATagThatChangesUnderIt() async throws {
@@ -408,7 +449,7 @@ private actor SummariesDouble: SummaryLibrary, SummaryService {
         page.askToMake(with: gemma, under: own)
         #expect(page.question == .makeAgain)
         page.make()
-        #expect(await started(1) == [Request(writer: .downloaded(gemma), format: .lecture)])
+        #expect(await started(1) == [Request(writer: .downloaded(gemma), format: .lecture, replaces: "own")])
     }
 
     @Test func beforeOneIsMadeTheOfferFollowsTheTag() async throws {

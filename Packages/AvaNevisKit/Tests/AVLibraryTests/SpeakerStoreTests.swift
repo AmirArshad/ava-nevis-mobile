@@ -135,9 +135,9 @@ private let phone = SummaryDevice(model: "iPhone18,2", name: "iPhone", osVersion
     @Test func aSummaryIsOutOfDateAfterwards() async throws {
         let (_, library) = try await made()
         try await library.saveSummary(FinishedSummary(
-            text: SummaryText(overview: "They meet.", sections: []), source: #require(library.summarySource(for: id)), language: "en",
+            job: WorkJobID(), text: SummaryText(overview: "They meet.", sections: []), source: #require(library.summarySource(for: id)), language: "en",
             languageIsUnsure: false, model: "m", device: phone, madeAt: TestLibrary.clock, missing: [], facts: SummaryRunFacts()
-        ), for: id)
+        ), for: id, replacing: nil)
         #expect(try await library.summaries(for: id).map(\.isOutdated) == [false])
         try await library.saveSpeakers(found(library), for: id, replacing: nil)
         #expect(try await library.summaries(for: id).map(\.isOutdated) == [true])

@@ -93,6 +93,8 @@ struct RealSummaryModelTrial {
         let service = DeviceSummaries(library: library, gate: gate, device: SummaryDevice(model: "", name: "", osVersion: "", appVersion: "")) { _ in
             (DownloadedSummaryModel(profile, files: Files(folder: modelFile.deletingLastPathComponent()), fit: .fits, engine: engine), .downloaded)
         }
+        let order = await Order(service, gate)
+        defer { order.remove() }
 
         if environment["AVANEVIS_SUMMARY_STOPS"] == "1", file == RealModelTrial.files.first {
             var lines = ["before: \(Self.memory())"]
@@ -112,18 +114,18 @@ struct RealSummaryModelTrial {
             try await stop("cancelled while it loads", after: .milliseconds(150), whileLoading: true) { await service.cancel(id) }
             try await stop("cancelled while it reads", after: .milliseconds(200)) { await service.cancel(id) }
             try await stop("cancelled while it writes", after: .seconds(4)) { await service.cancel(id) }
-            try await stop("a recording starts", after: .seconds(4)) { await service.setRecording(true) }
+            try await stop("a recording starts", after: .seconds(4)) { await order.queue.setRecording(true) }
             await service.cancel(id)
-            await service.setRecording(false)
-            try await stop("the app leaves the screen", after: .seconds(4)) { await service.setAppActive(false) }
+            await order.queue.setRecording(false)
+            try await stop("the app leaves the screen", after: .seconds(4)) { await order.queue.setAppActive(false) }
             // It goes on below.
-            await service.setAppActive(true)
+            await order.queue.setAppActive(true)
             lines += await engine.notes.map { $0.components(separatedBy: "\n")[0] }
             try lines.joined(separator: "\n").write(to: file.deletingLastPathComponent().appending(path: "stops.txt"), atomically: true, encoding: .utf8)
         }
 
         let began = ContinuousClock.now
-        await service.start(id, with: .apple, as: RealModelTrial.format(of: file))
+        await service.start(id, SummaryRequest(writer: .apple, format: RealModelTrial.format(of: file)))
         var state: SummaryJobState?
         while true {
             state = await service.jobState(for: id)

@@ -71,12 +71,15 @@ struct RealModelTrial {
 
         let device = SummaryDevice(model: "", name: "", osVersion: "", appVersion: "")
         let notes = Notes()
-        let service = DeviceSummaries(library: library, gate: HeavyWorkGate(), device: device) { _ in (NotingModel(notes: notes), SummaryTuning()) }
+        let gate = HeavyWorkGate()
+        let service = DeviceSummaries(library: library, gate: gate, device: device) { _ in (NotingModel(notes: notes), SummaryTuning()) }
+        let order = await Order(service, gate)
+        defer { order.remove() }
         let began = ContinuousClock.now
         var lines = ["availability: \(await service.availability(for: id))"]
         if await service.availability(for: id) == .ready {
             let updates = await service.jobUpdates()
-            await service.start(id, with: .apple, as: Self.format(of: file))
+            await service.start(id, SummaryRequest(writer: .apple, format: Self.format(of: file)))
             // Once the model is at work, stop it and begin again.
             try await Task.sleep(for: .seconds(2))
             let cancelled = ContinuousClock.now
@@ -84,7 +87,7 @@ struct RealModelTrial {
             #expect(await service.jobState(for: id) == nil)
             #expect(try await library.summaries(for: id).isEmpty)
             lines.append("cancelled in \(ContinuousClock.now - cancelled)")
-            await service.start(id, with: .apple, as: Self.format(of: file))
+            await service.start(id, SummaryRequest(writer: .apple, format: Self.format(of: file)))
             loop: for await update in updates {
                 switch update.state {
                 case .completed: break loop

@@ -11,6 +11,8 @@ public actor WorkMirror<State: Hashable & Sendable, Update: Sendable> {
     private let update: @Sendable (RecordingID, State?) -> Update
     private weak var desk: (any WorkDesk)?
     private var shown: [RecordingID: (job: WorkJobID, state: State)] = [:]
+    /// What the service says about the running job beyond its fraction.
+    private var detail: (job: WorkJobID, state: State)?
     private var asked = 0, answered = 0
     private var following: Task<Void, Never>?
     private let updates = Broadcaster<Update>()
@@ -49,6 +51,19 @@ public actor WorkMirror<State: Hashable & Sendable, Update: Sendable> {
         await look()
     }
 
+    /// Tells the order how far the running job is, and shows `state` for it.
+    public func isRunning(_ job: WorkTicket, as state: State, fraction: Double?) async {
+        detail = (job.id, state)
+        await desk?.isRunning(job.id, fraction: fraction)
+        await look()
+    }
+
+    /// What is kept with the job that is not finished, or that failed last.
+    public func request(for id: RecordingID) async -> WorkRequest? {
+        guard let desk, let job = await desk.job(kind, for: id) else { return nil }
+        return await desk.request(of: job)
+    }
+
     /// The result is in the library. Before the order hears it, which then forgets the job.
     public func isDone(_ job: WorkTicket) {
         shown[job.recordingID] = (job.id, completed)
@@ -77,7 +92,9 @@ public actor WorkMirror<State: Hashable & Sendable, Update: Sendable> {
         // Failed ones are last: an unfinished job of the same recording counts.
         for job in snapshot.jobs where job.kind == kind {
             guard left.remove(job.recordingID) != nil || shown[job.recordingID] == nil else { continue }
-            let state = words(job, runs), before = shown[job.recordingID]
+            var state = words(job, runs)
+            if case .running = job.state, let detail, detail.job == job.id { state = detail.state }
+            let before = shown[job.recordingID]
             if let before, before.job == job.id, before.state == completed || before.state == state { continue }
             shown[job.recordingID] = (job.id, state)
             if before?.state != state { updates.send(update(job.recordingID, state)) }

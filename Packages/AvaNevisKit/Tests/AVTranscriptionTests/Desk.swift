@@ -214,6 +214,8 @@ actor Desk: WorkDesk {
     func endings() -> AsyncStream<WorkEnding> { AsyncStream { $0.finish() } }
     func add(_ kind: WorkKind, for id: RecordingID, _ request: WorkRequest, origin: WorkOrigin) -> WorkJobID { WorkJobID() }
     func job(_ kind: WorkKind, for id: RecordingID) -> WorkJobID? { order.first { $0.recordingID == id }?.id }
+    func request(of id: WorkJobID) -> WorkRequest? { nil }
+    func finishedPiece(of id: WorkJobID, fraction: Double?) {}
     func setRequest(_ request: WorkRequest, of id: WorkJobID) {}
     func doNext(_ id: WorkJobID) {}
     func pause(_ id: WorkJobID) {}
@@ -222,4 +224,13 @@ actor Desk: WorkDesk {
     func retry(_ id: WorkJobID) {}
     func dismiss(_ id: WorkJobID) {}
     func continueInLowPower() {}
+}
+
+extension HeavyWorkGate {
+    /// Something of another kind has the device.
+    func occupy() -> Lease? {
+        let job = WorkJobID()
+        arrange([job])
+        return tryAcquire(owner: "summary", for: job)
+    }
 }

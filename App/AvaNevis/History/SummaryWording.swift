@@ -120,6 +120,7 @@ enum SummaryWording {
     static func failure(_ failure: SummaryFailure, writer: SummaryWriter) -> String {
         let name = SummaryModels.name(writer)
         return switch failure {
+        case .noTranscript: String(localized: "This recording has no transcript.")
         case .unavailable(let availability): unavailable(availability, writer: writer) ?? String(localized: "Try again.")
         case .refused: String(localized: "\(name) declined to summarise this recording.")
         case .busy: String(localized: "\(name) is busy. Try again later.")
@@ -135,7 +136,13 @@ enum SummaryWording {
         case .deviceBusy: String(localized: "Waiting for other work on this \(HistoryText.device)")
         case .recording: String(localized: "Waiting for the recording to finish")
         case .appNotActive: String(localized: "Summary paused")
-        case .deviceTooHot: String(localized: "Waiting for this \(HistoryText.device) to cool down")
+        // As on the page of all tasks.
+        case .transcript: QueueWording.waiting(.needs(.transcription), isNext: false, device: HistoryText.device)
+        case .speakers: QueueWording.waiting(.needs(.speakers), isNext: false, device: HistoryText.device)
+        case .needsSetup: QueueWording.waiting(.needsModel(nil), isNext: false, device: HistoryText.device)
+        case .deviceTooHot: QueueWording.waiting(.tooHot, isNext: false, device: HistoryText.device)
+        case .lowMemory: QueueWording.waiting(.lowMemory, isNext: false, device: HistoryText.device)
+        case .paused: QueueWording.waiting(.paused, isNext: false, device: HistoryText.device)
         }
     }
 

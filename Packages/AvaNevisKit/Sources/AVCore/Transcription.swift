@@ -174,14 +174,13 @@ public extension TranscriptionService {
 
 /// The one gate every heavy model job goes through. One holder at a time.
 ///
-/// First come, first served until the first `arrange`. From then on only the first job of
-/// the arranged list gets it, also when the gate is free. A caller without a job gets it
-/// only while that list is empty.
+/// Only the first job of the arranged list gets it, also when the gate is free. Before the first
+/// `arrange` it is first come, first served.
 public actor HeavyWorkGate {
     public struct Lease: Hashable, Sendable {
         public let id: UUID
         public let owner: String
-        public let job: WorkJobID?
+        public let job: WorkJobID
     }
 
     /// The job is not among those that may run now. Its service asks again when it is first.
@@ -192,7 +191,7 @@ public actor HeavyWorkGate {
     private struct Waiter {
         let id: UUID
         let owner: String
-        let job: WorkJobID?
+        let job: WorkJobID
         let continuation: CheckedContinuation<Answer, Never>
     }
 
@@ -206,9 +205,6 @@ public actor HeavyWorkGate {
     /// The owner of the current lease, for "the device is busy with …".
     public var holder: String? { current?.owner }
 
-    /// Whether somebody waits for a turn.
-    public var isAwaited: Bool { !waiters.isEmpty }
-
     /// How many tasks are waiting for their turn.
     var waiterCount: Int { waiters.count }
 
@@ -217,8 +213,8 @@ public actor HeavyWorkGate {
     public func arrange(_ jobs: [WorkJobID]) {
         order = jobs
         let listed = Set(jobs)
-        let refused = waiters.filter { waiter in waiter.job.map { !listed.contains($0) } ?? false }
-        waiters.removeAll { waiter in waiter.job.map { !listed.contains($0) } ?? false }
+        let refused = waiters.filter { !listed.contains($0.job) }
+        waiters.removeAll { !listed.contains($0.job) }
         for waiter in refused { waiter.continuation.resume(returning: .notNow) }
         handOver()
     }
@@ -226,9 +222,9 @@ public actor HeavyWorkGate {
     /// Waits for the gate. Throws `CancellationError` when the task is cancelled while
     /// waiting, and `NotNow` when `job` is not, or no longer, among those that may run; the
     /// place in the queue is given up.
-    public func acquire(owner: String, for job: WorkJobID? = nil) async throws -> Lease {
+    public func acquire(owner: String, for job: WorkJobID) async throws -> Lease {
         try Task.checkCancellation()
-        if let job, let order, !order.contains(job) { throw NotNow() }
+        if let order, !order.contains(job) { throw NotNow() }
         if let lease = tryAcquire(owner: owner, for: job) { return lease }
         let waiterID = UUID()
         let answer = await withTaskCancellationHandler {
@@ -257,7 +253,7 @@ public actor HeavyWorkGate {
     }
 
     /// Takes the gate only if it is free and `job` is first.
-    public func tryAcquire(owner: String, for job: WorkJobID? = nil) -> Lease? {
+    public func tryAcquire(owner: String, for job: WorkJobID) -> Lease? {
         guard current == nil, mayTake(job) else { return nil }
         return grant(owner: owner, job: job)
     }
@@ -265,7 +261,7 @@ public actor HeavyWorkGate {
     /// Whether the holder may start its next piece. `false`: another job is first, or this one
     /// is not to run now. Then its service closes the model and calls `release`.
     public func mayGoOn(_ lease: Lease) -> Bool {
-        current == lease && (lease.job == nil || mayTake(lease.job))
+        current == lease && mayTake(lease.job)
     }
 
     /// Keeps the gate for the owner's next job, so that its model can stay loaded. `nil`: that
@@ -282,12 +278,12 @@ public actor HeavyWorkGate {
         handOver()
     }
 
-    private func mayTake(_ job: WorkJobID?) -> Bool {
+    private func mayTake(_ job: WorkJobID) -> Bool {
         guard let order else { return true }
         return order.first == job
     }
 
-    private func grant(owner: String, job: WorkJobID?) -> Lease {
+    private func grant(owner: String, job: WorkJobID) -> Lease {
         let lease = Lease(id: UUID(), owner: owner, job: job)
         current = lease
         return lease

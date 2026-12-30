@@ -3,27 +3,44 @@ import Foundation
 
 /// Makes summaries on this device, one at a time.
 ///
-/// Each job goes through the `HeavyWorkGate`, so it never runs beside a transcription or
-/// another summary. It holds the gate only while it works: when a recording starts or the
-/// app leaves the screen it gives the gate back, keeps the pieces it has finished, and goes
-/// on later. The same when the device gets too hot, after the piece in hand. A recording stops that at once. Leaving the app lets Apple's model
-/// finish it and stops a downloaded one, which cannot work off screen.
+/// `WorkQueue` keeps the jobs on disk, says when each has its turn and holds the device for it, so
+/// this never runs beside a transcription or a search for speakers. When something else goes first
+/// it frees the model and keeps the pieces it has finished, in memory, for the next turn. A
+/// recording stops the piece in hand at once. Leaving the app lets Apple's model finish it and
+/// stops a downloaded one, which cannot work off screen.
 ///
-/// A downloaded model is in memory only while the job holds the gate.
-public actor DeviceSummaries: SummaryService {
-    private struct Job {
-        var token: UUID
-        /// The one that was asked for. `nil`: the one of the recording's tag.
-        var format: SummaryFormat?
-        /// Of the writer the job was started with. `nil` for one that this version does not know.
-        var writer: (model: any SummaryModel, tuning: SummaryTuning)?
-        var task: Task<Void, Never>
+/// A downloaded model is in memory only during a turn.
+public actor DeviceSummaries: SummaryService, WorkPerformer {
+    private typealias Writer = (model: any SummaryModel, tuning: SummaryTuning)
+
+    /// The job that has the device.
+    private struct Turn {
+        var job: WorkJobID
+        var stopsOffScreen: Bool
         /// The call into the model.
         var step: Task<StepResult, Never>?
-        /// Stopped for a recording, or because the app left. Also when that is over again before the
-        /// model has noticed: it is freed all the same, for its work was cut off.
-        var hasToFree = false
-        var isSaving = false
+        /// Interrupted or cancelled. Also when that is over again before the model has noticed: it
+        /// is freed all the same, for its work was cut off.
+        var isStopped = false
+        /// What was done so far is not needed any more.
+        var isDiscarded = false
+        /// Counts how often the app left the screen.
+        var departures = 0
+    }
+
+    /// What a job has done so far. An end of the app loses it.
+    private struct Begun {
+        var writer: Writer
+        var source: SummarySource
+        var language: String
+        var format: SummaryFormat
+        /// Of the recording when the work began first.
+        var tag: String?
+        /// The model was asked for a piece of this work.
+        var wasAsked = false
+        /// Never goes back, also when a piece is split.
+        var fraction = 0.0
+        var work: SummaryWork
     }
 
     private enum StepResult: Sendable {
@@ -39,23 +56,20 @@ public actor DeviceSummaries: SummaryService {
     private let writer: @Sendable (SummaryWriter) -> (model: any SummaryModel, tuning: SummaryTuning)?
     private let sleep: @Sendable (Duration) async throws -> Void
     private let now: @Sendable () -> Date
-    private let isTooHot: @Sendable () -> Bool
-    /// How long until a hot device is looked at again.
-    private static let coolingPause = Duration.seconds(10)
-    private let updates = Broadcaster<SummaryJobUpdate>()
+    private let mirror = WorkMirror<SummaryJobState, SummaryJobUpdate>(
+        .summary, completed: .completed, words: { SummaryJobState($0, runs: $1) }, update: { SummaryJobUpdate(recordingID: $0, state: $1) }
+    )
 
-    private var jobs: [RecordingID: Job] = [:]
-    /// Of the jobs, and how the last one of a recording failed.
-    private var states: [RecordingID: SummaryJobState] = [:]
-    private var isActive: Bool
-    private var isRecording = false
-    /// Counts how often the app left the screen.
-    private var departures = 0
-    private var waiters: [UUID: CheckedContinuation<Void, Never>] = [:]
+    private weak var desk: (any WorkDesk)?
+    private var turn: Turn?
+    /// Of the jobs that gave way.
+    private var begun: [WorkJobID: Begun] = [:]
+    /// The models whose setup jobs have waited for.
+    private var observers: [ModelID: Task<Void, Never>] = [:]
 
     /// `models` has the files of the downloaded models. Without it they count as not set up.
     public init(library: any SummaryLibrary, gate: HeavyWorkGate, models: (any ModelSetupService)? = nil, device: SummaryDevice) {
-        self.init(library: library, gate: gate, device: device, isActive: false) { writer in
+        self.init(library: library, gate: gate, device: device) { writer in
             switch writer {
             case .apple: (AppleSummaryModel(), SummaryTuning())
             case .downloaded(let id):
@@ -67,20 +81,25 @@ public actor DeviceSummaries: SummaryService {
     }
 
     init(
-        library: any SummaryLibrary, gate: HeavyWorkGate, device: SummaryDevice, isActive: Bool = true,
+        library: any SummaryLibrary, gate: HeavyWorkGate, device: SummaryDevice,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         now: @escaping @Sendable () -> Date = { Date() },
-        isTooHot: @escaping @Sendable () -> Bool = { ProcessInfo.processInfo.thermalState == .critical },
         writer: @escaping @Sendable (SummaryWriter) -> (model: any SummaryModel, tuning: SummaryTuning)?
     ) {
         self.library = library
         self.gate = gate
         self.device = device
-        self.isActive = isActive
         self.sleep = sleep
         self.now = now
-        self.isTooHot = isTooHot
         self.writer = writer
+    }
+
+    deinit { for observer in observers.values { observer.cancel() } }
+
+    /// Before the order starts. Without one nothing can be asked for.
+    public func follow(_ desk: any WorkDesk) async {
+        self.desk = desk
+        await mirror.follow(desk)
     }
 
     // MARK: - SummaryService
@@ -110,212 +129,198 @@ public actor DeviceSummaries: SummaryService {
         return false
     }
 
-    public func start(_ id: RecordingID, with writer: SummaryWriter, as format: SummaryFormat?) {
-        guard jobs[id] == nil else { return }
-        let token = UUID()
-        let task = Task { await self.run(id, token) }
-        jobs[id] = Job(token: token, format: format, writer: self.writer(writer), task: task)
-        set(isRecording ? .waiting(.recording) : .preparing, id, token)
+    public func start(_ id: RecordingID, _ request: SummaryRequest) async { await mirror.start(id, WorkRequest(request)) }
+    public func request(for id: RecordingID) async -> SummaryRequest? { await mirror.request(for: id).map(SummaryRequest.init) }
+    public func cancel(_ id: RecordingID) async { await mirror.cancel(id) }
+    public func jobState(for id: RecordingID) async -> SummaryJobState? { await mirror.state(for: id) }
+    public func jobStates() async -> [RecordingID: SummaryJobState] { await mirror.states }
+    public func jobUpdates() async -> AsyncStream<SummaryJobUpdate> { await mirror.changes() }
+
+    // MARK: - WorkPerformer
+
+    public func readiness(of job: WorkTicket) async -> WorkReadiness {
+        // What cannot be read now shows when its turn comes. Saving the same job again changes nothing.
+        if (try? await library.summaryIsSaved(by: job.id, for: job.recordingID)) == true { return .saved }
+        let asked = SummaryWriter(stored: job.request.writer)
+        // This version may not know the model.
+        guard let model = writer(asked)?.model else { return .missing(asked.downloadedModel) }
+        let answer = await model.readiness()
+        if answer != .ready { observe(model) }
+        return answer
     }
 
-    public func cancel(_ id: RecordingID) {
-        // The files are being written: it is finished, not half made.
-        guard let job = jobs[id], !job.isSaving else {
-            if case .failed = states[id] { clear(id) }
-            return
-        }
-        job.task.cancel()
-        job.step?.cancel()
-        jobs[id] = nil
-        clear(id)
-        wake()
-    }
-
-    private func clear(_ id: RecordingID) {
-        states[id] = nil
-        updates.send(SummaryJobUpdate(recordingID: id, state: nil))
-    }
-
-    public func setAppActive(_ active: Bool) {
-        guard active != isActive else { return }
-        isActive = active
-        if !active {
-            departures += 1
-            for (id, job) in jobs where job.writer?.model.stopsOffScreen == true { stopStep(of: id) }
-        }
-        wake()
-    }
-
-    public func setRecording(_ isRecording: Bool) {
-        guard isRecording != self.isRecording else { return }
-        self.isRecording = isRecording
-        if isRecording { for id in jobs.keys { stopStep(of: id) } }
-        wake()
-    }
-
-    private func stopStep(of id: RecordingID) {
-        jobs[id]?.step?.cancel()
-        jobs[id]?.hasToFree = true
-    }
-
-    public func jobState(for id: RecordingID) -> SummaryJobState? { states[id] }
-
-    public func jobStates() -> [RecordingID: SummaryJobState] { states }
-
-    public func jobUpdates() -> AsyncStream<SummaryJobUpdate> { updates.stream(bufferingNewest: 256) }
-
-    // MARK: - A job
-
-    private func isCurrent(_ id: RecordingID, _ token: UUID) -> Bool { jobs[id]?.token == token }
-
-    private func set(_ state: SummaryJobState, _ id: RecordingID, _ token: UUID) {
-        guard isCurrent(id, token), states[id] != state else { return }
-        states[id] = state
-        updates.send(SummaryJobUpdate(recordingID: id, state: state))
-    }
-
-    private func run(_ id: RecordingID, _ token: UUID) async {
-        var lease: HeavyWorkGate.Lease?
-        // Cancelled, and perhaps started again, before it began.
-        guard isCurrent(id, token) else { return }
-        let model = jobs[id]?.writer?.model
-        let failure = await make(id, token, &lease)
-        await model?.close()
-        if let lease { await gate.release(lease) }
-        guard isCurrent(id, token) else { return }
-        set(failure.map(SummaryJobState.failed) ?? .completed, id, token)
-        jobs[id] = nil
-        if failure == nil { states[id] = nil }
-    }
-
-    /// Returns why there is no summary. After a cancel the answer is not used.
-    private func make(_ id: RecordingID, _ token: UUID, _ lease: inout HeavyWorkGate.Lease?) async -> SummaryFailure? {
-        guard let job = jobs[id], let (model, tuning) = job.writer else { return .unavailable(.needsSetup) }
-        var source: SummarySource
-        do {
-            guard let found = try await library.summarySource(for: id) else { return .unavailable(.tooLittleSpeech) }
-            source = found
-        } catch { return .storage(ErrorReason.text(error)) }
-        // Settled here for the whole job, whatever tag the recording gets meanwhile.
-        let tag = source.tag, format = job.format ?? SummaryFormat(tag: tag)
-        var language: String
-        switch await begun(source, model, tuning) {
-        case .success(let begun): language = begun
-        case .failure(let reason): return reason
-        }
-        var work = SummaryWork(source: source, language: language, format: format, model: model, tuning: tuning, sleep: sleep)
-        // The model was asked for a piece of this work, and work of that kind was given up once.
-        var wasAsked = false, hasBegunAgain = false
-
-        while work.result == nil {
-            guard isCurrent(id, token) else { return nil }
-            let reason = reasonToWait
-            if reason != nil || jobs[id]?.hasToFree == true {
-                jobs[id]?.hasToFree = false
-                if let reason { set(.waiting(reason), id, token) }
-                if let held = lease {
-                    lease = nil
-                    await model.close()
-                    await gate.release(held)
-                }
-                await change(whileJob: id, token)
-                continue
+    /// Asks the order to look again each time the model can have become ready. For the system's own
+    /// the order does so whenever the app comes back.
+    private func observe(_ model: any SummaryModel) {
+        guard let id = model.id, observers[id] == nil else { return }
+        observers[id] = Task { [weak self] in
+            var last: WorkReadiness?
+            for await answer in await model.changes() where answer != last {
+                last = answer
+                guard let self else { return }
+                await self.desk?.readinessChanged(.summary)
             }
-            if lease == nil {
-                lease = await gate.tryAcquire(owner: "summary")
-                if lease == nil {
-                    set(.waiting(.deviceBusy), id, token)
-                    lease = try? await gate.acquire(owner: "summary")
+        }
+    }
+
+    public func interrupt(_ id: WorkJobID, for reason: WorkInterruption) {
+        guard turn?.job == id else { return }
+        if reason == .leftApp {
+            turn?.departures += 1
+            guard turn?.stopsOffScreen == true else { return }
+        }
+        stop()
+    }
+
+    public func discard(_ job: WorkTicket) -> Bool {
+        begun[job.id] = nil
+        if turn?.job == job.id {
+            turn?.isDiscarded = true
+            stop()
+        }
+        return true
+    }
+
+    private func stop() {
+        turn?.isStopped = true
+        turn?.step?.cancel()
+    }
+
+    public func perform(_ job: WorkTicket, _ lease: HeavyWorkGate.Lease) async -> WorkTurn {
+        var work = begun.removeValue(forKey: job.id)
+        guard let writer = work?.writer ?? writer(SummaryWriter(stored: job.request.writer)) else {
+            return WorkTurn(.notReady(await readiness(of: job)))
+        }
+        turn = Turn(job: job.id, stopsOffScreen: writer.model.stopsOffScreen)
+        let end = await make(job, writer, lease, &work)
+        // The memory is free before the order gives the device to another.
+        await writer.model.close()
+        let isDiscarded = turn?.isDiscarded != false
+        turn = nil
+        switch end {
+        case .done: await mirror.isDone(job)
+        case .failed: break
+        case .gaveWay, .notReady: if !isDiscarded { begun[job.id] = work }
+        }
+        return WorkTurn(end)
+    }
+
+    /// Asked after every wait and right before the model is called.
+    private func mayGoOn(_ lease: HeavyWorkGate.Lease) async -> Bool { await gate.mayGoOn(lease) && turn?.isStopped == false }
+
+    private func make(_ job: WorkTicket, _ writer: Writer, _ lease: HeavyWorkGate.Lease, _ begun: inout Begun?) async -> WorkTurn.End {
+        // Asked again: while it waited, everything can have changed.
+        let answer = await readiness(of: job)
+        guard answer == .ready else { return .notReady(answer) }
+        guard let desk else { return .notReady(.checking) }
+        let model = writer.model
+        var request = job.request
+        // What changed while this waited costs nothing to begin with. The rest is counted.
+        var isFirstLook = true, wasCounted = false
+
+        while begun?.work.result == nil {
+            guard await mayGoOn(lease) else { return .gaveWay(losesProgress: false) }
+            let source: SummarySource
+            do {
+                // No work for a text that is no longer there.
+                guard let found = try await library.summarySource(for: job.recordingID) else { return failed(.noTranscript, model) }
+                source = found
+            } catch { return failed(.storage(ErrorReason.text(error)), model, technical: ErrorReason.technical(error)) }
+            let isOther = source.hash != begun?.source.hash
+            // New names alone do not end work that has begun: people are often named one after
+            // the other. The summary is then saved as made with the earlier names.
+            let hasNewNames = begun?.work.facts.pieces == 0 && source.speakerNamesHash != begun?.source.speakerNamesHash
+            // Until the model was asked, beginning again costs nothing. After that it happens once.
+            let isCounted = !isFirstLook && begun?.wasAsked == true
+            isFirstLook = false
+            if isOther && isCounted && request.once == true { return failed(.transcriptChanged, model) }
+            if isOther || hasNewNames && !(isCounted && request.once == true) {
+                let (availability, language) = await availability(of: source, model, writer.tuning)
+                guard let language else {
+                    guard let missing = availability.missing(model.id) else { return failed(.unavailable(availability), model) }
+                    observe(model)
+                    return .notReady(missing)
                 }
+                // Settled when the work begins, whatever tag the recording gets later.
+                let format = request.format.flatMap(SummaryFormat.init(rawValue:)) ?? SummaryFormat(tag: source.tag)
+                request.format = format.rawValue
+                if isCounted { request.once = true }
+                do { try await desk.setRequest(request, of: job.id) } catch {
+                    // It would begin again and again if that could not be kept.
+                    if isCounted { return failed(.transcriptChanged, model) }
+                }
+                begun = Begun(writer: writer, source: source, language: language, format: format, tag: begun.map(\.tag) ?? source.tag, work: SummaryWork(
+                    source: source, language: language, format: format, model: model, tuning: writer.tuning, sleep: sleep
+                ))
                 // Much can have happened meanwhile.
                 continue
             }
-            do {
-                // No work for a text that is no longer there.
-                guard let current = try await library.summarySource(for: id) else { return .transcriptChanged }
-                // Until the model was asked, beginning again costs nothing. After that it happens once.
-                let mayBegin = !wasAsked || !hasBegunAgain
-                // New names alone do not end work that has begun: people are often named one after
-                // the other. The summary is then saved as made with the earlier names.
-                if current.hash != source.hash
-                    || mayBegin && work.facts.pieces == 0 && current.speakerNamesHash != source.speakerNamesHash {
-                    // Speakers can have been found while this waited, and their labels are part of
-                    // the text. It begins with the new one.
-                    guard mayBegin else { return .transcriptChanged }
-                    if wasAsked { hasBegunAgain = true }
-                    wasAsked = false
-                    source = current
-                    switch await begun(source, model, tuning) {
-                    case .success(let begun): language = begun
-                    case .failure(let reason): return reason
-                    }
-                    work = SummaryWork(source: source, language: language, format: format, model: model, tuning: tuning, sleep: sleep)
-                    continue
-                }
-            } catch { return .storage(ErrorReason.text(error)) }
+            guard var now = begun else { continue }
+
             let isOpen = await model.isOpen
-            guard isCurrent(id, token), reasonToWait == nil else { continue }
-            let departuresBefore = departures
-            guard isOpen else {
-                set(.preparing, id, token)
-                switch await step(id, token, { [work] () throws(SummaryWork.StepError) in try await Self.open(model); return work }) {
-                case .failed(let failure) where departures == departuresBefore: return failure
-                default: continue
-                }
+            if !isOpen || !wasCounted {
+                guard await desk.willLoad(job.id) else { return .gaveWay(losesProgress: false) }
+                wasCounted = true
             }
-            let progress = work.progress
-            set(progress.map { .running(piece: $0.piece, of: $0.count) } ?? .preparing, id, token)
             // The first step only splits the transcript.
-            if progress != nil { wasAsked = true }
-            switch await step(id, token, { [work] () throws(SummaryWork.StepError) in try await Self.step(work) }) {
+            let progress = isOpen ? now.work.progress : nil
+            if let progress {
+                now.fraction = max(now.fraction, Double(progress.piece - 1) / Double(progress.count))
+                await mirror.isRunning(job, as: .running(piece: progress.piece, of: progress.count), fraction: now.fraction)
+            }
+            let departures = turn?.departures
+            guard await mayGoOn(lease) else { return .gaveWay(losesProgress: false) }
+            if progress != nil { now.wasAsked = true }
+            let result = await step { [work = now.work] () throws(SummaryWork.StepError) in
+                if isOpen { return try await Self.step(work) }
+                try await Self.open(model)
+                return work
+            }
+            begun = now
+            // Off screen the system can stop the model with any error. Such a step does not count.
+            let wasAway = turn?.departures != departures
+            switch result {
             case .interrupted: continue
             case .done(let next):
-                // Off screen the system can stop the model with any error. Such a step does not count.
-                if departures != departuresBefore, next.troubles > work.troubles { continue }
-                work = next
+                if wasAway, next.troubles > now.work.troubles { continue }
+                begun?.work = next
+                if progress != nil { await desk.finishedPiece(of: job.id, fraction: now.fraction) }
             case .failed(let failure):
-                if departures != departuresBefore { continue }
-                return failure
+                if wasAway { continue }
+                guard await mayGoOn(lease) else { return .gaveWay(losesProgress: false) }
+                guard case .unavailable(let reason) = failure, let missing = reason.missing(model.id) else { return failed(failure, model) }
+                observe(model)
+                return .notReady(missing)
             }
         }
 
-        guard isCurrent(id, token), let text = work.result else { return nil }
-        jobs[id]?.isSaving = true
-        set(.saving, id, token)
+        guard let done = begun, let text = done.work.result else { return .gaveWay(losesProgress: false) }
         // Writing needs neither the model nor the device, and a recording may want both.
         await model.close()
-        if let held = lease {
-            lease = nil
-            await gate.release(held)
-        }
+        guard await desk.willSave(job.id) else { return .gaveWay(losesProgress: false) }
         do {
             try await library.saveSummary(FinishedSummary(
-                text: text, source: source, format: format, tag: tag, language: language, languageIsUnsure: SpokenLanguage.isUnsure(text, language: language),
-                model: model.name, modelID: model.id, device: device, madeAt: now(), missing: work.missing, facts: work.facts
-            ), for: id)
-            return nil
+                job: job.id, text: text, source: done.source, format: done.format, tag: done.tag, language: done.language,
+                languageIsUnsure: SpokenLanguage.isUnsure(text, language: done.language), model: model.name, modelID: model.id,
+                device: device, madeAt: now(), missing: done.work.missing, facts: done.work.facts
+            ), for: job.recordingID, replacing: request.replaces.map(SummaryID.init(rawValue:)))
+            return .done
         } catch SummarySaveError.transcriptChanged {
-            return .transcriptChanged
-        } catch {
-            return .storage(ErrorReason.text(error))
-        }
+            guard request.once != true else { return failed(.transcriptChanged, model) }
+            request.once = true
+            do { try await desk.setRequest(request, of: job.id) } catch { return failed(.transcriptChanged, model) }
+            begun = nil
+            return .gaveWay(losesProgress: false)
+        } catch { return failed(.storage(ErrorReason.text(error)), model, technical: ErrorReason.technical(error)) }
     }
 
-    /// The language to work in, or why there can be no summary of this text.
-    private func begun(_ source: SummarySource, _ model: any SummaryModel, _ tuning: SummaryTuning) async -> Begun {
-        let (availability, language) = await availability(of: source, model, tuning)
-        return language.map(Begun.success) ?? .failure(.unavailable(availability))
+    private func failed(_ failure: SummaryFailure, _ model: any SummaryModel, technical: String? = nil) -> WorkTurn.End {
+        .failed(failure.kept(writer: model.name, model: model.id, device: device.name, technical: technical))
     }
 
-    private enum Begun { case success(String), failure(SummaryFailure) }
-
-    /// A call into the model, which a recording or a cancel can stop.
-    private func step(
-        _ id: RecordingID, _ token: UUID, _ body: @escaping @Sendable () async throws(SummaryWork.StepError) -> SummaryWork
-    ) async -> StepResult {
+    /// A call into the model, which can be stopped.
+    private func step(_ body: @escaping @Sendable () async throws(SummaryWork.StepError) -> SummaryWork) async -> StepResult {
         let task = Task { () -> StepResult in
-            // The app can have left, or the device become too hot, between the last look and the start of this task.
-            guard reasonToWait == nil else { return .interrupted }
             do throws(SummaryWork.StepError) { return .done(try await body()) } catch {
                 switch error {
                 case .interrupted: return .interrupted
@@ -323,10 +328,9 @@ public actor DeviceSummaries: SummaryService {
                 }
             }
         }
-        jobs[id]?.step = task
-        let result = await task.value
-        if isCurrent(id, token) { jobs[id]?.step = nil }
-        return result
+        turn?.step = task
+        defer { turn?.step = nil }
+        return await task.value
     }
 
     private static func step(_ work: SummaryWork) async throws(SummaryWork.StepError) -> SummaryWork {
@@ -346,30 +350,4 @@ public actor DeviceSummaries: SummaryService {
             }
         }
     }
-
-    // MARK: - Waiting
-
-    private func wake() {
-        let waiting = waiters.values
-        waiters = [:]
-        for waiter in waiting { waiter.resume() }
-    }
-
-    private var reasonToWait: SummaryWaitReason? {
-        if isRecording { .recording } else if !isActive { .appNotActive } else if isTooHot() { .deviceTooHot } else { nil }
-    }
-
-    /// Until the app comes back, a recording is over, a job is cancelled, or the device may have cooled down.
-    private func change(whileJob id: RecordingID, _ token: UUID) async {
-        guard isCurrent(id, token), let reason = reasonToWait else { return }
-        let waiter = UUID()
-        // Wakes this job alone: with two of them, each would otherwise wake the other all the time.
-        let look = reason == .deviceTooHot ? Task {
-            guard (try? await sleep(Self.coolingPause)) != nil else { return }
-            waiters.removeValue(forKey: waiter)?.resume()
-        } : nil
-        await withCheckedContinuation { waiters[waiter] = $0 }
-        look?.cancel()
-    }
 }
-

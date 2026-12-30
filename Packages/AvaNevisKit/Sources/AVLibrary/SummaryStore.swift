@@ -86,11 +86,20 @@ extension FileRecordingLibrary: SummaryLibrary {
 
     // MARK: Saving
 
-    public func saveSummary(_ summary: FinishedSummary, for id: RecordingID) async throws {
+    private static func isMade(_ stored: JSONObject, by job: WorkJobID) -> Bool {
+        files(stored).contains { $0.hasSuffix(".summary-\(job.rawValue.uuidString.lowercased()).json") }
+    }
+
+    public func summaryIsSaved(by job: WorkJobID, for id: RecordingID) async throws -> Bool {
+        try Self.storedSummaries(row(id)).contains { Self.isMade($0, by: job) }
+    }
+
+    public func saveSummary(_ summary: FinishedSummary, for id: RecordingID, replacing replaced: SummaryID?) async throws {
         try start()
         var rows = try load()
         guard let index = rows.firstIndex(where: { RecordMapping.id($0) == id.rawValue }) else { throw LibraryError.notFound(id) }
         let before = rows[index]
+        if Self.storedSummaries(before).contains(where: { Self.isMade($0, by: summary.job) }) { return }
         guard let audioName = RecordMapping.fileName(before, "audioPath") else { throw LibraryError.audioMissing(id) }
         guard let markdown = transcriptText(before), TextRules.transcriptHash(markdown) == summary.source.hash else {
             throw SummarySaveError.transcriptChanged
@@ -99,7 +108,7 @@ extension FileRecordingLibrary: SummaryLibrary {
         guard !text.overview.isEmpty else { throw LibraryError.writeFailed("The summary is empty.") }
 
         let madeAt = naming.isoUTC(summary.madeAt)
-        let base = "\(DesktopNaming.stem(audioName)).summary-\(UUID().uuidString.lowercased())"
+        let base = "\(DesktopNaming.stem(audioName)).summary-\(summary.job.rawValue.uuidString.lowercased())"
         let jsonName = base + ".json", markdownName = base + ".md"
         // What the file and the record both say.
         let shared: [(String, JSONValue)] = [
@@ -132,10 +141,10 @@ extension FileRecordingLibrary: SummaryLibrary {
             text, format: summary.format, tag: summary.tag.flatMap(RecordingTag.normalized), language: summary.language, model: summary.model, madeAt: madeAt, deviceName: summary.device.name, missing: summary.missing
         )
 
-        // An earlier one of this app is replaced. Any other one stays, word for word.
+        // Only the one that somebody agreed to replace goes. Any other one stays, word for word.
         let current = Self.currentSummary(before)
         let kept = Self.keptSummaries(before) + [current].compactMap(\.self).filter { !Self.files($0).isEmpty }
-        let replaced = kept.filter(Self.isMadeHere).flatMap(Self.files)
+        func goes(_ stored: JSONObject) -> Bool { Self.isMadeHere(stored) && Self.summaryID(stored) == replaced }
         var ai = before["ai"]?.objectValue ?? JSONObject()
         ai["summary"] = .object(JSONObject(
             [("status", .string("completed"))] + shared + [
@@ -144,9 +153,9 @@ extension FileRecordingLibrary: SummaryLibrary {
             ]
         ))
         rows[index]["ai"] = .object(ai)
-        Self.setKept(kept.filter { !Self.isMadeHere($0) }, in: &rows[index])
+        Self.setKept(kept.filter { !goes($0) }, in: &rows[index])
 
-        try change(rows, of: id, adding: [jsonName, markdownName], leaving: replaced) {
+        try change(rows, of: id, adding: [jsonName, markdownName], leaving: kept.filter(goes).flatMap(Self.files)) {
             try self.folder.write(JSONValue.object(file).serialized() + Data("\n".utf8), to: jsonName)
             try self.folder.write(Data(page.utf8), to: markdownName)
         }

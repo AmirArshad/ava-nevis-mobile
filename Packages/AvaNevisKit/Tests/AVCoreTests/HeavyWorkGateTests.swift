@@ -5,22 +5,22 @@ import Testing
 @Suite(.timeLimit(.minutes(1))) struct HeavyWorkGateTests {
     @Test func onlyOneHolderAtATime() async throws {
         let gate = HeavyWorkGate()
-        let first = try await gate.acquire(owner: "transcription")
-        #expect(await gate.tryAcquire(owner: "summary") == nil)
+        let first = try await gate.acquire(owner: "transcription", for: WorkJobID())
+        #expect(await gate.tryAcquire(owner: "summary", for: WorkJobID()) == nil)
         #expect(await gate.holder == "transcription")
         await gate.release(first)
-        let second = await gate.tryAcquire(owner: "summary")
+        let second = await gate.tryAcquire(owner: "summary", for: WorkJobID())
         #expect(second != nil)
         #expect(await gate.holder == "summary")
     }
 
     @Test func waitersAreServedInOrder() async throws {
         let gate = HeavyWorkGate()
-        let first = try await gate.acquire(owner: "a")
+        let first = try await gate.acquire(owner: "a", for: WorkJobID())
         let order = Recorder()
-        let b = Task { let lease = try await gate.acquire(owner: "b"); await order.add("b"); await gate.release(lease) }
+        let b = Task { let lease = try await gate.acquire(owner: "b", for: WorkJobID()); await order.add("b"); await gate.release(lease) }
         await gate.waitForWaiters(1)
-        let c = Task { let lease = try await gate.acquire(owner: "c"); await order.add("c"); await gate.release(lease) }
+        let c = Task { let lease = try await gate.acquire(owner: "c", for: WorkJobID()); await order.add("c"); await gate.release(lease) }
         await gate.waitForWaiters(2)
         await gate.release(first)
         try await b.value
@@ -31,8 +31,8 @@ import Testing
 
     @Test func aCancelledWaiterGivesUpItsPlace() async throws {
         let gate = HeavyWorkGate()
-        let first = try await gate.acquire(owner: "a")
-        let waiting = Task { try await gate.acquire(owner: "b") }
+        let first = try await gate.acquire(owner: "a", for: WorkJobID())
+        let waiting = Task { try await gate.acquire(owner: "b", for: WorkJobID()) }
         await gate.waitForWaiters(1)
         waiting.cancel()
         await #expect(throws: CancellationError.self) { _ = try await waiting.value }
@@ -42,8 +42,8 @@ import Testing
 
     @Test func aWaiterCancelledJustBeforeItsTurnDoesNotKeepTheGate() async throws {
         let gate = HeavyWorkGate()
-        let first = try await gate.acquire(owner: "a")
-        let waiting = Task { try await gate.acquire(owner: "b") }
+        let first = try await gate.acquire(owner: "a", for: WorkJobID())
+        let waiting = Task { try await gate.acquire(owner: "b", for: WorkJobID()) }
         await gate.waitForWaiters(1)
         await gate.release(first, rightAfterCancelling: waiting)
         await #expect(throws: CancellationError.self) { _ = try await waiting.value }
@@ -52,9 +52,9 @@ import Testing
 
     @Test func releasingAStaleLeaseDoesNothing() async throws {
         let gate = HeavyWorkGate()
-        let first = try await gate.acquire(owner: "a")
+        let first = try await gate.acquire(owner: "a", for: WorkJobID())
         await gate.release(first)
-        let second = try await gate.acquire(owner: "b")
+        let second = try await gate.acquire(owner: "b", for: WorkJobID())
         await gate.release(first)
         #expect(await gate.holder == "b")
         await gate.release(second)
@@ -147,17 +147,6 @@ import Testing
         #expect(await gate.holder == "transcription")
         await gate.release(passed)
         #expect(await gate.holder == nil)
-    }
-
-    @Test func aCallerWithoutAJobWaitsUntilTheListIsEmpty() async throws {
-        let gate = HeavyWorkGate()
-        let job = WorkJobID()
-        await gate.arrange([job])
-        #expect(await gate.tryAcquire(owner: "other") == nil)
-        let waiting = Task { try await gate.acquire(owner: "other") }
-        await gate.waitForWaiters(1)
-        await gate.arrange([])
-        #expect(try await waiting.value.owner == "other")
     }
 
     private actor Recorder {

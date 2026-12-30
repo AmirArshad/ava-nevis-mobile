@@ -192,10 +192,11 @@ private actor StandInEngine: LanguageEngine {
     private let gate = HeavyWorkGate()
     private let device = SummaryDevice(model: "iPhone18,2", name: "iPhone", osVersion: "27", appVersion: "1")
 
-    private func service(_ library: StandInLibrary) async -> DeviceSummaries {
+    private func service(_ library: StandInLibrary) async -> (DeviceSummaries, Order) {
         // Whoever gets the gate next finds the memory free.
         await model.whileClosing { [gate] in #expect(await gate.holder == "summary") }
-        return DeviceSummaries(library: library, gate: gate, device: device, model: model, sleep: { _ in try Task.checkCancellation() })
+        let service = DeviceSummaries(library: library, gate: gate, device: device, model: model, sleep: { _ in try Task.checkCancellation() })
+        return (service, await Order(service, gate))
     }
 
     private func finish(_ service: DeviceSummaries) async -> SummaryJobState? {
@@ -216,7 +217,8 @@ private actor StandInEngine: LanguageEngine {
     }
 
     @Test func itIsLoadedOnceAndFreed() async throws {
-        let library = StandInLibrary(speech(200)), service = await service(library)
+        let library = StandInLibrary(speech(200)), (service, order) = await service(library)
+        defer { order.remove() }
         await service.start(id)
         #expect(await finish(service) == nil)
         #expect(await library.saved.first?.model == "Stand-in")
@@ -225,26 +227,28 @@ private actor StandInEngine: LanguageEngine {
     }
 
     @Test func itIsNotLoadedBesideOtherWork() async throws {
-        let library = StandInLibrary(speech(20)), service = await service(library)
-        let lease = try #require(await gate.tryAcquire(owner: "transcription"))
+        let library = StandInLibrary(speech(20)), (service, order) = await service(library)
+        defer { order.remove() }
+        await order.occupy(gate)
         await service.start(id)
         await eventually("It does not wait") { await service.jobState(for: id) == .waiting(.deviceBusy) }
         #expect(await model.opened == 0)
-        await gate.release(lease)
+        await order.occupier.end()
         #expect(await finish(service) == nil)
         await isFree()
     }
 
     @Test(arguments: [true, false]) func aPieceIsStoppedAndDoneAgain(_ byRecording: Bool) async throws {
-        let library = StandInLibrary(speech(200)), service = await service(library)
+        let library = StandInLibrary(speech(200)), (service, order) = await service(library)
+        defer { order.remove() }
         await model.hold(true, after: 1)
         await service.start(id)
         await eventually("No second piece") { await (model.pieces.count, model.running) == (2, 1) }
-        if byRecording { await service.setRecording(true) } else { await service.setAppActive(false) }
+        if byRecording { await order.queue.setRecording(true) } else { await order.queue.setAppActive(false) }
         await eventually("It goes on") { await service.jobState(for: id) == .waiting(byRecording ? .recording : .appNotActive) }
         await isFree()
         await model.hold(false)
-        if byRecording { await service.setRecording(false) } else { await service.setAppActive(true) }
+        if byRecording { await order.queue.setRecording(false) } else { await order.queue.setAppActive(true) }
         #expect(await finish(service) == nil)
         let pieces = await model.pieces
         // The first is kept, the second was asked for twice.
@@ -257,13 +261,14 @@ private actor StandInEngine: LanguageEngine {
 
     /// The model has not even noticed the stop when it is over again.
     @Test(arguments: [true, false], [true, false]) func aShortStopFreesItToo(_ byRecording: Bool, _ noticesLate: Bool) async throws {
-        let library = StandInLibrary(speech(200)), service = await service(library)
+        let library = StandInLibrary(speech(200)), (service, order) = await service(library)
+        defer { order.remove() }
         await model.hold(true, after: 1)
         await model.ignoreCancellation(noticesLate)
         await service.start(id)
         await eventually("No second piece") { await (model.pieces.count, model.running) == (2, 1) }
-        if byRecording { await service.setRecording(true) } else { await service.setAppActive(false) }
-        if byRecording { await service.setRecording(false) } else { await service.setAppActive(true) }
+        if byRecording { await order.queue.setRecording(true) } else { await order.queue.setAppActive(false) }
+        if byRecording { await order.queue.setRecording(false) } else { await order.queue.setAppActive(true) }
         await model.hold(false)
         #expect(await finish(service) == nil)
         #expect(await library.saved.first?.missing == [])
@@ -271,15 +276,16 @@ private actor StandInEngine: LanguageEngine {
         await isFree()
     }
 
-    /// The files can take a while, and a recording needs the device at once.
-    @Test func savingHoldsNeitherTheModelNorTheDevice() async throws {
-        let library = StandInLibrary(speech(40)), service = await service(library)
+    /// The files can take a while, and a recording wants the memory at once.
+    @Test func savingHoldsNoModel() async throws {
+        let library = StandInLibrary(speech(40)), (service, order) = await service(library)
+        defer { order.remove() }
         await library.holdSaving(true)
         await service.start(id)
         await eventually("It is not saved") { await library.isSaving }
-        await isFree()
+        #expect(await !model.isOpen)
         #expect(await service.jobState(for: id) == .saving)
-        await service.setRecording(true)
+        await order.queue.setRecording(true)
         await service.cancel(id)
         await service.start(id)
         #expect(await service.jobState(for: id) == .saving)
@@ -289,7 +295,8 @@ private actor StandInEngine: LanguageEngine {
     }
 
     @Test func cancelledInAPieceAndWhileItLoads() async {
-        let library = StandInLibrary(speech(40)), service = await service(library)
+        let library = StandInLibrary(speech(40)), (service, order) = await service(library)
+        defer { order.remove() }
         await model.hold(true)
         await service.start(id)
         await eventually("It does not run") { await model.running == 1 }
@@ -306,33 +313,42 @@ private actor StandInEngine: LanguageEngine {
     }
 
     @Test func leavingWhileItLoads() async {
-        let library = StandInLibrary(speech(40)), service = await service(library)
+        let library = StandInLibrary(speech(40)), (service, order) = await service(library)
+        defer { order.remove() }
         await model.holdOpening(true)
         await service.start(id)
         await eventually("It does not load") { await model.isOpening }
-        await service.setAppActive(false)
+        await order.queue.setAppActive(false)
         await eventually("It goes on") { await service.jobState(for: id) == .waiting(.appNotActive) }
         await isFree()
         await model.holdOpening(false)
-        await service.setAppActive(true)
+        await order.queue.setAppActive(true)
         #expect(await finish(service) == nil)
         #expect(await library.saved.count == 1)
     }
 
     @Test func aLoadThatFailsSaysSo() async {
         await model.failToOpen(.notLoaded)
-        let library = StandInLibrary(speech(40)), service = await service(library)
+        let library = StandInLibrary(speech(40)), (service, order) = await service(library)
+        defer { order.remove() }
         await service.start(id)
         #expect(await finish(service) == .failed(.notLoaded))
         await isFree()
         await model.failToOpen(.unavailable(.needsSetup))
         await service.start(id)
-        await eventually("No other reason") { await service.jobState(for: id) == .failed(.unavailable(.needsSetup)) }
+        await eventually("It does not wait") { await service.jobState(for: id) == .waiting(.needsSetup) }
         await isFree()
+        #expect(await library.saved.isEmpty)
+        // It is set up.
+        await model.failToOpen(nil)
+        await order.queue.readinessChanged(.summary)
+        #expect(await finish(service) == nil)
+        #expect(await library.saved.count == 1)
     }
 
     @Test func aModelThatStoppedIsLoadedAgain() async throws {
-        let library = StandInLibrary(speech(40)), service = await service(library)
+        let library = StandInLibrary(speech(40)), (service, order) = await service(library)
+        defer { order.remove() }
         await model.stopOnce()
         await service.start(id)
         #expect(await finish(service) == nil)
@@ -343,7 +359,8 @@ private actor StandInEngine: LanguageEngine {
     }
 
     @Test func oneAfterTheOther() async {
-        let library = StandInLibrary(speech(40)), service = await service(library)
+        let library = StandInLibrary(speech(40)), (service, order) = await service(library)
+        defer { order.remove() }
         await service.start(id)
         await service.start(other)
         await eventually("Both are saved") { await library.saved.count == 2 }
@@ -361,10 +378,13 @@ private actor StandInEngine: LanguageEngine {
             case .downloaded(let id): id == DownloadedModelProfile.bonsai.id ? (bonsai, .downloaded) : nil
             }
         }
+        let order = await Order(service, gate)
+        defer { order.remove() }
         let unknown = SummaryWriter.downloaded(ModelID(rawValue: "unknown"))
         #expect(await service.availability(for: id, with: unknown) == .needsSetup)
         await service.start(id, with: unknown)
-        #expect(await finish(service) == .failed(.unavailable(.needsSetup)))
+        await eventually("It does not wait") { await service.jobState(for: id) == .waiting(.needsSetup) }
+        await service.cancel(id)
         await bonsai.set(state: .tooLittleMemory)
         await service.start(id, with: .downloaded(DownloadedModelProfile.bonsai.id))
         await eventually("No other reason") { await service.jobState(for: id) == .failed(.unavailable(.tooLittleMemory)) }
@@ -388,6 +408,8 @@ private actor StandInEngine: LanguageEngine {
     @Test(.enabled(if: SummaryModelFit.thisDevice == .fits)) func theAppsOwnServiceWaitsUntilTheAppIsOnScreen() async {
         let files = StandInFiles()
         let service = DeviceSummaries(library: StandInLibrary(speech(20)), gate: gate, models: files, device: device)
+        let order = await Order(service, gate, isActive: false)
+        defer { order.remove() }
         await service.start(id, with: .downloaded(DownloadedModelProfile.bonsai.id))
         await eventually("It does not wait") { await service.jobState(for: id) == .waiting(.appNotActive) }
         #expect(await files.events.isEmpty)

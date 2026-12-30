@@ -37,7 +37,7 @@ import Testing
         ), for: done.id)
 
         let queue = await world.launch()
-        let summary = try #require(await world.gate.tryAcquire(owner: "summary"))
+        let summary = try #require(await world.gate.occupy())
         await queue.resumePending()
         try await queue.wait(for: .completed, second)
         try await queue.wait(for: .waiting(.deviceBusy))

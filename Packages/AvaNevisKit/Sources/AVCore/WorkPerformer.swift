@@ -165,6 +165,7 @@ public protocol WorkDesk: WorkQueueService, AnyObject {
     func add(_ kind: WorkKind, for id: RecordingID, _ request: WorkRequest, origin: WorkOrigin) async -> WorkJobID
     /// The unfinished or failed job of a recording.
     func job(_ kind: WorkKind, for id: RecordingID) async -> WorkJobID?
+    func request(of id: WorkJobID) async -> WorkRequest?
     /// What was settled when the work began.
     func setRequest(_ request: WorkRequest, of id: WorkJobID) async throws(WorkQueueError)
 
@@ -178,6 +179,9 @@ public protocol WorkDesk: WorkQueueService, AnyObject {
     func isRunning(_ id: WorkJobID, fraction: Double?) async
     /// A piece is on disk. Before the service asks whether it may go on.
     func savedPiece(of id: WorkJobID, fraction: Double?) async
+    /// The same for a piece that is only in memory. An end of the app loses it, so the starts are
+    /// still counted.
+    func finishedPiece(of id: WorkJobID, fraction: Double?) async
     /// Before the result is saved. `false`: the job was cancelled, and nothing may be saved.
     func willSave(_ id: WorkJobID) async -> Bool
     /// The call behind `WorkTurn.Model.stuck` came back, and its model is closed.

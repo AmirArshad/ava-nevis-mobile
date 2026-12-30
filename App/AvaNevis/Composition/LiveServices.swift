@@ -135,9 +135,7 @@ final class LiveServices {
         )
         summaryService = DeviceSummaries(library: library, gate: gate, models: models, device: device)
         speakerService = DeviceSpeakers(library: library, gate: gate, models: models, decoder: decoder, device: device)
-        screenState = AppActivity { [work, transcription, summaryService] isActive in
-            // An empty order gives the device to whoever waits outside it, so that one hears it first.
-            await summaryService.setAppActive(isActive)
+        screenState = AppActivity { [work, transcription] isActive in
             await work.setAppActive(isActive)
             await transcription.setAppActive(isActive)
         }
@@ -253,6 +251,8 @@ final class LiveServices {
         await transcription.follow(work)
         await work.connect(speakerService, for: .speakers)
         await speakerService.follow(work)
+        await work.connect(summaryService, for: .summary)
+        await summaryService.follow(work)
         followPowerMode()
         await launchSequence.run(LaunchSequence.Steps(
             startLibrary: { self.libraryReport = try? await self.library.start() },
@@ -265,10 +265,9 @@ final class LiveServices {
                 self.alerts = alerts
                 self.needsAttention.follow()
                 self.imports.follow()
-                Task { [recorder = self.recorder, work = self.work, summaryService = self.summaryService] in
+                Task { [recorder = self.recorder, work = self.work] in
                     // A recording goes first, from its first moment to the last.
                     for await status in await recorder.statusStream() {
-                        await summaryService.setRecording(status.phase != .idle)
                         await work.setRecording(status.phase != .idle)
                     }
                 }

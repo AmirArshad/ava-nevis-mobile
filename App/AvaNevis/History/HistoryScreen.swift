@@ -90,8 +90,7 @@ private struct HistoryListContent: View {
         _queue = State(initialValue: QueueModel(services: services))
         _model = State(initialValue: HistoryModel(library: services.library, transcription: services.transcription))
         _actions = State(initialValue: RecordingActions(
-            library: services.library, transcription: services.transcription,
-            summaries: services.summaryService, work: services.work
+            library: services.library, transcription: services.transcription, work: services.work
         ))
     }
 
