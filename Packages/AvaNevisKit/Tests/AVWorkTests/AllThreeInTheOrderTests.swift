@@ -15,7 +15,7 @@ import Testing
         nonisolated let model = SpeakerEngineName.model, requestedCompute = "none"
         private let meter: ModelMeter
         private(set) var runs = 0
-        var isHeld = false
+        var isHeld = false, fails = false
         var beforeLoad: (@Sendable () async -> Void)?
         init(_ meter: ModelMeter) { self.meter = meter }
         func set(_ change: @Sendable (isolated Finder) -> Void) { change(self) }
@@ -29,19 +29,20 @@ import Testing
             meter.open(.speakers)
             defer { meter.close(.speakers) }
             repeat { try await Task.sleep(for: .microseconds(200)) } while isHeld
+            if fails { throw EngineFailure.windowFailed("no") }
             return [SpeakerTurn(start: 0, end: 20, voice: 0), SpeakerTurn(start: 20, end: 80, voice: 1)]
         }
     }
 
     /// A downloaded model. Every line of a transcript is a piece of its own for it.
     private actor Writer: SummaryModel {
-        nonisolated let name = "Writer", id: ModelID? = ModelID(rawValue: "writer"), stopsOffScreen = true
+        nonisolated let name = "Writer", id: ModelID? = DownloadedModelProfile.gemma.id, stopsOffScreen = true
         private let meter: ModelMeter
         private(set) var isOpen = false
         private(set) var pieces: [String] = []
         /// The calls after this many do not come to their end until let go.
         var free = Int.max
-        var isMissing = false
+        var isMissing = false, fails = false
         /// Something that happens in the last question before the model loads.
         var whenAsked: (@Sendable () async -> Void)?
         private let states = Broadcaster<WorkReadiness>()
@@ -76,6 +77,7 @@ import Testing
             repeat {
                 do { try await Task.sleep(for: .microseconds(200)) } catch { throw .unusable }
             } while call > free
+            if fails { throw .unusable }
             return PieceDraft(overview: "They talk about the garden.")
         }
         func overview(of overviews: [String], language: String, as format: SummaryFormat, answerTokens: Int) -> String { "The garden." }
@@ -89,6 +91,7 @@ import Testing
         let engine: TranscriptionInTheOrderTests.Engine
         let finder: Finder, writer: Writer
         let queue: WorkQueue
+        let system: FakeScheduler
         let transcription: TranscriptionQueue
         let speakers: DeviceSpeakers
         let summaries: DeviceSummaries
@@ -98,7 +101,7 @@ import Testing
         var isFull: Bool { get { lock.withLock { full } } set { lock.withLock { full = newValue } } }
 
         init(
-            _ root: URL, isAutomatic: Bool = true, onWrite: (@Sendable () -> Void)? = nil,
+            _ root: URL, isAutomatic: Bool = true, rules: OffScreenRules = OffScreenRules(), onWrite: (@Sendable () -> Void)? = nil,
             prepare: (@Sendable (App) async -> Void)? = nil
         ) async throws {
             gate = HeavyWorkGate { [rest] in try await rest.sleep($0) }
@@ -117,8 +120,10 @@ import Testing
                 environment: RunEnvironment(deviceModel: "", deviceName: "", osVersion: "", appVersion: ""),
                 registrations: [.init(id: .parakeetV3) { engine }]
             )
+            system = FakeScheduler(meter)
+            system.state.withLock { $0.offersGraphics = true }
             let device = SummaryDevice(model: "iPhone18,2", name: "iPhone", osVersion: "27", appVersion: "1")
-            speakers = DeviceSpeakers(library: library, gate: gate, engines: [ModelID(rawValue: "finder"): finder], device: device)
+            speakers = DeviceSpeakers(library: library, gate: gate, engines: [DownloadedEngine.communityOne: finder], device: device)
             var tuning = SummaryTuning()
             tuning.paragraphSeconds = 1
             summaries = DeviceSummaries(library: library, gate: gate, device: device, sleep: { _ in }) { [tuning] _ in (writer, tuning) }
@@ -139,6 +144,7 @@ import Testing
                         onWrite?()
                     }
                 ),
+                scheduler: system, rules: rules,
                 recording: { id in
                     guard let recording = try? await library.recording(id) else { return .gone }
                     return recording.transcription == .completed ? .withTranscript : .withoutTranscript
@@ -153,7 +159,7 @@ import Testing
             await transcription.follow(queue)
             await speakers.follow(queue)
             await summaries.follow(queue)
-            await speakers.setModel(ModelID(rawValue: "finder"))
+            await speakers.setModel(DownloadedEngine.communityOne)
             await speakers.setAutomatic(isAutomatic)
             await queue.setAppActive(true)
             await queue.start()
@@ -181,7 +187,7 @@ import Testing
         }
 
         func summarise(_ id: RecordingID, as format: SummaryFormat? = nil, replacing: SummaryID? = nil) async {
-            await summaries.start(id, SummaryRequest(writer: .downloaded(ModelID(rawValue: "writer")), format: format, replaces: replacing))
+            await summaries.start(id, SummaryRequest(writer: .downloaded(DownloadedModelProfile.gemma.id), format: format, replaces: replacing))
         }
 
         func job(_ kind: WorkKind, _ id: RecordingID) async -> WorkJob? { await queue.snapshot().jobs.first { $0.kind == kind && $0.recordingID == id } }
@@ -318,6 +324,77 @@ import Testing
         #expect(try await app.library.summaries(for: first).map(\.isOutdated) == [false])
     }
 
+    // MARK: After the app is left
+
+    /// What the three real services need for it: their engines, and nothing that stops them.
+    @Test func allThreeGoOnWithTheSystemsLeave() async throws {
+        let root = folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = try await App(root, rules: .allProved)
+        let id = try await app.record("a")
+        await app.engine.set { $0.isHeld = true }
+        try await app.transcription.enqueue(id, request: TranscriptionRequest(engine: .parakeetV3, language: "en"))
+        await app.summarise(id)
+        try await eventually("both may go on") {
+            let jobs = await app.queue.snapshot().jobs
+            return jobs.count == 2 && jobs.allSatisfy(\.runsAfterLeaving)
+        }
+        await app.queue.setAppActive(false)
+        await app.engine.set { $0.isHeld = false }
+        try await app.isDone()
+        try await app.hasEverythingOnce(id)
+        let run = try #require(app.system.runs.last)
+        try await eventually("the task is completed") { !run.completions.isEmpty }
+        #expect(run.completions == [true] && run.needsGraphics)
+        #expect(await app.finder.runs == 1)
+    }
+
+    /// The system takes the engine away. It says nothing about the recording.
+    @Test(arguments: WorkKind.allCases) func anEngineThatFailsOffScreenIsTriedAgainOnScreen(_ kind: WorkKind) async throws {
+        let root = folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = try await App(root, isAutomatic: false, rules: .allProved)
+        let id = kind == .transcription ? try await app.record("a") : try await app.transcribed("a")
+        await app.engine.set { $0.isHeld = true }
+        await app.finder.set { $0.isHeld = true }
+        await app.writer.set { $0.free = 0 }
+        switch kind {
+        case .transcription: try await app.transcription.enqueue(id, request: TranscriptionRequest(engine: .parakeetV3, language: "en"))
+        case .speakers: await app.speakers.start(id, SpeakerRequest())
+        case .summary: await app.summarise(id)
+        }
+        try await eventually("it runs and may go on") {
+            let job = await app.job(kind, id)
+            return job?.runsAfterLeaving == true && !app.meter.isEmpty
+        }
+        await app.queue.setAppActive(false)
+        await fail(app, true)
+        await app.engine.set { $0.isHeld = false }
+        await app.finder.set { $0.isHeld = false }
+        await app.writer.set { $0.free = .max }
+        try await eventually("it waits", { "\(String(describing: await app.job(kind, id)?.state))" }) {
+            await app.job(kind, id)?.state == .waiting(.endedBySystem)
+        }
+        try await app.isFreed()
+        let run = try #require(app.system.runs.last)
+        try await eventually("the task is completed") { !run.completions.isEmpty }
+        #expect(run.completions == [false])
+        await fail(app, false)
+        await app.queue.setAppActive(true)
+        try await app.isDone()
+        switch kind {
+        case .transcription: #expect(try await app.library.recording(id)?.transcription == .completed)
+        case .speakers: #expect(try await app.library.speakers(for: id)?.result?.speakerCount == 2)
+        case .summary: #expect(try await app.library.summaries(for: id).count == 1)
+        }
+    }
+
+    private func fail(_ app: App, _ fails: Bool) async {
+        await app.engine.set { $0.fails = fails }
+        await app.finder.set { $0.fails = fails }
+        await app.writer.set { $0.fails = fails }
+    }
+
     // MARK: Memory
 
     /// Each stops where it may. Then no kind loads for a while, whoever is next.
@@ -426,7 +503,7 @@ import Testing
         }
         #expect(app.orderFiles.count == 1)
         var asked = try request()
-        #expect(asked["writer"] as? String == "writer" && asked["replaces"] as? String == "old" && asked["format"] == nil)
+        #expect(asked["writer"] as? String == DownloadedModelProfile.gemma.id.rawValue && asked["replaces"] as? String == "old" && asked["format"] == nil)
         // Asked again: nothing changes.
         await app.summarise(id, as: .music)
         #expect(app.orderFiles.count == 1)
@@ -437,7 +514,7 @@ import Testing
         try await eventually("it runs") { await app.writer.pieces.count == 1 }
         asked = try request()
         #expect(asked["format"] as? String == "meeting")
-        #expect(await app.summaries.request(for: id) == SummaryRequest(writer: .downloaded(ModelID(rawValue: "writer")), format: .meeting, replaces: SummaryID("old")))
+        #expect(await app.summaries.request(for: id) == SummaryRequest(writer: .downloaded(DownloadedModelProfile.gemma.id), format: .meeting, replaces: SummaryID("old")))
         try await app.library.setTag("call", for: id)
         await app.writer.set { $0.free = .max }
         try await app.isDone()
