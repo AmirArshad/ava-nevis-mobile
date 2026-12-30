@@ -17,8 +17,8 @@ actor SummaryFixture: SummaryLibrary, SummaryService {
         case summarytagged, summarymenu, summarymeeting, summaryretagged, summaryretaggedagain, summaryfameeting
         /// Apple's model declined: one or two downloaded models ready.
         case summaryrefused, summaryrefusedtwo
-        /// A downloaded model is chosen: ready, or gone.
-        case summarydownloaded, summarymissing
+        /// A downloaded model is chosen: ready, gone, or gone while its job waits for it.
+        case summarydownloaded, summarymissing, summarysetup
         /// Apple's model in a format it often gets wrong, with a downloaded model ready: before and after.
         /// Without one, before: `summarymenu`.
         case summaryweak, summaryweakmade
@@ -42,7 +42,7 @@ actor SummaryFixture: SummaryLibrary, SummaryService {
             }
         }
         var writer: SummaryWriter {
-            self == .summarydownloaded || self == .summarymissing ? .downloaded(ModelCatalogue.summaryGemma) : .apple
+            [.summarydownloaded, .summarymissing, .summarysetup].contains(self) ? .downloaded(ModelCatalogue.summaryGemma) : .apple
         }
     }
 
@@ -93,6 +93,7 @@ actor SummaryFixture: SummaryLibrary, SummaryService {
         case .summaryrunning: .running(piece: 3, of: 9)
         case .summarybusy: .waiting(.deviceBusy)
         case .summaryrecording: .waiting(.recording)
+        case .summarysetup: .waiting(.needsSetup)
         case .summarypaused: .waiting(.appNotActive)
         case .summarysaving: .saving
         case .summaryfailed, .summaryrefused, .summaryrefusedtwo: .failed(.refused)
@@ -129,7 +130,7 @@ actor SummaryFixture: SummaryLibrary, SummaryService {
         case .summarygetting: .notReady
         case .summarypersian, .summaryfa: .unsupportedLanguage("fa")
         case .summarylittle: .tooLittleSpeech
-        case .summarymissing: .needsSetup
+        case .summarymissing, .summarysetup: .needsSetup
         default: .ready
         }
     }
