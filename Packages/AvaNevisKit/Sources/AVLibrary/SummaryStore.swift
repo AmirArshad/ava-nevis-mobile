@@ -24,9 +24,12 @@ extension FileRecordingLibrary: SummaryLibrary {
         let transcript = transcript(row, markdown: markdown)
         return SummarySource(
             segments: transcript.segments, language: transcript.language, hash: TextRules.transcriptHash(markdown),
-            speakerNamesHash: SpeakerNames(record: row).desktopHash
+            speakerNamesHash: SpeakerNames(record: row).desktopHash, tag: Self.tag(row)
         )
     }
+
+    /// Of a recording, or the one that a summary was made with.
+    private static func tag(_ object: JSONObject) -> String? { object["tag"]?.stringValue.flatMap(RecordingTag.normalized) }
 
     // MARK: Reading
 
@@ -75,7 +78,8 @@ extension FileRecordingLibrary: SummaryLibrary {
                 // Without a stored hash it knew no names, as on the desktop.
                 || (text("speakerNamesHash") ?? "").lowercased() != namesHash,
             missing: file.map { SummaryFile.missing($0.metadata) } ?? [],
-            languageIsUnsure: text("languageCheck") == "unsure"
+            languageIsUnsure: text("languageCheck") == "unsure",
+            format: stored["template"]?.stringValue.map(SummaryFormat.init(rawValue:)) ?? file?.format
         )
     }
 
@@ -104,9 +108,9 @@ extension FileRecordingLibrary: SummaryLibrary {
             ("languageCheck", .string(summary.languageIsUnsure ? "unsure" : "passed")),
             ("modelId", .string(SummaryFile.modelID(summary.modelID))),
             ("model", .string(summary.model)),
-            ("tag", .optional(before["tag"]?.stringValue.flatMap(RecordingTag.normalized))),
-            ("template", .string(SummaryFile.template)),
-            ("templateVersion", .string(SummaryFile.templateVersion)),
+            ("tag", .optional(summary.tag.flatMap(RecordingTag.normalized))),
+            ("template", .string(summary.format.rawValue)),
+            ("templateVersion", .string(SummaryFormat.version)),
             ("generatedAt", .string(madeAt)),
             ("sourceTranscriptHash", .string(summary.source.hash)),
             ("speakerNamesHash", .string(summary.source.speakerNamesHash)),
@@ -121,10 +125,10 @@ extension FileRecordingLibrary: SummaryLibrary {
             })),
         ])
         let file = SummaryFile.json(
-            text, metadata: JSONObject([("profile", .string(SummaryFile.profile))] + shared + [("mobile", .object(mobile))]), facts: summary.facts
+            text, format: summary.format, metadata: JSONObject([("profile", .string(SummaryFile.profile))] + shared + [("mobile", .object(mobile))]), facts: summary.facts
         )
         let page = SummaryFile.markdown(
-            text, language: summary.language, model: summary.model, madeAt: madeAt, deviceName: summary.device.name, missing: summary.missing
+            text, format: summary.format, tag: summary.tag.flatMap(RecordingTag.normalized), language: summary.language, model: summary.model, madeAt: madeAt, deviceName: summary.device.name, missing: summary.missing
         )
 
         // An earlier one of this app is replaced. Any other one stays, word for word.
@@ -209,7 +213,7 @@ extension FileRecordingLibrary: SummaryLibrary {
         let made = self.summary(stored, transcriptHash: nil, namesHash: "")
         guard let text = page ?? made.text.map({
             SummaryFile.markdown(
-                $0, language: stored["language"]?.stringValue ?? "en", model: made.model, madeAt: stored["generatedAt"]?.stringValue ?? "", deviceName: made.device?.name ?? "Computer", missing: made.missing
+                $0, format: made.format, tag: Self.tag(stored), language: stored["language"]?.stringValue ?? "en", model: made.model, madeAt: stored["generatedAt"]?.stringValue ?? "", deviceName: made.device?.name ?? "Computer", missing: made.missing
             )
         }) else { throw SummarySaveError.notFound }
         return text

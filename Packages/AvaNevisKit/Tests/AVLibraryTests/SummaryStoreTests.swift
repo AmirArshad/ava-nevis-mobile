@@ -85,6 +85,110 @@ import Testing
         #expect(page.contains("Details may be wrong") && page.contains("12:30 - 14:05") && page.contains("## Nächste Schritte") && !page.contains("Offene Fragen"))
     }
 
+    // MARK: The formats
+
+    /// An entry in every part, with all it can have.
+    private static func full(_ format: SummaryFormat) -> SummaryText {
+        SummaryText(overview: "All of it.", sections: format.parts.map { part in
+            func has(_ fact: SummaryFormat.Fact) -> Bool { part.facts.contains(fact) }
+            return SummarySection(key: part.key, items: [
+                SummaryItem(
+                    title: part.detail.map { _ in "Words of \(part.key)" }, text: "More on \(part.key)", owner: has(.owner) ? "Sara" : nil,
+                    due: has(.due) ? "Monday" : nil, note: part.facts.contains { $0 != .owner && $0 != .due } ? "Dana" : nil, times: [65]
+                ),
+                SummaryItem(text: "Nobody said more"),
+            ])
+        })
+    }
+
+    private func save(_ text: SummaryText, _ format: SummaryFormat, tag: String?, in files: TestLibrary, _ library: FileRecordingLibrary) async throws -> (JSONObject, String) {
+        var summary = try await finished(library)
+        (summary.text, summary.format, summary.tag, summary.language) = (text, format, tag, "en")
+        try await library.saveSummary(summary, for: id)
+        let stored = try #require(files.rows()[0]["ai"]?.objectValue?["summary"]?.objectValue)
+        let name = try #require(RecordMapping.fileName(stored, "jsonPath")), pageName = try #require(RecordMapping.fileName(stored, "markdownPath"))
+        let json = try #require(JSONValue.parse(Data(contentsOf: files[name])).value.objectValue)
+        #expect(stored["template"] == .string(format.rawValue) && stored["templateVersion"] == .string("tag-templates-v1"))
+        #expect(stored["tag"] == .optional(tag))
+        return (json, try files.text(pageName))
+    }
+
+    @Test(arguments: SummaryFormat.allCases) func everyFormatIsSavedAndReadAgain(_ format: SummaryFormat) async throws {
+        let (files, library) = try await made()
+        let text = Self.full(format)
+        let (json, page) = try await save(text, format, tag: format.rawValue, in: files, library)
+        let summary = try #require(json["summary"]?.objectValue)
+        #expect(summary.keys == ["summary", "template"] + format.parts.map(\.key) && summary["template"] == .string(format.rawValue))
+        for part in format.parts {
+            let entry = try #require(summary[part.key]?.arrayValue?.first?.objectValue)
+            let names = [part.text.name, part.detail?.name].compactMap(\.self) + part.facts.map(\.rawValue)
+            #expect(entry.keys == names + [part.hasSeveralTimes ? "timestamps" : "timestamp"], "\(part.key)")
+        }
+        #expect(!page.contains("Format:"))
+        let read = try #require(await files.open().summaries(for: id).first)
+        #expect(read.text == text && read.format == format)
+    }
+
+    @Test func nobodyNoDayAndNoTime() async throws {
+        let (files, library) = try await made()
+        let (json, _) = try await save(Self.full(.call), .call, tag: nil, in: files, library)
+        let step = json["summary"]?.objectValue?["next_steps"]?.arrayValue?.last?.objectValue
+        #expect(step == JSONObject([("step", .string("Nobody said more")), ("owner", .string("Unknown")), ("due", .null), ("timestamp", .null)]))
+        #expect(json["summary"]?.objectValue?["outcomes_and_commitments"]?.arrayValue?.last?.objectValue?["party"] == .string("Unknown"))
+    }
+
+    @Test func thePageNamesTagFormatAndFacts() async throws {
+        let (files, library) = try await made()
+        let quote = SummaryText(overview: "All.", sections: [SummarySection(key: "notable_quotes", items: [SummaryItem(text: "Yes.", note: "Dana", times: [4])])])
+        let (json, page) = try await save(quote, .interview, tag: "podcast", in: files, library)
+        #expect(json["summary"]?.objectValue?["key_qa"] == .array([]))
+        #expect(page.contains("**Tag:** Podcast\n**Format:** Interview\n**Model:**") && page.contains("- Yes. (Speaker: Dana; Timestamp: 00:04)"))
+        #expect(!page.contains("None captured."))
+        // Without a tag the format is named, unless it is General.
+        let (_, other) = try await save(quote, .interview, tag: nil, in: files, library)
+        #expect(other.contains("**Format:** Interview") && !other.contains("**Tag:**"))
+        // The desktop's page of a meeting says of every part that there is nothing.
+        let (_, meeting) = try await save(SummaryText(overview: "All.", sections: []), .meeting, tag: "meeting", in: files, library)
+        #expect(meeting.contains("## Risks\n\nNone captured.") && meeting.components(separatedBy: "None captured.").count == 6)
+    }
+
+    /// The tag is the one the summary was asked with, and the recording keeps its own.
+    @Test func aSummaryWritesNoTag() async throws {
+        let (files, library) = try await made()
+        try await library.setTag("lecture", for: id)
+        #expect(try await library.summarySource(for: id)?.tag == "lecture")
+        var summary = try await finished(library)
+        (summary.format, summary.tag) = (.call, "lecture")
+        try await library.setTag("music", for: id)
+        try await library.saveSummary(summary, for: id)
+        let row = try files.rows()[0]
+        #expect(row["tag"] == .string("music") && row["ai"]?.objectValue?["summary"]?.objectValue?["tag"] == .string("lecture"))
+    }
+
+    @Test func whatTheNamesOfAnEntryMean() throws {
+        func read(_ template: String, _ part: String, _ entry: String) throws -> (SummaryItem?, SummaryFormat?) {
+            let file = #"{"summary": {"summary": "All.", \#(template)"\#(part)": [\#(entry)]}, "metadata": {}}"#
+            let contents = try #require(SummaryFile.read(Data(file.utf8)))
+            return (contents.text.sections.first?.items.first, contents.format)
+        }
+        // Here the theme is what it is about, and there it is the kind of an idea.
+        let theme = #"{"summary": "Bees on roofs.", "theme": "The city", "timestamps": ["00:04", "00:09"]}"#
+        for template in [#""template": "interview", "#, ""] {
+            #expect(try read(template, "background_and_themes", theme).0 == SummaryItem(title: "The city", text: "Bees on roofs.", times: [4, 9]))
+        }
+        #expect(try read(#""template": "brainstorm", "#, "ideas_explored", #"{"idea": "A cafe", "theme": "Food"}"#).0 == SummaryItem(text: "A cafe", note: "Food"))
+        // Names that the desktop takes too.
+        #expect(try read("", "problem_or_goal", #"{"goal": "More visitors"}"#).0 == SummaryItem(text: "More visitors"))
+        #expect(try read("", "action_items", #"{"action": "Call", "owner": "Sara"}"#).0 == SummaryItem(text: "Call", owner: "Sara"))
+        #expect(try read("", "key_findings", #"{"title": "Fluid", "detail": "In the joint"}"#).0 == SummaryItem(title: "Fluid", text: "In the joint"))
+        #expect(try read("", "key_findings", #"{"detail": "In the joint"}"#).0 == SummaryItem(text: "In the joint"))
+        // A part and a format that a later desktop can have.
+        let (item, format) = try read(#""template": "sermon", "#, "verses", #"{"verse": "One", "meaning": "Two", "speaker": "Dana"}"#)
+        #expect(item == SummaryItem(title: "One", text: "Two", note: "Dana") && format == nil)
+        #expect(try read("", "verses", #"{"theme": "Hope"}"#).0 == SummaryItem(text: "Hope"))
+        #expect(try read(#""template": "music", "#, "musical_ideas", "{}").1 == .music)
+    }
+
     @Test func theWordsOfASharedSummary() {
         for (language, words) in SummaryLabels.table {
             let groups = words.map { $0.components(separatedBy: " | ") }
@@ -177,6 +281,7 @@ import Testing
         #expect(summary.isFromDesktop && summary.model == "Qwen" && summary.isOutdated)
         #expect(summary.text?.overview == "خلاصهٔ جلسه")
         #expect(summary.text?.sections.map(\.key) == ["key_qa", "notable_quotes", "action_items"])
+        #expect(summary.format == .interview)
         #expect(summary.text?.sections[0].items == [SummaryItem(title: "Why?", text: "Because.", times: [4])])
         #expect(summary.text?.sections[1].items == [SummaryItem(text: "Yes.", note: "Dana")])
         #expect(summary.text?.sections[2].items.first?.owner == nil && summary.text?.sections[2].items.first?.due == nil)
