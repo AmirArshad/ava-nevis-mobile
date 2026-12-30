@@ -74,11 +74,16 @@ final class ModelWorkScheduler: RunScheduler {
 /// The words of the system's activity. Anybody can read it on the Lock Screen: only the kind of work, its
 /// stage and counts.
 enum ModelWorkWording {
-    static func title(of activity: RunActivity) -> String { QueueWording.running(activity.kind) }
+    /// The name of the work, not that it is being done: it can wait, and the words stay while iOS has frozen the app.
+    static func title(of activity: RunActivity) -> String { QueueWording.kind(activity.kind) }
 
     /// One task alone says what it is doing; of several, which one it is.
     static func subtitle(of activity: RunActivity) -> String {
-        if activity.count > 1 { return String(localized: "Task \(activity.number) of \(activity.count) · May pause") }
+        if activity.count > 1 {
+            return activity.stage == .waiting
+                ? String(localized: "Task \(activity.number) of \(activity.count) · Waiting")
+                : String(localized: "Task \(activity.number) of \(activity.count) · May pause")
+        }
         return switch activity.stage {
         case .waiting: QueueWording.waitingSection
         case .loading: QueueWording.loadingModel

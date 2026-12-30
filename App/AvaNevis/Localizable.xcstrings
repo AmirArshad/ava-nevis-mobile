@@ -3760,6 +3760,16 @@
         }
       }
     },
+    "Task %lld of %lld · Waiting" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Task %1$lld of %2$lld · Waiting"
+          }
+        }
+      }
+    },
     "This %@ is too hot. Open AvaNevis when it cools down." : {
 
     },
@@ -3845,7 +3855,7 @@
     "Storage is too slow. Some audio may be lost. Any gap is marked." : {
 
     },
-    "New audio can’t be stored. Audio so far is stored. Stop soon to save it." : {
+    "Writing to storage failed. Audio on the timer is stored. Stop soon to save it." : {
 
     },
     "Nothing was recorded. Allow access in Settings, unless it is restricted." : {

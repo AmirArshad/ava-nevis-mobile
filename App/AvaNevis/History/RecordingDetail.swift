@@ -244,7 +244,8 @@ private struct RecordingDetailContent: View {
         .environment(\.mayGoOnAway, mayGoOnAway)
         .task {
             for await snapshot in await work.snapshots() {
-                let kinds = Set(snapshot.jobs.filter { $0.recordingID == id && $0.runsAfterLeaving }.map(\.kind))
+                let isStoppedByPower = snapshot.isLowPower && !snapshot.allowsLowPower
+                let kinds = isStoppedByPower ? [] : Set(snapshot.jobs.filter { $0.recordingID == id && $0.runsAfterLeaving }.map(\.kind))
                 if kinds != mayGoOnAway { mayGoOnAway = kinds }
             }
         }

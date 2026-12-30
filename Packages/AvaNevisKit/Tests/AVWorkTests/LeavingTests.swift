@@ -724,6 +724,18 @@ extension OffScreenRules {
         }
     }
 
+    /// Left again before a piece was saved on screen: the same one would only fail off screen again.
+    @Test func aLateFailureKeepsItFromTheNextLeavingToo() async throws {
+        let launch = await launch()
+        let (job, _) = try await away(launch, .summary)
+        await launch.queue.setAppActive(true)
+        #expect(await launch.job(job)?.runsAfterLeaving == true)
+        #expect(await launch.queue.isFailureOfLeaving(job))
+        #expect(await launch.job(job)?.runsAfterLeaving == false)
+        await launch.queue.savedPiece(of: job, fraction: 0.5)
+        #expect(await launch.job(job)?.runsAfterLeaving == true, "it works on screen")
+    }
+
     /// It is tried on screen next. Off screen it could be taken away again and again.
     @Test func whatFailedOffScreenIsNotTriedThereAgain() async throws {
         let launch = await launch()

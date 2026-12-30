@@ -540,9 +540,14 @@ public actor WorkQueue: WorkDesk {
     public func isFailureOfLeaving(_ id: WorkJobID) async -> Bool {
         guard running?.id == id, running?.wasOffScreen == true, entries[id]?.failure == nil, entries[id] != nil,
               engines[id].map(rules.canBeTakenAway) != false else { return false }
-        // Opened before the error arrived: the next turn begins on screen, and there an error counts.
-        guard !isActive else { return true }
+        // Also when the app was opened before the error arrived: until a piece is saved on screen, the
+        // same one would fail again after the next leaving.
         failedOffScreen.insert(id)
+        // The next turn begins on screen, and there an error counts.
+        guard !isActive else {
+            await changed()
+            return true
+        }
         // The others would only find out the same.
         for other in run?.unfinished ?? [] where engines[other] == engines[id] { stopped[other] = .endedBySystem }
         await changed()

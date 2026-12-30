@@ -232,9 +232,12 @@ import UserNotifications
 
     @Test func theSystemsActivitySaysWhichOfSeveralTasksRuns() {
         let one = RunActivity(kind: .summary, stage: .working, number: 1, count: 1)
-        #expect(ModelWorkWording.title(of: one) == "Making summary" && ModelWorkWording.subtitle(of: one) == "May pause until you open AvaNevis")
+        #expect(ModelWorkWording.title(of: one) == "Summary" && ModelWorkWording.subtitle(of: one) == "May pause until you open AvaNevis")
         let second = RunActivity(kind: .summary, stage: .loading, number: 2, count: 3)
         #expect(ModelWorkWording.subtitle(of: second) == "Task 2 of 3 · May pause")
+        // Behind one that cannot go on off screen.
+        let waiting = RunActivity(kind: .transcription, stage: .waiting, number: 1, count: 2)
+        #expect(ModelWorkWording.title(of: waiting) == "Transcription" && ModelWorkWording.subtitle(of: waiting) == "Task 1 of 2 · Waiting")
     }
 
     @Test(arguments: [
