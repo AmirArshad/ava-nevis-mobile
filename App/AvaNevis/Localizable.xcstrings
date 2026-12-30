@@ -3834,12 +3834,12 @@
     "Speakers found" : {
 
     },
-    "Task %lld of %lld" : {
+    "Task %lld of %lld · May pause" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Task %1$lld of %2$lld"
+            "value" : "Task %1$lld of %2$lld · May pause"
           }
         }
       }

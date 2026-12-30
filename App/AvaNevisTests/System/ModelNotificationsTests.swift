@@ -15,6 +15,15 @@ import UserNotifications
         private(set) var looks = 0
         var pauseStands = false
         func stand() { pauseStands = true }
+        /// The answer about a pause, held until it is let go.
+        private(set) var questions: [CheckedContinuation<Void, Never>] = []
+        var isHeld = false
+        func hold() { isHeld = true }
+        func answer() async -> Bool {
+            if isHeld { await withCheckedContinuation { questions.append($0) } }
+            return pauseStands
+        }
+        func letGo() { questions.forEach { $0.resume() }; questions = [] }
         func add(_ alert: ModelAlert) { alerts.append(alert) }
         func took(_ kind: ModelAlert.Kind) { withdrawn.append(kind) }
         func looked() { looks += 1 }
@@ -38,7 +47,7 @@ import UserNotifications
             work: work, models: models,
             notifier: ModelNotifier(
                 post: { await sent.add($0) }, withdraw: { kind in Task { await sent.took(kind) } },
-                showsPause: { await sent.pauseStands }
+                showsPause: { await sent.answer() }
             ),
             isAppActive: { screen.isActive },
             activations: { activations },
@@ -98,6 +107,22 @@ import UserNotifications
         await sent.stand()
         activate.yield()
         #expect(await becomesTrue { await sent.withdrawn == [.work] })
+        withExtendedLifetime(follower) {}
+    }
+
+    /// The question whether a pause stands takes a while. Meanwhile the app is left and a result takes its place.
+    @Test func aResultThatCameMeanwhileIsNotTakenBackAsAPause() async {
+        let work = ScriptedWorkQueue(WorkSnapshot(jobs: [running]))
+        let follower = await followed(work)
+        await sent.stand()
+        await sent.hold()
+        activate.yield()
+        #expect(await becomesTrue { await !sent.questions.isEmpty })
+        await work.end(running.id)
+        #expect(await becomesTrue { await !sent.alerts.isEmpty })
+        await sent.letGo()
+        for _ in 0..<50 { await Task.yield() }
+        #expect(await sent.withdrawn.isEmpty)
         withExtendedLifetime(follower) {}
     }
 
@@ -182,7 +207,7 @@ import UserNotifications
         let one = RunActivity(kind: .summary, stage: .working, number: 1, count: 1)
         #expect(ModelWorkWording.title(of: one) == "Making summary" && ModelWorkWording.subtitle(of: one) == "May pause until you open AvaNevis")
         let second = RunActivity(kind: .summary, stage: .loading, number: 2, count: 3)
-        #expect(ModelWorkWording.subtitle(of: second) == "Task 2 of 3")
+        #expect(ModelWorkWording.subtitle(of: second) == "Task 2 of 3 · May pause")
     }
 
     @Test(arguments: [
@@ -222,11 +247,41 @@ import UserNotifications
         routes.tapped(.queue)
         var looks = 0
         #expect(await routes.takeWhenClear(isCovered: { looks += 1; return looks < 3 }, pause: {}) == .queue)
-        #expect(looks == 3)
+        // Clear before the page is looked up, and still clear after it.
+        #expect(looks == 4)
         #expect(routes.ready == nil)
 
         routes.tapped(.library)
         #expect(await routes.takeWhenClear(isCovered: { true }, pause: { throw CancellationError() }) == nil)
+        #expect(routes.ready == .library)
+    }
+
+    /// Looking up the page takes a while: a later tap, a sheet or an end of the wait counts.
+    @Test func whatHappensWhileThePageIsLookedUpCounts() async {
+        let routes = NotificationRoutes { .open }
+        routes.tapped(.library)
+        var asked: [NotificationDestination] = []
+        #expect(await routes.takeWhenClear(resolved: { tap in
+            asked.append(tap)
+            if asked.count == 1 { routes.tapped(.queue) }
+            return tap
+        }, isCovered: { false }, pause: {}) == .queue)
+        #expect(asked == [.library, .queue])
+
+        routes.tapped(.library)
+        var isCovered = false, pauses = 0
+        #expect(await routes.takeWhenClear(resolved: { tap in
+            if pauses == 0 { isCovered = true }
+            return tap
+        }, isCovered: { isCovered }, pause: { pauses += 1; isCovered = false }) == .library)
+        #expect(pauses == 1)
+
+        routes.tapped(.library)
+        let wait = Task { await routes.takeWhenClear(resolved: { tap in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return tap
+        }, isCovered: { false }, pause: {}) }
+        #expect(await wait.value == nil)
         #expect(routes.ready == .library)
     }
 

@@ -150,6 +150,8 @@ final class ModelNotifications {
     private var workNotices = WorkNotices()
     private var downloadNotices = DownloadNotices()
     private var saysPaused = false
+    /// Notifications about work so far. All of them have one place.
+    private var workPosts = 0
     private var followers: [Task<Void, Never>] = []
     private var looking: Task<Void, Never>?
     private var hasNews = false
@@ -256,8 +258,10 @@ final class ModelNotifications {
             saysPaused = false
             notifier.withdraw(.work)
         } else {
-            Task { [notifier] in
-                if await notifier.showsPause() { notifier.withdraw(.work) }
+            let before = workPosts
+            Task { [weak self, notifier] in
+                // What was posted since took the pause's place, and stays.
+                if await notifier.showsPause(), self?.workPosts == before { notifier.withdraw(.work) }
             }
         }
     }
@@ -304,6 +308,7 @@ final class ModelNotifications {
     }
 
     private func post(_ alert: ModelAlert) async {
+        if alert.kind == .work { workPosts += 1 }
         await notifier.post(alert)
         // Opened while it was on its way.
         if alert.isPause, isAppActive() { notifier.withdraw(.work) }

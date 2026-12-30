@@ -78,7 +78,7 @@ enum ModelWorkWording {
 
     /// One task alone says what it is doing; of several, which one it is.
     static func subtitle(of activity: RunActivity) -> String {
-        if activity.count > 1 { return String(localized: "Task \(activity.number) of \(activity.count)") }
+        if activity.count > 1 { return String(localized: "Task \(activity.number) of \(activity.count) · May pause") }
         return switch activity.stage {
         case .waiting: QueueWording.waitingSection
         case .loading: QueueWording.loadingModel

@@ -59,22 +59,27 @@ final class NotificationRoutes {
     /// of the app.
     var ready: NotificationDestination? { access() == .open ? pending : nil }
 
-    /// Hands it out once, so that of two windows only one goes there.
-    func take() -> NotificationDestination? {
-        guard let ready else { return nil }
-        pending = nil
-        return ready
-    }
-
     /// Waits until nothing is open over the app's pages, then hands the tap out. Going there
     /// would take a sheet or a question away, with what was typed in it. `nil`: there is no tap
     /// to act on, or the wait was cancelled, and the tap stays.
+    ///
+    /// `resolved` can take a while. A later tap, a sheet or another window that came meanwhile counts,
+    /// so each tap is handed out once, and only while it is still the one to act on.
     func takeWhenClear(
+        resolved: @MainActor (NotificationDestination) async -> NotificationDestination = { $0 },
         isCovered: @MainActor () -> Bool = NotificationRoutes.isSomethingOpen,
         pause: @MainActor () async throws -> Void = { try await Task.sleep(for: .milliseconds(300)) }
     ) async -> NotificationDestination? {
-        while ready != nil {
-            if !isCovered() { return take() }
+        while let tap = ready {
+            if !isCovered() {
+                let page = await resolved(tap)
+                guard !Task.isCancelled else { return nil }
+                if tap == ready, !isCovered() {
+                    pending = nil
+                    return page
+                }
+                if tap != ready { continue }
+            }
             do { try await pause() } catch { return nil }
         }
         return nil

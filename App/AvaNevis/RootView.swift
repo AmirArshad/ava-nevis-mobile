@@ -100,8 +100,8 @@ struct RootView: View {
         // Only in the window in use: another one in the background may have a sheet open.
         .task(id: scenePhase == .active ? routes.ready : nil) {
             guard scenePhase == .active else { return }
-            // On a task of its own: taking the tap changes the id and ends this one.
-            if let destination = await routes.takeWhenClear() { Task { await show(destination) } }
+            let page = await routes.takeWhenClear(resolved: { await $0.resolved(library: services.library, models: services.models) })
+            if let page { show(page) }
         }
         .sheet(item: $notifiedModel) { notified in
             NavigationStack {
@@ -129,8 +129,8 @@ struct RootView: View {
         tab = .history
     }
 
-    private func show(_ destination: NotificationDestination) async {
-        switch await destination.resolved(library: services.library, models: services.models) {
+    private func show(_ destination: NotificationDestination) {
+        switch destination {
         case .recording(let id): goInLibrary(to: .recording(HistorySelection(id)))
         case .library: goInLibrary(to: nil)
         case .queue: goInLibrary(to: .queue)
