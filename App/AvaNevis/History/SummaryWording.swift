@@ -6,6 +6,18 @@ import Foundation
 enum SummaryWording {
     static var disclaimer: String { String(localized: "Disclaimer: Details may be wrong. Check the recording.") }
 
+    /// Where a writer often gets details wrong: Apple's model in four formats. The warning for it, else `nil`.
+    static func oftenWrong(_ writer: SummaryWriter?, _ format: SummaryFormat?) -> String? {
+        guard writer == .apple else { return nil }
+        return switch format {
+        case .appointment: String(localized: "Apple Intelligence often gets details wrong in appointment summaries. Check the recording.")
+        case .lecture: String(localized: "Apple Intelligence often gets details wrong in lecture summaries. Check the recording.")
+        case .podcast: String(localized: "Apple Intelligence often gets details wrong in podcast summaries. Check the recording.")
+        case .music: String(localized: "Apple Intelligence often gets details wrong in music summaries. Check the recording.")
+        default: nil
+        }
+    }
+
     static func madeOn(_ summary: RecordingSummary, thisModel: String) -> String {
         guard let device = summary.device else { return String(localized: "Made on your computer") }
         if device.model == thisModel { return String(localized: "Made on this \(HistoryText.device)") }

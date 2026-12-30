@@ -233,6 +233,18 @@ import Testing
         #expect(try summaryFiles(files).count == 4)
     }
 
+    @Test func aSummarySaysWhoWroteItOnlyWhenThisAppMadeIt() async throws {
+        let files = try desktop()
+        let library = files.open()
+        #expect(try await library.summaries(for: Self.desktopID).map(\.writer) == [nil])
+        try await library.saveSummary(finished(library, Self.desktopID), for: Self.desktopID)
+        #expect(try await library.summaries(for: Self.desktopID).map(\.writer) == [.apple, nil])
+        var summary = try await finished(library, Self.desktopID)
+        (summary.model, summary.modelID) = ("Gemma 4 E4B", ModelID(rawValue: "gemma-4-e4b-it-gguf"))
+        try await library.saveSummary(summary, for: Self.desktopID)
+        #expect(try await files.open().summaries(for: Self.desktopID).map(\.writer) == [.downloaded(ModelID(rawValue: "gemma-4-e4b-it-gguf")), nil])
+    }
+
     @Test func outdatedAfterTheTranscriptChanges() async throws {
         let (files, library) = try await made()
         let early = try await finished(library)

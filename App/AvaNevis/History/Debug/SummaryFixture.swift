@@ -19,10 +19,13 @@ actor SummaryFixture: SummaryLibrary, SummaryService {
         case summaryrefused, summaryrefusedtwo
         /// A downloaded model is chosen: ready, or gone.
         case summarydownloaded, summarymissing
+        /// Apple's model in a format it often gets wrong, with a downloaded model ready: before and after.
+        /// Without one, before: `summarymenu`.
+        case summaryweak, summaryweakmade
 
         var ready: [ModelID] {
             switch self {
-            case .summaryrefused, .summarydownloaded: [ModelCatalogue.summaryGemma]
+            case .summaryrefused, .summarydownloaded, .summaryweak, .summaryweakmade: [ModelCatalogue.summaryGemma]
             case .summaryrefusedtwo: ModelCatalogue.summaryModels
             default: []
             }
@@ -33,7 +36,7 @@ actor SummaryFixture: SummaryLibrary, SummaryService {
         var tag: String? {
             switch self {
             case .summarytagged, .summaryretagged, .summaryretaggedagain: "interview"
-            case .summarymenu: "lecture"
+            case .summarymenu, .summaryweak, .summaryweakmade: "lecture"
             case .summarymeeting, .summaryfameeting: "meeting"
             default: nil
             }
@@ -55,7 +58,7 @@ actor SummaryFixture: SummaryLibrary, SummaryService {
         let own = RecordingSummary(
             id: SummaryID("own"), text: Self.garden, model: "Apple on-device model", device: device, madeAt: .now.addingTimeInterval(-600),
             isOutdated: state == .summaryold, missing: state == .summary ? [SummaryRange(start: 26, end: 33), SummaryRange(start: 52, end: 61)] : [],
-            languageIsUnsure: false, format: .other
+            languageIsUnsure: false, format: .other, writer: .apple
         )
         var minutes = own
         minutes.text = Self.fullMeeting
@@ -67,6 +70,10 @@ actor SummaryFixture: SummaryLibrary, SummaryService {
         switch state {
         case .summary, .summaryold, .summarydelete, .summaryagain, .summaryfailed: kept = [own]
         case .summarymeeting, .summaryretagged, .summaryretaggedagain: kept = [minutes]
+        case .summaryweakmade:
+            var lecture = own
+            lecture.format = .lecture
+            kept = [lecture]
         case .summaryfameeting:
             minutes.text = Self.persianMeeting
             kept = [minutes]

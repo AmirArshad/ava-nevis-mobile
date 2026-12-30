@@ -18,6 +18,11 @@ enum SummaryFile {
     /// What `modelId` says for a summary this app makes.
     static func modelID(_ downloaded: ModelID?) -> String { downloaded.map { ownPrefix + $0.rawValue } ?? appleModelID }
     static func isMadeHere(modelID: String?) -> Bool { modelID == appleModelID || modelID?.hasPrefix(ownPrefix) == true }
+    /// Who wrote a summary of this app. `nil` for any other.
+    static func writer(modelID: String?) -> SummaryWriter? {
+        guard let modelID, isMadeHere(modelID: modelID) else { return nil }
+        return modelID == appleModelID ? .apple : .downloaded(ModelID(rawValue: String(modelID.dropFirst(ownPrefix.count))))
+    }
     static let profile = "balanced"
 
     private static let noteKeys = Set(SummaryFormat.Fact.allCases.map(\.rawValue)).subtracting(["owner", "due"])

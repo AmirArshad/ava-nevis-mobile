@@ -101,16 +101,49 @@ final class RecordingSummaryModel {
     func offer(after failure: SummaryFailure, asked: SummaryWriter) -> Offer {
         switch failure {
         case .refused where asked == .apple:
-            fit != .fits ? .memory : readyModels.isEmpty ? .settings : .models(readyModels)
+            otherWriter ?? .memory
         case .unavailable(.needsSetup), .unavailable(.tooLittleMemory): .settings
         default: .retry
         }
     }
 
+    /// A downloaded model for one summary, or the way to one. `nil` where none fits this device.
+    private var otherWriter: Offer? {
+        fit != .fits ? nil : readyModels.isEmpty ? .settings : .models(readyModels)
+    }
+
+    /// Under the warning, before a summary is made.
+    var offerBeforeMaking: Offer? {
+        SummaryWording.oftenWrong(writer, nextFormat) == nil ? nil : otherWriter
+    }
+
+    /// Under the warning of a finished one, unless the same is offered above it.
+    func offer(under summary: RecordingSummary) -> Offer? {
+        guard SummaryWording.oftenWrong(summary.writer, summary.format) != nil, !isWorking, let offer = otherWriter else { return nil }
+        if let failure { return self.offer(after: failure, asked: asked) == offer ? nil : offer }
+        // The setting's model is gone, and that is said with the way to the settings.
+        return availability == .needsSetup && offer == .settings ? nil : offer
+    }
+
+    /// What the question says before a summary of this app is replaced.
+    /// - Parameter old: the format that goes, where the new one is another.
+    func replacingMessage(_ old: SummaryFormat?) -> String {
+        let replaces = if let old {
+            String(localized: "Replaces the \(SummaryWording.formatName(old)) summary made in this app once the new one is saved.")
+        } else {
+            String(localized: "Replaces the summary made in this app once the new one is saved.")
+        }
+        let warning = SummaryWording.oftenWrong(pending.once ?? writer, pending.format ?? nextFormat)
+        return [replaces, warning].compactMap(\.self).joined(separator: " ")
+    }
+
     func refreshModels() async {
         var found: [ModelID] = []
         for model in ModelCatalogue.summaryModels where fit == .fits {
-            if await models.state(of: model).isUsable { found.append(model) }
+            guard await models.state(of: model).isUsable else { continue }
+            // One that does not know the language could only fail.
+            if case .unsupportedLanguage = await service.availability(for: id, with: .downloaded(model)) { continue }
+            found.append(model)
         }
         if readyModels != found { readyModels = found }
     }
@@ -148,6 +181,7 @@ final class RecordingSummaryModel {
                     switch change {
                     case .updated(self.id), .reloaded:
                         await self.load()
+                        await self.refreshModels()
                         await self.refreshAvailability()
                     default: break
                     }
@@ -254,6 +288,12 @@ final class RecordingSummaryModel {
     /// The failed request again, with only its model changed.
     func askToMake(instead writer: SummaryWriter) {
         askToMake(with: writer, as: askedFormat)
+    }
+
+    /// A downloaded model in the place of Apple's, for this one summary: in the format of the
+    /// summary it stands under, or before there is one in the tag's.
+    func askToMake(with model: ModelID, under summary: RecordingSummary?) {
+        askToMake(with: .downloaded(model), as: summary?.format)
     }
 
     func make() {
@@ -378,9 +418,8 @@ private struct SummaryQuestions: ViewModifier {
     @ViewBuilder private func message(_ question: RecordingSummaryModel.Question) -> some View {
         switch question {
         case .makeBeside: Text("Your computer’s summary is kept. You can switch between the two.")
-        case .makeAgain: Text("Replaces the summary made in this app once the new one is saved.")
-        case .makeInFormat(_, let old):
-            Text("Replaces the \(SummaryWording.formatName(old)) summary made in this app once the new one is saved.")
+        case .makeAgain: Text(verbatim: model.replacingMessage(nil))
+        case .makeInFormat(_, let old): Text(verbatim: model.replacingMessage(old))
         case .delete(let summary):
             if summary.isFromDesktop {
                 Text("Permanently deletes the summary made on your computer. The recording and transcript stay.")

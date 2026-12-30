@@ -79,7 +79,8 @@ extension FileRecordingLibrary: SummaryLibrary {
                 || (text("speakerNamesHash") ?? "").lowercased() != namesHash,
             missing: file.map { SummaryFile.missing($0.metadata) } ?? [],
             languageIsUnsure: text("languageCheck") == "unsure",
-            format: stored["template"]?.stringValue.map(SummaryFormat.init(rawValue:)) ?? file?.format
+            format: stored["template"]?.stringValue.map(SummaryFormat.init(rawValue:)) ?? file?.format,
+            writer: SummaryFile.writer(modelID: text("modelId"))
         )
     }
 

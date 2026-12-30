@@ -133,12 +133,14 @@ public struct RecordingSummary: Hashable, Identifiable, Sendable {
     public var languageIsUnsure: Bool
     /// `nil` for one that does not say it, as the desktop's early ones, or that this app does not know.
     public var format: SummaryFormat?
+    /// Who wrote it, for one this app made. `nil` for any other, the desktop's among them.
+    public var writer: SummaryWriter?
 
     public var isFromDesktop: Bool { device == nil }
 
     public init(
         id: SummaryID, text: SummaryText?, model: String, device: SummaryDevice?, madeAt: Date?, isOutdated: Bool = false,
-        missing: [SummaryRange] = [], languageIsUnsure: Bool = false, format: SummaryFormat? = nil
+        missing: [SummaryRange] = [], languageIsUnsure: Bool = false, format: SummaryFormat? = nil, writer: SummaryWriter? = nil
     ) {
         self.id = id
         self.text = text
@@ -149,6 +151,7 @@ public struct RecordingSummary: Hashable, Identifiable, Sendable {
         self.missing = missing
         self.languageIsUnsure = languageIsUnsure
         self.format = format
+        self.writer = writer
     }
 }
 

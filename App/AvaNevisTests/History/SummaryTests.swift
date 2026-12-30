@@ -12,6 +12,8 @@ private struct Request: Equatable {
 private actor SummariesDouble: SummaryLibrary, SummaryService {
     var kept: [RecordingSummary] = []
     var state = SummaryAvailability.ready
+    /// Writers that do not know the recording's language.
+    var withoutTheLanguage: Set<SummaryWriter> = []
     var job: SummaryJobState?
     var failure: (any Error)?
     private(set) var calls: [String] = []
@@ -20,6 +22,7 @@ private actor SummariesDouble: SummaryLibrary, SummaryService {
 
     func set(kept: [RecordingSummary]) { self.kept = kept }
     func set(state: SummaryAvailability) { self.state = state }
+    func set(withoutTheLanguage: Set<SummaryWriter>) { self.withoutTheLanguage = withoutTheLanguage }
     func set(failure: (any Error)?) { self.failure = failure }
     func send(_ state: SummaryJobState?, for id: RecordingID) {
         job = state
@@ -46,7 +49,9 @@ private actor SummariesDouble: SummaryLibrary, SummaryService {
         if let failure { throw failure }
         return "Words of \(summary.rawValue)"
     }
-    func availability(for id: RecordingID, with writer: SummaryWriter) -> SummaryAvailability { state }
+    func availability(for id: RecordingID, with writer: SummaryWriter) -> SummaryAvailability {
+        withoutTheLanguage.contains(writer) ? .unsupportedLanguage("fa") : state
+    }
     func start(_ id: RecordingID, with writer: SummaryWriter, as format: SummaryFormat?) {
         calls.append("start")
         started.append(Request(writer: writer, format: format))
@@ -80,11 +85,11 @@ private actor SummariesDouble: SummaryLibrary, SummaryService {
         model = RecordingSummaryModel(id: id, services: services) { [spoken] in spoken.texts.append($0) }
     }
 
-    private func summary(_ name: String, own: Bool, format: SummaryFormat? = nil) -> RecordingSummary {
+    private func summary(_ name: String, own: Bool, format: SummaryFormat? = nil, writer: SummaryWriter? = nil) -> RecordingSummary {
         RecordingSummary(
             id: SummaryID(name), text: SummaryText(overview: "Secret words of \(name)", sections: []), model: "Model",
             device: own ? SummaryDevice(model: "iPhone18,2", name: "iPhone", osVersion: "", appVersion: "") : nil, madeAt: nil,
-            isOutdated: false, missing: [], languageIsUnsure: false, format: format
+            isOutdated: false, missing: [], languageIsUnsure: false, format: format, writer: writer
         )
     }
 
@@ -330,6 +335,125 @@ private actor SummariesDouble: SummaryLibrary, SummaryService {
         #expect(reopened.askedFormat == .video && reopened.asked == gemma)
         reopened.tryAgain()
         #expect(await started(3) == [Request(format: .video), Request(writer: gemma, format: .video), Request(writer: gemma, format: .video)])
+    }
+
+    private let gemma = ModelCatalogue.summaryGemma
+
+    /// A page with these downloaded models installed.
+    private func page(installed: [ModelID] = [ModelCatalogue.summaryGemma], fit: SummaryModelFit = .fits) async -> RecordingSummaryModel {
+        let store = ScriptedModelStore(separate: Dictionary(uniqueKeysWithValues: installed.map { ($0, ModelSetupState.ready) }))
+        let services = AppServices(
+            recorder: RecorderDouble(), library: library, transcription: TranscriptionDouble(), models: store,
+            audioDecoder: NoAudioDecoder(), directories: .temporary(), summaries: double, summaryService: double
+        )
+        let page = RecordingSummaryModel(id: id, services: services, fit: fit) { _ in }
+        page.preferences = preferences
+        await page.refreshModels()
+        await page.load()
+        return page
+    }
+
+    @Test func onlyApplesModelInFourFormatsOftenGetsDetailsWrong() {
+        let weak: [SummaryFormat] = [.appointment, .lecture, .podcast, .music]
+        for format in SummaryFormat.allCases {
+            #expect((SummaryWording.oftenWrong(.apple, format) != nil) == weak.contains(format))
+            #expect(SummaryWording.oftenWrong(.downloaded(gemma), format) == nil)
+            #expect(SummaryWording.oftenWrong(nil, format) == nil)
+        }
+        #expect(SummaryWording.oftenWrong(.apple, nil) == nil)
+        #expect(Set(weak.compactMap { SummaryWording.oftenWrong(.apple, $0) }).count == 4)
+        #expect(SummaryWording.oftenWrong(.apple, .lecture) == "Apple Intelligence often gets details wrong in lecture summaries. Check the recording.")
+    }
+
+    @Test func beforeOneIsMadeTheSettingAndTheTagCount() async throws {
+        try await library.setTag("lecture", for: id)
+        let page = await page()
+        #expect(page.offerBeforeMaking == .models([gemma]))
+        preferences.summaryWriter = .downloaded(gemma)
+        #expect(page.offerBeforeMaking == nil)
+        preferences.summaryWriter = .apple
+        try await library.setTag("meeting", for: id)
+        await page.load()
+        #expect(page.offerBeforeMaking == nil)
+        try await library.setTag("music", for: id)
+        #expect(await self.page(installed: []).offerBeforeMaking == .settings)
+    }
+
+    @Test func aFinishedOneIsJudgedByItsOwnWriter() async {
+        let page = await page()
+        preferences.summaryWriter = .apple
+        #expect(page.offer(under: summary("g", own: true, format: .lecture, writer: .downloaded(gemma))) == nil)
+        preferences.summaryWriter = .downloaded(gemma)
+        #expect(page.offer(under: summary("a", own: true, format: .lecture, writer: .apple)) == .models([gemma]))
+        #expect(page.offer(under: summary("a", own: true, format: .meeting, writer: .apple)) == nil)
+        // The computer's, and one whose writer is not known.
+        #expect(page.offer(under: summary("d", own: false, format: .lecture)) == nil)
+        #expect(page.offer(under: summary("u", own: true, format: .lecture)) == nil)
+    }
+
+    @Test func nothingIsOfferedWhereNoDownloadedModelFits() async throws {
+        try await library.setTag("podcast", for: id)
+        for fit in [SummaryModelFit.tooLittleMemory, .unknown] {
+            let page = await page(fit: fit)
+            #expect(page.offerBeforeMaking == nil)
+            #expect(page.offer(under: summary("a", own: true, format: .podcast, writer: .apple)) == nil)
+        }
+    }
+
+    @Test func theOfferKeepsTheFormat() async throws {
+        let own = summary("own", own: true, format: .lecture, writer: .apple)
+        await double.set(kept: [own])
+        try await library.setTag("meeting", for: id)
+        let page = await page()
+        page.askToMake(with: gemma, under: own)
+        #expect(page.question == .makeAgain)
+        page.make()
+        #expect(await started(1) == [Request(writer: .downloaded(gemma), format: .lecture)])
+    }
+
+    @Test func beforeOneIsMadeTheOfferFollowsTheTag() async throws {
+        try await library.setTag("lecture", for: id)
+        let page = await page()
+        page.askToMake(with: gemma, under: nil)
+        #expect(await started(1) == [Request(writer: .downloaded(gemma))])
+    }
+
+    @Test func theOfferUnderASummaryIsNotMadeTwice() async throws {
+        let own = summary("own", own: true, format: .music, writer: .apple)
+        await double.set(kept: [own])
+        let page = await page()
+        let running = Task { await page.run() }
+        defer { running.cancel() }
+        #expect(await eventually { page.availability != nil })
+        await double.send(.running(piece: 1, of: 2), for: id)
+        #expect(await eventually { page.isWorking })
+        #expect(page.offer(under: own) == nil)
+        // The card of the refusal offers the same.
+        await double.send(.failed(.refused), for: id)
+        #expect(await eventually { page.failure == .refused })
+        #expect(page.offer(under: own) == nil)
+        // One that offers something else does not.
+        await double.send(.failed(.busy), for: id)
+        #expect(await eventually { page.failure == .busy })
+        #expect(page.offer(under: own) == .models([gemma]))
+    }
+
+    @Test func aModelWithoutTheLanguageIsNotOffered() async {
+        await double.set(withoutTheLanguage: [.downloaded(gemma)])
+        let page = await page()
+        #expect(page.offer(under: summary("a", own: true, format: .lecture, writer: .apple)) == .settings)
+    }
+
+    @Test func theQuestionBeforeReplacingSaysItForTheModelThatWillWrite() async throws {
+        await double.set(kept: [summary("own", own: true, format: .meeting, writer: .apple)])
+        let page = await page()
+        let warning = try #require(SummaryWording.oftenWrong(.apple, .music))
+        page.askToMake(as: .music)
+        #expect(page.replacingMessage(.meeting).hasSuffix(warning))
+        page.askToMake(as: .interview)
+        #expect(!page.replacingMessage(.meeting).contains("often"))
+        page.askToMake(with: .downloaded(gemma), as: .music)
+        #expect(!page.replacingMessage(nil).contains("often"))
     }
 
     @Test func formatsHaveTheDesktopsNamesAndGeneral() {

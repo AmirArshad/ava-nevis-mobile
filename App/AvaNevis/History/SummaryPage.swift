@@ -64,9 +64,9 @@ struct SummaryPage<Header: View>: View {
                     SummaryStatus(model: model)
                     if let shown = model.shown {
                         // At the largest text the source fills a screen, and what to be careful about comes first.
-                        if typeSize.isAccessibilitySize { SummaryCautions(summary: shown) }
+                        if typeSize.isAccessibilitySize { SummaryCautions(model: model, summary: shown) }
                         SummarySourceRow(model: model, summary: shown, thisModel: thisModel)
-                        if !typeSize.isAccessibilitySize { SummaryCautions(summary: shown) }
+                        if !typeSize.isAccessibilitySize { SummaryCautions(model: model, summary: shown) }
                         SummaryBody(summary: shown, player: player).id(shown.id)
                     }
                 }
@@ -110,7 +110,9 @@ private struct SummaryStatus: View {
                 title: failure == .refused ? reason : String(localized: "Couldn’t make a summary"),
                 purpose: failure == .refused ? "" : reason, tone: .error
             ) {
-                offered(model.offer(after: failure, asked: model.asked))
+                SummaryOffer(model: model, offer: model.offer(after: failure, asked: model.asked), format: model.askedFormat ?? model.nextFormat) {
+                    model.askToMake(instead: .downloaded($0))
+                }
             }
         } else if let problem = model.problem {
             StatusLine(text: problem, tone: .error)
@@ -119,47 +121,6 @@ private struct SummaryStatus: View {
                   model.shown == nil || availability == .needsSetup {
             offer(availability)
         }
-    }
-
-    @ViewBuilder private func offered(_ offer: RecordingSummaryModel.Offer) -> some View {
-        switch offer {
-        case .retry: tryAgain
-        case .memory:
-            if let explanation = SummaryModels.explanation(model.fit) {
-                Text(verbatim: explanation).foregroundStyle(AvaTheme.secondary)
-            }
-            tryAgain
-        case .settings:
-            Button("Choose summary model") { model.isSettingUp = true }
-                .contentButton(.secondary, maxWidth: .infinity)
-                .accessibilityHint("Opens summary model choices in AvaNevis")
-        case .models(let ids):
-            if let only = ids.first, ids.count == 1 {
-                Button("Summarise with \(SummaryModels.name(.downloaded(only)))") { model.askToMake(instead: .downloaded(only)) }
-                    .contentButton(.secondary, maxWidth: .infinity)
-                    .accessibilityHint("Uses this model for this summary only, in \(askedFormatName) format.")
-            } else {
-                Menu {
-                    ForEach(ids, id: \.self) { id in
-                        Button(SummaryModels.name(.downloaded(id))) { model.askToMake(instead: .downloaded(id)) }
-                    }
-                } label: {
-                    HStack(spacing: AvaTheme.gap) {
-                        Text("Summarise with…")
-                        Image(systemName: "chevron.down").font(.caption).accessibilityHidden(true)
-                    }
-                    .contentLinkLabel(maxWidth: .infinity)
-                }
-                .contentLink()
-                .accessibilityHint("Uses the model you pick for this summary only, in \(askedFormatName) format.")
-            }
-        }
-    }
-
-    private var askedFormatName: String { SummaryWording.formatName(model.askedFormat ?? model.nextFormat) }
-
-    private var tryAgain: some View {
-        Button("Try again", systemImage: "arrow.clockwise") { model.tryAgain() }.contentButton(.secondary)
     }
 
     private func work(_ job: SummaryJobState) -> some View {
@@ -201,18 +162,23 @@ private struct SummaryStatus: View {
             if let reason = SummaryWording.unavailable(availability, writer: model.writer) {
                 StatusLine(text: reason)
                 if availability == .turnedOff { SettingsButton() }
-                if availability == .needsSetup || availability == .tooLittleMemory { offered(.settings) }
+                if availability == .needsSetup || availability == .tooLittleMemory {
+                    SummaryOffer(model: model, offer: .settings, format: model.nextFormat) { _ in }
+                }
             } else {
                 Button("Make a summary", systemImage: "text.alignleft") { model.askToMake() }
                     .contentButton(.primary, maxWidth: .infinity)
                     .accessibilityValue(SummaryWording.formatLine(model.nextFormat))
                 VStack(alignment: .leading, spacing: AvaTheme.small) {
                     formatAndModel
-                    Text(verbatim: SummaryWording.disclaimer)
+                    Text(verbatim: SummaryWording.oftenWrong(model.writer, model.nextFormat) ?? SummaryWording.disclaimer)
                 }
                 .font(.subheadline)
                 .foregroundStyle(AvaTheme.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+                if let other = model.offerBeforeMaking {
+                    SummaryOffer(model: model, offer: other, format: model.nextFormat) { model.askToMake(with: $0, under: nil) }
+                }
                 Menu {
                     FormatChoices(model: model)
                 } label: {
@@ -240,6 +206,56 @@ private struct SummaryStatus: View {
         } else {
             Text(verbatim: "\(format) · \(uses)")
         }
+    }
+}
+
+/// What can be done where the chosen writer is not the one to ask.
+private struct SummaryOffer: View {
+    let model: RecordingSummaryModel
+    let offer: RecordingSummaryModel.Offer
+    /// The one a picked model writes in.
+    let format: SummaryFormat
+    let choose: (ModelID) -> Void
+
+    var body: some View {
+        switch offer {
+        case .retry: tryAgain
+        case .memory:
+            if let explanation = SummaryModels.explanation(model.fit) {
+                Text(verbatim: explanation).foregroundStyle(AvaTheme.secondary)
+            }
+            tryAgain
+        case .settings:
+            Button("Choose summary model") { model.isSettingUp = true }
+                .contentButton(.secondary, maxWidth: .infinity)
+                .accessibilityHint("Opens summary model choices in AvaNevis")
+        case .models(let ids):
+            if let only = ids.first, ids.count == 1 {
+                Button("Summarise with \(SummaryModels.name(.downloaded(only)))") { choose(only) }
+                    .contentButton(.secondary, maxWidth: .infinity)
+                    .accessibilityHint("Uses this model for this summary only, in \(formatName) format.")
+            } else {
+                Menu {
+                    ForEach(ids, id: \.self) { id in
+                        Button(SummaryModels.name(.downloaded(id))) { choose(id) }
+                    }
+                } label: {
+                    HStack(spacing: AvaTheme.gap) {
+                        Text("Summarise with…")
+                        Image(systemName: "chevron.down").font(.caption).accessibilityHidden(true)
+                    }
+                    .contentLinkLabel(maxWidth: .infinity)
+                }
+                .contentLink()
+                .accessibilityHint("Uses the model you pick for this summary only, in \(formatName) format.")
+            }
+        }
+    }
+
+    private var formatName: String { SummaryWording.formatName(format) }
+
+    private var tryAgain: some View {
+        Button("Try again", systemImage: "arrow.clockwise") { model.tryAgain() }.contentButton(.secondary)
     }
 }
 
@@ -482,6 +498,7 @@ extension String {
 /// What to be careful about. It stays: it has no cross. The disclaimer stands under every
 /// summary and is calm; only what is wrong with this one has the warning colour.
 private struct SummaryCautions: View {
+    let model: RecordingSummaryModel
     let summary: RecordingSummary
 
     var body: some View {
@@ -499,7 +516,10 @@ private struct SummaryCautions: View {
                 .background(AvaTheme.warningBannerFill, in: .rect(cornerRadius: AvaTheme.contentRadius))
                 .overlay { RoundedRectangle(cornerRadius: AvaTheme.contentRadius).strokeBorder(AvaTheme.warningBannerEdge, lineWidth: 1) }
             }
-            row(.neutral) { Text(verbatim: SummaryWording.disclaimer) }.noticeShell()
+            row(.neutral) { Text(verbatim: SummaryWording.oftenWrong(summary.writer, summary.format) ?? SummaryWording.disclaimer) }.noticeShell()
+            if let other = model.offer(under: summary) {
+                SummaryOffer(model: model, offer: other, format: summary.format ?? model.nextFormat) { model.askToMake(with: $0, under: summary) }
+            }
         }
     }
 
