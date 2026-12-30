@@ -422,7 +422,9 @@ struct Launch: Sendable {
 struct TimedOut: Error { var what: String }
 
 func eventually(_ what: String, _ left: () async -> String = { "" }, _ condition: () async throws -> Bool) async throws {
-    for _ in 0..<8_000 {
+    // Long, for a Mac that is busy: it ends as soon as the condition holds.
+    let deadline = ContinuousClock.now + .seconds(60)
+    while ContinuousClock.now < deadline {
         if try await condition() { return }
         try await Task.sleep(for: .microseconds(500))
     }

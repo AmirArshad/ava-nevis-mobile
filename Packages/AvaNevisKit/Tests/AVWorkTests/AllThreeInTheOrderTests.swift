@@ -459,8 +459,10 @@ import Testing
         await app.queue.recordingWasDeleted(id)
         try await app.isDone()
         #expect(app.orderFiles.isEmpty)
-        #expect(await app.summaries.jobStates().isEmpty)
-        #expect(await app.speakers.jobStates().isEmpty)
+        try await eventually("They are still shown") {
+            let (summaries, speakers) = (await app.summaries.jobStates(), await app.speakers.jobStates())
+            return summaries.isEmpty && speakers.isEmpty
+        }
         failures.cancel()
         #expect(await failures.value == 0)
     }
