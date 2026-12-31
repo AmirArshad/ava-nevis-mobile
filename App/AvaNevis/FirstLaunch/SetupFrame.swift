@@ -172,7 +172,8 @@ struct SetupAdvance {
 
     /// The button of a step with nothing left to do.
     @MainActor func action(from step: SetupStep) -> SetupAction {
-        SetupAction(title: flow == nil ? String(localized: "Done") : String(localized: "Continue"), onlyGoesOn: true) { self(from: step) }
+        let isEnd = flow == nil || step.next == nil
+        return SetupAction(title: isEnd ? String(localized: "Done") : String(localized: "Continue"), onlyGoesOn: true) { self(from: step) }
     }
 }
 

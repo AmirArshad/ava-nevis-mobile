@@ -17,9 +17,14 @@ struct SetupDebugHost: View {
         case speakers, speakersselected, speakersarriving, speakersready, speakersunchosen
         /// The row of the downloads: one, several, several with a failure.
         case transfer, transfers, transferfailed
-        case alonelanguage, alonespeech, alonespeakers
+        /// In use, chosen away, off, getting ready, no Persian, not on this device, and too little memory.
+        case summaries, summariesother, summariesoff, summariespreparing, summariespersian, summariesineligible, summariesnone
+        /// Without a language, and a download on its way.
+        case summariesnolanguage, summariesarriving
+        case alonelanguage, alonespeech, alonespeakers, alonesummaries
 
         var step: SetupStep {
+            if rawValue.contains("summaries") { return .summaries }
             if rawValue.contains("language") { return .language }
             return rawValue.contains("speech") ? .speech : .speakers
         }
@@ -54,7 +59,19 @@ struct SetupDebugHost: View {
         .environment(script.preferences)
         .environment(script.services)
         .environment(script.dependencies)
+        .environment(\.summaryProbe, Self.probe(state))
         .tint(AvaTheme.accent)
+    }
+
+    private static func probe(_ state: State) -> SummaryProbe {
+        let apple: SummaryAvailability = switch state {
+        case .summariesoff: .turnedOff
+        case .summariespreparing: .notReady
+        case .summariespersian: .unsupportedLanguage("fa")
+        case .summariesineligible, .summariesnone, .summariesarriving: .deviceNotEligible
+        default: .ready
+        }
+        return SummaryProbe(fit: state == .summariesnone ? .tooLittleMemory : .fits, apple: { apple })
     }
 
     private static func script(_ state: State) -> SettingsScript {
@@ -67,7 +84,9 @@ struct SetupDebugHost: View {
         var speech = ModelSetupState.notInstalled
         var language: String? = "en-GB"
         switch state {
-        case .language, .alonelanguage, .speechnone: language = nil
+        case .language, .alonelanguage, .speechnone, .summariesnolanguage: language = nil
+        case .summariespersian: language = "fa"
+        case .summariesarriving: models = [ModelCatalogue.summaryBonsai: part]
         case .languageweak: language = "he"
         case .languageunsupported, .speechunsupported: language = "zu"
         case .speecharriving, .transfer: models = [parakeet: part]
@@ -80,7 +99,9 @@ struct SetupDebugHost: View {
         case .speakersready, .speakersunchosen: models = [community: .ready, nemotron: .ready]
         case .transfers: models = [parakeet: part, community: part]
         case .transferfailed: models = [parakeet: failure, community: part]
-        case .speech, .speechpartly, .speechstorage, .speechalternative, .speakers, .speakersselected, .alonespeech, .alonespeakers: break
+        case .speech, .speechpartly, .speechstorage, .speechalternative, .speakers, .speakersselected,
+             .alonespeech, .alonespeakers, .alonesummaries, .summaries, .summariesother, .summariesoff, .summariespreparing,
+             .summariesineligible, .summariesnone: break
         }
         return SettingsScript(
             models: ScriptedModelStore(staged: state == .speechpartly ? 187_400_000 : 0, separate: models),
@@ -95,6 +116,8 @@ struct SetupDebugHost: View {
             case .speakersselected, .speakersarriving: preferences.wantedSpeakerModel = nemotron
             case .speakersready: preferences.speakerModel = nemotron
             case .transfers, .transferfailed: preferences.wantedSpeakerModel = community
+            case .summariesother: preferences.summaryWriter = .downloaded(ModelCatalogue.summaryGemma)
+            case .summariesarriving: preferences.wantedSummaryModel = ModelCatalogue.summaryBonsai
             default: break
             }
             if !state.isAlone { preferences.setupStep = state.step }
@@ -105,5 +128,6 @@ struct SetupDebugHost: View {
 #Preview("Language") { SetupDebugHost(state: .language) }
 #Preview("Transcription") { SetupDebugHost(state: .speech) }
 #Preview("Find speakers") { SetupDebugHost(state: .speakers) }
+#Preview("Summaries") { SetupDebugHost(state: .summariesoff) }
 #Preview("Downloads") { SetupDebugHost(state: .transfers) }
 #endif

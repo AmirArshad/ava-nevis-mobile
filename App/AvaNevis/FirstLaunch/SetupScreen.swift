@@ -35,7 +35,7 @@ struct SetupStepPage: View {
         case .speech: SpeechStep()
         case .speakers: SpeakersStep()
         case .tryOut: SetupFrame(.tryOut, title: String(localized: "Try recording")) {}
-        case .summaries: SetupFrame(.summaries, title: String(localized: "Summaries"), isOptional: true) {}
+        case .summaries: SummariesStep()
         }
     }
 }

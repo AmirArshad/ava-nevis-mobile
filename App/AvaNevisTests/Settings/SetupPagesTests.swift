@@ -99,6 +99,64 @@ import Testing
     }
 }
 
+@Suite @MainActor struct SetupSummariesTests {
+    private let bonsai = ModelCatalogue.summaryBonsai
+    private let gemma = ModelCatalogue.summaryGemma
+    private let part = ModelSetupState.downloading(receivedBytes: 1, totalBytes: 2, fraction: 0.5)
+
+    private func content(
+        _ language: String? = "en-GB", writer: SummaryWriter = .apple, wanted: ModelID? = nil,
+        apple: SummaryAvailability = .deviceNotEligible, fit: SummaryModelFit = .fits, states: [ModelID: ModelSetupState] = [:]
+    ) -> SetupSummaries {
+        SetupSummaries(language: language, writer: writer, wanted: wanted, apple: apple, fit: fit, states: states)
+    }
+
+    @Test func withoutALanguageNothingIsSuggested() {
+        let content = content(nil, apple: .ready)
+        #expect(content.main(selected: nil, states: [:]) == .chooseLanguage)
+        #expect(content.suggestion == nil && content.current == nil && content.notice == nil)
+    }
+
+    @Test func aChoiceThatWorksIsShownAndNothingElse() {
+        let apple = content(apple: .ready)
+        #expect(apple.current == .apple && apple.suggestion == nil && apple.main(selected: nil, states: [:]) == .done)
+        let states = [gemma: ModelSetupState.ready]
+        let own = content(writer: .downloaded(gemma), states: states)
+        #expect(own.current == .downloaded(gemma) && own.notice == nil && own.main(selected: nil, states: states) == .done)
+    }
+
+    @Test func appleIsOfferedOnlyInPlaceOfAChoiceThatDoesNotWork() {
+        let gone = content(writer: .downloaded(gemma), apple: .ready, states: [gemma: .notInstalled])
+        #expect(gone.offersApple && gone.current == nil && gone.main(selected: nil, states: [:]) == .useApple)
+        #expect(gone.main(selected: bonsai, states: [:]) == .none, "the selected download has its own button")
+    }
+
+    @Test func theReasonAndTheDownloadForTheLanguageComeTogether() {
+        let english = content(apple: .turnedOff)
+        #expect(english.notice?.directions != nil && english.suggestion == bonsai && english.main(selected: nil, states: [:]) == .none)
+        let persian = content("fa", apple: .unsupportedLanguage("fa"))
+        #expect(persian.notice?.reason.contains(LanguageNames.name("fa")) == true && persian.suggestion == gemma)
+        #expect(content(apple: .notReady).notice?.canCheckAgain == true)
+    }
+
+    @Test func aModelThatIsHereIsTakenWithoutADownload() {
+        let states = [bonsai: ModelSetupState.ready]
+        #expect(content(states: states).main(selected: bonsai, states: states) == .use(bonsai))
+        #expect(content(states: states).main(selected: nil, states: states) == .none)
+    }
+
+    @Test func onceAgreedToTheSetupCanEndAtOnce() {
+        let content = content(wanted: bonsai, states: [bonsai: part])
+        #expect(content.arriving == bonsai && content.suggestion == nil && content.main(selected: bonsai, states: [bonsai: part]) == .done)
+    }
+
+    @Test func tooLittleMemoryOffersNoDownload() {
+        let content = content(fit: .tooLittleMemory)
+        #expect(content.suggestion == nil && content.explanation != nil && content.main(selected: nil, states: [:]) == .done)
+        #expect(self.content(writer: .downloaded(bonsai), fit: .tooLittleMemory, states: [bonsai: .ready]).current == nil)
+    }
+}
+
 @Suite struct SetupFooterTests {
     @Test func theFooterScrollsWithLargeTextAndWhereItWouldTakeHalfThePage() {
         #expect(!SetupFooter.scrolls(isLargeText: false, footer: 140, page: 600))
