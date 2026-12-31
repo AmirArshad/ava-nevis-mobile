@@ -183,7 +183,9 @@ private struct RecordContent: View {
             setUp: {
                 guard let id else { return }
                 setup = .after(
-                    tapping: savedText, of: id, asset: textSetup?.asset(for: savedRequest), language: savedRequest?.language
+                    tapping: savedText, of: id, asset: textSetup?.asset(for: savedRequest),
+                    // Parakeet is asked without one, and the notice has named it.
+                    language: preferences.namedLanguage(of: savedRequest)
                 )
             }
         )
