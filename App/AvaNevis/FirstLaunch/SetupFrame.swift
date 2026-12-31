@@ -38,6 +38,7 @@ struct SetupFrame<Content: View, Controls: View>: View {
     @AccessibilityFocusState private var isTitleFocused: Bool
     @State private var pageHeight: CGFloat = 0
     @State private var footerHeight: CGFloat = 0
+    @State private var reveal = SetupReveal()
 
     /// - Parameters:
     ///   - action: `nil` where the page's own button is in its content.
@@ -81,7 +82,9 @@ struct SetupFrame<Content: View, Controls: View>: View {
                 .frame(maxWidth: .infinity)
             }
             .scrollBounceBehavior(.basedOnSize)
-            .environment(\.setupReveal) { model in
+            .environment(reveal)
+            .onChange(of: reveal.count) {
+                guard let model = reveal.model else { return }
                 // After the layout that has it.
                 Task { withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(model, anchor: .bottom) } }
             }
@@ -173,9 +176,14 @@ extension SetupFrame where Controls == EmptyView {
     }
 }
 
-extension EnvironmentValues {
-    /// Brings the end of a `SetupConsent` into view.
-    @Entry fileprivate var setupReveal: (@MainActor (ModelID) -> Void)?
+/// Asks the page to bring the end of a `SetupConsent` into view.
+@MainActor
+@Observable
+private final class SetupReveal {
+    private(set) var model: ModelID?
+    private(set) var count = 0
+
+    func show(_ model: ModelID) { (self.model, count) = (model, count + 1) }
 }
 
 /// The consent for the model that was just chosen on the page, and then its progress. The end
@@ -183,7 +191,7 @@ extension EnvironmentValues {
 struct SetupConsent: View {
     let model: ModelID
     var onAgree: () -> Void = {}
-    @Environment(\.setupReveal) private var reveal
+    @Environment(SetupReveal.self) private var reveal: SetupReveal?
     @Environment(AppPreferences.self) private var preferences
     @Environment(AppServices.self) private var services
     @Environment(SettingsDependencies.self) private var dependencies
@@ -192,7 +200,7 @@ struct SetupConsent: View {
         VStack(alignment: .leading, spacing: AvaTheme.section) {
             DownloadSetup(
                 model: ModelSetupModel(model: model, services: services, dependencies: dependencies, preferences: preferences),
-                showsHeading: false, onConsent: { reveal?(model) }, onAgree: onAgree
+                showsHeading: false, onConsent: { reveal?.show(model) }, onAgree: onAgree
             )
         }
         .id(model)
