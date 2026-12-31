@@ -34,6 +34,18 @@ private final class TempBox {
     }
 }
 
+/// Waits for the mark. macOS 27 answers before it has finished: when a mark is taken away and set
+/// again at once, it can be gone for a moment and come back by itself.
+private func isLeftOutOfBackups(_ folder: URL) async throws -> Bool {
+    let end = ContinuousClock.now + .seconds(10)
+    while true {
+        let values = try URL(fileURLWithPath: folder.path).resourceValues(forKeys: [.isExcludedFromBackupKey])
+        if values.isExcludedFromBackup == true { return true }
+        if ContinuousClock.now > end { return false }
+        try await Task.sleep(for: .milliseconds(20))
+    }
+}
+
 @Suite(.timeLimit(.minutes(1)))
 struct SharedFileFolderTests {
 
@@ -159,8 +171,7 @@ struct SharedFileFolderTests {
         let shelf = SharedFileFolder(root: box.shelfRoot)
         _ = try await shelf.receive(from: src)
 
-        let values = try box.shelfRoot.resourceValues(forKeys: [.isExcludedFromBackupKey])
-        #expect(values.isExcludedFromBackup == true)
+        #expect(try await isLeftOutOfBackups(box.shelfRoot))
 
         // Reset and verify ensureProtectedAndExcluded restores it.
         var mutable = box.shelfRoot
@@ -169,8 +180,7 @@ struct SharedFileFolderTests {
         try mutable.setResourceValues(reset)
 
         try shelf.ensureProtectedAndExcluded()
-        let after = try box.shelfRoot.resourceValues(forKeys: [.isExcludedFromBackupKey])
-        #expect(after.isExcludedFromBackup == true)
+        #expect(try await isLeftOutOfBackups(box.shelfRoot))
     }
 
     @Test func aFolderThatCannotBeLeftOutOfBackupsIsReportedAfterTheOthers() async throws {
@@ -190,8 +200,7 @@ struct SharedFileFolderTests {
 
         #expect(throws: (any Error).self) { try shelf.ensureProtectedAndExcluded() }
         for folder in folders where folder != locked {
-            let values = try URL(fileURLWithPath: folder.path).resourceValues(forKeys: [.isExcludedFromBackupKey])
-            #expect(values.isExcludedFromBackup == true)
+            #expect(try await isLeftOutOfBackups(folder), "\(folder.lastPathComponent)")
         }
     }
 
