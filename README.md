@@ -110,7 +110,8 @@ Before the first public release, which goes out together with private sync on th
 - Persian and about 40 more languages, and the language picks the engine: you choose the languages you speak, and can change the model of each. Built; Persian was tried on a real iPhone.
 - Quiet speech is evened out for transcription, in memory only; the recording stays as it is. Built; still to be tested on a real iPhone.
 - A summary format for each kind of recording, as on the desktop: it follows the tag, or you pick one. Built; still to be tested on a real iPhone.
-- Downloads, transcription and summaries that go on after you leave the app, where the device allows it, with one list of what is running and waiting.
+- Downloads, transcription and summaries that go on after you leave the app, where the device allows it, with one list of what is running and waiting. Built; work after leaving needs iOS 27, can be switched off, and has run on a locked iPhone in a trial only, not yet from the list itself.
+- Light or dark, or as the system. Built.
 - A simpler first start that ends with your first transcript.
 - Better transcription, where real use shows a need.
 - Private sync, off until it is turned on.
