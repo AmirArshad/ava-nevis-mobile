@@ -551,6 +551,8 @@ public actor PinnedModelStore: ModelSetupService {
             if let file = firstToAskFor(of: model) {
                 checked = try await preflight(file, of: model, with: &connection)
                 if transfer.outlivesApp { ahead = try await handOverAhead(model, from: checked) }
+                // Only there in case, so nothing large waits for its answer, which can take long.
+                checked = try await preflight(file, of: model, after: checked, with: &connection)
             }
             guard case .run(let run) = files.run(of: model) else { throw SetupFailure.storageProblem }
             let small = missing.filter { !arrivesInParts($0) && run.files[files.partialName($0)] == nil }

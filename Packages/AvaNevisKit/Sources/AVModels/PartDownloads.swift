@@ -340,15 +340,22 @@ extension PinnedModelStore {
     /// followed. Returns those that lead to an allowed address and answer with exactly these bytes of
     /// a file of the pinned size: only they are asked for parts.
     ///
-    /// The first that serves gets the usual attempts. Every one after it is only there in case, so it
-    /// gets one, and whatever is wrong with it only leaves it out.
-    func preflight(_ file: PinnedFile, of model: PinnedModel, with connection: inout Connection) async throws -> [ModelSource] {
+    /// Asked twice. The first time it stops at the first source that serves, which gets the usual
+    /// attempts. Every one after it is only there in case, so it gets one, and whatever is wrong with
+    /// it only leaves it out.
+    /// - Parameter found: What the first time returned.
+    func preflight(
+        _ file: PinnedFile, of model: PinnedModel, after found: [ModelSource] = [], with connection: inout Connection
+    ) async throws -> [ModelSource] {
+        let isFirst = found.isEmpty
+        let sources = found.last.flatMap { model.sources.firstIndex(of: $0) }.map { model.sources[($0 + 1)...] } ?? model.sources[...]
+        guard !sources.isEmpty else { return found }
         try files.createFolder(files.partsFolder(model))
         let place = files.partsFolder(model).appendingPathComponent("preflight", isDirectory: false)
         let total = file.download.sizeBytes
-        var good: [ModelSource] = []
+        var good = found
         var last: SetupFailure?
-        for source in model.sources {
+        for source in sources {
             do {
                 let url = try address(of: file, at: source)
                 let delays = good.isEmpty ? Array(environment.retryDelays.prefix(Self.triesPerPart - 1)) : []
@@ -358,6 +365,7 @@ extension PinnedModelStore {
                     try await downloader.fetchPart(url, offset: 0, length: min(Self.preflightBytes, total), total: total, into: place) { _ in }
                 }
                 good.append(source)
+                if isFirst { break }
             } catch let unavailable as SourceUnavailable {
                 last = unavailable.failure
             } catch let failure as SetupFailure where !good.isEmpty {

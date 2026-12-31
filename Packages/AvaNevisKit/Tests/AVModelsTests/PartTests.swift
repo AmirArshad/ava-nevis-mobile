@@ -641,6 +641,23 @@ extension Rig {
         #expect(rig.server.requests.isEmpty)
     }
 
+    /// The second source is only there in case. Nothing large waits for it.
+    @Test func aSourceThatHangsHoldsUpNoLargeFile() async throws {
+        let rig = try await Rig()
+        let model = try await rig.publishWithMirror()
+        rig.server.planProbes([.stall(after: 0)])
+        let transfer = FakeTransfer(outlivesApp: true)
+        let store = try rig.store(model, parts: small, transfer: transfer)
+        let install = Task { try await store.install(Rig.id) }
+        #expect(await transfer.waitForStarts(5).count == 5)
+        #expect(await eventually { rig.server.probes.count == 1 })
+        // Should the app be ended now, the one that passed may be asked for more.
+        #expect(rig.run(model)?.checked == [Rig.mirror])
+        await store.cancel(Rig.id)
+        await #expect(throws: ModelSetupError.cancelled) { try await install.value }
+        await rig.expectNoRun(model, transfer)
+    }
+
     @Test func aModelOfSmallFilesHasNone() async throws {
         let rig = try await Rig()
         let model = try await rig.publishWithMirror()
