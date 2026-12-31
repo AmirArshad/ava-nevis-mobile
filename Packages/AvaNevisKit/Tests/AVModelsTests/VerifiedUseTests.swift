@@ -2,6 +2,7 @@ import AVCore
 @testable import AVModels
 import CryptoKit
 import Foundation
+import Synchronization
 import Testing
 
 /// What an engine may load, and when.
@@ -310,6 +311,61 @@ import Testing
         await rig.expectNotInstalled(store)
         try await store.install(Rig.id)
         try await rig.expectInstalled(store, model)
+    }
+}
+
+/// The last look at the files before the receipt.
+@Suite(.timeLimit(.minutes(1))) struct HashedOnceTests {
+    private func hashedAgain(_ rig: Rig, _ model: PinnedModel, atMove: @escaping @Sendable () throws -> Void = {}) async throws -> [String] {
+        let again = Mutex<[String]>([])
+        let store = try rig.store(model, checkpoint: { step in
+            if step == .moved { try atMove() }
+            if case .hashingMoved(let file) = step { again.withLock { $0.append(file) } }
+        })
+        _ = try? await store.install(Rig.id)
+        return again.withLock { $0 }
+    }
+
+    @Test func whatThisInstallHashedIsNotHashedAgain() async throws {
+        let rig = try await Rig()
+        let model = try rig.publish()
+        #expect(try await hashedAgain(rig, model).isEmpty)
+        try await rig.expectInstalled(try rig.store(model), model)
+    }
+
+    @Test func whatAnEarlierInstallStagedIsHashedOnce() async throws {
+        let rig = try await Rig()
+        let model = try rig.publish()
+        await #expect(throws: ModelSetupError.self) { try await rig.store(model, crashAt: .allVerified).install(Rig.id) }
+        #expect(try await hashedAgain(rig, model).isEmpty)
+        try await rig.expectInstalled(try rig.store(model), model)
+    }
+
+    /// Written to, or another file of the same size in its place.
+    @Test(arguments: [false, true]) func aFileThatChangedIsHashedAndRefused(isReplaced: Bool) async throws {
+        let rig = try await Rig()
+        let model = try rig.publish()
+        let vocab = rig.installFolder().appendingPathComponent("vocab.json")
+        let again = try await hashedAgain(rig, model) {
+            if isReplaced {
+                try Rig.bytes(1_234, seed: 77).write(to: vocab, options: .atomic)
+            } else {
+                let file = try FileHandle(forWritingTo: vocab)
+                try file.write(contentsOf: Rig.bytes(1_234, seed: 77))
+                try file.close()
+            }
+        }
+        #expect(again == ["vocab.json"])
+        await rig.expectNotInstalled(try rig.store(model))
+    }
+
+    /// Nothing is remembered over an end of the app.
+    @Test func afterAnEndOfTheAppEveryFileIsHashed() async throws {
+        let rig = try await Rig()
+        let model = try rig.publish()
+        await #expect(throws: ModelSetupError.self) { try await rig.store(model, crashAt: .moved).install(Rig.id) }
+        #expect(Set(try await hashedAgain(rig, model)) == Set(model.files.map(\.path)))
+        try await rig.expectInstalled(try rig.store(model), model)
     }
 }
 

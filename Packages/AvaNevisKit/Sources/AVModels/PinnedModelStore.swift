@@ -56,6 +56,8 @@ public actor PinnedModelStore: ModelSetupService {
     private var failedInstalls: Set<ModelID> = []
     /// What was hashed in this run of the app, by the receipt it was hashed against.
     private var verified: [ModelID: InstallReceipt] = [:]
+    /// The staged files that the running install has hashed and found right, by path.
+    private var hashed: [ModelID: [String: FileStamp]] = [:]
     private var useChecks: [ModelID: Task<UseCheck, Never>] = [:]
     /// Who uses a model's files now, and whether they are still loading it.
     private var reservations: [ModelID: [ModelReservation: Bool]] = [:]
@@ -120,6 +122,8 @@ public actor PinnedModelStore: ModelSetupService {
         case staged(String)
         case allVerified
         case moved
+        /// Before a file that was moved into place is hashed there.
+        case hashingMoved(String)
         case receiptWritten
         case removedStaging
     }
@@ -434,6 +438,7 @@ public actor PinnedModelStore: ModelSetupService {
         _ kind: Operation.Kind, _ model: ModelID, _ failure: SetupFailure?
     ) -> Result<Void, ModelSetupError> {
         operations[model] = nil
+        hashed[model] = nil
         tellIdle(model)
         // Nobody asked for it, and nobody is told of it but for a file that was wrong.
         if kind == .takeIn {
@@ -518,8 +523,10 @@ public actor PinnedModelStore: ModelSetupService {
         board.set(.verifying, for: model.id)
         for file in present {
             let url = folder.appendingPathComponent(file.path)
+            let stamp = FileStamp.of(url)
             switch try await files.check(file, at: url) {
-            case .good, .missing: break
+            case .good: hashed[model.id, default: [:]][file.path] = stamp
+            case .missing: break
             case .wrong: try files.discard(url)
             case .unreadable: throw SetupFailure.storageProblem
             }
@@ -569,14 +576,19 @@ public actor PinnedModelStore: ModelSetupService {
     /// Checks a file that has arrived as a whole and moves it to the staged set.
     func finish(_ file: PinnedFile, of model: PinnedModel) async throws {
         let partial = files.partial(file, of: model)
+        var stamp = FileStamp.of(partial)
         switch try await files.check(file.download, at: partial) {
         case .good:
-            if file.packed != nil, try await !files.unpackChecked(file, of: model) {
-                try files.discard(partial)
-                try forgetParts(of: file, model)
-                throw SetupFailure.verification(file.path)
+            if file.packed != nil {
+                guard try await files.unpackChecked(file, of: model) else {
+                    try files.discard(partial)
+                    try forgetParts(of: file, model)
+                    throw SetupFailure.verification(file.path)
+                }
+                stamp = FileStamp.of(files.unpacked(file, of: model))
             }
             try files.keep(file, of: model)
+            hashed[model.id, default: [:]][file.path] = stamp
             try forgetParts(of: file, model)
         case .wrong, .missing:
             try files.discard(partial)
@@ -769,8 +781,8 @@ public actor PinnedModelStore: ModelSetupService {
     }
 
     /// The last steps of an install, also after a crash between the move and the
-    /// receipt: hash every file where it lies, write the receipt, then drop the
-    /// staging folder and older revisions. Whatever goes wrong, a variant that
+    /// receipt: hash every file that this install has not hashed yet or that is not
+    /// the same any more, write the receipt, then drop the staging folder and older revisions. Whatever goes wrong, a variant that
     /// was moved aside for this one is put back.
     private func complete(_ model: PinnedModel) async throws {
         do {
@@ -785,6 +797,9 @@ public actor PinnedModelStore: ModelSetupService {
         let folder = files.installFolder(model)
         for file in model.files {
             let url = folder.appendingPathComponent(file.path)
+            // A move changes nothing in a file. One that cannot be opened has no stamp and is not let through.
+            if let stamp = FileStamp.of(url), stamp == hashed[model.id]?[file.path] { continue }
+            try environment.checkpoint(.hashingMoved(file.path))
             switch try await files.check(file, at: url) {
             case .good:
                 break

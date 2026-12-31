@@ -27,6 +27,24 @@ struct FileState: Hashable {
     }
 }
 
+/// Which file it is and when it was last written to. The same before and after a move, and another
+/// one as soon as anybody writes to the file or puts another in its place.
+struct FileStamp: Hashable {
+    private var volume: dev_t, number: ino_t, size: off_t, seconds: Int, nanoseconds: Int
+
+    /// `nil` also when the file cannot be read now.
+    static func of(_ url: URL) -> FileStamp? {
+        let descriptor = open(url.path, O_RDONLY | O_NOFOLLOW)
+        guard descriptor >= 0 else { return nil }
+        defer { close(descriptor) }
+        var info = stat()
+        guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
+        return FileStamp(
+            volume: info.st_dev, number: info.st_ino, size: info.st_size, seconds: info.st_mtimespec.tv_sec, nanoseconds: info.st_mtimespec.tv_nsec
+        )
+    }
+}
+
 /// Written into a model's folder once every file in it has been hashed where it
 /// lies. Without it the folder does not count as installed.
 struct InstallReceipt: Codable, Hashable, Sendable {
