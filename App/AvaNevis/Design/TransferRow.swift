@@ -127,13 +127,19 @@ struct TransferSummary: Hashable {
 @MainActor
 @Observable
 final class Transfers {
+    /// To the whole percent, for the row.
     private var states: [TransferItem: ModelSetupState] = [:]
+    /// Every byte, for the sheet.
+    private var exact: [TransferItem: ModelSetupState] = [:]
     private var arrived: Set<TransferItem> = []
     private var sizes: [ModelID: Int64] = [:]
     private var items: [TransferItem] = []
 
-    func contents(device: String) -> [TransferContent] {
-        items.compactMap { item in
+    /// - Parameter forSheet: with the bytes as they are now. Whoever asks for them is drawn
+    ///   again with each of them.
+    func contents(device: String, forSheet: Bool = false) -> [TransferContent] {
+        let states = forSheet ? exact : states
+        return items.compactMap { item in
             states[item].flatMap {
                 TransferContent(
                     item: item, state: $0, bytes: item.pinned.flatMap { sizes[$0] },
@@ -168,10 +174,11 @@ final class Transfers {
     }
 
     private func receive(_ state: ModelSetupState, of item: TransferItem) {
-        states[item] = state
-        if state.isArriving { arrived.insert(item) }
+        exact[item] = state
+        if states[item]?.looksLike(state) != true { states[item] = state }
+        if state.isArriving, !arrived.contains(item) { arrived.insert(item) }
         // A cancelled download that comes back later is not this one.
-        if state == .notInstalled { arrived.remove(item) }
+        if state == .notInstalled, arrived.contains(item) { arrived.remove(item) }
     }
 }
 
@@ -240,7 +247,7 @@ struct TransferSheet: View {
     @State private var cancelling: TransferItem?
 
     var body: some View {
-        let contents = transfers.contents(device: SettingsDependencies.deviceName)
+        let contents = transfers.contents(device: SettingsDependencies.deviceName, forSheet: true)
         let open = contents.filter { !$0.isFinished }
         NavigationStack {
             Group {
