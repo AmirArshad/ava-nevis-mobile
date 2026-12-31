@@ -54,6 +54,8 @@ import Testing
         let install = Task { try await store.install(Rig.id) }
         let parts = await transfer.waitForStarts(8)
         #expect(await eventually { rig.entry(model, Rig.big)?.parts.allSatisfy { $0.isHandedOver == true } == true })
+        // The second source is asked after that, and its few bytes lie beside the parts for a moment.
+        #expect(await eventually { rig.run(model)?.checked?.count == model.sources.count })
         let copy = try Rig(killed: rig)
         await store.cancel(Rig.id)
         _ = await install.result
