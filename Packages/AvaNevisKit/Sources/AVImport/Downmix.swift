@@ -41,6 +41,21 @@ enum Downmix {
         }
     }
 
+    /// The even mix of interleaved frames, for what the app's own decoder gives.
+    static func evenMix(_ samples: [Int16], channels: Int) -> [Int16] {
+        let frames = samples.count / channels
+        return [Int16](unsafeUninitializedCapacity: frames) { mixed, count in
+            samples.withUnsafeBufferPointer { samples in
+                for frame in 0..<frames {
+                    var sum = 0
+                    for channel in 0..<channels { sum += Int(samples[frame * channels + channel]) }
+                    mixed[frame] = Int16(sum / channels)
+                }
+            }
+            count = frames
+        }
+    }
+
     private static func labels(_ layout: UnsafePointer<AudioChannelLayout>) -> [AudioChannelLabel]? {
         switch layout.pointee.mChannelLayoutTag {
         case kAudioChannelLayoutTag_UseChannelDescriptions:

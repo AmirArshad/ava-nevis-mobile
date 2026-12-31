@@ -201,6 +201,17 @@ private let highestRate = unknownToTheSimulator.isEmpty ? 384_000 : 192_000
         #expect(abs(level(sound, 0.2..<1.2) * 2.0.squareRoot() - tone) < 0.01, "a clipped tone has more in it than the tone")
     }
 
+    @Test(arguments: [2, 3, 6]) func theEvenMixIsExactToTheSample(channels: Int) {
+        var random = HostileImportTests.Seeded(state: UInt64(channels))
+        let ends = [Int16](repeating: .min, count: channels) + [Int16](repeating: .max, count: channels) + [-1] + [Int16](repeating: 0, count: channels - 1)
+        let samples = ends + (0..<4_801 * channels - 1).map { _ in Int16.random(in: .min ... .max, using: &random) }
+        let expected = stride(from: 0, to: samples.count - channels + 1, by: channels).map { frame in
+            Int16(samples[frame..<frame + channels].reduce(0) { $0 + Int($1) } / channels)
+        }
+        #expect(Downmix.evenMix(samples, channels: channels) == expected)
+        #expect(Downmix.evenMix([], channels: channels) == [])
+    }
+
     @Test func theWeightsAlwaysAddUpToOne() {
         for channels in 1...24 {
             #expect(abs(Downmix.weights(channels: channels, layout: nil).reduce(0, +) - 1) < 1e-5)

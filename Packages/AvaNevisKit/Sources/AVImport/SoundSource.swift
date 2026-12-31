@@ -226,9 +226,7 @@ private final class DecoderSource: SoundSource, @unchecked Sendable {
         let samples = try reader.read(maxFrames: OpenedSound.pieceFrames)
         let channels = reader.format.channels
         guard channels > 1 else { return samples.isEmpty ? nil : samples }
-        let mono = stride(from: 0, to: samples.count - channels + 1, by: channels).map { frame in
-            Int16(samples[frame..<frame + channels].reduce(0) { $0 + Int($1) } / channels)
-        }
+        let mono = Downmix.evenMix(samples, channels: channels)
         return mono.isEmpty ? nil : mono
     }
 
