@@ -91,6 +91,41 @@ import Testing
         #expect(bench.preferences.tryOutSession != nil)
     }
 
+    /// "Skip setup" on the page itself, and "Done" on the last one.
+    @Test(arguments: [SetupStep.tryOut, .summaries]) func recordTellsAboutAWaitingTryOutAfterTheSetup(from step: SetupStep) async {
+        let bench = RecordBench(engine: .parakeetV3)
+        await bench.queue.set(.waiting(.needsModelSetup))
+        let page = page(bench)
+        await bench.model.activate()
+        await page.start()
+        await bench.model.stop()
+        page.follow()
+        bench.preferences.setupStep = step
+        var finished = 0
+        let flow = SetupFlow(preferences: bench.preferences) { finished += 1 }
+        if step == .summaries { flow.next(from: step) } else { flow.finish() }
+        #expect(finished == 1 && bench.preferences.firstLaunchDone)
+        // The same model goes on with it.
+        #expect(bench.saved?.id == saved)
+        #expect(bench.saved?.transcription == .queued(engine: "Parakeet v3", state: .waiting(.needsModelSetup)))
+    }
+
+    @Test func recordKnowsThatAnAudioOnlyTryOutIsTranscribedAfterAll() async {
+        var recording = Recording(id: saved, title: "Try-out", date: .now, duration: 4)
+        recording.audioOnly = true
+        let library = LibraryDouble([recording])
+        let bench = RecordBench(audioOnly: true, library: library)
+        await bench.model.activate()
+        await bench.model.startTapped()
+        await bench.model.stop()
+        #expect(bench.saved?.transcription == .audioOnly)
+        recording.audioOnly = false
+        recording.transcriptionRequest = TranscriptionRequest(engine: .parakeetV3)
+        await library.set(items: [recording])
+        await bench.model.followSaved(saved)
+        #expect(bench.saved?.transcription == .queued(engine: "Parakeet v3", state: .waiting(.queued)))
+    }
+
     @Test func oneThatWasStoppedElsewhereIsFoundByTheLink() {
         let bench = RecordBench()
         let page = page(bench)

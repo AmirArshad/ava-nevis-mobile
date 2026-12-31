@@ -763,10 +763,17 @@ final class RecordModel {
         }
         guard isShowing(id) else { return nil }
         setRequest(request, for: id)
+        await followSaved(id)
+        return request
+    }
+
+    /// Call when another page asked for the text of the saved recording: what the notice says
+    /// is from before.
+    func followSaved(_ id: RecordingID) async {
+        guard isShowing(id) else { return }
         jobWatch?.cancel()
         let watch = await handoff.follow(id, options: nil, origin: .person) { [weak self] in self?.setOutcome($0, for: id) }
         if isShowing(id) { jobWatch = watch } else { watch?.cancel() }
-        return request
     }
 
     private func setRequest(_ request: TranscriptionRequest?, for id: RecordingID) {
