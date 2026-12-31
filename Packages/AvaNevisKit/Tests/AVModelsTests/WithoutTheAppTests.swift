@@ -397,6 +397,27 @@ import Testing
         await again.rig.expectNoRun(again.model, next)
     }
 
+    /// Ended between the move of the first part and the note about it. That part is in its place no more,
+    /// and nothing is known of its task: still no swipe, and it is not asked for again.
+    @Test(arguments: [false, true]) func aMovedFirstPartIsNoSwipe(isForDeliveries: Bool) async throws {
+        let killed = try await killed()
+        let first = killed.ids[0], file = killed.model.files[0]
+        _ = try killed.arrive([0])
+        var run = try #require(killed.rig.run(killed.model))
+        run.files[first.file]?.isAppending = true
+        try killed.rig.files.write(run, of: killed.model)
+        try await killed.rig.files.begin(file, of: killed.model, with: killed.rig.files.part(first, of: killed.model))
+
+        let system = FakeTransfer(limit: 8, outlivesApp: true, tasks: Array(killed.ids.dropFirst()))
+        let store = try killed.store(system)
+        let going = Task { if isForDeliveries { await store.takeDeliveries(of: "s") } else { await store.continueWanted() } }
+        // The eighth place is free for the next part.
+        #expect(await system.waitForStarts(1).map(\.id.offset) == [800_000])
+        #expect(killed.committed == 100_000 && killed.rig.run(killed.model)?.state == .wanted)
+        await store.cancel(Rig.id)
+        await going.value
+    }
+
     /// The same while the opening waits for what the system owes about the swipe.
     @Test func anotherChoiceWhileTheSwipeIsLookedAt() async throws {
         let killed = try await killed()

@@ -212,6 +212,66 @@ extension Rig {
         #expect(rig.ranges(Rig.big) == ["bytes=850000-1199999"] + Array(bigParts[2...]))
     }
 
+    /// A first part becomes the partial file. It is not written a second time.
+    @Test func theFirstPartIsMovedAndTheOthersAreCopied() async throws {
+        let rig = try await Rig()
+        let model = try rig.publish(contents: [Rig.contents()[1]])
+        let part = Mutex<FileStamp?>(nil)
+        try await rig.store(model, parts: small, checkpoint: { step in
+            if step == .partArrived(0) {
+                let folder = rig.files.partsFolder(model)
+                let whole = rig.files.contents(folder).first { $0.lastPathComponent.hasSuffix("-0") }
+                part.withLock { $0 = whole.flatMap(FileStamp.of) }
+                #expect(part.withLock { $0 } != nil)
+            }
+            if step == .partAppended(0) { #expect(FileStamp.of(rig.partialFile(model, Rig.big)) == part.withLock { $0 }) }
+        }).install(Rig.id)
+        #expect(rig.ranges(Rig.big) == bigParts)
+    }
+
+    /// Killed around the move of the first part: it is fetched once, whoever finds it.
+    @Test(arguments: [PinnedModelStore.Step.partArrived(0), .partAppended(0), .partCommitted(0)], 0..<4)
+    func killedAroundTheMoveOfTheFirstPart(step: PinnedModelStore.Step, finder: Int) async throws {
+        let rig = try await Rig()
+        let model = try rig.publish(contents: [Rig.contents()[1]])
+        let copy = Mutex<Rig?>(nil)
+        try await rig.store(model, parts: small, checkpoint: { reached in
+            if reached == step { try copy.withLock { if $0 == nil { $0 = try Rig(killed: rig) } } }
+        }).install(Rig.id)
+        let killed = try #require(copy.withLock { $0 })
+        rig.server.clearLog()
+        let store = try killed.store(model, parts: small)
+        switch finder {
+        case 0: await store.continueWanted()
+        case 1: try await store.install(Rig.id)
+        case 2:
+            // Ended instead: what is in the partial file stays for the next tap.
+            await store.cancel(Rig.id)
+            #expect(await store.details(of: Rig.id)?.stagedBytes == (step == .partArrived(0) ? 0 : 600_000))
+            try await store.install(Rig.id)
+        default:
+            await store.setAllowsCellular(true)
+            await store.continueWanted()
+            #expect(await store.state(of: Rig.id) == .ready || step == .partArrived(0))
+            try await store.install(Rig.id)
+        }
+        try await killed.expectInstalled(store, model, contents: [Rig.contents()[1]])
+        // A part that is still in its place is given up by both, as it always was.
+        if finder < 2 || step != .partArrived(0) { #expect(rig.ranges(Rig.big) == Array(bigParts.dropFirst())) }
+    }
+
+    /// The note about the move cannot be written.
+    @Test func aMovedPartStaysWhenTheRecordCannotBeWritten() async throws {
+        let rig = try await Rig()
+        let model = try rig.publish(contents: [Rig.contents()[1]])
+        await #expect(throws: ModelSetupError.self) { try await rig.store(model, crashAt: .partAppended(0), parts: small).install(Rig.id) }
+        #expect(rig.partial(model, Rig.big) == 600_000)
+        rig.server.clearLog()
+        let store = try rig.store(model, parts: small)
+        try await store.install(Rig.id)
+        #expect(rig.ranges(Rig.big) == Array(bigParts.dropFirst()))
+    }
+
     /// Half a part behind `committed`, as a kill during the copy leaves it.
     @Test(arguments: [600_001, 900_000, 1_199_999]) func killedInTheMiddleOfAppending(length: Int) async throws {
         let rig = try await Rig()

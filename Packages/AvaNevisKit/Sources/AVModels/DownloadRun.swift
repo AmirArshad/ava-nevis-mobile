@@ -174,6 +174,24 @@ extension ModelFiles {
         try DurableFile.sync(fileDescriptor: descriptor)
     }
 
+    /// Makes a whole first part the partial file. A large part is on disk already, and copying it would
+    /// write it a second time.
+    @concurrent
+    func begin(_ file: PinnedFile, of model: PinnedModel, with source: URL) async throws {
+        let target = partial(file, of: model)
+        try requireInside(target)
+        try requireInside(source)
+        try createFolder(target.deletingLastPathComponent())
+        #if os(iOS)
+        // The system made the file, and a moved one keeps its own protection. This is the folder's.
+        try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: source.path)
+        #endif
+        try DurableFile.sync(source)
+        guard rename(source.path, target.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        try DurableFile.syncDirectory(target.deletingLastPathComponent())
+        try DurableFile.syncDirectory(source.deletingLastPathComponent())
+    }
+
     /// Copies the first `length` bytes of `source` behind the first `offset` bytes of a partial file
     /// and forces them to disk. Not stopped by a cancel: it takes a moment, and the bytes are there.
     @concurrent

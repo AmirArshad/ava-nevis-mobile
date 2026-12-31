@@ -70,7 +70,7 @@ extension PinnedModelStore {
             // Without the record the length of a partial file is all there is to go by.
             for file in model.files {
                 guard let entry = run.files[files.partialName(file)] else { continue }
-                try files.cutPartial(file, of: model, to: entry.committed)
+                try files.cutPartial(file, of: model, to: isMoved(entry, of: file, model, run.generation) ? entry.parts[0].end : entry.committed)
             }
             try files.deleteRun(of: model)
         }
@@ -191,6 +191,7 @@ extension PinnedModelStore {
     ///   to be this one still, and wanted under the present choice.
     func beginRun(_ model: PinnedModel, continuing: UUID? = nil) async throws {
         files.pruneStaged(model)
+        try noteMoved(model)
         var run = DownloadRun(consent: consent(for: model))
         var old: DownloadRun?
         switch files.run(of: model) {
@@ -296,7 +297,9 @@ extension PinnedModelStore {
         switch files.run(of: model) {
         case .noAccess: break
         case .absent: files.discardParts(of: model)
-        case .run(let run) where isWanted(run, model): files.discardParts(of: model, except: ids(run, of: model).union(run.unsettled ?? []))
+        case .run(let run) where isWanted(run, model):
+            try? noteMoved(model)
+            files.discardParts(of: model, except: ids(run, of: model).union(run.unsettled ?? []))
         case .run, .damaged: await endRun(model, as: .cancelled)
         }
     }
@@ -306,7 +309,8 @@ extension PinnedModelStore {
     /// the download, the choice is no tap for it: what a swipe away left stays to be looked at.
     @discardableResult
     func renew(_ model: PinnedModel) throws -> DownloadRun {
-        try change(model) { run in
+        try noteMoved(model)
+        return try change(model) { run in
             guard run.state == .wanted, run.consent.allowsCellular != allowsCellular else { return }
             if operations[model.id]?.kind != .install {
                 let parts = handedOver(run, of: model).union(run.unsettled ?? [])
@@ -391,7 +395,9 @@ extension PinnedModelStore {
                 let whole = files.part(PartID(generation: run.generation, model: model.id, file: name, offset: part.offset), of: model)
                 if let size = FileState.of(whole).size {
                     guard size == part.length else { try files.discard(whole); break }
-                    try await append(whole, part.length, part, to: file, of: model)
+                    try await append(whole, part.length, part, isWhole: true, to: file, of: model)
+                } else if isMoved(entry, of: file, model, run.generation) {
+                    try note(part.end, of: file, model)
                 } else {
                     let arriving = ModelFiles.arriving(whole)
                     guard alsoUnfinished, let size = FileState.of(arriving).size, size > 0 else { break }
@@ -401,19 +407,50 @@ extension PinnedModelStore {
         }
     }
 
-    private func append(_ url: URL, _ length: Int64, _ part: DownloadRun.Part, to file: PinnedFile, of model: PinnedModel) async throws {
+    /// Whether the app ended between the move of a whole first part and the note about it. Then the part
+    /// is gone from its place, and the partial file has exactly its length. A part that is copied stays
+    /// in its place until the note is written.
+    private func isMoved(_ entry: DownloadRun.File, of file: PinnedFile, _ model: PinnedModel, _ generation: UUID) -> Bool {
+        guard entry.isAppending, entry.committed == 0, let part = entry.parts.first, part.offset == 0,
+              FileState.of(files.partial(file, of: model)).size == part.length else { return false }
+        let place = files.part(PartID(generation: generation, model: model.id, file: files.partialName(file), offset: 0), of: model)
+        return FileState.of(place).kind == .nothing
+    }
+
+    /// Before anything is decided by `committed`, or a first part that is here would be fetched again.
+    private func noteMoved(_ model: PinnedModel) throws {
+        guard case .run(let run) = files.run(of: model) else { return }
+        for file in model.files {
+            guard let entry = run.files[files.partialName(file)], isMoved(entry, of: file, model, run.generation) else { continue }
+            try note(entry.parts[0].end, of: file, model)
+        }
+    }
+
+    /// Up to `end` everything is in the partial file.
+    private func note(_ end: Int64, of file: PinnedFile, _ model: PinnedModel) throws {
+        let name = files.partialName(file)
+        try change(model) { run in
+            run.files[name]?.committed = end
+            run.files[name]?.isAppending = false
+            run.files[name]?.parts.removeAll { $0.offset < end }
+        }
+    }
+
+    /// - Parameter isWhole: Nobody writes to `url` any more, so the first part can become the partial file.
+    private func append(
+        _ url: URL, _ length: Int64, _ part: DownloadRun.Part, isWhole: Bool = false, to file: PinnedFile, of model: PinnedModel
+    ) async throws {
         let name = files.partialName(file)
         do {
             try files.note(part.source, for: file, of: model, from: part.offset)
             try change(model) { $0.files[name]?.isAppending = true }
-            try await files.append(url, length: length, to: file, of: model, at: part.offset)
-            try environment.checkpoint(.partAppended(part.offset))
-            try change(model) { run in
-                let end = part.offset + length
-                run.files[name]?.committed = end
-                run.files[name]?.isAppending = false
-                run.files[name]?.parts.removeAll { $0.offset < end }
+            if isWhole, part.offset == 0 {
+                try await files.begin(file, of: model, with: url)
+            } else {
+                try await files.append(url, length: length, to: file, of: model, at: part.offset)
             }
+            try environment.checkpoint(.partAppended(part.offset))
+            try note(part.offset + length, of: file, model)
             try environment.checkpoint(.partCommitted(part.offset))
             try files.discard(url)
         } catch where SetupFailure.meansFullStorage(error) {
