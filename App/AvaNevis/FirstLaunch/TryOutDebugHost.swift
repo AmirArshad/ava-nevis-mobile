@@ -75,12 +75,12 @@ struct TryOutDebugHost: View {
             let text: [TranscriptSegment]
             switch self {
             case .tryoutready, .alonetryoutready, .summariestryout:
-                text = [TranscriptSegment(start: 1, end: 4, text: "This is my first recording with AvaNevis.")]
-            case .tryoutpersian: text = [TranscriptSegment(start: 1, end: 4, text: "این اولین ضبط من با AvaNevis است.")]
+                text = [TranscriptSegment(start: 0, end: 1, text: "This is my first recording with AvaNevis.")]
+            case .tryoutpersian: text = [TranscriptSegment(start: 0, end: 1, text: "این اولین ضبط من با AvaNevis است.")]
             case .tryoutnospeech: text = []
             default: return nil
             }
-            return Transcript(segments: text, language: language, duration: 4, engineRun: EngineRun(
+            return Transcript(segments: text, language: language, duration: 1, engineRun: EngineRun(
                 engine: .parakeetV3, engineLabel: "Parakeet v3", model: "preview", deviceModel: "preview", osVersion: "26",
                 appVersion: "1", completedAt: .now
             ))
@@ -175,7 +175,8 @@ private struct TryOutDebugStage {
         await record.startTapped()
         guard state != .tryoutreminder, let session = record.shownStatus.sessionID else { return }
         link.started(session)
-        try await Task.sleep(for: .seconds(4))
+        // Enough to save, and soon enough for a picture.
+        try await Task.sleep(for: .seconds(1))
         switch state.recorder {
         case .paused: await record.togglePause()
         case .saved, .notsaved: await record.stop()

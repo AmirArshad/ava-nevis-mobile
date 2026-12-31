@@ -351,7 +351,13 @@ private struct TryOutResultContent: View {
         SetupLanguages.save(language, in: preferences)
         guard let request = preferences.request(for: .language(language)) else { return }
         isPicked = true
-        Task { await actions.changeLanguage(of: recording, to: request) }
+        Task {
+            // Record's notice about it is there after the setup, and knows it then.
+            if await model.record.chooseSavedLanguage(language, of: recording.id) != nil { return }
+            // Said here instead.
+            model.record.dismissTagProblem()
+            await actions.changeLanguage(of: recording, to: request)
+        }
     }
 
     /// Straight to the sized consent after a language was picked, and never without that.
@@ -377,7 +383,10 @@ private struct TryOutResultContent: View {
         guard let recording = result.recording else { return }
         let request = recording.transcriptionRequest.map(preferences.withEngine) ?? preferences.request(for: nil)
         guard let request, request.engine != .unassigned else { return isChoosing = true }
-        Task { await actions.transcribe(recording, request) }
+        Task {
+            await actions.transcribe(recording, request)
+            await model.record.followSaved(recording.id)
+        }
     }
 }
 

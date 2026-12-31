@@ -17,6 +17,7 @@ struct EmptyState: View {
 }
 
 struct InfoCard<Actions: View>: View {
+    /// Empty when the page above says it.
     let title: String
     let purpose: String
     /// Puts the symbol of a result before the title.
@@ -26,11 +27,13 @@ struct InfoCard<Actions: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: AvaTheme.inset) {
             VStack(alignment: .leading, spacing: AvaTheme.gap) {
-                HStack(alignment: .firstTextBaseline, spacing: AvaTheme.gap) {
-                    if let tone { RowSymbol(name: tone.symbol).foregroundStyle(tone.color) }
-                    Text(title).accessibilityAddTraits(.isHeader)
+                if !title.isEmpty {
+                    HStack(alignment: .firstTextBaseline, spacing: AvaTheme.gap) {
+                        if let tone { RowSymbol(name: tone.symbol).foregroundStyle(tone.color) }
+                        Text(title).accessibilityAddTraits(.isHeader)
+                    }
+                    .font(AvaTheme.heading)
                 }
-                .font(AvaTheme.heading)
                 // Empty when the title says it all.
                 if !purpose.isEmpty { Text(purpose).foregroundStyle(AvaTheme.secondary) }
             }
@@ -58,6 +61,8 @@ struct ConsentCard<Facts: View>: View {
     let model: ModelDescriptor
     /// What it is for. `nil`: the model's name, where an engine is chosen.
     var heading: String?
+    /// `false`: the page above has the same words as its title.
+    var showsHeading = true
     var buttonTitle = String(localized: "Download")
     var isEnabled = true
     /// What the last attempt came to, when it has no card of its own.
@@ -71,7 +76,7 @@ struct ConsentCard<Facts: View>: View {
     @ViewBuilder let facts: () -> Facts
 
     var body: some View {
-        InfoCard(title: heading ?? model.name, purpose: model.purpose) {
+        InfoCard(title: showsHeading ? heading ?? model.name : "", purpose: model.purpose) {
             if let status { ProgressRow(state: status) }
             VStack(alignment: .leading, spacing: AvaTheme.gap) {
                 if let bytes = model.downloadSize {

@@ -25,6 +25,9 @@ struct DownloadSetup: View {
     private let title: String?
     /// The languages it is for here. Empty: the chosen ones that use it.
     private let languages: [String]
+    private let showsHeading: Bool
+    /// Called when the consent, with its button, comes up.
+    private let onConsent: () -> Void
     /// Called when a download the user agreed to starts. Not when there turns out to
     /// be no room for it.
     private let onAgree: () -> Void
@@ -32,10 +35,13 @@ struct DownloadSetup: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var confirming: ModelSetupPresentation.Action?
 
-    init(model: ModelSetupModel, title: String? = nil, languages: [String] = [], onAgree: @escaping () -> Void = {}) {
+    init(model: ModelSetupModel, title: String? = nil, languages: [String] = [], showsHeading: Bool = true,
+         onConsent: @escaping () -> Void = {}, onAgree: @escaping () -> Void = {}) {
         _model = State(initialValue: model)
         self.title = title
         self.languages = languages
+        self.showsHeading = showsHeading
+        self.onConsent = onConsent
         self.onAgree = onAgree
     }
 
@@ -93,7 +99,7 @@ struct DownloadSetup: View {
     private func stateCard(_ presentation: ModelSetupPresentation) -> some View {
         let purpose = [model.purpose(languages: languages), ModelChoices.about(model.model)].compactMap(\.self)
         return InfoCard(
-            title: presentation.title ?? heading,
+            title: presentation.title ?? (showsHeading ? heading : ""),
             purpose: (presentation.title == nil ? purpose.joined(separator: "\n") : presentation.notes.first) ?? ""
         ) {
             if let row = presentation.row { ProgressRow(state: row, justFinished: model.justFinished) }
@@ -121,7 +127,8 @@ struct DownloadSetup: View {
         if let facts = model.facts, let action = presentation.actions.first(where: \.startsDownload) {
             MeteredReader { isMetered in
                 ConsentCard(
-                    model: descriptor(facts), heading: heading, buttonTitle: model.button(for: action, isMetered: isMetered),
+                    model: descriptor(facts), heading: heading, showsHeading: showsHeading,
+                    buttonTitle: model.button(for: action, isMetered: isMetered),
                     space: ConsentSpace(needed: model.details?.neededBytes, free: model.freeBytes),
                     mobileData: mobileData, block: DownloadBlock(model.gate),
                     checkAgain: { Task { await model.refresh() } }, download: { run(action) }
@@ -132,6 +139,7 @@ struct DownloadSetup: View {
                     }
                 }
             }
+            .onAppear(perform: onConsent)
         } else {
             StatusLine(text: String(localized: "This download can’t start because its details are missing."), tone: .warning)
         }
