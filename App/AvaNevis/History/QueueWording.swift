@@ -145,7 +145,7 @@ enum QueueWording {
     }
 
     static var more: String { String(localized: "More") }
-    static var inSettings: String { String(localized: "Set up the model in AvaNevis Settings.") }
+    static var inSettings: String { String(localized: "Set up the model in Settings.") }
 
     static func movedNext(_ kind: WorkKind, name: String) -> String {
         String(localized: "Runs next: \(self.kind(kind)), \(name)")
@@ -185,7 +185,7 @@ enum QueueWording {
     static var pauseQuestion: QueueAsk {
         QueueAsk(
             title: String(localized: "Pause finding speakers?"),
-            message: String(localized: "Progress so far will be lost. It starts over when you resume."),
+            message: String(localized: "Progress so far will be lost. It starts again when you resume."),
             confirm: String(localized: "Pause"), keep: String(localized: "Don’t pause"), isDestructive: true
         )
     }

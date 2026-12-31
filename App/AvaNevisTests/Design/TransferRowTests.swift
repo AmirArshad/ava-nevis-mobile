@@ -43,7 +43,7 @@ private func downloading(_ fraction: Double, total: Int64? = total) -> ModelSetu
         #expect(content(.waiting(.waitingForWiFi))?.line == "Waiting for Wi-Fi · \(size)")
         #expect(content(.verifying)?.line == "Checking download…")
         let failed = content(.failed(code: "MODEL_DOWNLOAD_FAILED", message: "No."))
-        #expect(failed?.line == "Download failed · Try again")
+        #expect(failed?.line == "\(english) download failed · Try again")
         #expect(failed?.isFailed == true && failed?.canBeControlled == false)
     }
 

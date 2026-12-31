@@ -34,7 +34,7 @@ struct RecordStartSheet: View {
                 title: String(localized: "Before you record"),
                 purpose: String(localized: "Recording other people may need their permission. The law differs from place to place.")
             ) {
-                Text("AvaNevis keeps the recording on this \(model.device).").foregroundStyle(AvaTheme.secondary)
+                Text("AvaNevis saves the recording on this \(model.device).").foregroundStyle(AvaTheme.secondary)
                 primary("Continue") { await model.acceptReminder() }
                     .disabled(model.isAskingForMicrophone)
             }

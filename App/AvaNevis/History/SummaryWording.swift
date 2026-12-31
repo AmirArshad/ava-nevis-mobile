@@ -108,8 +108,8 @@ enum SummaryWording {
         return switch availability {
         case .ready: nil
         case .deviceNotEligible: String(localized: "This \(HistoryText.device) can’t run Apple Intelligence.")
-        case .turnedOff: String(localized: "Turn on Apple Intelligence in Settings to make a summary.")
-        case .notReady: String(localized: "Apple Intelligence is still getting ready. Try again later.")
+        case .turnedOff: String(localized: "Apple Intelligence is off. In the Settings app, open Apple Intelligence & Siri and turn on Apple Intelligence.")
+        case .notReady: String(localized: "Apple Intelligence is getting ready. Try again later.")
         case .needsSetup: String(localized: "\(name) isn’t set up.")
         case .tooLittleMemory: String(localized: "This \(HistoryText.device) doesn’t have enough memory for \(name).")
         case .unsupportedLanguage(let code): String(localized: "\(name) can’t summarise \(language(code)) on this \(HistoryText.device).")
@@ -133,7 +133,7 @@ enum SummaryWording {
 
     static func waiting(_ reason: SummaryWaitReason) -> String {
         switch reason {
-        case .deviceBusy: String(localized: "Waiting for other work on this \(HistoryText.device)")
+        case .deviceBusy: String(localized: "Waiting for other work")
         case .recording: String(localized: "Waiting for the recording to finish")
         case .appNotActive: String(localized: "Summary paused")
         // As on the page of all tasks.

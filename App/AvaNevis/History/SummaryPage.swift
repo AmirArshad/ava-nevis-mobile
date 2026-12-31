@@ -139,7 +139,7 @@ private struct SummaryStatus: View {
                 }
             } else if job != .saving, job != .waiting(.paused) {
                 Text(mayGoOnAway.contains(.summary)
-                    ? "May continue when you leave AvaNevis." : "Pauses when you leave AvaNevis and resumes when you return.")
+                    ? "May continue when you leave AvaNevis." : "Pauses when you leave AvaNevis.")
                     .font(.subheadline).foregroundStyle(AvaTheme.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }

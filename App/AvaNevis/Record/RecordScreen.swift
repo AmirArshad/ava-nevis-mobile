@@ -378,7 +378,7 @@ struct SettingsButton: View {
         Button {
             if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
         } label: {
-            Label("Open Settings", systemImage: "gearshape")
+            Label("Open AvaNevis settings", systemImage: "gearshape")
         }
         .contentButton(.primary, minSize: minSize)
         .accessibilityHint("Opens the AvaNevis page in Settings")

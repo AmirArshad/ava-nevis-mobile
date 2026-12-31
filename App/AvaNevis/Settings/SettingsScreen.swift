@@ -423,7 +423,7 @@ private struct SettingsForm: View {
 enum BackupWording {
     static func short(included: Bool, device: String) -> String {
         included
-            ? String(localized: "Included in this \(device)’s backup. With iCloud Backup on, they upload to your iCloud.")
+            ? String(localized: "Included in this \(device)’s backup. With iCloud Backup on, they upload to iCloud.")
             : String(localized: "Kept only on this \(device). If it’s lost, they’re lost too.")
     }
 

@@ -79,7 +79,9 @@ struct TransferContent: Hashable, Identifiable {
             line = said(TextState.checkingDownload.line(device: device))
             announcement = line
         case .failed(let code, _) where code != ModelSetupPresentation.removeFailedCode:
-            line = said(TextState.downloadFailed.line(device: device))
+            // Beside other downloads it has to say which one.
+            line = language.map { String(localized: "\($0) download failed · Try again") }
+                ?? said(TextState.downloadFailed.line(device: device))
             announcement = line
             isFailed = true
         case .ready where wasArriving, .preparing where wasArriving:
