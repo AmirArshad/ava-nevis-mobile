@@ -47,7 +47,7 @@ struct AllModelsScreen: View {
         let state = model.assets.states[entry.asset]
         let status = ChoiceStatus(state: state, isPartly: model.assets.partly.contains(entry.asset), isChosen: !users.isEmpty)
         return NavigationLink {
-            SpeechAssetScreen(asset: entry.asset, languages: users.isEmpty ? entry.languages : users, note: note(users))
+            SpeechAssetScreen(asset: entry.asset, languages: users.isEmpty ? entry.languages : users, note: note(users), showsModelName: true)
         } label: {
             ModelRow(
                 name: entry.name, detail: AllModels.rowDetail(entry.engine, bytes: model.assets.bytes(of: entry.asset)),

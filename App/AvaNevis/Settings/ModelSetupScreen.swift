@@ -21,9 +21,10 @@ struct SetupPage<Content: View>: View {
 /// The cards for every state of a downloadable model.
 struct DownloadSetup: View {
     @State private var model: ModelSetupModel
-    /// For a model whose own name and purpose list more languages than were chosen.
+    /// The model's name, where its own list of languages is longer than what was chosen.
     private let title: String?
-    private let summary: String?
+    /// The languages it is for here. Empty: the chosen ones that use it.
+    private let languages: [String]
     /// Called when a download the user agreed to starts. Not when there turns out to
     /// be no room for it.
     private let onAgree: () -> Void
@@ -31,10 +32,10 @@ struct DownloadSetup: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var confirming: ModelSetupPresentation.Action?
 
-    init(model: ModelSetupModel, title: String? = nil, summary: String? = nil, onAgree: @escaping () -> Void = {}) {
+    init(model: ModelSetupModel, title: String? = nil, languages: [String] = [], onAgree: @escaping () -> Void = {}) {
         _model = State(initialValue: model)
         self.title = title
-        self.summary = summary
+        self.languages = languages
         self.onAgree = onAgree
     }
 
@@ -80,29 +81,29 @@ struct DownloadSetup: View {
         }
     }
 
+    /// For the question before something is deleted.
     private var name: String {
         if model.findsSpeakers { return SpeakerModels.name(model.model) }
         if model.writesSummaries { return SummaryModels.name(.downloaded(model.model)) }
         return title ?? model.facts?.name ?? "Parakeet v3"
     }
 
-    private var purpose: String? {
-        let base = model.writesSummaries ? String(localized: "Makes summaries on this \(model.deviceName).") : summary ?? model.facts?.purpose
-        guard let about = ModelChoices.about(model.model) else { return base }
-        return [base, about].compactMap(\.self).joined(separator: "\n")
-    }
+    private var heading: String { model.heading(languages: languages) }
 
     private func stateCard(_ presentation: ModelSetupPresentation) -> some View {
-        InfoCard(
-            title: presentation.title ?? name,
-            purpose: (presentation.title == nil ? purpose : presentation.notes.first) ?? ""
+        let purpose = [model.purpose(languages: languages), ModelChoices.about(model.model)].compactMap(\.self)
+        return InfoCard(
+            title: presentation.title ?? heading,
+            purpose: (presentation.title == nil ? purpose.joined(separator: "\n") : presentation.notes.first) ?? ""
         ) {
             if let row = presentation.row { ProgressRow(state: row, justFinished: model.justFinished) }
             if let problem = presentation.problem { StatusLine(text: problem, tone: .error) }
             ForEach(presentation.title == nil ? presentation.notes : Array(presentation.notes.dropFirst()), id: \.self) {
                 Text($0).font(.footnote.monospacedDigit()).foregroundStyle(AvaTheme.secondary)
             }
-            if presentation.showsMobileData, !presentation.showsFacts { mobileDataToggle }
+            if presentation.showsMobileData, !presentation.showsFacts {
+                MobileDataChoice(isOn: mobileData, bytes: model.facts?.downloadBytes)
+            }
             ForEach(presentation.actions.filter { !$0.startsDownload && !$0.isMaintenance }, id: \.self) { action in
                 Button(action.title) { tapped(action) }.contentButton(.secondary, maxWidth: .infinity)
             }
@@ -118,53 +119,35 @@ struct DownloadSetup: View {
 
     @ViewBuilder private func consentCard(_ presentation: ModelSetupPresentation) -> some View {
         if let facts = model.facts, let action = presentation.actions.first(where: \.startsDownload) {
-            ConsentCard(
-                model: descriptor(facts), buttonTitle: model.title(of: action),
-                isEnabled: model.gate == .allowed,
-                download: { run(action) }
-            ) {
-                DownloadFacts(facts: facts, details: model.details, freeBytes: model.freeBytes, deviceName: model.deviceName)
-                mobileDataToggle
-                gateMessage
+            MeteredReader { isMetered in
+                ConsentCard(
+                    model: descriptor(facts), heading: heading, buttonTitle: model.button(for: action, isMetered: isMetered),
+                    space: ConsentSpace(needed: model.details?.neededBytes, free: model.freeBytes),
+                    mobileData: mobileData, block: DownloadBlock(model.gate),
+                    checkAgain: { Task { await model.refresh() } }, download: { run(action) }
+                ) {
+                    // A limit of this model is never behind the fold.
+                    if let about = ModelChoices.about(model.model) {
+                        Text(about).font(.footnote).foregroundStyle(AvaTheme.secondary)
+                    }
+                }
             }
         } else {
             StatusLine(text: String(localized: "Download details are missing, so it can’t start."), tone: .warning)
         }
     }
 
-    @ViewBuilder private var gateMessage: some View {
-        switch model.gate {
-        case .allowed:
-            EmptyView()
-        case .factsMissing:
-            StatusLine(text: String(localized: "Download details are missing, so it can’t start."), tone: .warning)
-        case .notEnoughStorage(let needed, let free):
-            StatusLine(
-                text: String(localized: "Not enough storage. \(ModelSetupPresentation.bytes(needed - free)) more needed."),
-                tone: .warning
-            )
-            Button("Check storage again") { Task { await model.refresh() } }.contentButton(.secondary, maxWidth: .infinity)
-        }
-    }
-
-    @ViewBuilder private var mobileDataToggle: some View {
-        VStack(alignment: .leading, spacing: AvaTheme.small) {
-            Toggle("Use mobile data", isOn: Binding {
-                preferences.allowCellularModelDownloads
-            } set: { allowed in
-                Task { await model.setMobileData(allowed) }
-            })
-            .tint(AvaTheme.deep)
-            if let bytes = model.facts?.downloadBytes {
-                Text("The whole download is \(ModelSetupPresentation.bytes(bytes)). When off, it waits for Wi-Fi.")
-                    .font(.footnote).foregroundStyle(AvaTheme.secondary)
-            }
+    private var mobileData: Binding<Bool> {
+        Binding {
+            preferences.allowCellularModelDownloads
+        } set: { allowed in
+            Task { await model.setMobileData(allowed) }
         }
     }
 
     private func descriptor(_ facts: ModelFacts) -> ModelDescriptor {
         ModelDescriptor(
-            id: model.model, name: name, purpose: purpose ?? facts.purpose, kind: .pinnedDownload,
+            id: model.model, name: facts.name, purpose: model.purpose(languages: languages), kind: .pinnedDownload,
             downloadSize: facts.downloadBytes, source: facts.source,
             revision: facts.revision, license: facts.license, attribution: facts.attribution
         )
@@ -192,39 +175,6 @@ struct DownloadSetup: View {
         let model = model
         let onAgree = onAgree
         Task { await model.perform(action, willDownload: onAgree) }
-    }
-}
-
-/// The rest of what must be known before a download.
-private struct DownloadFacts: View {
-    let facts: ModelFacts
-    let details: ModelProgressDetails?
-    let freeBytes: Int64?
-    let deviceName: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: AvaTheme.gap) {
-            // They belong to the source, which stands right above.
-            fact("Revision", facts.revision)
-            // The revision of a mirror would stand here, below the one it copies.
-            fact("Licence", facts.license)
-            if let bytes = facts.downloadBytes {
-                fact("Exact size", ModelSetupPresentation.exactBytes(bytes))
-            }
-            if let details { fact("Free space needed", ModelSetupPresentation.bytes(details.neededBytes)) }
-            fact("Free space available", freeBytes.map(ModelSetupPresentation.bytes) ?? String(localized: "Not reported by the system"))
-            Text("Stays on this \(deviceName) and is used only here.")
-        }
-        .font(.subheadline.monospacedDigit())
-        .foregroundStyle(AvaTheme.secondary)
-    }
-
-    private func fact(_ label: LocalizedStringKey, _ value: String) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack { Text(label); Spacer(); Text(value).foregroundStyle(AvaTheme.ink) }
-            VStack(alignment: .leading, spacing: 0) { Text(label); Text(value).foregroundStyle(AvaTheme.ink) }
-        }
-        .accessibilityElement(children: .combine)
     }
 }
 

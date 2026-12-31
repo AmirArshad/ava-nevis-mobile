@@ -9,6 +9,8 @@ struct SpeechAssetScreen: View {
     var languages: [String] = []
     /// What else must be read here: what uses the model, or what agreeing also does.
     var note: String?
+    /// For the places where an engine is chosen.
+    var showsModelName = false
     /// Called when a download the user agreed to starts.
     var onAgree: () -> Void = {}
     @Environment(AppServices.self) private var services
@@ -31,21 +33,16 @@ struct SpeechAssetScreen: View {
                 if let note { noteLine(note) }
                 DownloadSetup(
                     model: ModelSetupModel(model: model, services: services, dependencies: dependencies, preferences: preferences),
-                    title: asset == .parakeet ? nil : name, summary: summary, onAgree: onAgree
+                    title: asset == .parakeet ? nil : name, languages: languages, onAgree: onAgree
                 )
             }
-            .navigationTitle(name)
+            // Where an engine is chosen the page says which one it is.
+            .navigationTitle(showsModelName ? name : String(localized: "Transcription"))
             .navigationBarTitleDisplayMode(.inline)
         }
     }
 
     private func noteLine(_ note: String) -> some View { StatusLine(text: note) }
-
-    private var summary: String? {
-        guard asset != .parakeet, !languages.isEmpty else { return nil }
-        let names = languages.map(LanguageNames.name).formatted(.list(type: .and))
-        return String(localized: "Transcribes \(names) on this \(SettingsDependencies.deviceName).")
-    }
 }
 
 /// The way to the set-up of what a recording waits for.
