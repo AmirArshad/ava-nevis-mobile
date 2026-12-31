@@ -59,6 +59,9 @@ final class RecordingStartRequests {
         self.access = access
     }
 
+    /// Between the wish to record and the answer of the Record screen, which may show a sheet.
+    var isUnderWay: Bool { ready != nil || starting != nil }
+
     /// The request that may be carried out now. Read in a view body, it follows the
     /// lock and the start of the app.
     var ready: Request? {

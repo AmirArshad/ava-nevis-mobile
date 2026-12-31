@@ -139,14 +139,25 @@ struct RecoverySheet: View {
 }
 
 private struct RecoveryOffer: ViewModifier {
-    let isAllowed: Bool
+    let isWanted: Bool
+    @Environment(AppServices.self) private var services: AppServices?
+    @Environment(RecordingStartRequests.self) private var startRequests: RecordingStartRequests?
+    /// `nil` until the recorder has said it: a shortcut can start a recording at launch.
+    @State private var phase: RecorderPhase?
     /// Absent in previews that keep no audio.
     @Environment(NeedsAttentionModel.self) private var attention: NeedsAttentionModel?
     @State private var hasLooked = false
     @State private var offered: RecoveryModel?
 
+    /// Never over a recording, or over the start of one.
+    private var isAllowed: Bool { isWanted && phase == .idle && startRequests?.isUnderWay != true }
+
     func body(content: Content) -> some View {
         content
+            .task {
+                guard let services else { return phase = .idle }
+                for await status in await services.recorder.statusStream() where status.phase != phase { phase = status.phase }
+            }
             .task(id: isAllowed) {
                 guard isAllowed, !hasLooked, let attention else { return }
                 hasLooked = true
@@ -156,7 +167,11 @@ private struct RecoveryOffer: ViewModifier {
                 guard !Task.isCancelled else { return hasLooked = false }
                 if !model.items.isEmpty { offered = model }
             }
-            .onChange(of: isAllowed) { if !isAllowed { offered = nil } }
+            .onChange(of: isAllowed) {
+                guard !isAllowed, offered != nil else { return }
+                offered = nil
+                hasLooked = false
+            }
             .sheet(item: $offered) { RecoverySheet(model: $0) }
     }
 }
@@ -165,9 +180,9 @@ extension View {
     /// Offers recovery once per launch, when an earlier recording was never saved.
     /// Attach at the root.
     ///
-    /// - Parameter isAllowed: pass `false` while another launch sheet is up; the
-    ///   offer comes when it turns `true`.
-    func recoveryOffer(when isAllowed: Bool = true) -> some View {
-        modifier(RecoveryOffer(isAllowed: isAllowed))
+    /// - Parameter isWanted: pass `false` while another launch sheet is up; the
+    ///   offer comes when it turns `true`. It also waits for the end of a recording.
+    func recoveryOffer(when isWanted: Bool = true) -> some View {
+        modifier(RecoveryOffer(isWanted: isWanted))
     }
 }

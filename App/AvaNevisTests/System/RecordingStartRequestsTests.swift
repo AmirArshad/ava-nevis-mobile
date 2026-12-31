@@ -148,8 +148,10 @@ import Testing
         #expect(await becomesTrue { requests.pending != nil })
         #expect(await actions().requestStart(audioOnly: false) == .alreadyStarting)
 
+        #expect(requests.isUnderWay)
         let request = requests.take()
         #expect(request?.audioOnly == true)
+        #expect(requests.isUnderWay, "until the Record screen has answered")
         // Taken, but the recorder has not begun yet.
         #expect(await actions().requestStart(audioOnly: false) == .alreadyStarting)
         await recorder.send(RecorderStatus(phase: .recording, sessionID: CaptureSessionID(), audioArriving: true))
