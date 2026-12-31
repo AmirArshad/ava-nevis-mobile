@@ -46,7 +46,6 @@ struct ImportDisplay: Equatable {
         var text: String
         var tone: StatusLine.Tone
         var symbol: String?
-        var leadsToSettings = false
     }
 
     struct Start: Equatable {
@@ -130,6 +129,8 @@ struct ImportDisplay: Equatable {
 enum ImportResult: Equatable {
     struct Saved: Equatable {
         var recording: ImportedRecording
+        /// What it asked for when it was saved, or was given since.
+        var request: TranscriptionRequest?
         /// `nil` while it is being found out.
         var transcription: TranscriptionOutcome?
     }
@@ -142,13 +143,13 @@ enum ImportResult: Equatable {
 }
 
 extension RecordNoticeContent {
-    init(_ result: ImportResult, device: String, canOpenHistory: Bool) {
+    init(_ result: ImportResult, text: TextState? = nil, device: String, canOpenHistory: Bool) {
         switch result {
         case .saved(let saved):
             self = .saved(
                 title: ImportWording.saved,
                 caution: saved.recording.isSilent ? (line: ImportWording.silent, detail: ImportWording.silent) : nil,
-                outcome: saved.transcription, device: device, canOpenHistory: canOpenHistory
+                outcome: saved.transcription, text: text, device: device, canOpenHistory: canOpenHistory
             )
         case .refused(let sentence):
             self = .card(.error, title: ImportWording.refused, detail: sentence, actions: [.dismiss])

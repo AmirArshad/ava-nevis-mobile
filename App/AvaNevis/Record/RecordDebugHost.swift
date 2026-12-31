@@ -76,6 +76,9 @@ struct RecordDebugHost: View {
                 .environment(stage.preferences)
                 .onOpenRecording { _ in tab = 1 }
                 .environment(stage.attention)
+                .environment(stage.textSetup)
+                .environment(stage.dependencies)
+                .task { await stage.textSetup.follow() }
             } else {
                 ProgressView()
             }
@@ -100,6 +103,9 @@ struct RecordDebugStage {
     let preferences: AppPreferences
     let model: RecordModel
     let attention: NeedsAttentionModel
+    let textSetup: TextSetup
+    /// For the consent sheet.
+    let dependencies = SettingsScript().dependencies
 
     static let system = RecordEnvironment(
         microphonePermission: { .granted },
@@ -141,7 +147,7 @@ struct RecordDebugStage {
                 refuses: state == .savednotqueued,
                 isReady: state.job == nil && state != .persian && state != .weak
             ),
-            models: NoModels(),
+            models: NoModels(isReady: state != .persian && state != .savedwaiting),
             audioDecoder: AudioFileDecoder(), directories: directories
         )
         let suite = "RecordPreview"
@@ -153,7 +159,8 @@ struct RecordDebugStage {
         let attention = NeedsAttentionModel(services: services)
         attention.follow()
         return RecordDebugStage(
-            recorder: recorder, services: services, preferences: preferences, model: model, attention: attention
+            recorder: recorder, services: services, preferences: preferences, model: model, attention: attention,
+            textSetup: TextSetup(services: services, preferences: preferences, speech: nil)
         )
     }
 
@@ -241,9 +248,17 @@ private struct NoTranscription: TranscriptionService {
 }
 
 private struct NoModels: ModelSetupService {
+    /// Otherwise the pages offer the download.
+    var isReady = true
     func models() async -> [ModelDescriptor] { [] }
-    func state(of model: ModelID) async -> ModelSetupState { .notInstalled }
-    func stateStream(of model: ModelID) async -> AsyncStream<ModelSetupState> { AsyncStream { $0.finish() } }
+    func state(of model: ModelID) async -> ModelSetupState { isReady ? .ready : .notInstalled }
+    func stateStream(of model: ModelID) async -> AsyncStream<ModelSetupState> {
+        let state = await state(of: model)
+        return AsyncStream {
+            $0.yield(state)
+            $0.finish()
+        }
+    }
     func install(_ model: ModelID) async throws(ModelSetupError) {}
     func cancel(_ model: ModelID) async {}
     func remove(_ model: ModelID) async throws(ModelSetupError) {}

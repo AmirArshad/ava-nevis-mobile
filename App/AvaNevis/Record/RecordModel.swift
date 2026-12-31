@@ -7,6 +7,8 @@ enum RecordNotice: Equatable {
         var id: RecordingID
         var duration: TimeInterval
         var endReason: CaptureEndReason
+        /// What it asked for when it was saved, or was given since.
+        var request: TranscriptionRequest?
         /// `nil` while it is being found out.
         var transcription: TranscriptionOutcome?
     }
@@ -33,8 +35,8 @@ enum RecordNotice: Equatable {
 @MainActor
 @Observable
 final class RecordModel {
-    /// The steps before the microphone opens, one sheet.
-    enum StartStep: Equatable { case reminder, microphone, denied }
+    /// What stands before the microphone on a sheet. The system asks for the permission by itself.
+    enum StartStep: Equatable { case reminder, denied }
 
     private enum Request { case starting, stopping, discarding }
 
@@ -59,6 +61,8 @@ final class RecordModel {
     private(set) var idleStorage: StorageEstimate?
     private(set) var plan: AfterStopPlan
     private(set) var microphoneIsDenied = false
+    /// Looked at only while the question about backups is open.
+    private(set) var hasNoRecordings = false
     private(set) var canAskForNotifications = false
     /// Chosen for the next recording.
     private var chosenTag: String?
@@ -172,6 +176,10 @@ final class RecordModel {
         }
     }
 
+    var showsBackupNote: Bool {
+        BackupNote.isShown(questionSettled: preferences.backupQuestionSettled, hasNoRecordings: hasNoRecordings)
+    }
+
     var inputName: String? {
         shownStatus.phase == .idle || shownStatus.phase == .starting
             ? (shownStatus.input ?? expectedInput)?.name
@@ -270,6 +278,7 @@ final class RecordModel {
         expectedInput = system.expectedInput()
         idleStorage = await system.storage(services.directories)
         await refreshPlan()
+        if !preferences.backupQuestionSettled { hasNoRecordings = await BackupNote.isEmpty(services.library) }
     }
 
     /// Call when the choices in `AppPreferences` change.
@@ -480,11 +489,11 @@ final class RecordModel {
 
     // MARK: - Start
 
-    /// Reminder (once), then the microphone permission, then the recorder.
+    /// Reminder (once), then the system's question about the microphone, then the recorder.
     /// - Parameter audioOnly: set by a start that came from Siri, a shortcut, the
     ///   Action Button or Control Center. `nil` means the user's own setting.
     func startTapped(audioOnly: Bool? = nil) async {
-        guard request == nil, startStep == nil, status.phase == .idle else { return }
+        guard request == nil, startStep == nil, !isAskingForMicrophone, status.phase == .idle else { return }
         audioOnlyOverride = audioOnly
         notice = nil
         if preferences.recordingReminderSeen {
@@ -500,13 +509,13 @@ final class RecordModel {
     func startFromOutside(audioOnly: Bool?) async -> Bool {
         subscribe()
         receive(await recorder.status())
-        guard request == nil, startStep == nil, status.phase == .idle else { return false }
+        guard request == nil, startStep == nil, !isAskingForMicrophone, status.phase == .idle else { return false }
         await startTapped(audioOnly: audioOnly)
         return true
     }
 
     func acceptReminder() async {
-        guard startStep == .reminder else { return }
+        guard startStep == .reminder, !isAskingForMicrophone else { return }
         preferences.recordingReminderSeen = true
         await checkMicrophone()
     }
@@ -514,7 +523,7 @@ final class RecordModel {
     private func checkMicrophone() async {
         switch system.microphonePermission() {
         case .undetermined:
-            startStep = .microphone
+            await askForMicrophone()
         case .denied:
             microphoneIsDenied = true
             startStep = .denied
@@ -524,15 +533,15 @@ final class RecordModel {
         }
     }
 
-    /// The user read why and pressed Continue. Only now the system asks.
-    func askForMicrophone() async {
-        guard startStep == .microphone, !isAskingForMicrophone else { return }
+    private func askForMicrophone() async {
+        // The reminder stays behind the system's question, so that nothing flashes by.
+        let step = startStep
         isAskingForMicrophone = true
         let isGranted = await system.requestMicrophone()
         isAskingForMicrophone = false
         microphoneIsDenied = !isGranted
         // The user closed the sheet meanwhile: they do not want to record now.
-        guard startStep == .microphone else { return }
+        guard startStep == step else { return }
         if isGranted {
             startStep = nil
             await start()
@@ -734,10 +743,36 @@ final class RecordModel {
         // A language chosen while it was being saved goes first, so the old one is never asked.
         if let session = lastSession.sessionID { await lateLanguages[session]?.value }
         let id = recording.recordingID
+        let request = (try? await services.library.recording(id))?.transcriptionRequest ?? options?.transcription
+        setRequest(request, for: id)
         let origin: WorkOrigin = recording.endReason == .stopped ? .person : .automatic
         let watch = await handoff.follow(id, options: options, origin: origin) { [weak self] in self?.setOutcome($0, for: id) }
         // The notice can be gone by now.
         if isShowing(id) { jobWatch = watch } else { watch?.cancel() }
+    }
+
+    /// The language of the saved recording, chosen from its notice.
+    /// - Returns: what it asks for now. `nil`: nothing was changed.
+    func chooseSavedLanguage(_ code: String, of id: RecordingID) async -> TranscriptionRequest? {
+        guard let request = preferences.request(for: .language(code)) else { return nil }
+        do {
+            guard try await services.transcription.change(id, to: request) else { return nil }
+        } catch {
+            tell(.init(title: String(localized: "The language was not changed"), detail: HistoryText.message(for: error)))
+            return nil
+        }
+        guard isShowing(id) else { return nil }
+        setRequest(request, for: id)
+        jobWatch?.cancel()
+        let watch = await handoff.follow(id, options: nil, origin: .person) { [weak self] in self?.setOutcome($0, for: id) }
+        if isShowing(id) { jobWatch = watch } else { watch?.cancel() }
+        return request
+    }
+
+    private func setRequest(_ request: TranscriptionRequest?, for id: RecordingID) {
+        guard case .saved(var saved) = notice, saved.id == id else { return }
+        saved.request = request
+        notice = .saved(saved)
     }
 
     private func setOutcome(_ outcome: TranscriptionOutcome, for id: RecordingID) {

@@ -69,6 +69,18 @@ import Testing
         }
     }
 
+    @Test func aNewDownloadLeavesRoomForThoseUnderWay() {
+        func rest(_ state: ModelSetupState?, copied: Bool = false) -> Int64 {
+            PinnedModelStore.stillToCome(state, total: 100, staged: 40, isCopied: copied)
+        }
+        #expect(rest(.downloading(receivedBytes: 70, totalBytes: 100, fraction: 0.7)) == 30)
+        #expect(rest(.downloading(receivedBytes: 70, totalBytes: 100, fraction: 0.7), copied: true) == 130)
+        #expect(rest(.waiting(.waitingForWiFi)) == 60)
+        #expect(rest(.verifying, copied: true) == 100)
+        // Nobody agreed, or its room is taken already.
+        #expect(rest(nil) == 0 && rest(.ready, copied: true) == 0 && rest(.failed(code: "x", message: "")) == 0)
+    }
+
     @Test func sizesNearTheLimitDoNotOverflow() {
         let transfer = Transfer(partial: temporaryFile(), offset: 0, size: .max, onProgress: { _ in })
         transfer.position = .max - 1

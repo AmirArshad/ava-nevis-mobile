@@ -13,6 +13,26 @@ enum ShareStatus: Equatable, Sendable {
     case failed(ShareFailure)
 }
 
+/// What the sheet says once the file is kept. A notification leads to the file, or the
+/// person has to open AvaNevis themselves and is told how.
+struct ShareKeptText: Equatable {
+    let heading: String
+    /// Only where the person has to find the file themselves.
+    let name: String?
+    let next: String
+
+    init(title: String, hasBanner: Bool) {
+        heading = hasBanner ? String(localized: "Ready to import") : String(localized: "File copied")
+        name = hasBanner ? nil : title
+        next = hasBanner
+            ? String(localized: "Tap the notification to finish importing.")
+            : String(localized: "Open AvaNevis and tap Import to save it in Library.")
+    }
+
+    /// For VoiceOver, all of it at once.
+    var spoken: String { ["\(heading).", name.map { "\($0)." }, next].compactMap(\.self).joined(separator: " ") }
+}
+
 enum ShareFailure: Error, Equatable, Sendable {
     /// `needed` is what must be free, when it is known.
     case notEnoughSpace(needed: Int64?)

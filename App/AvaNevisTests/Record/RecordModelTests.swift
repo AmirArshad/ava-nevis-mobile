@@ -19,12 +19,7 @@ import os
 
         await bench.model.acceptReminder()
         #expect(bench.preferences.recordingReminderSeen)
-        #expect(bench.model.startStep == .microphone)
-        #expect(bench.permission.asked == 0, "the system asks only after the explanation")
-        #expect(await bench.recorder.calls.isEmpty)
-
-        await bench.model.askForMicrophone()
-        #expect(bench.permission.asked == 1)
+        #expect(bench.permission.asked == 1, "Continue is followed by the system's question, with no page between")
         #expect(bench.model.startStep == nil)
         #expect(await bench.recorder.calls == ["start"])
         #expect(bench.model.display.controls == .session)
@@ -57,10 +52,19 @@ import os
         await bench.follow()
         bench.permission.answer = false
         await bench.model.startTapped()
-        await bench.model.askForMicrophone()
-        #expect(bench.model.startStep == .denied)
+        #expect(bench.permission.asked == 1)
+        #expect(bench.model.startStep == .denied, "also when the refusal comes just now")
         #expect(bench.model.display.line.text == "Microphone access is off")
         #expect(await bench.recorder.calls.isEmpty)
+    }
+
+    @Test func afterTheReminderRecordAsksTheSystemAtOnce() async {
+        let bench = RecordBench(permission: .undetermined)
+        await bench.follow()
+        await bench.model.startTapped()
+        #expect(bench.permission.asked == 1)
+        #expect(bench.model.startStep == nil)
+        #expect(await bench.recorder.calls == ["start"])
     }
 
     @Test func aDeniedMicrophoneIsNotAskedForAgain() async {
@@ -182,6 +186,23 @@ import os
 }
 
 @MainActor
+@Suite struct RecordBackupNoteTests {
+    @Test func theLineStandsOnlyWhileTheQuestionIsOpenAndNothingIsSaved() {
+        #expect(BackupNote.isShown(questionSettled: false, hasNoRecordings: true))
+        #expect(!BackupNote.isShown(questionSettled: true, hasNoRecordings: true))
+        #expect(!BackupNote.isShown(questionSettled: false, hasNoRecordings: false))
+    }
+
+    @Test func aNewPersonReadsItBeforeTheFirstRecording() async {
+        let bench = RecordBench()
+        await bench.follow()
+        #expect(bench.model.showsBackupNote)
+        bench.preferences.backupQuestionSettled = true
+        #expect(!bench.model.showsBackupNote)
+    }
+}
+
+@MainActor
 @Suite struct RecordSessionTests {
     @Test func stopSavesThenQueuesOnce() async {
         let bench = await RecordBench.recording(engine: .parakeetV3)
@@ -196,6 +217,15 @@ import os
         #expect(await eventually {
             bench.saved?.transcription == .queued(engine: "Parakeet v3", state: .running(fraction: 0.2))
         })
+    }
+
+    @Test func aLanguageChosenFromTheNoticeGoesToTheSavedRecording() async {
+        let bench = await RecordBench.recording()
+        await bench.model.stop()
+        #expect(bench.saved?.request == nil)
+        let request = await bench.model.chooseSavedLanguage("en", of: RecordingID("20261225_120000"))
+        #expect(request?.language == "en")
+        #expect(bench.saved?.request == request)
     }
 
     @Test func withoutAnEngineNothingIsQueued() async {

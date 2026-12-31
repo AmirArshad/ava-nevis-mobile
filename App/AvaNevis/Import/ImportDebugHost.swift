@@ -22,7 +22,7 @@ struct ImportDebugHost: View {
         // Files shared from other apps.
         case waitingone, waitingmany, waitingrecording, waitingunreadable, waitingremovefailed, waitingsaved, waitingnolibrary, confirmwaiting
         // Share sheet states.
-        case sharecopying, sharecopyingunknown, sharewaiting, sharefailed
+        case sharecopying, sharecopyingunknown, sharewaiting, sharewaitingquiet, sharefailed
         case live
     }
 
@@ -46,7 +46,7 @@ struct ImportDebugHost: View {
         } else {
             TabView(selection: $tab) {
                 Tab("Record", systemImage: "mic", value: 0) { Text(verbatim: "Debug host") }
-                Tab("Import", systemImage: "tray.and.arrow.down", value: 1) { ImportScreen(openSettings: { tab = 3 }) }
+                Tab("Import", systemImage: "tray.and.arrow.down", value: 1) { ImportScreen() }
                     .badge(stage.waitingBadgeCount)
                 Tab("Library", systemImage: AppTab.librarySymbol, value: 2) { Text(verbatim: "Debug host") }
                 Tab("Settings", systemImage: "gearshape", value: 3) { SettingsScreen() }
@@ -57,6 +57,8 @@ struct ImportDebugHost: View {
             .environment(stage.script.dependencies)
             .environment(stage.model)
             .environment(stage.waiting)
+            .environment(stage.textSetup)
+            .task { await stage.textSetup.follow() }
             .onOpenRecording { _ in tab = 2 }
             .task { await stage.play(state) }
         }
@@ -67,6 +69,7 @@ struct ImportDebugHost: View {
         case .sharecopying: .copying(fraction: 0.42)
         case .sharecopyingunknown: .copying(fraction: nil)
         case .sharewaiting: .waiting(title: "Planning call.m4a", hasBanner: true)
+        case .sharewaitingquiet: .waiting(title: "Planning call.m4a", hasBanner: false)
         case .sharefailed: .failed(.notEnoughSpace(needed: 1_260_000_000))
         default: nil
         }
@@ -80,6 +83,7 @@ struct ImportDebugStage {
     let model: ImportModel
     let shelf: ScriptedShelf
     let waiting: WaitingFilesModel
+    let textSetup: TextSetup
 
     var waitingBadgeCount: Int {
         WaitingFilesDisplay(
@@ -115,6 +119,7 @@ struct ImportDebugStage {
             system.fetch = { _ in if state == .icloud { try await Task.sleep(for: .seconds(86_400)) } }
         }
         model = ImportModel(importer: importer, services: script.services, preferences: script.preferences, system: system)
+        textSetup = TextSetup(services: script.services, preferences: script.preferences, speech: nil)
         shelf = ScriptedShelf(
             Self.waitingFiles(for: state),
             isReadable: true,
@@ -210,7 +215,7 @@ struct ImportDebugStage {
         switch state {
         case .idle, .needssetup, .noengine, .recording, .unfinished, .live,
              .waitingone, .waitingmany, .waitingrecording, .waitingsaved, .waitingnolibrary,
-             .sharecopying, .sharecopyingunknown, .sharewaiting, .sharefailed:
+             .sharecopying, .sharecopyingunknown, .sharewaiting, .sharewaitingquiet, .sharefailed:
             return
         case .waitingunreadable:
             await shelf.set(isReadable: false)

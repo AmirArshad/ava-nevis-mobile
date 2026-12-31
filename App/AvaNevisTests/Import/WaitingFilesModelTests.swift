@@ -283,7 +283,6 @@ import Testing
             }
             bench.model.openStraight(file)
             #expect(await eventually { bench.model.recordingToOpen != nil })
-            #expect(bench.model.hasSavedSharedFile)
             #expect(await bench.importer.ids == [file.id])
             #expect(bench.model.takeRecordingToOpen() == ScriptedImporter.sampleRecording.recordingID)
             #expect(bench.model.takeRecordingToOpen() == nil)

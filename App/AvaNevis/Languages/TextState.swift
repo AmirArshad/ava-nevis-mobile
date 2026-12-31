@@ -45,12 +45,30 @@ enum TextState: Hashable {
         case .waiting(.needsModelSetup): self = download ?? .waiting(.checkingModel)
         case .waiting(.appNotActive): self = .waiting(wait ?? .leftApp)
         case .waiting(.queued), .waiting(.deviceBusy):
-            // The queue looks at the files only when the job's turn comes.
-            if case .needsModel? = wait { self = download ?? .waiting(.checkingModel) } else { self = .waiting(wait ?? .turn) }
+            // The queue looks at the files only when the job's turn comes. Files that are
+            // missing hold it back before anything else does.
+            if let download { self = download }
+            else if case .needsModel? = wait { self = .waiting(.checkingModel) }
+            else { self = .waiting(wait ?? .turn) }
         case .preparing: self = .preparing
         case .running(let fraction): self = .transcribing(fraction)
         case .completed: self = .ready
         case .failed: self = .failed
+        }
+    }
+
+    /// For a recording that was just saved. `nil`: it was not queued, and why is kept
+    /// nowhere else, so the notice says that itself.
+    /// - Parameters:
+    ///   - download: what the files for its language are doing. `nil`: they can be used.
+    ///   - before: what stands in the way of queueing it at all.
+    init?(outcome: TranscriptionOutcome, wait: WorkWait?, download: TextState?, before: TextState?) {
+        switch outcome {
+        case .audioOnly: self = .audioOnly
+        case .noEngine: self = before ?? .notStarted
+        case .queued(_, let job): self.init(job: job, wait: wait, download: download)
+        case .noSpeech: self = .noSpeech
+        case .notQueued: return nil
         }
     }
 

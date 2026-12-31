@@ -16,13 +16,13 @@ final class ImportModel {
     /// Engine and language for the chosen file, or as in Settings before there is one.
     private(set) var choice: ImportChoice
     private(set) var plan: AfterStopPlan?
+    /// Looked at only while the question about backups is open.
+    private var hasNoRecordings = false
     private var latest: ImportResult?
     private var unfinished: [String] = []
     /// Why a file that arrived was not taken. What runs meanwhile goes on.
     private var refusal: String?
 
-    /// The last recording saved came from another app's share button.
-    private(set) var hasSavedSharedFile = false
     /// Saved after a tap on the notification: one window opens it. Claimed once via
     /// `takeRecordingToOpen()`.
     private(set) var recordingToOpen: RecordingID?
@@ -75,6 +75,10 @@ final class ImportModel {
     }
 
     // MARK: - What is shown
+
+    var showsBackupNote: Bool {
+        BackupNote.isShown(questionSettled: preferences.backupQuestionSettled, hasNoRecordings: hasNoRecordings)
+    }
 
     var display: ImportDisplay { ImportDisplay(state, plan: plan, audioOnly: choice.audioOnly, device: device) }
 
@@ -135,6 +139,7 @@ final class ImportModel {
     func refresh() async {
         await replan()
         await lookAgain()
+        if !preferences.backupQuestionSettled { hasNoRecordings = await BackupNote.isEmpty(services.library) }
     }
 
     /// Call when the choice for the file changes. The file is not looked at again.
@@ -256,7 +261,6 @@ final class ImportModel {
     ) {
         abandon()
         latest = nil
-        hasSavedSharedFile = false
         recordingToOpen = nil
         refusal = nil
         unfinished = []
@@ -332,8 +336,7 @@ final class ImportModel {
                 // On its own: a Cancel that came too late must not keep the copy.
                 if isShared, let onSavedSharedFile { await Task { await onSavedSharedFile() }.value }
                 let opens = importID == straightThrough
-                await end(.saved(.init(recording: recording)))
-                hasSavedSharedFile = isShared && isShowing(recording.recordingID)
+                await end(.saved(.init(recording: recording, request: options.transcription)))
                 await handOver(recording.recordingID, options: options)
                 // Not over what the person has begun since.
                 if opens, isShowing(recording.recordingID), !state.recorderIsBusy { recordingToOpen = recording.recordingID }
@@ -387,6 +390,7 @@ final class ImportModel {
         let file = file
         self.file = nil
         reset()
+        if case .saved = result { hasNoRecordings = false }
         latest = result
         if let result { speak(result) }
         await letGo(file)
@@ -419,6 +423,19 @@ final class ImportModel {
             file.inbox = nil
             await importer.removeInbox(inbox)
         }
+    }
+
+    /// The language of the saved recording, chosen from its notice.
+    /// - Returns: what it asks for now. `nil`: nothing was changed.
+    func chooseSavedLanguage(_ code: String, of id: RecordingID) async -> TranscriptionRequest? {
+        guard let request = preferences.request(for: .language(code)) else { return nil }
+        guard (try? await services.transcription.change(id, to: request)) == true,
+              case .saved(var saved) = latest, saved.recording.recordingID == id else { return nil }
+        saved.request = request
+        latest = .saved(saved)
+        jobWatch?.cancel()
+        await handOver(id, options: RecordingOptions(transcription: request))
+        return request
     }
 
     private func handOver(_ id: RecordingID, options: RecordingOptions) async {

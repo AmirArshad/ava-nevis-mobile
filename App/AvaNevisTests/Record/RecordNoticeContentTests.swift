@@ -7,11 +7,12 @@ import Testing
     private static let id = RecordingID("20261225_120000")
 
     private func content(
-        _ reason: CaptureEndReason = .stopped, _ outcome: TranscriptionOutcome? = nil, canOpenHistory: Bool = true
+        _ reason: CaptureEndReason = .stopped, _ outcome: TranscriptionOutcome? = nil, text: TextState? = nil,
+        canOpenHistory: Bool = true
     ) -> RecordNoticeContent {
         RecordNoticeContent(
             .saved(.init(id: Self.id, duration: 65, endReason: reason, transcription: outcome)),
-            device: "iPhone", canOpenHistory: canOpenHistory
+            text: text, device: "iPhone", canOpenHistory: canOpenHistory
         )
     }
 
@@ -21,49 +22,34 @@ import Testing
 
     struct Saved: Sendable, CustomTestStringConvertible {
         var outcome: TranscriptionOutcome?
+        var text: TextState?
         var line: String?
         /// Only for what went wrong.
         var symbol: String?
-        var tone: StatusLine.Tone
+        var tone: StatusLine.Tone = .neutral
         /// After the title.
         var spoken: String
         var testDescription: String { line ?? "not known yet" }
     }
 
     static let states: [Saved] = [
-        .init(outcome: nil, line: nil, tone: .neutral, spoken: ""),
-        .init(outcome: job(.waiting(.queued)), line: "Waiting to transcribe", tone: .neutral,
-              spoken: " Waiting to transcribe on this iPhone with Parakeet v3."),
-        .init(outcome: job(.waiting(.deviceBusy)), line: "Waiting to transcribe", tone: .neutral,
-              spoken: " Waiting to transcribe on this iPhone with Parakeet v3."),
-        .init(outcome: job(.waiting(.needsModelSetup)), line: "Set up Parakeet v3 to transcribe",
-              tone: .neutral, spoken: " Waiting for a download."),
-        .init(outcome: job(.waiting(.appNotActive)), line: "Transcription paused", tone: .neutral,
-              spoken: " Transcription paused. Continues while AvaNevis is open."),
-        .init(outcome: job(.preparing), line: "Transcribing…", tone: .neutral,
-              spoken: " Transcribing on this iPhone with Parakeet v3."),
-        .init(outcome: job(.running(fraction: 0.4)), line: "Transcribing…", tone: .neutral,
-              spoken: " Transcribing on this iPhone with Parakeet v3."),
-        .init(outcome: job(.completed), line: "Transcript ready", tone: .neutral,
-              spoken: " Transcribed on this iPhone with Parakeet v3."),
-        .init(outcome: .noSpeech, line: "No speech transcribed", tone: .neutral,
-              spoken: " No speech transcribed."),
-        .init(outcome: .audioOnly, line: "Audio only", tone: .neutral,
-              spoken: " Audio only, not transcribed."),
-        .init(outcome: .noEngine, line: "Not transcribed yet", tone: .neutral,
-              spoken: " Not transcribed yet."),
-        .init(outcome: job(.failed(code: "E", message: "No room.")), line: "Transcription failed",
-              symbol: "exclamationmark.triangle", tone: .warning, spoken: " Transcription failed. No room."),
-        .init(outcome: job(.failed(code: "E", message: nil)), line: "Transcription failed",
-              symbol: "exclamationmark.triangle", tone: .warning, spoken: " Transcription failed."),
-        .init(outcome: .notQueued("The microphone file is damaged."),
+        .init(outcome: nil, text: nil, line: nil, spoken: ""),
+        .init(outcome: job(.waiting(.queued)), text: .waiting(.turn), line: "Waiting for other work", spoken: " Waiting for other work."),
+        .init(outcome: job(.running(fraction: 0.4)), text: .transcribing(0.4), line: "Transcribing · 40%", spoken: " Transcribing · 40%."),
+        .init(outcome: job(.completed), text: .ready, line: "Transcript ready", spoken: " Transcript ready."),
+        .init(outcome: .noSpeech, text: .noSpeech, line: "No speech found.", spoken: " No speech found."),
+        .init(outcome: .audioOnly, text: .audioOnly, line: "Audio only", spoken: " Audio only."),
+        .init(outcome: .noEngine, text: .notStarted, line: "Not transcribed yet", spoken: " Not transcribed yet."),
+        .init(outcome: job(.failed(code: "E", message: "No room.")), text: .failed, line: "Couldn’t transcribe",
+              symbol: "exclamationmark.triangle", tone: .warning, spoken: " Couldn’t transcribe. No room."),
+        .init(outcome: .notQueued("The microphone file is damaged."), text: nil,
               line: "Not transcribed. The microphone file is damaged.", symbol: "exclamationmark.triangle",
               tone: .warning, spoken: " Not transcribed. The microphone file is damaged."),
     ]
 
     @Test(arguments: states)
     func aSavedRecordingIsOneRowAndOnlyAProblemHasASymbol(state: Saved) {
-        let shown = content(.stopped, state.outcome)
+        let shown = content(.stopped, state.outcome, text: state.text)
         #expect(shown.place == .row)
         #expect(shown.title == "Recording saved")
         #expect(shown.line == state.line)
@@ -83,7 +69,7 @@ import Testing
     func anEarlyEndIsACautionThatSaysWhy(reason: CaptureEndReason, short: String) throws {
         let why = try #require(RecordWording.endedEarly(reason, device: "iPhone"))
         for state in Self.states {
-            let shown = content(reason, state.outcome)
+            let shown = content(reason, state.outcome, text: state.text)
             #expect(shown.place == .row)
             #expect(shown.title == "Ended early, saved")
             #expect(shown.symbol == "exclamationmark.triangle")
@@ -92,14 +78,26 @@ import Testing
             // Aloud: the reason in full, and what became of the transcription.
             #expect(shown.spoken == "Ended early, saved. \(why)\(state.spoken)")
             #expect(shown.actions == [.openInHistory, .dismiss])
-            // Why nothing was queued is kept nowhere else, so it stays on screen.
-            if case .notQueued = state.outcome {
+            // Why nothing was queued, or that it failed, stays on screen.
+            if state.tone == .warning {
                 let notQueued = try #require(state.line)
                 #expect(shown.line == "\(short)\n\(notQueued)")
             } else {
                 #expect(shown.line == short)
             }
         }
+    }
+
+    @Test func aRowThatWaitsForThePersonLeadsToTheSetUp() {
+        let waiting = Self.job(.waiting(.needsModelSetup))
+        for text in [TextState.setUp(language: "en", bytes: 632_169_729, isUpdate: false), .chooseLanguage, .downloadFailed] {
+            #expect(content(.stopped, waiting, text: text).actions == [.setUp, .dismiss])
+            // The reason of an early end keeps its place, and the way on stands below it.
+            let early = content(.inputLost, waiting, text: text)
+            #expect(early.line == "The microphone was lost\n\(text.line(device: "iPhone"))")
+            #expect(early.actions == [.setUp, .dismiss])
+        }
+        #expect(content(.stopped, waiting, text: .downloading(language: "en", fraction: 0.3)).actions == [.openInHistory, .dismiss])
     }
 
     @Test func withoutAHistoryToOpenOnlyDismissIsLeft() {
