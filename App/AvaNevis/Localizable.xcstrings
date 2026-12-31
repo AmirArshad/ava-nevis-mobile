@@ -1,6 +1,9 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Its audio can’t be checked right now. Look under Needs attention in Library." : {
+
+    },
     "“%@” has no complete audio file" : {
 
     },
@@ -2586,7 +2589,7 @@
     "Privacy" : {
 
     },
-    "Privacy Policy" : {
+    "Privacy policy" : {
 
     },
     "Private storage, not in Files: %@" : {

@@ -339,14 +339,17 @@ final class RecordModel {
         case .endedEarlyUnsaved(let id, let reason, let technical):
             guard request != .stopping else { return }
             let why = RecordWording.endedEarly(reason, device: device) ?? ""
-            let isKept = await recorder.recoverableCaptures().contains { $0.id == id }
+            let audio = await recorder.unsavedAudio(of: id)
+            let detail = switch audio {
+            case .recoverable: String(localized: "\(why) The audio so far is on this \(device) and can be recovered.")
+            case .notChecked: why + " " + RecordWording.audioNotChecked
+            case .none: String(localized: "\(why) No recoverable audio was found.")
+            }
             pulse(.warning)
             show(.init(
                 title: String(localized: "Recording ended early and was not saved"),
-                detail: isKept
-                    ? String(localized: "\(why) The audio so far is on this \(device) and can be recovered.")
-                    : String(localized: "\(why) No recoverable audio was found."),
-                remedy: isKept ? .recovery : .none,
+                detail: detail,
+                remedy: audio == .recoverable ? .recovery : .none,
                 technical: technical
             ))
         }

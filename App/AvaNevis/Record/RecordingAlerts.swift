@@ -31,9 +31,17 @@ struct RecordingNotifier: Sendable {
         center.removeDeliveredNotifications(withIdentifiers: [identifier])
     })
 
+    private static func left(_ audio: UnsavedAudio, device: String) -> String {
+        switch audio {
+        case .recoverable: String(localized: "The audio so far is on this \(device). Open AvaNevis to recover it.")
+        case .notChecked: RecordWording.audioNotChecked
+        case .none: String(localized: "No recoverable audio was found.")
+        }
+    }
+
     /// Never names the recording: a notification is on the lock screen for everybody.
     /// `nil` when there is nothing to say.
-    static func alert(for event: RecorderEvent, isRecoverable: Bool, device: String) -> Alert? {
+    static func alert(for event: RecorderEvent, audio: UnsavedAudio, device: String) -> Alert? {
         switch event {
         case .interrupted:
             Alert(
@@ -57,12 +65,26 @@ struct RecordingNotifier: Sendable {
                 title: String(localized: "Recording ended early and was not saved"),
                 body: [
                     RecordWording.endedEarly(reason, device: device),
-                    isRecoverable
-                        ? String(localized: "The audio so far is on this \(device). Open AvaNevis to recover it.")
-                        : String(localized: "No recoverable audio was found."),
+                    left(audio, device: device),
                 ].compactMap { $0 }.joined(separator: " ")
             )
         }
+    }
+}
+
+/// What is left of a recording that could not be saved.
+enum UnsavedAudio {
+    case recoverable
+    /// It is there, and the storage or the library cannot say more right now.
+    case notChecked
+    case none
+}
+
+extension Recorder {
+    func unsavedAudio(of id: CaptureSessionID) async -> UnsavedAudio {
+        guard let capture = await keptCaptures().captures.first(where: { $0.id == id }) else { return .none }
+        if capture.canRecover { return .recoverable }
+        return capture.condition == .noAudioFound ? .none : .notChecked
     }
 }
 
@@ -108,11 +130,11 @@ final class RecordingAlerts {
         // About an earlier recording, not the one that may be interrupted now.
         if case .discarded = event { return }
         let mustNotify = !isAppActive()
-        var isRecoverable = false
+        var audio = UnsavedAudio.none
         if case .endedEarlyUnsaved(let id, _, _) = event {
-            isRecoverable = await services.recorder.recoverableCaptures().contains { $0.id == id }
+            audio = await services.recorder.unsavedAudio(of: id)
         }
-        if mustNotify, let alert = RecordingNotifier.alert(for: event, isRecoverable: isRecoverable, device: RecordWording.device) {
+        if mustNotify, let alert = RecordingNotifier.alert(for: event, audio: audio, device: RecordWording.device) {
             saysInterrupted = event == .interrupted
             await notifier.post(alert)
         } else if saysInterrupted, event != .interrupted {

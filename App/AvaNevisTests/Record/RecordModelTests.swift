@@ -487,6 +487,23 @@ import os
         #expect(await eventually { bench.problem?.remedy == .recovery })
     }
 
+    /// What could not be looked at is not gone.
+    @Test(arguments: [KeptCapture.Condition.libraryUnavailable, .unreadable, .noAudioFound])
+    func anEarlyEndThatCannotBeCheckedIsNotCalledEmpty(_ condition: KeptCapture.Condition) async {
+        let bench = await RecordBench.recording()
+        let id = CaptureSessionID()
+        await bench.recorder.leave([KeptCapture(id: id, condition: condition, location: "x")])
+        bench.recorder.events.send(.endedEarlyUnsaved(id, .storageFull))
+        #expect(await eventually { bench.problem != nil })
+        #expect(bench.problem?.detail.contains("No recoverable audio") == (condition == .noAudioFound))
+        #expect(bench.problem?.remedy == RecordNotice.Problem.Remedy.none)
+
+        let sent = Mailbox()
+        let alerts = RecordingAlerts(services: bench.services, notifier: RecordingNotifier { await sent.add($0) }, isAppActive: { false })
+        await alerts.handle(.endedEarlyUnsaved(id, .storageFull))
+        #expect(await sent.alerts.first?.body.contains("No recoverable audio") == (condition == .noAudioFound))
+    }
+
     @Test(arguments: [true, false])
     func notificationsComeOnlyWhileTheAppIsNotActive(_ isActive: Bool) async {
         let sent = Mailbox()

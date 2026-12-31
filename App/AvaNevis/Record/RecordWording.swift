@@ -7,6 +7,11 @@ import UIKit
 /// The rule behind them: never soften a state in which audio is not recorded or
 /// not saved, and never claim more than the recorder has reported.
 enum RecordWording {
+    /// A recording was not saved, and what is left of it cannot be looked at now. Never "no audio".
+    static var audioNotChecked: String {
+        String(localized: "Its audio can’t be checked right now. Look under Needs attention in Library.")
+    }
+
     @MainActor static var device: String { SettingsDependencies.deviceName }
 
     // MARK: Time

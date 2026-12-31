@@ -413,7 +413,7 @@ private struct SettingsForm: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Version")
             .accessibilityValue(AppVersion.text)
-            webPage("Privacy Policy", WebPages.privacy)
+            webPage("Privacy policy", WebPages.privacy)
             webPage("Support", WebPages.support)
             NavigationLink("Licences and credits") { LicencesScreen() }
         } header: { Text("About").foregroundStyle(AvaTheme.secondary) }
