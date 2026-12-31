@@ -165,3 +165,37 @@ private func setupModel(
         #expect(await details.progressReads == reads + 1)
     }
 }
+
+@Suite @MainActor struct DownloadTapTests {
+    @Test func aDownloadTapDoesNotAskWhetherTheModelMayBeRemoved() async {
+        let script = SettingsScript()
+        let model = setupModel(ModelCatalogue.summaryGemma, script)
+        var asked = 0
+        model.isAppleAvailable = { asked += 1; return true }
+        await model.load()
+        #expect(asked == 1)
+        await model.perform(.download)
+        #expect(asked == 1)
+        #expect(await script.models.installCalls == 1)
+    }
+
+    @Test func theFreeSpaceIsStillReadAtTheTap() async {
+        let script = SettingsScript()
+        let model = setupModel(ModelCatalogue.summaryGemma, script)
+        await model.load()
+        #expect(model.gate == .allowed)
+        await script.storage.setFree(1)
+        await model.perform(.download)
+        #expect(model.freeBytes == 1)
+        #expect(await script.models.installCalls == 0)
+    }
+
+    @Test func aPairAsksOnceForItsOwnFiles() async {
+        let script = SettingsScript(models: ScriptedModelStore(separate: [:]))
+        let model = setupModel(nemotron, script)
+        await model.load()
+        let before = await script.models.stateReads.count { $0 == nemotron }
+        await model.refresh()
+        #expect(await script.models.stateReads.count { $0 == nemotron } == before + 1)
+    }
+}

@@ -533,7 +533,9 @@ final class ModelSetupModel {
     }
 
     /// Reads the facts again, for example after the user made room.
-    func refresh() async {
+    /// - Parameter asksRemoval: `false` where only a download is about to start, which does
+    ///   not use the answer.
+    func refresh(asksRemoval: Bool = true) async {
         await reading.ask {
             var facts = await detailsProvider.facts(for: model, deviceName: deviceName)
             let ownBytes = facts?.downloadBytes
@@ -541,20 +543,23 @@ final class ModelSetupModel {
             if let dependency {
                 let other = await setup.state(of: dependency)
                 if !other.isUsable {
+                    let ownIsThere = await setup.state(of: model).isUsable
                     facts = Self.sum(
                         facts, await detailsProvider.facts(for: dependency, deviceName: deviceName),
-                        ownIsThere: await setup.state(of: model).isUsable
+                        ownIsThere: ownIsThere
                     )
                     details = Self.sum(
                         details, await detailsProvider.progressDetails(of: dependency),
-                        ownIsThere: await setup.state(of: model).isUsable
+                        ownIsThere: ownIsThere
                     )
                 }
             }
             let free = isRow ? nil : await storage.freeBytes()
-            return (facts, ownBytes, details, free, isRow ? ModelRemoval() : await removalNow())
-        } use: {
-            (facts, ownBytes, details, freeBytes, removal) = $0
+            let found: ModelRemoval? = if isRow { ModelRemoval() } else if asksRemoval { await removalNow() } else { nil }
+            return (facts, ownBytes, details, free, found)
+        } use: { (answer: (ModelFacts?, Int64?, ModelProgressDetails?, Int64?, ModelRemoval?)) in
+            (facts, ownBytes, details, freeBytes) = (answer.0, answer.1, answer.2, answer.3)
+            if let found = answer.4 { removal = found }
             hasLoaded = true
         }
     }
@@ -628,7 +633,7 @@ final class ModelSetupModel {
             if let started, !isCancelled(since: started) { return }
             started = cancels
             defer { if started == cancels { started = nil } }
-            await refresh()
+            await refresh(asksRemoval: false)
             guard gate == .allowed, !isCancelled(since: cancels) else { return }
             willDownload()
             if chooses { want(model) }

@@ -81,8 +81,11 @@ actor ScriptedModelStore: ModelSetupService, ModelSetupDetailsProviding {
     func setChecksInstalled(_ checks: Bool) { checksInstalled = checks }
     func isCheckingInstalled(_ model: ModelID) -> Bool { checksInstalled }
     func models() -> [ModelDescriptor] { (try? ModelCatalogue.bundled())?.models.map(\.descriptor) ?? [] }
+    /// Every time the state of a model was asked for.
+    private(set) var stateReads: [ModelID] = []
     func state(of model: ModelID) -> ModelSetupState {
-        isShared(model) ? current : separate?[model] ?? .notInstalled
+        stateReads.append(model)
+        return isShared(model) ? current : separate?[model] ?? .notInstalled
     }
     func stateStream(of model: ModelID) -> AsyncStream<ModelSetupState> { broadcaster(of: model).stream(initial: state(of: model)) }
     func install(_ model: ModelID) async throws(ModelSetupError) {
