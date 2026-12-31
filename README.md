@@ -1,14 +1,16 @@
 # AvaNevis for iPhone
 
-The home of AvaNevis on iPhone.
+AvaNevis records with the microphone, or takes an audio or video file, and turns it into text on your iPhone. It can find out who speaks when, and write a summary. All of that happens on the device. It is a native SwiftUI app for iOS 26 or later.
 
-Version 1.0 is being prepared for the App Store and is not released yet. It is for iPhone only and has no sync. The iPad layout stays in the code (`TARGETED_DEVICE_FAMILY` in `App/Config/Shared.xcconfig`); until it is released, an iPad runs the iPhone app in a window. AvaNevis is a native SwiftUI app for iOS 26 or later that records with the microphone or imports an audio or video file, keeps the recording safe on the device, transcribes it on the device, shows it back, can find out who speaks when, and can summarise it with the system's on-device model or a downloaded one. The desktop app, `AmirArshad/ava-nevis`, is the reference product.
+**Status:** version 1.0 is being prepared for the App Store and is not released yet. It is for iPhone only. Not in 1.0: an iPad layout (the code is here, but switched off with `TARGETED_DEVICE_FAMILY` in `App/Config/Shared.xcconfig`; an iPad runs the iPhone app in a window), sync with the desktop app, and questions about a recording.
+
+More: [avanevis.com](https://avanevis.com), [privacy policy](https://avanevis.com/privacy.html), and the [desktop app](https://github.com/AmirArshad/ava-nevis) for Windows, macOS and Linux, which is the reference product.
 
 ## Product rules
 
 The same as the desktop app's.
 
-- Recording and transcription happen on the device.
+- Recording, transcription, speakers and summaries happen on the device.
 - No cloud processing, no telemetry, no analytics, no crash reporting and no background uploads.
 - No hidden downloads. Setting up a model is an explicit step that shows its size first. A download you started goes on when you leave the app, over Wi-Fi only unless you allow cellular data, and stops when you cancel it or close the app in the app switcher. Models come from Hugging Face. Idle, the app opens no network connection.
 - Summaries are started by the user, never automatically.
@@ -61,15 +63,15 @@ scripts/test.sh host    # package tests on the Mac only (fast)
 scripts/test.sh changed # only what your changes since the upstream branch can affect
 ```
 
-`changed` does not replace the full run before a phase or release ends. The package tests keep their files on a RAM disk, which is removed afterwards (`AVANEVIS_TEST_DISK=0` switches it off, and so does `AVANEVIS_PERF`). After a push nothing differs from the upstream branch: use `scripts/test.sh changed <commit>` with the commit from before your work. `build.sh` removes the app of the last build first, and builds for the processor of this Mac only; a simulator build is never shipped.
+`changed` does not replace the full run before a phase or release ends. The tests need the simulator `iPhone 18 Pro Max`; name another one with `AVANEVIS_SIMULATOR`. The package tests keep their files on a RAM disk, which is removed afterwards (`AVANEVIS_TEST_DISK=0` switches it off, and so does `AVANEVIS_PERF`). After a push nothing differs from the upstream branch: use `scripts/test.sh changed <commit>` with the commit from before your work. `build.sh` removes the app of the last build first, and builds for the processor of this Mac only; a simulator build is never shipped.
 
 The scripts use the full Xcode even when `xcode-select` points elsewhere, and they never ask the keychain for credentials, so they can run unattended.
 
-### Run on an iPhone or iPad
+### Run on an iPhone
 
 Set up once:
 
-1. Copy `App/Config/Local.xcconfig.example` to `App/Config/Local.xcconfig` and set your developer team. That file is never committed.
+1. Copy `App/Config/Local.xcconfig.example` to `App/Config/Local.xcconfig`. Set your developer team, and an app identifier and app group of your own: the ones in this repository belong to the released app, and Apple gives each to one team only. That file is never committed. The app asks Apple for more memory and for work in the background (`App/Config/AvaNevis.entitlements`); whether a free account may sign that was not tried.
 2. Connect the device by cable, unlock it and tap Trust.
 3. Turn on Developer Mode in Settings > Privacy & Security, and restart the device when asked.
 
@@ -88,30 +90,25 @@ If no device is reachable, the script opens the Release build in the simulator i
 
 You need the device connected to install a new build, read its logs or profile it. You do not need it to write code, build for the simulator or run the tests, and the installed app works without the Mac.
 
-There is no hosted continuous integration while the repository is private.
-
 ## What the tests do and do not show
 
 Tests run on a Mac and in the simulator. They cover logic: saving and recovering a capture at every step, the library's file formats, downloads against a local test server, the transcription queue.
 
-They prove nothing about real audio, models, memory, heat or background behaviour. Those claims need a real iPhone or iPad. On an iPhone, sharing a file into the app, transcribing it, making a summary and finding speakers have worked. How well speakers are told apart, long recordings, calls, memory, heat and battery have not been tested there yet.
+They prove nothing about real audio, models, memory, heat or background behaviour. Those claims need a real iPhone.
+
+Worked on a real iPhone, in test builds before 1.0: recording and getting a recording back after the app was closed by force, import from Photos and from other apps, transcription (also of more than an hour, and after leaving the app on iOS 27), Persian, both speaker models, summaries with Apple's model and with a downloaded one, and a large download while the app was away.
+
+Not tried on one yet: a locked recording of more than 30 minutes, a phone call during a recording, a Bluetooth microphone, and battery use.
 
 ## Roadmap
 
-For the first release in the App Store:
+Built, for the first release in the App Store:
 
-- Import an audio or video file, from Files, Photos or another app's share button, and transcribe it on the device. Of a video, only the sound is kept. Built.
-- Summaries made on the device with Apple's built-in model, started by the user. Built; long recordings are still to be tested on a real iPhone.
-- Finding speakers on the device, after its own model is set up. Built; a second pass that puts short turns right is still to be tested on a real iPhone.
-- Better speaker detection: two models to choose from, each with a short reason. Built and tried on a real iPhone.
-- Downloadable summary models beside Apple's, chosen by the user and run on the device. Built, for iPhones with enough memory; still to be tested on a real iPhone.
-- Recording tags. Built.
-- Persian and about 40 more languages, and the language picks the engine: you choose the languages you speak, and can change the model of each. Built; Persian was tried on a real iPhone.
-- Quiet speech is evened out for transcription, in memory only; the recording stays as it is. Built; still to be tested on a real iPhone.
-- A summary format for each kind of recording, as on the desktop: it follows the tag, or you pick one. Built; still to be tested on a real iPhone.
-- Downloads, transcription and summaries that go on after you leave the app, where the device allows it, with one list of what is running and waiting. Built; work after leaving needs iOS 27, can be switched off, and has run on a locked iPhone in a trial only, not yet from the list itself.
-- Light or dark, or as the system. Built.
-- A simpler first start that ends with your first transcript. Built.
+- Import of an audio or video file from Files, Photos or another app's share button. Of a video, only the sound is kept.
+- Transcription in about 50 languages. You choose the languages you speak, the app picks the engine, and you can change the model of each. Quiet speech is evened out in memory; the recording stays as it is.
+- Finding speakers, with two models to choose from.
+- Summaries with Apple's on-device model, or with a downloaded one on iPhones with enough memory. The format follows the recording's tag, or you pick one.
+- One list of what is running and waiting. Downloads go on after you leave the app; transcription and summaries do so with iOS 27, where the device allows it, and that can be switched off.
 
 Later:
 
@@ -119,8 +116,12 @@ Later:
 - Private sync with the desktop app, off until it is turned on.
 - iPad, with its own layout, after tests on a real one.
 - Questions about a recording, answered on the device with checked citations. No date; the desktop app has it.
-- A stats page, also on the desktop: recordings, transcripts, summaries and chats, by model and by device, counted from the library itself.
+- A stats page, counted from the library itself.
+
+## Taking part
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). For a security or privacy problem, see [SECURITY.md](SECURITY.md) and do not open a public issue.
 
 ## Licence and credits
 
-The project is MIT-licensed (see [LICENSE](LICENSE)) like the desktop app. Third-party code and models keep their own licences; the app shows them on its notices screen.
+The project is MIT-licensed (see [LICENSE](LICENSE)), like the desktop app. Third-party code, fonts and models keep their own licences: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The app shows them under Licences and credits in Settings.

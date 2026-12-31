@@ -150,9 +150,12 @@ if [ -n "$results" ]; then
     udid="$(find_device)"
     [ -n "$udid" ] || { echo "device: no paired iPhone or iPad is reachable" >&2; exit 1; }
     mkdir -p "$results"
+    # As in Xcode: an identifier in Local.xcconfig counts instead of the shared one.
+    identifier="$(cat "$REPO_ROOT/App/Config/Shared.xcconfig" "$REPO_ROOT/App/Config/Local.xcconfig" 2>/dev/null \
+        | sed -n 's/^AVANEVIS_BUNDLE_ID = //p' | tail -1)"
     # Reads only, and only this folder. Works while the app is open.
     xcrun devicectl device copy from --device "$udid" --domain-type appDataContainer \
-        --domain-identifier "$(sed -n 's/^AVANEVIS_BUNDLE_ID = //p' "$REPO_ROOT/App/Config/Shared.xcconfig")" \
+        --domain-identifier "$identifier" \
         --source "Documents/Background trial" --destination "$results"
     exit
 fi

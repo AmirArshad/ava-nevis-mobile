@@ -8,7 +8,7 @@ Each colour is defined once here and used by name. No hex value is written in a 
 
 - **Dark** values are the desktop app's tokens (its foundation stylesheet). Dark is the designed theme.
 - **Light** values ("Any" appearance) are the palette "Cool mist", which the owner chose: cool grey surfaces under the same blacks and purples. The desktop app has no light theme.
-- **The floor of the light values:** every text, status, speaker and accent colour has on every surface at least the contrast of the light values before Cool mist (commit 05b77f5), and so has everything blended from them. Each keeps its hue and is only as much darker as that needs. `ColourContrastTests` holds the floor of the colours.
+- **The floor of the light values:** every text, status, speaker and accent colour has on every surface at least the contrast of the light values before Cool mist (commit d1c986a), and so has everything blended from them. Each keeps its hue and is only as much darker as that needs. `ColourContrastTests` holds the floor of the colours.
 - **Increased contrast** variants exist for both appearances. Light variants are placeholders: they were not redrawn for Cool mist, and still have the earlier, warmer surfaces. Verify on hardware. Dark tertiary text is for large type on Background or Surface1 only. Use secondary for small metadata. Use recording red for symbols on raised surfaces.
 
 ## Roles made from these colours

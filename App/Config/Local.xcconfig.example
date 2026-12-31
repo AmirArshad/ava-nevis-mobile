@@ -1,3 +1,8 @@
 // Copy to Local.xcconfig (ignored by git) and set your Apple developer team.
 // Needed only to run on a real device; the simulator builds without it.
 DEVELOPMENT_TEAM = YOURTEAMID
+
+// The identifiers in Shared.xcconfig belong to the released app, and Apple gives each
+// to one team only. With a team of your own, take the slashes away and use your own:
+// AVANEVIS_BUNDLE_ID = com.example.avanevis
+// AVANEVIS_APP_GROUP = group.com.example.avanevis
