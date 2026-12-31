@@ -131,7 +131,10 @@ private struct SummariesPage: View {
         SetupFrame(.summaries, title: String(localized: "Summaries"), isOptional: true, action: content.flatMap(action)) {
             VStack(alignment: .leading, spacing: AvaTheme.gap) {
                 Text("Make a summary on this \(device) whenever you choose.").foregroundStyle(AvaTheme.secondary)
-                if flow != nil { TransferRow(SetupTransfers.items(preferences, on: .summaries)) }
+                if flow != nil {
+                    TransferRow(SetupTransfers.items(preferences, on: .summaries))
+                    if let id = preferences.tryOutRecording { TryOutLinkRow(id: id).id(id) }
+                }
             }
             if let content { choices(content) } else { ProgressView("Checking what is installed").frame(maxWidth: .infinity) }
         }

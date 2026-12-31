@@ -129,7 +129,8 @@ struct SetupFrame<Content: View, Controls: View>: View {
     }
 
     @ViewBuilder private var footer: some View {
-        if !isLocked {
+        // Its room stays while a recording is open, so that Stop comes where Record was.
+        if !isLocked || !isLarge {
             VStack(spacing: AvaTheme.gap) {
                 if let action {
                     main(action, .primary)
@@ -142,6 +143,9 @@ struct SetupFrame<Content: View, Controls: View>: View {
                         .contentButton(.quietest, maxWidth: .infinity)
                 }
             }
+            .opacity(isLocked ? 0 : 1)
+            .disabled(isLocked)
+            .accessibilityHidden(isLocked)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { footerHeight = $0 }
         }
     }

@@ -5,7 +5,7 @@ import SwiftUI
 
 /// Shows one page of the first setup in one state. Launch with `-SetupPreview <state>`. The
 /// states without a page of their own are of the page they begin with; `alone…` are the pages as
-/// Settings opens them.
+/// Settings opens them. Those of the try-out are in `TryOutDebugHost`.
 struct SetupDebugHost: View {
     enum State: String, CaseIterable {
         /// The phone's languages, one with more mistakes, and one that nobody takes.
@@ -53,7 +53,7 @@ struct SetupDebugHost: View {
             } else if isFinished {
                 Text(verbatim: "Finished")
             } else {
-                SetupScreen { isFinished = true }
+                SetupScreen { _ in isFinished = true }
             }
         }
         .environment(script.preferences)
