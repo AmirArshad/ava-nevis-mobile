@@ -33,6 +33,8 @@ struct SettingsDebugHost: View {
         case summaryconsent, summarydownload, summarychosen
         case speech, speechlanguage, speechprogress, speechready
         case firstlaunch, firstbackup, firstchoice
+        /// The compact row of downloads: one running, one waiting, one failed, several, the system's.
+        case transferrow, transferwaiting, transferfailed, transfers, transferspeech
         case lock, lockrecording
         /// Unlocks once, with a sheet open. Leave for 15 seconds and return.
         case lockreturn
@@ -182,6 +184,23 @@ struct SettingsDebugHost: View {
         case .update: return SettingsScript(models: ScriptedModelStore(.updateRequired))
         case .updatepartial: return SettingsScript(models: ScriptedModelStore(.updateRequired, staged: received))
         case .speech, .speechlanguage: return SettingsScript()
+        case .transferrow:
+            return SettingsScript(models: ScriptedModelStore(
+                .downloading(receivedBytes: received, totalBytes: total, fraction: Double(received) / Double(total))
+            ))
+        case .transferwaiting: return SettingsScript(models: ScriptedModelStore(.waiting(.waitingForWiFi)))
+        case .transferfailed:
+            return SettingsScript(models: ScriptedModelStore(
+                .failed(code: "MODEL_DOWNLOAD_FAILED", message: "The download stopped: the source could not be reached."),
+                staged: received
+            ))
+        case .transfers:
+            return SettingsScript(models: ScriptedModelStore(separate: [
+                ModelCatalogue.parakeetV3: .downloading(receivedBytes: received, totalBytes: total, fraction: 0.3),
+                ModelCatalogue.speakers: .waiting(.waitingForWiFi),
+            ]))
+        case .transferspeech:
+            return SettingsScript(speech: ScriptedSpeech(.downloading(receivedBytes: 0, totalBytes: nil, fraction: 0.42)))
         case .speechprogress:
             return SettingsScript(speech: ScriptedSpeech(.downloading(receivedBytes: 0, totalBytes: nil, fraction: 0.42)))
         case .speechready: return SettingsScript(speech: ScriptedSpeech(.ready))
