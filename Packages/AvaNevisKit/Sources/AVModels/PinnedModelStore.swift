@@ -203,7 +203,7 @@ public actor PinnedModelStore: ModelSetupService {
         return ModelSetupDetails(
             stagedBytes: staged,
             totalBytes: pinned.totalSizeBytes,
-            neededBytes: neededBytes(for: pinned, staged: staged),
+            neededBytes: Self.sum(neededBytes(for: pinned, staged: staged), promisedToOthers(than: model)),
             installedRevision: (current ?? older)?.receipt.revision,
             updateAvailable: older != nil
         )
@@ -1016,6 +1016,31 @@ public actor PinnedModelStore: ModelSetupService {
             let (result, overflow) = sum.addingReportingOverflow(bytes)
             return overflow ? .max : result
         }
+    }
+
+    /// What other downloads that were agreed to will still take. Only for the question before a new one:
+    /// a download that is going on is measured by itself, or two could stop each other.
+    private func promisedToOthers(than model: ModelID) -> Int64 {
+        catalogue.models.filter { $0.id != model }.reduce(0) { sum, other in
+            Self.sum(sum, Self.stillToCome(
+                board.live(other.id), total: other.totalSizeBytes, staged: files.stagedBytes(other), isCopied: other.isCopiedAtLoad
+            ))
+        }
+    }
+
+    static func stillToCome(_ state: ModelSetupState?, total: Int64, staged: Int64, isCopied: Bool) -> Int64 {
+        let copy = isCopied ? total : 0
+        return switch state {
+        case .downloading(let received, _, _): sum(max(0, total - received), copy)
+        case .waiting: sum(max(0, total - staged), copy)
+        case .verifying, .preparing: copy
+        default: 0
+        }
+    }
+
+    private static func sum(_ one: Int64, _ other: Int64) -> Int64 {
+        let (result, overflow) = one.addingReportingOverflow(other)
+        return overflow ? .max : result
     }
 
     /// `nil` when the system does not say. The download then goes ahead, and a
