@@ -206,6 +206,9 @@ extension RecognizedFile {
             if !size.isMultiple(of: 2), try file.read(1, at: offset) == [0] { offset += 1 }
         }
         guard description.count == 32 else { return false }
+        // Opus has no flags, so they must be zero. With others and a damaged description of the
+        // stream the system does not fail but ends the app (macOS 26).
+        if description[8..<12].elementsEqual(Array("opus".utf8)), bigEndian(description[12..<16]) != 0 { return true }
         let (hasSizes, hasFrames) = (bigEndian(description[16..<20]) == 0, bigEndian(description[20..<24]) == 0)
         // Packets that differ need a table, and it can stand after the audio.
         guard let table else { return hasSizes || hasFrames }

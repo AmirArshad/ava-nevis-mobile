@@ -208,6 +208,19 @@ private final class Listener: @unchecked Sendable {
         #expect(try isCutShort([UInt8](repeating: 0xFF, count: 30) + [0x7F], count: 1) == true)
     }
 
+    /// The system's reader can end the whole app on such a file, so this test never reads it.
+    @Test func anOpusCAFWithFlagsIsNeverRead() throws {
+        for (type, isRefused) in [(kAudioFormatOpus, true), (kAudioFormatMPEG4AAC, false)] {
+            let file = app.picked("a.caf")
+            try Made.write([Made.tone(seconds: 1)], as: type, to: file)
+            #expect(try RecognizedFile(FileBytes(file))?.isCutShort == false)
+            var data = try Data(contentsOf: file)
+            // The flags end 16 bytes into the description, which begins at byte 20.
+            data[35] = 2
+            #expect(try RecognizedFile(FileBytes(app.pick(data, as: "flags.caf")))?.isCutShort == isRefused)
+        }
+    }
+
     /// Some programs write a zero after a chunk of an odd size, which the specification does not
     /// know. The system reads such a file.
     @Test func aCAFWithAZeroAfterAnOddChunkIsNotCutShort() async throws {
