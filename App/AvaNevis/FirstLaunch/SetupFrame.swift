@@ -19,29 +19,6 @@ enum SetupFooter {
     }
 }
 
-/// Where the page goes when a consent comes up, so that its button is in view and the bar does
-/// not cut through the title. Pure, for the tests.
-enum SetupPlace: Equatable {
-    /// All of it is in view.
-    case stays
-    /// The end of the consent stands at the lower edge.
-    case end
-    /// The page begins below its title. `extra`: room it needs at its end for that.
-    case belowTitle(extra: CGFloat)
-
-    /// - Parameters:
-    ///   - title: the lower edge of the title, like `end` from the top of the content.
-    ///   - end: of the consent.
-    ///   - content: the height of everything that scrolls, without extra room.
-    ///   - page: the height in which it is seen.
-    init(title: CGFloat, end: CGFloat, content: CGFloat, page: CGFloat) {
-        let hidden = end - page
-        if hidden <= 0 { self = .stays } else if hidden >= title { self = .end } else {
-            self = .belowTitle(extra: max(0, title - (content - page)))
-        }
-    }
-}
-
 /// One step: a scrolling column, and at the bottom its one main button and the way past it. In
 /// the first setup with the count and "Skip setup"; opened from Settings, alone, with neither.
 struct SetupFrame<Content: View, Controls: View>: View {
@@ -61,11 +38,8 @@ struct SetupFrame<Content: View, Controls: View>: View {
     @AccessibilityFocusState private var isTitleFocused: Bool
     @State private var pageHeight: CGFloat = 0
     @State private var footerHeight: CGFloat = 0
-    /// Of all that stays at the lower edge.
-    @State private var lowerHeight: CGFloat = 0
-    @State private var contentHeight: CGFloat = 0
-    @State private var titleEnd: CGFloat = 0
     @State private var reveal = SetupReveal()
+    @State private var download = SetupDownload()
 
     /// - Parameters:
     ///   - action: `nil` where the page's own button is in its content.
@@ -100,43 +74,22 @@ struct SetupFrame<Content: View, Controls: View>: View {
                             }
                         }
                         heading
-                            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(SetupReveal.space)).maxY } action: { titleEnd = $0 }
-                            .overlay(alignment: .bottom) {
-                                Color.clear.frame(height: 1).alignmentGuide(.bottom) { $0[.top] }.id(SetupReveal.belowTitle)
-                            }
                     }
                     content
                     if footerScrolls { footer }
                 }
                 .frame(maxWidth: AvaTheme.columnWidth, alignment: .leading)
                 .padding()
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
-                .coordinateSpace(.named(SetupReveal.space))
-                .padding(.bottom, reveal.extra)
                 .frame(maxWidth: .infinity)
             }
             .scrollBounceBehavior(.basedOnSize)
             .environment(reveal)
+            .environment(download)
             .onChange(of: reveal.count) {
-                guard let model = reveal.model else { return }
-                // After the layout that has it.
-                Task {
-                    let place = SetupPlace(title: titleEnd, end: reveal.end, content: contentHeight, page: pageHeight - lowerHeight)
-                    if case .belowTitle(let extra) = place {
-                        reveal.extra = extra
-                        // Its room has to be there before the page can go so far.
-                        await Task.yield()
-                    } else {
-                        reveal.extra = 0
-                    }
-                    withAnimation(reduceMotion ? nil : .default) {
-                        switch place {
-                        case .stays: break
-                        case .end: proxy.scrollTo(model, anchor: .bottom)
-                        case .belowTitle: proxy.scrollTo(SetupReveal.belowTitle, anchor: .top)
-                        }
-                    }
-                }
+                // Otherwise its beginning and the button are in view already, and nothing moves.
+                guard isLarge, let model = reveal.model else { return }
+                // From its start: the size comes before the button. After the layout that has it.
+                Task { withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(model, anchor: .top) } }
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -147,7 +100,6 @@ struct SetupFrame<Content: View, Controls: View>: View {
                 }
             }
             .background(AvaTheme.background)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { lowerHeight = $0 }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pageHeight = $0 }
         .background(AvaTheme.background)
@@ -199,7 +151,7 @@ struct SetupFrame<Content: View, Controls: View>: View {
         // Its room stays while a recording is open, so that Stop comes where Record was.
         if !isLocked || !isLarge {
             VStack(spacing: AvaTheme.gap) {
-                if let action {
+                if let action = action ?? download.action {
                     main(action, .primary)
                 } else if flow == nil {
                     // The card above has the main button, or there is nothing left to do.
@@ -232,29 +184,36 @@ extension SetupFrame where Controls == EmptyView {
     }
 }
 
-/// Asks the page to bring the end of a `SetupConsent` into view.
+/// The button of the consent on a step. At the usual text sizes it stands at the page's lower
+/// edge, above "Skip this step", and the card keeps the facts.
+@MainActor
+@Observable
+final class SetupDownload {
+    private(set) var action: SetupAction?
+    @ObservationIgnored private var owner: UUID?
+
+    func offer(_ action: SetupAction, by card: UUID) { (self.action, owner) = (action, card) }
+
+    /// One card can come up before the one it replaces is gone.
+    func withdraw(by card: UUID) { if owner == card { (action, owner) = (nil, nil) } }
+}
+
+/// Asks the page to bring the start of a `SetupConsent` into view.
 @MainActor
 @Observable
 private final class SetupReveal {
-    nonisolated static let space = "setup"
-    nonisolated static let belowTitle = "belowTitle"
-
     private(set) var model: ModelID?
     private(set) var count = 0
-    /// The lower edge of the consent, from the top of the content.
-    var end: CGFloat = 0
-    /// Room at the end of the page, only while the consent is there.
-    var extra: CGFloat = 0
 
     func show(_ model: ModelID) { (self.model, count) = (model, count + 1) }
 }
 
-/// The consent for the model that was just chosen on the page, and then its progress. The end
-/// of its card has the button, and comes into view with it.
+/// The consent for the model that was just chosen on the page, and then its progress.
 struct SetupConsent: View {
     let model: ModelID
     var onAgree: () -> Void = {}
     @Environment(SetupReveal.self) private var reveal: SetupReveal?
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(AppPreferences.self) private var preferences
     @Environment(AppServices.self) private var services
     @Environment(SettingsDependencies.self) private var dependencies
@@ -266,8 +225,8 @@ struct SetupConsent: View {
                 showsHeading: false, showsPurpose: false, onConsent: { reveal?.show(model) }, onAgree: onAgree
             )
         }
-        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(SetupReveal.space)).maxY } action: { reveal?.end = $0 }
-        .onDisappear { reveal?.extra = 0 }
+        // Clear of the bar when the page goes there.
+        .padding(.top, typeSize.isAccessibilitySize ? AvaTheme.inset : 0)
         .id(model)
     }
 }
@@ -320,9 +279,9 @@ struct SetupChoice<Mark: View>: View {
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: AvaTheme.gap)
-                // Keeps its room, so that no name wraps differently once it is chosen.
-                Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(AvaTheme.accent)
-                    .opacity(isSelected ? 1 : 0)
+                // The circle says that the row can be chosen.
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(isSelected ? AvaTheme.accent : AvaTheme.secondary)
                     .accessibilityHidden(true)
             }
             .frame(maxWidth: .infinity, minHeight: AvaTheme.target, alignment: .leading)

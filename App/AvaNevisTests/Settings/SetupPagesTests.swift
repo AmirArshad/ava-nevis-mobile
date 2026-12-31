@@ -208,14 +208,16 @@ import Testing
     }
 }
 
-@Suite struct SetupPlaceTests {
-    @Test func theTitleIsWholeOrGoneOnceAConsentIsThere() {
-        #expect(SetupPlace(title: 80, end: 500, content: 516, page: 600) == .stays)
-        #expect(SetupPlace(title: 80, end: 700, content: 716, page: 600) == .end)
-        // Only a part of the title would go: the page needs 80 - 46 more.
-        #expect(SetupPlace(title: 80, end: 630, content: 646, page: 600) == .belowTitle(extra: 34))
-        #expect(SetupPlace(title: 80, end: 630, content: 900, page: 600) == .belowTitle(extra: 0))
-        #expect(SetupPlace(title: 0, end: 630, content: 646, page: 600) == .end, "opened from Settings, without a title of its own")
+@Suite @MainActor struct SetupDownloadTests {
+    @Test func aCardThatLeavesDoesNotTakeTheButtonOfTheNext() {
+        let download = SetupDownload()
+        let (first, second) = (UUID(), UUID())
+        download.offer(SetupAction(title: "Download 1") {}, by: first)
+        download.offer(SetupAction(title: "Download 2") {}, by: second)
+        download.withdraw(by: first)
+        #expect(download.action?.title == "Download 2")
+        download.withdraw(by: second)
+        #expect(download.action == nil)
     }
 }
 

@@ -138,7 +138,7 @@ struct TryOutContent: Equatable {
     var isPending = false
     /// "Your text will appear in Library when … is ready."
     var waitsForDownload = false
-    /// "Audio saved. Set up transcription for text."
+    /// "Set up transcription to get the text."
     var needsSetup = false
 
     init(_ state: TextState) {

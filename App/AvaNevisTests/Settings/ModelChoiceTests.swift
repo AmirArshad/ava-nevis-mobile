@@ -346,7 +346,7 @@ private let nemotron = ModelCatalogue.speakersNemotron
         await store.set(.ready, of: community)
         await setup.load()
         #expect(setup.speakerLead == "Up to 8 speakers · " + ModelSetupPresentation.bytes(own))
-        #expect(SpeakerModels.second(nemotron) == "Nemotron 3 · Best in our tests")
+        #expect(SpeakerModels.second(nemotron) == "Nemotron 3 · More accurate in our tests")
         #expect(SpeakerModels.second(community) == "Community-1 · Smaller download")
         #expect(SpeakerModels.offered == [nemotron, community])
     }

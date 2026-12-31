@@ -127,8 +127,8 @@ private struct TryOutPage: View {
 
     private var introduction: some View {
         VStack(alignment: .leading, spacing: AvaTheme.small) {
-            Text("Say a sentence, then tap Stop.").foregroundStyle(AvaTheme.ink)
-            Text("Saved as ‘\(TryOutLink.title)’ in Library.")
+            Text("Tap Record, say a sentence, then tap Stop.").foregroundStyle(AvaTheme.ink)
+            Text("Your recording will appear in Library as ‘\(TryOutLink.title)’.")
             if preferences.includeRecordingsInDeviceBackup == nil {
                 Text("Device backups include recordings. With iCloud Backup on, they upload to iCloud.").font(.footnote)
             }
@@ -302,7 +302,7 @@ private struct TryOutResultContent: View {
         if content.waitsForDownload, let language = preferences.namedLanguage(of: result.recording?.transcriptionRequest) {
             note(String(localized: "Your text will appear in Library when \(LanguageNames.name(LanguageNames.base(language))) is ready."))
         }
-        if content.needsSetup { note(String(localized: "Audio saved. Set up transcription for text.")) }
+        if content.needsSetup { note(String(localized: "Set up transcription to get the text.")) }
         switch content.action {
         case .chooseLanguage: button(String(localized: "Choose language")) { isChoosing = true }
         case .chooseAnotherLanguage: button(String(localized: "Choose another language")) { isChoosing = true }
@@ -336,7 +336,7 @@ private struct TryOutResultContent: View {
             note(problem)
         } else if let first = result.transcript?.segments.first {
             VStack(alignment: .leading, spacing: AvaTheme.gap) {
-                if let run = result.recording?.engineRun { EngineBadge(name: run.engineLabel) }
+                if let run = result.recording?.engineRun { EngineBadge(name: String(localized: "\(run.engineLabel) on this \(device)")) }
                 TranscriptLine(segment: first, isRightToLeft: first.text.isRightToLeft, state: .upcoming) {
                     opened = TryOutOpening(id: result.id, position: first.start)
                 }

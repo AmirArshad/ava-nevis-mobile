@@ -87,7 +87,7 @@ enum SpeakerModels {
     /// Below it: the model's name, and why one would take it.
     static func second(_ id: ModelID) -> String {
         let reason = id == ModelCatalogue.speakersNemotron
-            ? String(localized: "Best in our tests") : String(localized: "Smaller download")
+            ? String(localized: "More accurate in our tests") : String(localized: "Smaller download")
         return name(id) + " · " + reason
     }
 
@@ -226,7 +226,7 @@ enum ModelChoices {
         case ModelCatalogue.speakers:
             String(localized: "No set limit on speakers. In our tests with real meetings of 5 to 7 people, Nemotron 3 counted them correctly more often.")
         case ModelCatalogue.speakersNemotron:
-            String(localized: "Tells up to 8 speakers apart. With more, it merges some without warning.")
+            String(localized: "With more than 8 speakers, some people will share a label.")
         case ModelCatalogue.summaryBonsai:
             String(localized: "In our tests it did about as well as Gemma in English. Its Persian often read unnaturally.")
         case ModelCatalogue.summaryGemma:

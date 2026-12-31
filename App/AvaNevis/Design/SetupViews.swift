@@ -76,7 +76,11 @@ struct ConsentCard<Facts: View>: View {
     /// Stands in place of the button.
     var block: DownloadBlock?
     var checkAgain: () -> Void = {}
-    let download: () -> Void
+    let download: @MainActor () -> Void
+    /// A step of the setup, which has the button at its lower edge.
+    @Environment(SetupDownload.self) private var footer: SetupDownload?
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var id = UUID()
     @ViewBuilder let facts: () -> Facts
 
     var body: some View {
@@ -112,20 +116,47 @@ struct ConsentCard<Facts: View>: View {
                     Button("Check again", action: checkAgain).contentButton(.secondary, maxWidth: .infinity)
                 }
             } else if model.downloadSize != nil || model.kind == .systemAsset {
-                Button(action: download) {
-                    Label(buttonTitle, systemImage: "arrow.down.circle")
+                if let footer, !typeSize.isAccessibilitySize {
+                    Color.clear.frame(height: 0).accessibilityHidden(true)
+                        .onChange(of: Offer(title: buttonTitle, isEnabled: isEnabled), initial: true) { _, offer in
+                            footer.offer(SetupAction(title: offer.title, isEnabled: offer.isEnabled, run: download), by: id)
+                        }
+                        .onDisappear { footer.withdraw(by: id) }
+                } else {
+                    button
                 }
-                .contentButton(.primary, maxWidth: .infinity)
-                .disabled(!isEnabled)
-                .accessibilityLabel("\(buttonTitle), \(heading ?? model.name)")
-                .accessibilityHint(model.purpose)
             }
         }
     }
 }
 
+private struct Offer: Equatable {
+    let title: String
+    let isEnabled: Bool
+}
+
+extension ConsentCard {
+    private var button: some View {
+        Button(action: download) {
+            if typeSize.isAccessibilitySize {
+                // The size on a line of its own, and no symbol: the words need the width.
+                VStack(spacing: AvaTheme.small) {
+                    ForEach(buttonTitle.components(separatedBy: " · "), id: \.self) { Text(verbatim: $0) }
+                }
+                .multilineTextAlignment(.center)
+            } else {
+                Label(buttonTitle, systemImage: "arrow.down.circle")
+            }
+        }
+        .contentButton(.primary, maxWidth: .infinity)
+        .disabled(!isEnabled)
+        .accessibilityLabel("\(buttonTitle), \(heading ?? model.name)")
+        .accessibilityHint(model.purpose)
+    }
+}
+
 extension ConsentCard where Facts == EmptyView {
-    init(model: ModelDescriptor, download: @escaping () -> Void) {
+    init(model: ModelDescriptor, download: @escaping @MainActor () -> Void) {
         self.init(model: model, download: download) { EmptyView() }
     }
 }

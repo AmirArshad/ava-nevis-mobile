@@ -100,9 +100,10 @@ struct DownloadSetup: View {
     private var heading: String { model.heading(languages: languages) }
 
     private func stateCard(_ presentation: ModelSetupPresentation) -> some View {
-        let purpose = [showsPurpose ? model.purpose(languages: languages) : nil, ModelChoices.about(model.model)].compactMap(\.self)
+        // On a step, what it is for and its limits stood there before the consent. Now it needs its name.
+        let purpose = showsPurpose ? [model.purpose(languages: languages), ModelChoices.about(model.model)].compactMap(\.self) : []
         return InfoCard(
-            title: presentation.title ?? (showsHeading ? heading : ""),
+            title: presentation.title ?? (showsHeading ? heading : showsPurpose ? "" : name),
             purpose: (presentation.title == nil ? purpose.joined(separator: "\n") : presentation.notes.first) ?? ""
         ) {
             if let row = presentation.row { ProgressRow(state: row, justFinished: model.justFinished) }
