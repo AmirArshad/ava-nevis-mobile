@@ -183,7 +183,7 @@ enum TranscriptionOutcome: Equatable, Sendable {
         case .notQueued(let reason):
             String(localized: "Not transcribed. \(reason)")
         case .noSpeech:
-            String(localized: "No speech transcribed.")
+            String(localized: "No speech found.")
         case .queued(let engine, let state):
             switch state {
             case .waiting(.needsModelSetup):

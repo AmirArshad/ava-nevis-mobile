@@ -90,7 +90,7 @@ struct RecoverySheet: View {
         .task { await model.load() }
         .onChange(of: model.isFinished) { _, finished in if finished { dismiss() } }
         .confirmationDialog(
-            "Discard this recording?",
+            "Discard this recording permanently?",
             isPresented: Binding(get: { discarding != nil }, set: { if !$0 { discarding = nil } }),
             titleVisibility: .visible,
             presenting: discarding

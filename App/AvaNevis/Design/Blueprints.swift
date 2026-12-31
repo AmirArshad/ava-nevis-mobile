@@ -124,7 +124,7 @@ private struct CapturePreview: View {
                     Menu("More recording actions", systemImage: "ellipsis") {
                         Button("Discard recording…", systemImage: "trash", role: .destructive) { confirming = true }
                     }
-                    .confirmationDialog("Discard this recording?", isPresented: $confirming, titleVisibility: .visible) {
+                    .confirmationDialog("Discard this recording permanently?", isPresented: $confirming, titleVisibility: .visible) {
                         Button("Discard recording", role: .destructive) {}
                     } message: { Text("You can’t recover the audio after discarding it.") }
                 }

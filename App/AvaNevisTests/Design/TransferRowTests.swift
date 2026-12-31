@@ -54,8 +54,8 @@ private func downloading(_ fraction: Double, total: Int64? = total) -> ModelSetu
     }
 
     @Test func otherModelsAreNamedByWhatTheyAreFor() {
-        #expect(content(downloading(0.3), of: speakers)?.line == "Downloading Speakers · \(percent)")
-        #expect(content(.waiting(.waitingForConnection), of: speakers)?.line == "Speakers · Waiting for a connection · \(size)")
+        #expect(content(downloading(0.3), of: speakers)?.line == "Downloading speaker model · \(percent)")
+        #expect(content(.waiting(.waitingForConnection), of: speakers)?.line == "Speaker model · Waiting for a connection · \(size)")
         #expect(content(.ready, of: .model(ModelCatalogue.summaryGemma), wasArriving: true)?.line == "Ready for summaries")
     }
 

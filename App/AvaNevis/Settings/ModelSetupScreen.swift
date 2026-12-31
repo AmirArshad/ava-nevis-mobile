@@ -133,7 +133,7 @@ struct DownloadSetup: View {
                 }
             }
         } else {
-            StatusLine(text: String(localized: "Download details are missing, so it can’t start."), tone: .warning)
+            StatusLine(text: String(localized: "This download can’t start because its details are missing."), tone: .warning)
         }
     }
 
@@ -157,7 +157,7 @@ struct DownloadSetup: View {
         if confirming == .deletePartial {
             return (
                 String(localized: "Delete the partial download?"),
-                String(localized: "Deletes downloaded files so far. Recordings and transcripts stay.")
+                String(localized: "Deletes the files downloaded so far. Recordings and transcripts stay.")
             )
         }
         return (String(localized: "Remove \(name)?"), model.removalMessage)

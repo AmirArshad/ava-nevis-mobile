@@ -102,7 +102,7 @@ private let total: Int64 = 632_169_729
         #expect(short?.hint == "Free some space and try again.")
         #expect(short?.canCheckAgain == true)
         let missing = DownloadBlock(.factsMissing)
-        #expect(missing?.reason == "Download details are missing, so it can’t start.")
+        #expect(missing?.reason == "This download can’t start because its details are missing.")
         #expect(missing?.canCheckAgain == false)
     }
 
@@ -179,7 +179,7 @@ private let total: Int64 = 632_169_729
     @Test func partlyDownloadedSaysHowMuchIsHere() {
         let shown = show(.notInstalled, staged: 187_400_000)
         #expect(shown.title == "Partly downloaded")
-        #expect(shown.notes.last == "Downloaded files so far are kept.")
+        #expect(shown.notes.last == "Files downloaded so far are kept.")
         #expect(shown.notes.first == "\(ModelSetupPresentation.bytes(187_400_000)) of \(ModelSetupPresentation.bytes(total)) already on this iPhone.")
     }
 

@@ -36,7 +36,7 @@ struct DownloadBlock: Hashable {
         case .allowed:
             return nil
         case .factsMissing:
-            reason = String(localized: "Download details are missing, so it can’t start.")
+            reason = String(localized: "This download can’t start because its details are missing.")
         case .notEnoughStorage(let needed, let free):
             reason = String(localized: "\(ModelSetupPresentation.bytes(needed)) needed · \(ModelSetupPresentation.bytes(free)) available")
             hint = String(localized: "Free some space and try again.")
@@ -156,7 +156,7 @@ struct ModelSetupPresentation: Hashable {
     ///     say it: after a failed update it is `updateRequired` again.
     init(state: ModelSetupState, details: ModelProgressDetails?, deviceName: String, findsSpeakers: Bool = false, writesSummaries: Bool = false, updateProblem: String? = nil, continueTitle: String = Action.continueDownload.title) {
         let staged = details?.stagedBytes ?? 0
-        let keptNote = String(localized: "Cancelling keeps downloaded files.")
+        let keptNote = String(localized: "If you cancel, files downloaded so far are kept.")
         let openNote = String(localized: "The download continues if you leave AvaNevis. Closing AvaNevis in the app switcher stops it.")
         switch state {
         case .notInstalled where staged > 0:
@@ -164,7 +164,7 @@ struct ModelSetupPresentation: Hashable {
             notes = [
                 Self.staged(details, deviceName: deviceName),
                 String(localized: "Continues only when you tap \(continueTitle)."),
-                String(localized: "Downloaded files so far are kept."),
+                String(localized: "Files downloaded so far are kept."),
             ]
             actions = [.continueDownload, .deletePartial]
             showsMobileData = true
@@ -175,7 +175,7 @@ struct ModelSetupPresentation: Hashable {
             row = state
             notes = [
                 reason == .waitingForWiFi
-                    ? String(localized: "On mobile data, hotspot, or Low Data Mode.")
+                    ? String(localized: "On mobile data, a hotspot or Low Data Mode.")
                     : String(localized: "Starts when this \(deviceName) is online."),
                 openNote, keptNote,
             ]
@@ -191,7 +191,7 @@ struct ModelSetupPresentation: Hashable {
             showsMobileData = true
         case .verifying:
             row = state
-            notes = [String(localized: "Checking file sizes and fingerprints before use.")]
+            notes = [String(localized: "Checking that the downloaded files are intact before use.")]
         case .preparing:
             row = state
             notes = [String(localized: "Loading on this \(deviceName). The first time can take over a minute.")]
@@ -226,7 +226,7 @@ struct ModelSetupPresentation: Hashable {
             actions = [.tryRemovingAgain]
         case .failed:
             row = state
-            title = String(localized: "Setup did not finish")
+            title = String(localized: "Download failed")
             notes = [String(localized: "Unfinished or damaged files are never used.")]
             if staged > 0 { notes += [Self.staged(details, deviceName: deviceName)] }
             actions = staged > 0 ? [.tryAgain, .deletePartial] : [.tryAgain]
@@ -445,7 +445,7 @@ final class ModelSetupModel {
     private var baseRemovalMessage: String {
         if writesSummaries {
             let size = facts?.downloadBytes.map(ModelSetupPresentation.bytes) ?? ""
-            return String(localized: "Deletes the model (\(size)) from this \(deviceName). Recordings, transcripts and summaries stay. To use it again, download it again.")
+            return String(localized: "Deletes the model (\(size)) from this \(deviceName). Recordings, transcripts and summaries stay. Download it again to use it.")
         }
         if model == ModelCatalogue.speakersNemotron {
             guard ownState != .updateRequired, let ownBytes else {
@@ -458,10 +458,10 @@ final class ModelSetupModel {
             return String(localized: "Deletes the speaker models (\(size)) from this \(deviceName). Existing speaker labels and names stay. Download them again to find speakers.")
         }
         if state == .updateRequired {
-            return String(localized: "Deletes the installed model and partial update from this \(deviceName). Recordings and transcripts stay. To use it again, download it again.")
+            return String(localized: "Deletes the installed model and partial update from this \(deviceName). Recordings and transcripts stay. Download it again to use it.")
         }
         let size = facts?.downloadBytes.map(ModelSetupPresentation.bytes) ?? ""
-        return String(localized: "Deletes the model (\(size)) from this \(deviceName). Recordings and transcripts stay. To use it again, download it again.")
+        return String(localized: "Deletes the model (\(size)) from this \(deviceName). Recordings and transcripts stay. Download it again to use it.")
     }
 
     /// Follows the model until the task is cancelled. Never starts anything.

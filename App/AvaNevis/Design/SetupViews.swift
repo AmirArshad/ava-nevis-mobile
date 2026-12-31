@@ -285,7 +285,7 @@ struct ModelStatus: View {
             case .waiting(let reason):
                 StatusLine(text: reason == .waitingForWiFi ? "Waiting for Wi-Fi" : "Waiting for a connection", symbol: "clock")
             case .downloading(_, _, let fraction): FractionProgress(title: "Downloading", fraction: fraction)
-            case .verifying: StatusLine(text: "Verifying download", symbol: "checkmark.shield")
+            case .verifying: StatusLine(text: "Checking download…", symbol: "checkmark.shield")
             case .preparing: StatusLine(text: "Preparing model", symbol: "hourglass")
             case .ready:
                 if justFinished {
