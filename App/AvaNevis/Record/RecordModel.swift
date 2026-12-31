@@ -7,6 +7,8 @@ enum RecordNotice: Equatable {
         var id: RecordingID
         var duration: TimeInterval
         var endReason: CaptureEndReason
+        /// What it asked for when it was saved, or was given since.
+        var request: TranscriptionRequest?
         /// `nil` while it is being found out.
         var transcription: TranscriptionOutcome?
     }
@@ -734,10 +736,36 @@ final class RecordModel {
         // A language chosen while it was being saved goes first, so the old one is never asked.
         if let session = lastSession.sessionID { await lateLanguages[session]?.value }
         let id = recording.recordingID
+        let request = (try? await services.library.recording(id))?.transcriptionRequest ?? options?.transcription
+        setRequest(request, for: id)
         let origin: WorkOrigin = recording.endReason == .stopped ? .person : .automatic
         let watch = await handoff.follow(id, options: options, origin: origin) { [weak self] in self?.setOutcome($0, for: id) }
         // The notice can be gone by now.
         if isShowing(id) { jobWatch = watch } else { watch?.cancel() }
+    }
+
+    /// The language of the saved recording, chosen from its notice.
+    /// - Returns: what it asks for now. `nil`: nothing was changed.
+    func chooseSavedLanguage(_ code: String, of id: RecordingID) async -> TranscriptionRequest? {
+        guard let request = preferences.request(for: .language(code)) else { return nil }
+        do {
+            guard try await services.transcription.change(id, to: request) else { return nil }
+        } catch {
+            tell(.init(title: String(localized: "The language was not changed"), detail: HistoryText.message(for: error)))
+            return nil
+        }
+        guard isShowing(id) else { return nil }
+        setRequest(request, for: id)
+        jobWatch?.cancel()
+        let watch = await handoff.follow(id, options: nil, origin: .person) { [weak self] in self?.setOutcome($0, for: id) }
+        if isShowing(id) { jobWatch = watch } else { watch?.cancel() }
+        return request
+    }
+
+    private func setRequest(_ request: TranscriptionRequest?, for id: RecordingID) {
+        guard case .saved(var saved) = notice, saved.id == id else { return }
+        saved.request = request
+        notice = .saved(saved)
     }
 
     private func setOutcome(_ outcome: TranscriptionOutcome, for id: RecordingID) {

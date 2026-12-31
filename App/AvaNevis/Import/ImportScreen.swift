@@ -35,6 +35,9 @@ private struct ImportContent: View {
     @Environment(WaitingFilesModel.self) private var waiting: WaitingFilesModel?
     @Environment(SettingsDependencies.self) private var settings: SettingsDependencies?
     @Environment(\.openRecording) private var openRecording
+    /// Absent in previews that show no saved import.
+    @Environment(TextSetup.self) private var textSetup: TextSetup?
+    @State private var setup: SavedSetup?
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var isChoosingFile = false
     @State private var isChoosingVideo = false
@@ -68,7 +71,9 @@ private struct ImportContent: View {
     var body: some View {
         let display = model.display
         let waitingDisplay = waitingDisplay(canImport: display.canChoose)
-        let notice = model.result.map { RecordNoticeContent($0, device: model.device, canOpenHistory: openRecording != nil) }
+        let notice = model.result.map {
+            RecordNoticeContent($0, text: savedText, device: model.device, canOpenHistory: openRecording != nil)
+        }
         ScrollView {
             Group {
                 if display.showsSources {
@@ -118,6 +123,11 @@ private struct ImportContent: View {
             video = nil
             model.choose(VideoTransfer(chosen))
         }
+        .savedSetup($setup) { await model.chooseSavedLanguage($0, of: $1) }
+        // Its download is followed also in a language that is not among the chosen ones.
+        .task(id: savedRequest) {
+            if let savedRequest { textSetup?.need([savedRequest]) }
+        }
         .onAppear { model.isOnScreen = true }
         .onDisappear { model.isOnScreen = false }
         .task(id: model.choice.request) { await model.replan() }
@@ -136,6 +146,16 @@ private struct ImportContent: View {
             scroll.scrollTo(edge: .top)
             isResultFocused = true
         }
+    }
+
+    private var savedRequest: TranscriptionRequest? {
+        if case .saved(let saved) = model.result { saved.request } else { nil }
+    }
+
+    /// Where the text of the saved import stands now.
+    private var savedText: TextState? {
+        guard case .saved(let saved) = model.result, let outcome = saved.transcription else { return nil }
+        return textSetup?.state(after: outcome, of: saved.recording.recordingID, request: saved.request)
     }
 
     // MARK: Choosing
@@ -234,7 +254,10 @@ private struct ImportContent: View {
     private func noticeView(_ content: RecordNoticeContent) -> some View {
         let id: RecordingID? = if case .saved(let saved) = model.result { saved.recording.recordingID } else { nil }
         // As wide as the two buttons below it, the row and the card alike.
-        return NoticeView(content: content, recordingID: id, dismiss: { model.dismissResult() })
+        return NoticeView(content: content, recordingID: id, dismiss: { model.dismissResult() }, setUp: {
+            guard let id else { return }
+            setup = .after(tapping: savedText, of: id, asset: textSetup?.asset(for: savedRequest), language: savedRequest?.language)
+        })
             .frame(maxWidth: content.place == .card && !isLarge ? Self.buttonWidth : nil)
             .frame(maxWidth: .infinity)
             .accessibilityFocused($isResultFocused)

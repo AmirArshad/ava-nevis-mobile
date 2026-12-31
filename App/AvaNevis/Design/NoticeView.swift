@@ -81,6 +81,8 @@ struct NoticeView: View {
     let recordingID: RecordingID?
     let dismiss: () -> Void
     var showRecovery: () -> Void = {}
+    /// Where a row leads that waits for a set-up.
+    var setUp: () -> Void = {}
     @Environment(\.openRecording) private var openRecording
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -128,13 +130,14 @@ struct NoticeView: View {
 
     /// All of it but the cross opens the recording.
     @ViewBuilder private var opening: some View {
-        if content.actions.contains(.openInHistory) {
-            Button { if let recordingID { openRecording?(recordingID) } } label: {
+        let isSetUp = content.actions.contains(.setUp)
+        if isSetUp || content.actions.contains(.openInHistory) {
+            Button { if isSetUp { setUp() } else if let recordingID { openRecording?(recordingID) } } label: {
                 NoticeRow(content: content, opens: true)
             }
             .buttonStyle(NoticeButtonStyle())
             .accessibilityLabel(content.spoken)
-            .accessibilityHint(RecordNoticeContent.openHint)
+            .accessibilityHint(isSetUp ? RecordNoticeContent.setUpHint : RecordNoticeContent.openHint)
         } else {
             NoticeRow(content: content, opens: false)
                 .noticeShell()
@@ -205,7 +208,7 @@ struct NoticeView: View {
         ForEach(content.actions, id: \.self) { action in
             switch action {
             // A card opens nothing, and its cross dismisses it.
-            case .openInHistory, .dismiss: EmptyView()
+            case .openInHistory, .setUp, .dismiss: EmptyView()
             case .recoverAudio: Button("Recover audio", action: showRecovery).contentButton(.primary)
             case .openSettings: SettingsButton(minSize: ContentButtonStyle.leastSize)
             }

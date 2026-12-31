@@ -332,7 +332,7 @@ final class ImportModel {
                 // On its own: a Cancel that came too late must not keep the copy.
                 if isShared, let onSavedSharedFile { await Task { await onSavedSharedFile() }.value }
                 let opens = importID == straightThrough
-                await end(.saved(.init(recording: recording)))
+                await end(.saved(.init(recording: recording, request: options.transcription)))
                 hasSavedSharedFile = isShared && isShowing(recording.recordingID)
                 await handOver(recording.recordingID, options: options)
                 // Not over what the person has begun since.
@@ -419,6 +419,19 @@ final class ImportModel {
             file.inbox = nil
             await importer.removeInbox(inbox)
         }
+    }
+
+    /// The language of the saved recording, chosen from its notice.
+    /// - Returns: what it asks for now. `nil`: nothing was changed.
+    func chooseSavedLanguage(_ code: String, of id: RecordingID) async -> TranscriptionRequest? {
+        guard let request = preferences.request(for: .language(code)) else { return nil }
+        guard (try? await services.transcription.change(id, to: request)) == true,
+              case .saved(var saved) = latest, saved.recording.recordingID == id else { return nil }
+        saved.request = request
+        latest = .saved(saved)
+        jobWatch?.cancel()
+        await handOver(id, options: RecordingOptions(transcription: request))
+        return request
     }
 
     private func handOver(_ id: RecordingID, options: RecordingOptions) async {

@@ -131,15 +131,18 @@ import UniformTypeIdentifiers
         func content(_ outcome: TranscriptionOutcome?, isSilent: Bool = false, canOpenHistory: Bool = true) -> RecordNoticeContent {
             var recording = ScriptedImporter.sampleRecording
             recording.isSilent = isSilent
-            return RecordNoticeContent(.saved(.init(recording: recording, transcription: outcome)), device: "iPhone", canOpenHistory: canOpenHistory)
+            let text = outcome.flatMap { TextState(outcome: $0, wait: nil, download: nil, before: nil) }
+            return RecordNoticeContent(
+                .saved(.init(recording: recording, transcription: outcome)), text: text, device: "iPhone", canOpenHistory: canOpenHistory
+            )
         }
         let plain = content(.queued(engine: "P", state: .waiting(.queued)))
         #expect(plain.place == .row)
         #expect(plain.tone == .neutral)
         #expect(plain.symbol == nil)
         #expect(plain.title == "Import saved")
-        #expect(plain.line == "Waiting to transcribe")
-        #expect(plain.spoken == "Import saved. Waiting to transcribe on this iPhone with P.")
+        #expect(plain.line == "Waiting for other work")
+        #expect(plain.spoken == "Import saved. Waiting for other work.")
         #expect(plain.detail == nil)
         #expect(plain.actions == [.openInHistory, .dismiss])
 
@@ -155,7 +158,7 @@ import UniformTypeIdentifiers
         #expect(silent.symbol == "exclamationmark.triangle")
         #expect(silent.line == "This file has no audible sound.")
         #expect(silent.detail == "This file has no audible sound.")
-        #expect(silent.spoken == "Import saved. This file has no audible sound. Audio only, not transcribed.")
+        #expect(silent.spoken == "Import saved. This file has no audible sound. Audio only.")
         #expect(silent.actions == [.openInHistory, .dismiss])
     }
 

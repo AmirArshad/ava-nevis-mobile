@@ -76,6 +76,8 @@ struct RecordDebugHost: View {
                 .environment(stage.preferences)
                 .onOpenRecording { _ in tab = 1 }
                 .environment(stage.attention)
+                .environment(stage.textSetup)
+                .task { await stage.textSetup.follow() }
             } else {
                 ProgressView()
             }
@@ -100,6 +102,7 @@ struct RecordDebugStage {
     let preferences: AppPreferences
     let model: RecordModel
     let attention: NeedsAttentionModel
+    let textSetup: TextSetup
 
     static let system = RecordEnvironment(
         microphonePermission: { .granted },
@@ -153,7 +156,8 @@ struct RecordDebugStage {
         let attention = NeedsAttentionModel(services: services)
         attention.follow()
         return RecordDebugStage(
-            recorder: recorder, services: services, preferences: preferences, model: model, attention: attention
+            recorder: recorder, services: services, preferences: preferences, model: model, attention: attention,
+            textSetup: TextSetup(services: services, preferences: preferences, speech: nil)
         )
     }
 

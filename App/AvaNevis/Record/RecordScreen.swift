@@ -60,6 +60,9 @@ private struct RecordContent: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.horizontalSizeClass) private var width
     @Environment(\.openRecording) private var openRecording
+    /// Absent in previews that show no saved recording.
+    @Environment(TextSetup.self) private var textSetup: TextSetup?
+    @State private var setup: SavedSetup?
     @State private var isShowingRecovery = false
     /// The list of every language, and the recording it is about.
     @State private var isChoosingLanguage = false
@@ -124,6 +127,11 @@ private struct RecordContent: View {
         }
         .background(AvaTheme.background)
         .recordSession(model)
+        .savedSetup($setup) { await model.chooseSavedLanguage($0, of: $1) }
+        // Its download is followed also in a language that is not among the chosen ones.
+        .task(id: savedRequest) {
+            if let savedRequest { textSetup?.need([savedRequest]) }
+        }
         // Not for the outcome of its transcription, which can change while the user reads.
         .onChange(of: noticeContent.map { [$0.title, $0.detail] }) { _, words in
             if words != nil { scroll.scrollTo(edge: .top) }
@@ -147,12 +155,33 @@ private struct RecordContent: View {
     }
 
     private var noticeContent: RecordNoticeContent? {
-        model.notice.map { RecordNoticeContent($0, device: model.device, canOpenHistory: openRecording != nil) }
+        model.notice.map {
+            RecordNoticeContent($0, text: savedText, device: model.device, canOpenHistory: openRecording != nil)
+        }
+    }
+
+    private var savedRequest: TranscriptionRequest? {
+        if case .saved(let saved) = model.notice { saved.request } else { nil }
+    }
+
+    /// Where the text of the saved recording stands now.
+    private var savedText: TextState? {
+        guard case .saved(let saved) = model.notice, let outcome = saved.transcription else { return nil }
+        return textSetup?.state(after: outcome, of: saved.id, request: saved.request)
     }
 
     private func noticeView(_ content: RecordNoticeContent) -> some View {
         let id: RecordingID? = if case .saved(let saved) = model.notice { saved.id } else { nil }
-        return NoticeView(content: content, recordingID: id, dismiss: { model.dismissNotice() }) { isShowingRecovery = true }
+        return NoticeView(
+            content: content, recordingID: id, dismiss: { model.dismissNotice() },
+            showRecovery: { isShowingRecovery = true },
+            setUp: {
+                guard let id else { return }
+                setup = .after(
+                    tapping: savedText, of: id, asset: textSetup?.asset(for: savedRequest), language: savedRequest?.language
+                )
+            }
+        )
     }
 
     private var isLarge: Bool { typeSize.isAccessibilitySize }

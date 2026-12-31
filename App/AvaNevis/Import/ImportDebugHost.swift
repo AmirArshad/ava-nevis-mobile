@@ -57,6 +57,8 @@ struct ImportDebugHost: View {
             .environment(stage.script.dependencies)
             .environment(stage.model)
             .environment(stage.waiting)
+            .environment(stage.textSetup)
+            .task { await stage.textSetup.follow() }
             .onOpenRecording { _ in tab = 2 }
             .task { await stage.play(state) }
         }
@@ -80,6 +82,7 @@ struct ImportDebugStage {
     let model: ImportModel
     let shelf: ScriptedShelf
     let waiting: WaitingFilesModel
+    let textSetup: TextSetup
 
     var waitingBadgeCount: Int {
         WaitingFilesDisplay(
@@ -115,6 +118,7 @@ struct ImportDebugStage {
             system.fetch = { _ in if state == .icloud { try await Task.sleep(for: .seconds(86_400)) } }
         }
         model = ImportModel(importer: importer, services: script.services, preferences: script.preferences, system: system)
+        textSetup = TextSetup(services: script.services, preferences: script.preferences, speech: nil)
         shelf = ScriptedShelf(
             Self.waitingFiles(for: state),
             isReadable: true,

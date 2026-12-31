@@ -56,6 +56,16 @@ final class TextSetup {
         }
     }
 
+    /// For the notice of a recording that was just saved.
+    func state(after outcome: TranscriptionOutcome, of id: RecordingID, request: TranscriptionRequest?) -> TextState? {
+        TextState(outcome: outcome, wait: waits[id], download: download(for: request), before: before(request))
+    }
+
+    /// The download that the text of a recording with this request needs.
+    func asset(for request: TranscriptionRequest?) -> SpeechAsset? {
+        request.map(preferences.withEngine)?.asset
+    }
+
     /// What stands in the way of a transcript with this request. `nil`: nothing.
     func before(_ request: TranscriptionRequest?) -> TextState? {
         guard let request = request.map(preferences.withEngine) else { return .chooseLanguage }

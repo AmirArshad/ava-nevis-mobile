@@ -202,6 +202,15 @@ import os
         })
     }
 
+    @Test func aLanguageChosenFromTheNoticeGoesToTheSavedRecording() async {
+        let bench = await RecordBench.recording()
+        await bench.model.stop()
+        #expect(bench.saved?.request == nil)
+        let request = await bench.model.chooseSavedLanguage("en", of: RecordingID("20261225_120000"))
+        #expect(request?.language == "en")
+        #expect(bench.saved?.request == request)
+    }
+
     @Test func withoutAnEngineNothingIsQueued() async {
         let bench = await RecordBench.recording()
         await bench.model.stop()
