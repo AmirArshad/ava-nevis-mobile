@@ -413,12 +413,29 @@ private struct SettingsForm: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Version")
             .accessibilityValue(AppVersion.text)
+            webPage("Privacy Policy", WebPages.privacy)
+            webPage("Support", WebPages.support)
             NavigationLink("Licences and credits") { LicencesScreen() }
-        } header: { Text("About").foregroundStyle(AvaTheme.secondary) } footer: {
-            Text("This is a proof of concept, not a release. Keep a copy of recordings you can’t lose.")
-                .foregroundStyle(AvaTheme.secondary)
-        }
+        } header: { Text("About").foregroundStyle(AvaTheme.secondary) }
     }
+
+    /// Opens in the browser. The app itself loads nothing.
+    private func webPage(_ name: LocalizedStringKey, _ address: URL) -> some View {
+        Link(destination: address) {
+            HStack {
+                Text(name).foregroundStyle(AvaTheme.ink)
+                Spacer()
+                Image(systemName: "arrow.up.right").foregroundStyle(AvaTheme.secondary).accessibilityHidden(true)
+            }
+            .contentShape(.rect)
+        }
+        .accessibilityHint("Opens in your browser")
+    }
+}
+
+enum WebPages {
+    static let privacy = URL(string: "https://avanevis.com/privacy.html")!
+    static let support = URL(string: "https://avanevis.com/support.html")!
 }
 
 enum BackupWording {

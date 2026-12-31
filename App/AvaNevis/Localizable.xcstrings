@@ -2442,6 +2442,9 @@
     "Opens summary model choices in AvaNevis" : {
 
     },
+    "Opens in your browser" : {
+
+    },
     "Opens the AvaNevis page in Settings" : {
 
     },
@@ -2578,6 +2581,9 @@
 
     },
     "Privacy" : {
+
+    },
+    "Privacy Policy" : {
 
     },
     "Private storage, not in Files: %@" : {
@@ -3635,9 +3641,6 @@
 
     },
     "This file’s sample rate is too low or too high to import." : {
-
-    },
-    "This is a proof of concept, not a release. Keep a copy of recordings you can’t lose." : {
 
     },
     "this language" : {
