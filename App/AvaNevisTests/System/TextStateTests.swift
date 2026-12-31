@@ -23,6 +23,44 @@ import Testing
         #expect(TextState(job: .waiting(.needsModelSetup), wait: nil, download: nil) == .waiting(.checkingModel))
     }
 
+    @Test func missingFilesHoldAQueuedJobBackBeforeAnythingElse() {
+        let setUp = TextState.setUp(language: "en", bytes: 1, isUpdate: false)
+        #expect(TextState(job: .waiting(.queued), wait: nil, download: setUp) == setUp)
+        #expect(TextState(job: .waiting(.deviceBusy), wait: .lowPower, download: setUp) == setUp)
+    }
+
+    @Test func aRecordingJustSavedSaysTheSameAsEverywhere() {
+        let setUp = TextState.setUp(language: "en", bytes: 1, isUpdate: false)
+        func shown(_ outcome: TranscriptionOutcome, download: TextState? = nil, before: TextState? = nil) -> TextState? {
+            TextState(outcome: outcome, wait: nil, download: download, before: before)
+        }
+        #expect(shown(.queued(engine: "P", state: .waiting(.needsModelSetup)), download: setUp) == setUp)
+        #expect(shown(.noEngine, before: .chooseLanguage) == .chooseLanguage)
+        #expect(shown(.noEngine) == .notStarted)
+        #expect(shown(.audioOnly) == .audioOnly && shown(.noSpeech) == .noSpeech)
+        // Why it was not queued is said by the notice itself.
+        #expect(shown(.notQueued("Why.")) == nil)
+    }
+
+    @Test func onlyWhatWaitsForThePersonOpensASetUp() {
+        let id = RecordingID("r")
+        let setUp = TextState.setUp(language: "en", bytes: 1, isUpdate: false)
+        #expect(SavedSetup.after(tapping: setUp, of: id, asset: .parakeet, language: "en") == .download(id, asset: .parakeet, language: "en"))
+        #expect(SavedSetup.after(tapping: .chooseLanguage, of: id, asset: nil, language: nil) == .language(id))
+        #expect(SavedSetup.after(tapping: .transcribing(nil), of: id, asset: .parakeet, language: "en") == nil)
+    }
+
+    @Test func transcriptionIsOfferedOnlyWhereThePersonCanDoSomething() {
+        let setUp = TextState.setUp(language: "en", bytes: 1, isUpdate: false)
+        for state in [setUp, .chooseLanguage, .downloadFailed, .checkingDownload, .downloading(language: "en", fraction: 0.3)] {
+            #expect(TextOffer(audioOnly: false, before: state)?.state == state)
+            #expect(TextOffer(audioOnly: true, before: state) == nil, "no transcript is wanted")
+        }
+        for state in [nil, TextState.checkingLanguage, .unsupported(language: "zu")] {
+            #expect(TextOffer(audioOnly: false, before: state) == nil)
+        }
+    }
+
     @Test func aJobSaysWhyItWaits() {
         #expect(TextState(job: .waiting(.deviceBusy), wait: .lowPower, download: nil) == .waiting(.lowPower))
         #expect(TextState(job: .waiting(.queued), wait: nil, download: nil) == .waiting(.turn))

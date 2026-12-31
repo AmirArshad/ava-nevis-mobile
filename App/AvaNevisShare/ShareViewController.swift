@@ -49,13 +49,13 @@ final class ShareReceiveModel {
             guard let self, !Task.isCancelled else { return }
             switch outcome {
             case .success(let sharedFile):
-                self.status = .waiting(title: sharedFile.title, hasBanner: false)
+                // Said once, when it is known what the person has to do next.
                 let hasBanner = await ReadyBanner.post(
                     title: String(localized: "Ready to import"),
                     body: String(localized: "Tap to import the shared file."),
                     for: sharedFile.id
                 )
-                if hasBanner { self.status = .waiting(title: sharedFile.title, hasBanner: true) }
+                self.status = .waiting(title: sharedFile.title, hasBanner: hasBanner)
             case .failure(let failure):
                 self.status = .failed(failure)
             }

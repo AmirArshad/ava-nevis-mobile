@@ -57,14 +57,12 @@ private struct RecordContent: View {
 
     @Environment(NeedsAttentionModel.self) private var attention
     @Environment(AppPreferences.self) private var preferences
-    /// For the app lock, which covers this screen. Absent in previews.
-    @Environment(SettingsDependencies.self) private var settings: SettingsDependencies?
-    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.horizontalSizeClass) private var width
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openRecording) private var openRecording
-    @State private var isConfirmingDiscard = false
+    /// Absent in previews that show no saved recording.
+    @Environment(TextSetup.self) private var textSetup: TextSetup?
+    @State private var setup: SavedSetup?
     @State private var isShowingRecovery = false
     /// The list of every language, and the recording it is about.
     @State private var isChoosingLanguage = false
@@ -74,13 +72,6 @@ private struct RecordContent: View {
     @State private var height: CGFloat = 0
     /// Of the status and the notice above it.
     @State private var usedHeadHeight: CGFloat = 0
-
-    /// What `refreshPlan()` depends on.
-    private struct Choices: Equatable {
-        var audioOnly: Bool
-        var request: TranscriptionRequest?
-        var systemLanguages: [String]?
-    }
 
     var body: some View {
         let display = model.display
@@ -93,11 +84,9 @@ private struct RecordContent: View {
                     if isLarge { retry }
                     RecordingTimer(seconds: model.shownStatus.capturedDuration, expanded: width == .regular && !isLarge)
                 }
-                RecordWaveform(model: model, state: display.waveform, isSeen: canSeeWaveform).frame(height: waveformHeight)
-                VStack(spacing: AvaTheme.gap) {
-                    facts(marks: display.controls == .session && display.waveform != .interrupted)
-                    if display.controls == .session, display.waveform != .interrupted { gapNote }
-                }
+                RecordTrace(model: model).frame(height: waveformHeight)
+                RecordFacts(model: model, showsLanguage: isLanguageCrowded)
+                if display.controls == .start { textOffer }
                 // In the free room, where they move nothing. The largest text has the way to go
                 // on above the timer.
                 if display.waveform == .interrupted, !isLarge { retry }
@@ -119,7 +108,7 @@ private struct RecordContent: View {
             if typeSize.isAccessibilitySize, concern != nil { scroll.scrollTo(edge: .top) }
         }
         .scrollBounceBehavior(.basedOnSize)
-        .safeAreaInset(edge: .bottom) { controls(display) }
+        .safeAreaInset(edge: .bottom) { controls }
         // With the controls, whose place depends on it.
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         .toolbar {
@@ -133,36 +122,24 @@ private struct RecordContent: View {
             ToolbarItem(placement: .primaryAction) {
                 switch display.controls {
                 case .start, .starting: options.disabled(display.controls == .starting)
-                case .session, .finishing: more.disabled(display.controls == .finishing)
+                case .session, .finishing: RecordMoreMenu(model: model).disabled(display.controls == .finishing)
                 }
             }
         }
         .background(AvaTheme.background)
-        .sensoryFeedback(trigger: model.haptic) { _, new in new.kind.feedback }
-        .task { await model.activate() }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active { Task { await model.activate() } }
+        .recordSession(model)
+        .savedSetup($setup) { await model.chooseSavedLanguage($0, of: $1) }
+        // A recording started from outside must not begin behind the sheet.
+        .onChange(of: display.controls) { _, controls in
+            if controls != .start { setup = nil }
         }
-        // Ends by itself on another tab.
-        .task(id: canSeeWaveform) {
-            if canSeeWaveform { await model.followLevels() }
-        }
-        .task(id: Choices(
-            audioOnly: preferences.recordAudioOnly, request: preferences.transcriptionRequest,
-            systemLanguages: preferences.systemLanguages
-        )) {
-            await model.refreshPlan()
+        // Its download is followed also in a language that is not among the chosen ones.
+        .task(id: savedRequest) {
+            if let savedRequest { textSetup?.need([savedRequest]) }
         }
         // Not for the outcome of its transcription, which can change while the user reads.
         .onChange(of: noticeContent.map { [$0.title, $0.detail] }) { _, words in
             if words != nil { scroll.scrollTo(edge: .top) }
-        }
-        .onChange(of: display.controls) { _, controls in
-            // The recording can end by itself while the question is open.
-            if controls != .session { isConfirmingDiscard = false }
-        }
-        .sheet(isPresented: Binding(get: { model.startStep != nil }, set: { if !$0 { model.dismissStartSheet() } })) {
-            RecordStartSheet(model: model)
         }
         .alert(
             Text(verbatim: model.tagProblem?.title ?? ""),
@@ -183,15 +160,34 @@ private struct RecordContent: View {
     }
 
     private var noticeContent: RecordNoticeContent? {
-        model.notice.map { RecordNoticeContent($0, device: model.device, canOpenHistory: openRecording != nil) }
+        model.notice.map {
+            RecordNoticeContent($0, text: savedText, device: model.device, canOpenHistory: openRecording != nil)
+        }
+    }
+
+    private var savedRequest: TranscriptionRequest? {
+        if case .saved(let saved) = model.notice { saved.request } else { nil }
+    }
+
+    /// Where the text of the saved recording stands now.
+    private var savedText: TextState? {
+        guard case .saved(let saved) = model.notice, let outcome = saved.transcription else { return nil }
+        return textSetup?.state(after: outcome, of: saved.id, request: saved.request)
     }
 
     private func noticeView(_ content: RecordNoticeContent) -> some View {
         let id: RecordingID? = if case .saved(let saved) = model.notice { saved.id } else { nil }
-        return NoticeView(content: content, recordingID: id, dismiss: { model.dismissNotice() }) { isShowingRecovery = true }
+        return NoticeView(
+            content: content, recordingID: id, dismiss: { model.dismissNotice() },
+            showRecovery: { isShowingRecovery = true },
+            setUp: {
+                guard let id else { return }
+                setup = .after(
+                    tapping: savedText, of: id, asset: textSetup?.asset(for: savedRequest), language: savedRequest?.language
+                )
+            }
+        )
     }
-
-    private var canSeeWaveform: Bool { scenePhase == .active && settings?.appLock.isLocked != true }
 
     private var isLarge: Bool { typeSize.isAccessibilitySize }
 
@@ -203,7 +199,7 @@ private struct RecordContent: View {
     /// however many lines it has.
     @ScaledMetric private var noticeRoom: CGFloat = 112
     /// What the page and its controls take on a phone without the trace.
-    @ScaledMetric private var heightWithoutTrace: CGFloat = 488
+    @ScaledMetric private var heightWithoutTrace: CGFloat = 532
 
     private static let tallestTrace: CGFloat = 168
 
@@ -317,83 +313,22 @@ private struct RecordContent: View {
         }
     }
 
-    private var more: some View {
-        Menu("More recording actions", systemImage: "ellipsis") {
-            Button("Discard recording…", systemImage: "trash", role: .destructive) { isConfirmingDiscard = true }
-        }
-        .disabled(model.isChangingPause)
-        .confirmationDialog("Discard this recording?", isPresented: $isConfirmingDiscard, titleVisibility: .visible) {
-            Button("Discard recording", role: .destructive) { Task { await model.discard() } }
-            Button("Keep recording", role: .cancel) {}
-        } message: {
-            Text("The audio will be deleted. It cannot be recovered.")
-        }
-    }
-
-    /// Under the facts, in the room of a marked moment. It can be long, so it has a line of its own.
-    @ViewBuilder private var gapNote: some View {
-        if model.markedPosition == nil, let gap = model.lastGap {
-            Label(
-                "Gap of \(RecordWording.length(gap.duration)) marked at \(formatTranscriptTimestamp(gap.position))",
-                systemImage: "scissors"
-            )
-            .foregroundStyle(AvaTheme.secondary)
-            .multilineTextAlignment(.leading)
-            .labelStyle(FactLabelStyle())
-            .font(AvaTheme.metadata)
-        }
-    }
-
-    /// The microphone, the storage and a marked moment: each line is centred on the axis of the
-    /// timer, its symbol and its words as one.
-    private func facts(marks: Bool) -> some View {
-        VStack(spacing: AvaTheme.gap) {
-            // The system says which it is once the microphone is open.
-            if let input = model.inputName {
-                Label(input, systemImage: "mic")
-                    .foregroundStyle(AvaTheme.ink)
-                    .accessibilityLabel("Microphone: \(input)")
-            }
-            if let storage = model.storage {
-                let left = RecordWording.timeLeft(storage.remainingRecordingTime)
-                Label(left, systemImage: "internaldrive")
-                    .foregroundStyle(AvaTheme.secondary)
-                    .accessibilityLabel("Storage on this \(model.device): \(left)")
-            } else {
-                Label("Storage left is unknown", systemImage: "internaldrive")
-                    .foregroundStyle(AvaTheme.secondary)
-            }
-            // Without a choice the sentence below asks for one.
-            if isLanguageCrowded, model.languagePick != nil {
-                // The menu in the bar says it to VoiceOver.
-                Label("Language · \(LanguageNames.name(model.languagePick))", systemImage: "globe")
-                    .foregroundStyle(AvaTheme.secondary)
-                    .accessibilityHidden(true)
-            }
-            if marks { markConfirmation }
-        }
-        .multilineTextAlignment(.leading)
-        .labelStyle(FactLabelStyle())
-        .font(AvaTheme.metadata)
-        .frame(maxWidth: textWidth)
-    }
-
-    /// Keeps its place, so that nothing moves when a moment is marked. The largest text sizes
-    /// need the room more.
-    @ViewBuilder private var markConfirmation: some View {
-        if let position = model.markedPosition {
-            Label("Marked at \(formatTranscriptTimestamp(position))", systemImage: "bookmark.fill")
-                .foregroundStyle(AvaTheme.accent)
-                .transition(isLarge || reduceMotion ? .identity : .opacity.animation(.easeOut(duration: 0.2)))
-        } else if !isLarge, model.lastGap == nil {
-            Text(verbatim: " ").accessibilityHidden(true)
-        }
+    private var textOffer: some View {
+        TextOfferSlot(
+            request: preferences.request(for: model.languagePick),
+            audioOnly: preferences.recordAudioOnly,
+            // By the notice of the recording that was just saved.
+            isSaidElsewhere: savedText.map { $0.needsPerson || $0.isDownload } == true,
+            isInTheWay: model.startStep != nil
+        )
     }
 
     /// Of centred lines, which are hard to read when long.
     private var textWidth: CGFloat? { isLarge ? nil : 320 }
 
     @ViewBuilder private var idleChoices: some View {
+        // Below the facts, where it moves nothing above it when it goes.
+        if model.showsBackupNote { BackupNote().frame(maxWidth: textWidth) }
         Text(model.plan.text(device: model.device))
             .font(.footnote)
             .foregroundStyle(AvaTheme.secondary)
@@ -423,85 +358,13 @@ private struct RecordContent: View {
         }
     }
 
-    private func controls(_ display: RecordDisplay) -> some View {
-        Group {
-            switch display.controls {
-            case .start:
-                if model.microphoneIsDenied {
-                    SettingsButton()
-                } else {
-                    RecordButton { Task { await model.startTapped() } }
-                }
-            case .starting:
-                Button("Cancel") { Task { await model.cancelStart() } }
-                    .contentButton(.secondary, minSize: RecordControls.soleSize)
-            case .session:
-                RecordControls(
-                    state: display.waveform,
-                    togglePause: { Task { await model.togglePause() } },
-                    stop: { Task { await model.stop() } },
-                    mark: { Task { await model.mark() } }
-                )
-                .disabled(model.isChangingPause)
-                .background { spaceKey(display) }
-            case .finishing:
-                ProgressView().controlSize(.large).tint(AvaTheme.ink)
-                    .frame(height: AvaTheme.controlHeight)
-                    .accessibilityLabel(display.line.text)
-            }
-        }
-        .padding(.horizontal, AvaTheme.inset)
-        .padding(.top, AvaTheme.gap)
-        .padding(.bottom, bottomSpace)
-        .frame(maxWidth: .infinity)
-        .background(AvaTheme.background)
-    }
-
-    /// Space pauses and resumes. The visible button already has Command-P.
-    private func spaceKey(_ display: RecordDisplay) -> some View {
-        Button("Pause or resume") { Task { await model.togglePause() } }
-            .keyboardShortcut(.space, modifiers: [])
-            .opacity(0)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-            .disabled(display.waveform == .interrupted)
-    }
-}
-
-/// Reads the levels by itself, so that twenty readings per second redraw only the
-/// waveform.
-private struct RecordWaveform: View {
-    let model: RecordModel
-    let state: LiveWaveform.State
-    let isSeen: Bool
-
-    var body: some View {
-        LiveWaveform(buffer: model.waveform, state: state, isSeen: isSeen)
-    }
-}
-
-/// The one status line, with a sentence below it when the state needs one.
-private struct RecordStatusBlock: View {
-    @Environment(\.dynamicTypeSize) private var typeSize
-    let line: RecordDisplay.Line
-
-    var body: some View {
-        VStack(spacing: AvaTheme.small) {
-            if line.tone == .neutral, line.symbol == nil {
-                Text(line.text).font(.headline).foregroundStyle(AvaTheme.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
-                StatusLine(text: line.text, tone: line.tone, symbol: line.symbol).font(.headline)
-            }
-            if let detail = line.detail {
-                Text(detail)
-                    .font(typeSize.isAccessibilitySize ? .footnote : .subheadline)
-                    .foregroundStyle(AvaTheme.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.updatesFrequently)
+    private var controls: some View {
+        RecordActions(model: model)
+            .padding(.horizontal, AvaTheme.inset)
+            .padding(.top, AvaTheme.gap)
+            .padding(.bottom, bottomSpace)
+            .frame(maxWidth: .infinity)
+            .background(AvaTheme.background)
     }
 }
 
@@ -517,15 +380,5 @@ struct SettingsButton: View {
         }
         .contentButton(.primary, minSize: minSize)
         .accessibilityHint("Opens the AvaNevis page in Settings")
-    }
-}
-
-/// A symbol close before its words, and only as wide as it is, so that the two are centred as one.
-private struct FactLabelStyle: LabelStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: AvaTheme.small) {
-            configuration.icon
-            configuration.title
-        }
     }
 }

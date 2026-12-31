@@ -6,13 +6,14 @@ import UniformTypeIdentifiers
 /// The Import tab: choose a file, decide, and see how it goes, all in one place, so that a
 /// visit to Settings comes back to the chosen file.
 struct ImportScreen: View {
-    let openSettings: () -> Void
+    /// Nothing here leads to Settings any more. The parameter goes with the caller's next change.
+    var openSettings: () -> Void = {}
     @Environment(ImportModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         NavigationStack {
-            ImportContent(model: model, openSettings: openSettings)
+            ImportContent(model: model)
                 .background(AvaTheme.background)
                 .brandedTitle("Import", inline: typeSize.isAccessibilitySize)
         }
@@ -31,10 +32,14 @@ enum ImportTypes {
 
 private struct ImportContent: View {
     let model: ImportModel
-    let openSettings: () -> Void
+    @Environment(AppPreferences.self) private var preferences
     @Environment(WaitingFilesModel.self) private var waiting: WaitingFilesModel?
     @Environment(SettingsDependencies.self) private var settings: SettingsDependencies?
     @Environment(\.openRecording) private var openRecording
+    @Environment(\.scenePhase) private var scenePhase
+    /// Absent in previews that show no saved import.
+    @Environment(TextSetup.self) private var textSetup: TextSetup?
+    @State private var setup: SavedSetup?
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var isChoosingFile = false
     @State private var isChoosingVideo = false
@@ -68,7 +73,9 @@ private struct ImportContent: View {
     var body: some View {
         let display = model.display
         let waitingDisplay = waitingDisplay(canImport: display.canChoose)
-        let notice = model.result.map { RecordNoticeContent($0, device: model.device, canOpenHistory: openRecording != nil) }
+        let notice = model.result.map {
+            RecordNoticeContent($0, text: savedText, device: model.device, canOpenHistory: openRecording != nil)
+        }
         ScrollView {
             Group {
                 if display.showsSources {
@@ -79,8 +86,7 @@ private struct ImportContent: View {
                         ImportFilePage(
                             model: model,
                             display: display,
-                            otherWaitingText: waitingDisplay?.otherWaitingText,
-                            openSettings: openSettings
+                            otherWaitingText: waitingDisplay?.otherWaitingText
                         )
                         // Fixed to the edge they would cover what the largest text needs.
                         if isLarge { ImportActions(model: model, display: display) }
@@ -118,11 +124,17 @@ private struct ImportContent: View {
             video = nil
             model.choose(VideoTransfer(chosen))
         }
+        .savedSetup($setup) { await model.chooseSavedLanguage($0, of: $1) }
+        // Its download is followed also in a language that is not among the chosen ones.
+        .task(id: savedRequest) {
+            if let savedRequest { textSetup?.need([savedRequest]) }
+        }
         .onAppear { model.isOnScreen = true }
         .onDisappear { model.isOnScreen = false }
         .task(id: model.choice.request) { await model.replan() }
-        .task(id: model.hasSavedSharedFile) {
-            canAskForNotifications = model.hasSavedSharedFile ? await RecordEnvironment.live.canAskForNotifications() : false
+        // Again when the person is back: they may have been asked elsewhere.
+        .task(id: scenePhase) {
+            canAskForNotifications = await RecordEnvironment.live.canAskForNotifications()
         }
         .onChange(of: display.showsSources) { scroll.scrollTo(edge: .top) }
         .onChange(of: waiting?.notRemoved) { _, title in
@@ -136,6 +148,16 @@ private struct ImportContent: View {
             scroll.scrollTo(edge: .top)
             isResultFocused = true
         }
+    }
+
+    private var savedRequest: TranscriptionRequest? {
+        if case .saved(let saved) = model.result { saved.request } else { nil }
+    }
+
+    /// Where the text of the saved import stands now.
+    private var savedText: TextState? {
+        guard case .saved(let saved) = model.result, let outcome = saved.transcription else { return nil }
+        return textSetup?.state(after: outcome, of: saved.recording.recordingID, request: saved.request)
     }
 
     // MARK: Choosing
@@ -158,25 +180,13 @@ private struct ImportContent: View {
                 WaitingFilesErrors(waiting: waiting, display: waitingDisplay, focus: $waitingFocus).padding(.bottom, AvaTheme.inset)
             }
             if isLarge, let note = display.idleNote {
-                ImportNoteView(note: note, isCentred: true, openSettings: openSettings).padding(.bottom, AvaTheme.inset)
+                ImportNoteView(note: note, isCentred: true).padding(.bottom, AvaTheme.inset)
             }
             VStack(spacing: AvaTheme.groupGap) {
                 sourceButton("Choose from Files", "Audio or video", symbol: "folder") { isChoosingFile = true }
                 sourceButton("Choose from Photos", "Video", symbol: "photo.on.rectangle") { isChoosingVideo = true }
             }
             .disabled(!display.canChoose)
-            // Where it moves nothing above it. Only a tap on it asks for the permission.
-            if canAskForNotifications {
-                Button("Notify me when a shared file is ready to import", systemImage: "bell") {
-                    Task {
-                        _ = await RecordEnvironment.live.requestNotifications()
-                        canAskForNotifications = await RecordEnvironment.live.canAskForNotifications()
-                    }
-                }
-                .contentButton(.quiet)
-                .font(.subheadline)
-                .padding(.top, AvaTheme.gap)
-            }
             Text(ImportWording.original)
                 .font(.footnote)
                 .foregroundStyle(AvaTheme.secondary)
@@ -185,8 +195,28 @@ private struct ImportContent: View {
                 // Breaks between words that belong together at the usual sizes.
                 .frame(maxWidth: isLarge ? nil : 280)
                 .padding(.top, AvaTheme.inset)
+            TextOfferSlot(
+                request: preferences.request(for: nil),
+                // By the notice of the import that was just saved.
+                isSaidElsewhere: savedText.map { $0.needsPerson || $0.isDownload } == true
+            )
+            .padding(.top, AvaTheme.gap)
+            // Where it moves nothing above it. Only a tap on it asks for the permission.
+            if canAskForNotifications {
+                Button("Notify me when a shared file is ready", systemImage: "bell") {
+                    Task {
+                        _ = await RecordEnvironment.live.requestNotifications()
+                        canAskForNotifications = await RecordEnvironment.live.canAskForNotifications()
+                    }
+                }
+                .contentButton(.quiet)
+                .font(.subheadline)
+            }
+            if model.showsBackupNote {
+                BackupNote().frame(maxWidth: isLarge ? nil : 280).padding(.top, AvaTheme.gap)
+            }
             if !isLarge, let note = display.idleNote {
-                ImportNoteView(note: note, isCentred: true, openSettings: openSettings).padding(.top, AvaTheme.section)
+                ImportNoteView(note: note, isCentred: true).padding(.top, AvaTheme.section)
             }
             if let waiting, let waitingDisplay, waitingDisplay.showsSection {
                 WaitingFilesSection(waiting: waiting, display: waitingDisplay, onImport: { file in
@@ -234,7 +264,10 @@ private struct ImportContent: View {
     private func noticeView(_ content: RecordNoticeContent) -> some View {
         let id: RecordingID? = if case .saved(let saved) = model.result { saved.recording.recordingID } else { nil }
         // As wide as the two buttons below it, the row and the card alike.
-        return NoticeView(content: content, recordingID: id, dismiss: { model.dismissResult() })
+        return NoticeView(content: content, recordingID: id, dismiss: { model.dismissResult() }, setUp: {
+            guard let id else { return }
+            setup = .after(tapping: savedText, of: id, asset: textSetup?.asset(for: savedRequest), language: savedRequest?.language)
+        })
             .frame(maxWidth: content.place == .card && !isLarge ? Self.buttonWidth : nil)
             .frame(maxWidth: .infinity)
             .accessibilityFocused($isResultFocused)
@@ -246,7 +279,6 @@ private struct ImportFilePage: View {
     let model: ImportModel
     let display: ImportDisplay
     var otherWaitingText: String? = nil
-    let openSettings: () -> Void
     @Environment(AppPreferences.self) private var preferences
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -258,7 +290,7 @@ private struct ImportFilePage: View {
         VStack(alignment: .leading, spacing: AvaTheme.section) {
             if isLarge {
                 ForEach([display.startNote, display.spaceNote].compactMap(\.self), id: \.text) {
-                    ImportNoteView(note: $0, openSettings: openSettings)
+                    ImportNoteView(note: $0)
                 }
             }
             if let name = model.state.name { file(name) }
@@ -287,7 +319,7 @@ private struct ImportFilePage: View {
                 .accessibilityAddTraits(.isHeader)
             if let candidate = model.state.candidate {
                 facts(candidate)
-                if !isLarge, let note = display.spaceNote { ImportNoteView(note: note, openSettings: openSettings) }
+                if !isLarge, let note = display.spaceNote { ImportNoteView(note: note) }
                 if let tracks = ImportWording.tracks(candidate) {
                     Label(tracks, systemImage: "waveform")
                         .labelStyle(RowLabelStyle())
@@ -379,36 +411,25 @@ private struct ImportFilePage: View {
                     note(LanguageNames.weak)
                 }
                 if let note = display.languageNote {
-                    ImportNoteView(note: note, openSettings: openSettings).padding(.top, AvaTheme.groupGap)
+                    ImportNoteView(note: note).padding(.top, AvaTheme.groupGap)
                 }
             }
+            if model.showsBackupNote { BackupNote().frame(maxWidth: .infinity).padding(.top, AvaTheme.gap) }
+            // For the language chosen here. Without a transcript there is nothing to set up.
+            TextOfferSlot(request: choice.request, audioOnly: choice.audioOnly)
+                .padding(.top, AvaTheme.gap)
         }
     }
 }
 
-/// A line about a choice or the state of things, and the way to Settings where that helps.
+/// A line about a choice or the state of things.
 private struct ImportNoteView: View {
     let note: ImportDisplay.Note
     var isCentred = false
-    let openSettings: () -> Void
 
     var body: some View {
-        VStack(alignment: isCentred ? .center : .leading, spacing: AvaTheme.small) {
-            StatusLine(text: note.text, tone: note.tone, symbol: note.symbol).font(AvaTheme.metadata)
-            if note.leadsToSettings {
-                Button("Open Settings", action: openSettings)
-                    .contentButton(.quiet)
-                    .font(.subheadline)
-                    .modifier(BesideSymbolUnlessCentred(isCentred: isCentred))
-            }
-        }
-    }
-}
-
-private struct BesideSymbolUnlessCentred: ViewModifier {
-    let isCentred: Bool
-    func body(content: Content) -> some View {
-        if isCentred { content } else { content.besideRowSymbol() }
+        StatusLine(text: note.text, tone: note.tone, symbol: note.symbol).font(AvaTheme.metadata)
+            .frame(maxWidth: .infinity, alignment: isCentred ? .center : .leading)
     }
 }
 

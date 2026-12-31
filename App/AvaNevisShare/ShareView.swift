@@ -33,7 +33,7 @@ struct ShareView: View {
         case .copying(let fraction):
             copying(fraction)
         case .waiting(let title, let hasBanner):
-            waiting(title, hasBanner)
+            waiting(ShareKeptText(title: title, hasBanner: hasBanner))
         case .failed(let failure):
             failed(failure)
         }
@@ -60,18 +60,20 @@ struct ShareView: View {
         }
     }
 
-    private func waiting(_ title: String, _ hasBanner: Bool) -> some View {
+    private func waiting(_ text: ShareKeptText) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            StatusLine(text: String(localized: "Ready to import"), symbol: "clock")
+            StatusLine(text: text.heading, symbol: "clock")
                 .font(.headline)
-            Text(verbatim: title)
-                .font(AvaTheme.recordingName(title))
-                .foregroundStyle(AvaTheme.ink)
-                .writingDirection(strategy: .contentBased)
-                .multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, AvaTheme.groupGap)
-            Text(hasBanner ? "Tap the notification or open AvaNevis to import this file." : "Open AvaNevis to import this file.")
+            if let name = text.name {
+                Text(verbatim: name)
+                    .font(AvaTheme.recordingName(name))
+                    .foregroundStyle(AvaTheme.ink)
+                    .writingDirection(strategy: .contentBased)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, AvaTheme.groupGap)
+            }
+            Text(verbatim: text.next)
                 .font(.subheadline)
                 .foregroundStyle(AvaTheme.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -125,8 +127,8 @@ struct ShareView: View {
         switch status {
         case .copying:
             String(localized: "Copying file")
-        case .waiting(let title, _):
-            String(localized: "Ready to import. \(title). Open AvaNevis to import this file.")
+        case .waiting(let title, let hasBanner):
+            ShareKeptText(title: title, hasBanner: hasBanner).spoken
         case .failed(let failure):
             String(localized: "Couldn’t copy file. \(Self.reason(for: failure))")
         }
@@ -165,6 +167,10 @@ struct ShareView: View {
 
 #Preview("Waiting") {
     ShareView(status: .waiting(title: "Planning call.m4a", hasBanner: true), cancel: {}, done: {})
+}
+
+#Preview("Waiting (no notification)") {
+    ShareView(status: .waiting(title: "Planning call.m4a", hasBanner: false), cancel: {}, done: {})
 }
 
 #Preview("Failed") {

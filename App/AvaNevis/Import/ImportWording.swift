@@ -33,15 +33,12 @@ enum ImportWording {
     /// For a file that arrives while a recording is open.
     static var recordingIsOpen: String { String(localized: "A recording is in progress. Finish it, then choose the file again.") }
 
-    /// What is missing for a transcript, before a file is chosen. `nil` when nothing is.
+    /// Why there will be no transcript, before a file is chosen. `nil` when nothing stands in
+    /// the way that the person cannot set up: that has its own button.
     static func setup(_ plan: AfterStopPlan, device: String) -> ImportDisplay.Note? {
         switch plan {
-        case .transcribe, .audioOnly, .checkingLanguage:
+        case .transcribe, .audioOnly, .checkingLanguage, .noLanguage, .needsDownload:
             nil
-        case .noLanguage:
-            .init(text: String(localized: "Choose a language to transcribe."), tone: .neutral, leadsToSettings: true)
-        case .needsDownload:
-            .init(text: waitsForDownload, tone: .neutral, symbol: "arrow.down.circle", leadsToSettings: true)
         case .unsupportedLanguage(let language):
             .init(text: LanguageNames.waits(language, device: device), tone: .warning)
         case .unsupportedDevice(let reason):
@@ -52,16 +49,12 @@ enum ImportWording {
     /// The same for the chosen file, below its language.
     static func choice(_ plan: AfterStopPlan, device: String) -> ImportDisplay.Note? {
         switch plan {
-        case .noLanguage:
-            .init(text: String(localized: "Transcription waits until you choose a language."), tone: .neutral)
         case .unsupportedDevice(let reason):
             .init(text: String(localized: "\(reason) There will be no transcript."), tone: .warning)
-        case .transcribe, .audioOnly, .needsDownload, .checkingLanguage, .unsupportedLanguage:
+        case .transcribe, .audioOnly, .noLanguage, .needsDownload, .checkingLanguage, .unsupportedLanguage:
             setup(plan, device: device).map { ImportDisplay.Note(text: $0.text, tone: $0.tone, symbol: $0.symbol) }
         }
     }
-
-    private static var waitsForDownload: String { String(localized: "Transcription waits for a download.") }
 
     static var noTranscript: String { String(localized: "There will be no transcript.") }
 

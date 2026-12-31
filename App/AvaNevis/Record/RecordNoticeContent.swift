@@ -11,7 +11,7 @@ struct RecordNoticeContent: Equatable {
         case card
     }
 
-    enum Action: Hashable { case openInHistory, recoverAudio, openSettings, dismiss }
+    enum Action: Hashable { case openInHistory, setUp, recoverAudio, openSettings, dismiss }
 
     var place: Place
     var tone: StatusLine.Tone
@@ -37,6 +37,7 @@ struct RecordNoticeContent: Equatable {
 
     /// Where a row leads.
     static var openHint: String { String(localized: "Open in Library") }
+    static var setUpHint: String { String(localized: "Sets up transcription") }
 
     static func card(
         _ tone: StatusLine.Tone, title: String, detail: String, actions: [Action], technical: String? = nil
@@ -47,54 +48,45 @@ struct RecordNoticeContent: Equatable {
         )
     }
 
-    /// - Parameter caution: what was wrong with what was saved, short for the row and in full.
-    ///   It comes before what became of the transcription.
+    /// - Parameters:
+    ///   - caution: what was wrong with what was saved, short for the row and in full. It
+    ///     comes before where the text stands.
+    ///   - outcome: what the queue answered. `nil` while it is being found out.
+    ///   - text: where the text stands now, in the words every page shares.
     static func saved(
-        title: String, caution: (line: String, detail: String)? = nil, outcome: TranscriptionOutcome?,
+        title: String, caution: (line: String, detail: String)? = nil, outcome: TranscriptionOutcome?, text: TextState?,
         device: String, canOpenHistory: Bool
     ) -> RecordNoticeContent {
-        let row = outcome.map { Row($0) }
-        var line = caution?.line ?? row?.line
-        // The reason why nothing was queued is kept nowhere else.
-        if let caution, case .notQueued = outcome, let row { line = "\(caution.line)\n\(row.line)" }
+        var status = text?.line(device: device)
+        var said = status
+        var failed = text == .failed || text == .downloadFailed
+        // The reason why nothing was queued, or why it failed, is kept nowhere else.
+        if case .notQueued(let reason) = outcome {
+            status = String(localized: "Not transcribed. \(reason)")
+            said = status
+            failed = true
+        } else if text == .failed, case .queued(_, .failed(_, let message?)) = outcome, !message.isEmpty {
+            said = status.map { "\($0). \(message)" }
+        }
+        let needsSetup = text?.needsPerson == true
+        var line = caution?.line ?? status
+        // Both, where the row is the way to the set-up or the reason stands nowhere else.
+        if let caution, let status, needsSetup || failed { line = "\(caution.line)\n\(status)" }
+        let sentence = said.map { $0.hasSuffix(".") || $0.hasSuffix("…") ? $0 : "\($0)." }
         return RecordNoticeContent(
             place: .row,
-            tone: caution != nil ? .warning : row?.tone ?? .neutral,
+            tone: caution != nil || failed ? .warning : .neutral,
             title: title,
             line: line,
             detail: caution?.detail,
-            spoken: ["\(title).", caution?.detail, outcome?.text(device: device)].compactMap { $0 }.joined(separator: " "),
-            actions: canOpenHistory ? [.openInHistory, .dismiss] : [.dismiss]
+            spoken: ["\(title).", caution?.detail, sentence].compactMap { $0 }.joined(separator: " "),
+            actions: needsSetup ? [.setUp, .dismiss] : canOpenHistory ? [.openInHistory, .dismiss] : [.dismiss]
         )
-    }
-
-    /// What became of the transcription, in the few words of a row.
-    private struct Row {
-        var line: String
-        var tone: StatusLine.Tone = .neutral
-
-        init(_ outcome: TranscriptionOutcome) {
-            switch outcome {
-            case .audioOnly: line = String(localized: "Audio only")
-            case .noEngine: line = String(localized: "Not transcribed yet")
-            case .noSpeech: line = String(localized: "No speech transcribed")
-            case .notQueued(let reason): (line, tone) = (String(localized: "Not transcribed. \(reason)"), .warning)
-            case .queued(let engine, let state):
-                switch state {
-                case .waiting(.needsModelSetup): line = String(localized: "Set up \(engine) to transcribe")
-                case .waiting(.appNotActive): line = String(localized: "Transcription paused")
-                case .waiting: line = String(localized: "Waiting to transcribe")
-                case .preparing, .running: line = String(localized: "Transcribing…")
-                case .completed: line = String(localized: "Transcript ready")
-                case .failed: (line, tone) = (String(localized: "Transcription failed"), .warning)
-                }
-            }
-        }
     }
 }
 
 extension RecordNoticeContent {
-    init(_ notice: RecordNotice, device: String, canOpenHistory: Bool) {
+    init(_ notice: RecordNotice, text: TextState? = nil, device: String, canOpenHistory: Bool) {
         switch notice {
         case .problem(let problem):
             let remedy: [Action] = switch problem.remedy {
@@ -112,7 +104,7 @@ extension RecordNoticeContent {
             }
             self = .saved(
                 title: caution == nil ? String(localized: "Recording saved") : String(localized: "Ended early, saved"),
-                caution: caution, outcome: saved.transcription, device: device, canOpenHistory: canOpenHistory
+                caution: caution, outcome: saved.transcription, text: text, device: device, canOpenHistory: canOpenHistory
             )
         }
     }
