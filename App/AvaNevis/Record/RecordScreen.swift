@@ -323,6 +323,8 @@ private struct RecordContent: View {
     private var textWidth: CGFloat? { isLarge ? nil : 320 }
 
     @ViewBuilder private var idleChoices: some View {
+        // Below the facts, where it moves nothing above it when it goes.
+        if model.showsBackupNote { BackupNote().frame(maxWidth: textWidth) }
         Text(model.plan.text(device: model.device))
             .font(.footnote)
             .foregroundStyle(AvaTheme.secondary)

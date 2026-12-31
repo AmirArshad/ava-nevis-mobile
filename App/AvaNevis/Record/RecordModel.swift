@@ -61,6 +61,8 @@ final class RecordModel {
     private(set) var idleStorage: StorageEstimate?
     private(set) var plan: AfterStopPlan
     private(set) var microphoneIsDenied = false
+    /// Looked at only while the question about backups is open.
+    private(set) var hasNoRecordings = false
     private(set) var canAskForNotifications = false
     /// Chosen for the next recording.
     private var chosenTag: String?
@@ -174,6 +176,10 @@ final class RecordModel {
         }
     }
 
+    var showsBackupNote: Bool {
+        BackupNote.isShown(questionSettled: preferences.backupQuestionSettled, hasNoRecordings: hasNoRecordings)
+    }
+
     var inputName: String? {
         shownStatus.phase == .idle || shownStatus.phase == .starting
             ? (shownStatus.input ?? expectedInput)?.name
@@ -272,6 +278,7 @@ final class RecordModel {
         expectedInput = system.expectedInput()
         idleStorage = await system.storage(services.directories)
         await refreshPlan()
+        if !preferences.backupQuestionSettled { hasNoRecordings = await BackupNote.isEmpty(services.library) }
     }
 
     /// Call when the choices in `AppPreferences` change.

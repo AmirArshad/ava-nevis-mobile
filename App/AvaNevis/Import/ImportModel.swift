@@ -16,6 +16,8 @@ final class ImportModel {
     /// Engine and language for the chosen file, or as in Settings before there is one.
     private(set) var choice: ImportChoice
     private(set) var plan: AfterStopPlan?
+    /// Looked at only while the question about backups is open.
+    private var hasNoRecordings = false
     private var latest: ImportResult?
     private var unfinished: [String] = []
     /// Why a file that arrived was not taken. What runs meanwhile goes on.
@@ -76,6 +78,10 @@ final class ImportModel {
 
     // MARK: - What is shown
 
+    var showsBackupNote: Bool {
+        BackupNote.isShown(questionSettled: preferences.backupQuestionSettled, hasNoRecordings: hasNoRecordings)
+    }
+
     var display: ImportDisplay { ImportDisplay(state, plan: plan, audioOnly: choice.audioOnly, device: device) }
 
     /// What the last import came to. While another file is being dealt with, only why a
@@ -135,6 +141,7 @@ final class ImportModel {
     func refresh() async {
         await replan()
         await lookAgain()
+        if !preferences.backupQuestionSettled { hasNoRecordings = await BackupNote.isEmpty(services.library) }
     }
 
     /// Call when the choice for the file changes. The file is not looked at again.
@@ -387,6 +394,7 @@ final class ImportModel {
         let file = file
         self.file = nil
         reset()
+        if case .saved = result { hasNoRecordings = false }
         latest = result
         if let result { speak(result) }
         await letGo(file)

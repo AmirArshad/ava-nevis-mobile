@@ -186,6 +186,23 @@ import os
 }
 
 @MainActor
+@Suite struct RecordBackupNoteTests {
+    @Test func theLineStandsOnlyWhileTheQuestionIsOpenAndNothingIsSaved() {
+        #expect(BackupNote.isShown(questionSettled: false, hasNoRecordings: true))
+        #expect(!BackupNote.isShown(questionSettled: true, hasNoRecordings: true))
+        #expect(!BackupNote.isShown(questionSettled: false, hasNoRecordings: false))
+    }
+
+    @Test func aNewPersonReadsItBeforeTheFirstRecording() async {
+        let bench = RecordBench()
+        await bench.follow()
+        #expect(bench.model.showsBackupNote)
+        bench.preferences.backupQuestionSettled = true
+        #expect(!bench.model.showsBackupNote)
+    }
+}
+
+@MainActor
 @Suite struct RecordSessionTests {
     @Test func stopSavesThenQueuesOnce() async {
         let bench = await RecordBench.recording(engine: .parakeetV3)

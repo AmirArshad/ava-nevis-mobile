@@ -212,6 +212,9 @@ private struct ImportContent: View {
                 .contentButton(.quiet)
                 .font(.subheadline)
             }
+            if model.showsBackupNote {
+                BackupNote().frame(maxWidth: isLarge ? nil : 280).padding(.top, AvaTheme.gap)
+            }
             if !isLarge, let note = display.idleNote {
                 ImportNoteView(note: note, isCentred: true).padding(.top, AvaTheme.section)
             }
@@ -411,6 +414,7 @@ private struct ImportFilePage: View {
                     ImportNoteView(note: note).padding(.top, AvaTheme.groupGap)
                 }
             }
+            if model.showsBackupNote { BackupNote().frame(maxWidth: .infinity).padding(.top, AvaTheme.gap) }
             // For the language chosen here. Without a transcript there is nothing to set up.
             TextOfferSlot(request: choice.request, audioOnly: choice.audioOnly)
                 .padding(.top, AvaTheme.gap)
