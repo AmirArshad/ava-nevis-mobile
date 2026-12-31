@@ -263,7 +263,9 @@ final class QueueModel {
         switch job.state {
         case .waiting(let wait):
             let download = textSetup?.download(for: requests[job.recordingID])
-            return TextState(job: .waiting(.queued), wait: wait, download: download)
+            // A job that was stopped says so; one that waits for its turn says first what is missing.
+            let isStopped = wait == .paused || wait == .leftApp || wait == .endedBySystem
+            return TextState(job: .waiting(isStopped ? .appNotActive : .queued), wait: wait, download: download)
         case .preparing: return job.isPausing ? nil : .preparing
         case .running(let fraction): return job.isPausing ? nil : .transcribing(fraction)
         case .saving, .failed: return nil

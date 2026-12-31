@@ -19,7 +19,7 @@ enum QueueWording {
     static var saving: String { String(localized: "Saving") }
     static var pausing: String { String(localized: "Pausing") }
     static var downloading: String { String(localized: "Downloading") }
-    static var verifying: String { String(localized: "Verifying download") }
+    static var verifying: String { String(localized: "Checking download…") }
 
     static func running(_ kind: WorkKind) -> String {
         switch kind {
@@ -177,8 +177,8 @@ enum QueueWording {
     static var cancelDownload: QueueAsk {
         QueueAsk(
             title: String(localized: "Cancel download?"),
-            message: String(localized: "Downloaded files are kept. You can continue later."),
-            confirm: String(localized: "Cancel download"), keep: keep, isDestructive: false
+            message: String(localized: "Files downloaded so far are kept."),
+            confirm: String(localized: "Cancel download"), keep: String(localized: "Keep downloading"), isDestructive: false
         )
     }
 

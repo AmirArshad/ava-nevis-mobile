@@ -143,7 +143,8 @@ private func job(
         model.apply(.downloading(receivedBytes: 1, totalBytes: 2, fraction: 0.5), of: queueModel("Words"))
         await model.choose(.cancel, on: model.downloading[0])
         let ask = model.question.flatMap(model.ask)
-        #expect(ask?.message == "Downloaded files are kept. You can continue later.")
+        #expect(ask?.message == "Files downloaded so far are kept.")
+        #expect(ask?.keep == "Keep downloading")
         #expect(ask?.isDestructive == false)
     }
 

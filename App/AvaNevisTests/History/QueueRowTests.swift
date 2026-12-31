@@ -60,7 +60,7 @@ private let halfway = ModelSetupState.downloading(receivedBytes: 84_000_000, tot
         #expect(line(.several, downloads: [halfway]) == QueueRowLine(text: "4 recordings"))
         #expect(line(.empty, downloads: [halfway]) == QueueRowLine(text: "Downloading · 42%"))
         #expect(line(.empty, downloads: [.waiting(.waitingForWiFi)])?.text == "Waiting for Wi-Fi")
-        #expect(line(.empty, downloads: [.verifying])?.text == "Verifying download")
+        #expect(line(.empty, downloads: [.verifying])?.text == "Checking download…")
         #expect(line(.empty, downloads: [halfway, .verifying])?.text == String(localized: "\(2) downloads"))
         #expect(line(.one, downloads: [halfway])?.bar == nil, "one bar is for one job alone")
     }
@@ -154,7 +154,7 @@ private let halfway = ModelSetupState.downloading(receivedBytes: 84_000_000, tot
         let descriptor = queueModel("Model")
         #expect(redraws(model) { model.apply(downloading(0.5), of: descriptor) })
         #expect(redraws(model) { model.apply(.verifying, of: descriptor) })
-        #expect(model.row?.text == "Verifying download")
+        #expect(model.row?.text == "Checking download…")
         #expect(redraws(model) { model.apply(.ready, of: descriptor) })
         #expect(model.row == nil)
 

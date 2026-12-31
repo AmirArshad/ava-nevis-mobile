@@ -261,7 +261,7 @@ private struct OlderTranscriptReader: View {
             TranscriptReader(timeline: timeline, player: player, openAt: nil) {
                 header
                 if timeline.lines.isEmpty {
-                    StatusLine(text: String(localized: "No speech transcribed"), symbol: "text.bubble")
+                    StatusLine(text: TextState.noSpeech.line(device: HistoryText.device), symbol: "text.bubble")
                         .padding(.horizontal, AvaTheme.gap)
                 }
             }
