@@ -199,3 +199,25 @@ private func setupModel(
         #expect(await script.models.stateReads.count { $0 == nemotron } == before + 1)
     }
 }
+
+@Suite @MainActor struct SetupFactsTests {
+    @Test func whereThereIsARecordingAChangedOneReadsNothing() async {
+        let library = LibraryDouble([sample("a", title: "Garden")])
+        let facts = SetupFacts()
+        let following = Task { await facts.followLibrary(library) }
+        defer { following.cancel() }
+        await library.send(.reloaded)
+        #expect(await eventually { facts.hasRecordings == true })
+        let reads = await library.listReads
+        await library.send(.updated(RecordingID("a")))
+        await library.send(.recentlyDeletedChanged)
+        await library.send(.added(RecordingID("b")))
+        await library.set(items: [])
+        await library.send(.deleted(RecordingID("a")))
+        #expect(await eventually { facts.hasRecordings == false })
+        #expect(await library.listReads == reads + 1)
+        await library.set(items: [sample("b", title: "Kitchen")])
+        await library.send(.added(RecordingID("b")))
+        #expect(await eventually { facts.hasRecordings == true })
+    }
+}

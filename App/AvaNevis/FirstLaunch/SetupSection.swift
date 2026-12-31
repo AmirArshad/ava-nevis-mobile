@@ -112,7 +112,14 @@ final class SetupFacts {
 
     /// Until the task is cancelled.
     func followLibrary(_ library: any RecordingLibrary) async {
-        for await _ in await library.changes() {
+        for await change in await library.changes() {
+            // Once there is one, only a delete or a read of everything anew can end that.
+            if hasRecordings == true {
+                switch change {
+                case .deleted, .reloaded: break
+                case .added, .updated, .recentlyDeletedChanged: continue
+                }
+            }
             // What cannot be read says nothing about it.
             if let recordings = try? await library.recordings() { hasRecordings = !recordings.isEmpty }
         }
