@@ -100,7 +100,6 @@ private struct SummariesPage: View {
     @Environment(SetupFlow.self) private var flow: SetupFlow?
     @Environment(AppPreferences.self) private var preferences
     @Environment(AppServices.self) private var services
-    @Environment(SettingsDependencies.self) private var dependencies
     @Environment(\.summaryProbe) private var probe
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
@@ -206,8 +205,7 @@ private struct SummariesPage: View {
 
     /// The consent, and then its progress. It stays: "Done" is there at once.
     private func setup(_ model: ModelID) -> some View {
-        DownloadSetup(model: ModelSetupModel(model: model, services: services, dependencies: dependencies, preferences: preferences))
-            .id(model)
+        SetupConsent(model: model)
     }
 
     /// Without the language, which its list knows nothing about.

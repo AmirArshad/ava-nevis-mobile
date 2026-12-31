@@ -42,7 +42,6 @@ private struct SpeakersPage: View {
     @Environment(SetupFlow.self) private var flow: SetupFlow?
     @Environment(AppPreferences.self) private var preferences
     @Environment(AppServices.self) private var services
-    @Environment(SettingsDependencies.self) private var dependencies
     @Environment(\.dismiss) private var dismiss
 
     private var advance: SetupAdvance { SetupAdvance(flow: flow, dismiss: dismiss) }
@@ -74,10 +73,7 @@ private struct SpeakersPage: View {
                 }
             }
             if let selected, let state, !state.isUsable {
-                DownloadSetup(
-                    model: ModelSetupModel(model: selected, services: services, dependencies: dependencies, preferences: preferences)
-                ) { flow?.next(from: .speakers) }
-                .id(selected)
+                SetupConsent(model: selected) { flow?.next(from: .speakers) }
             }
         }
         .task { await ModelChoices.adopt(preferences, models: services.models) }

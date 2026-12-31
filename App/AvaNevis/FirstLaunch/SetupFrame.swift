@@ -1,3 +1,4 @@
+import AVCore
 import SwiftUI
 
 /// The button at the bottom of a step.
@@ -33,6 +34,7 @@ struct SetupFrame<Content: View, Controls: View>: View {
     @Environment(SetupFlow.self) private var flow: SetupFlow?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AccessibilityFocusState private var isTitleFocused: Bool
     @State private var pageHeight: CGFloat = 0
     @State private var footerHeight: CGFloat = 0
@@ -58,26 +60,32 @@ struct SetupFrame<Content: View, Controls: View>: View {
     private var footerScrolls: Bool { SetupFooter.scrolls(isLargeText: isLarge, footer: footerHeight, page: pageHeight) }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: AvaTheme.section) {
-                if flow != nil {
-                    // The bar has no room for them at these sizes.
-                    if isLarge, !isLocked {
-                        ViewThatFits(in: .horizontal) {
-                            HStack { count; Spacer(minLength: AvaTheme.gap); skipSetup.contentButton(.quiet) }
-                            VStack(alignment: .leading, spacing: AvaTheme.gap) { count; skipSetup.contentButton(.quiet) }
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: AvaTheme.section) {
+                    if flow != nil {
+                        // The bar has no room for them at these sizes.
+                        if isLarge, !isLocked {
+                            ViewThatFits(in: .horizontal) {
+                                HStack { count; Spacer(minLength: AvaTheme.gap); skipSetup.contentButton(.quiet) }
+                                VStack(alignment: .leading, spacing: AvaTheme.gap) { count; skipSetup.contentButton(.quiet) }
+                            }
                         }
+                        heading
                     }
-                    heading
+                    content
+                    if footerScrolls { footer }
                 }
-                content
-                if footerScrolls { footer }
+                .frame(maxWidth: AvaTheme.columnWidth, alignment: .leading)
+                .padding()
+                .frame(maxWidth: .infinity)
             }
-            .frame(maxWidth: AvaTheme.columnWidth, alignment: .leading)
-            .padding()
-            .frame(maxWidth: .infinity)
+            .scrollBounceBehavior(.basedOnSize)
+            .environment(\.setupReveal) { model in
+                // After the layout that has it.
+                Task { withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(model, anchor: .bottom) } }
+            }
         }
-        .scrollBounceBehavior(.basedOnSize)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
                 controls
@@ -162,6 +170,32 @@ extension SetupFrame where Controls == EmptyView {
         _ step: SetupStep, title: String, isOptional: Bool = false, action: SetupAction? = nil, @ViewBuilder content: () -> Content
     ) {
         self.init(step, title: title, isOptional: isOptional, action: action, content: content) { EmptyView() }
+    }
+}
+
+extension EnvironmentValues {
+    /// Brings the end of a `SetupConsent` into view.
+    @Entry fileprivate var setupReveal: (@MainActor (ModelID) -> Void)?
+}
+
+/// The consent for the model that was just chosen on the page, and then its progress. The end
+/// of its card has the button, and comes into view with it.
+struct SetupConsent: View {
+    let model: ModelID
+    var onAgree: () -> Void = {}
+    @Environment(\.setupReveal) private var reveal
+    @Environment(AppPreferences.self) private var preferences
+    @Environment(AppServices.self) private var services
+    @Environment(SettingsDependencies.self) private var dependencies
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AvaTheme.section) {
+            DownloadSetup(
+                model: ModelSetupModel(model: model, services: services, dependencies: dependencies, preferences: preferences),
+                showsHeading: false, onConsent: { reveal?(model) }, onAgree: onAgree
+            )
+        }
+        .id(model)
     }
 }
 
