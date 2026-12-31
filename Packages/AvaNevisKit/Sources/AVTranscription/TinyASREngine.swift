@@ -83,14 +83,16 @@ actor TinyASREngine: TranscriptionEngine {
     func loadKey(language: String?) -> String { entry(language).map { "\($0.model)|\($0.code)" } ?? "" }
 
     /// The files are reserved until `unload`, as Parakeet's are.
-    func prepare(language: String?) async throws -> EngineCompute {
+    func prepare(language: String?) async throws -> EngineCompute { try await prepare(language: language) { true } }
+
+    func prepare(language: String?, mayLoad: @escaping @Sendable () async -> Bool) async throws -> EngineCompute {
         await unload()
         guard let entry = entry(language) else { throw EngineFailure.loadFailed("There is no model for the language \(language ?? "unknown")") }
         guard let files = await setup.reserve(entry.model) else {
             try Task.checkCancellation()
             throw EngineFailure.modelNotInstalled
         }
-        do { loaded = (try await load(entry, from: files.folder), entry.code, files) } catch {
+        do { loaded = (try await load(entry, from: files.folder, mayLoad), entry.code, files) } catch {
             await setup.release(files)
             throw error
         }
@@ -98,12 +100,13 @@ actor TinyASREngine: TranscriptionEngine {
         return EngineCompute(requested: Self.compute, actual: Self.compute)
     }
 
-    private func load(_ entry: TinyASRLanguage, from folder: URL) async throws -> any LoadedTinyASR {
+    private func load(_ entry: TinyASRLanguage, from folder: URL, _ mayLoad: @Sendable () async -> Bool) async throws -> any LoadedTinyASR {
         // By name: the store has checked only the files it pinned.
         let files = [entry.modelFile, TinyASRLanguage.voiceFile].map(folder.appendingPathComponent)
         if let missing = files.first(where: { !FileManager.default.fileExists(atPath: $0.path) }) {
             throw EngineFailure.loadFailed("Missing model file: \(missing.lastPathComponent)")
         }
+        guard await mayLoad() else { throw NotNow() }
         try Task.checkCancellation()
         let model: any LoadedTinyASR
         do { model = try await open(files[0], files[1]) } catch let error as CancellationError {

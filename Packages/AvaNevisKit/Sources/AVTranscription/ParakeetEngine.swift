@@ -263,7 +263,9 @@ actor ParakeetEngine: TranscriptionEngine {
 
     /// The files are reserved until `unload`, or until a load that fails has really
     /// ended, also one the queue has given up on.
-    func prepare(language: String?) async throws -> EngineCompute {
+    func prepare(language: String?) async throws -> EngineCompute { try await prepare(language: language) { true } }
+
+    func prepare(language: String?, mayLoad: @escaping @Sendable () async -> Bool) async throws -> EngineCompute {
         await unload()
         let variant = await pinned()?.variant
         guard variant == encoder.rawValue else {
@@ -273,7 +275,7 @@ actor ParakeetEngine: TranscriptionEngine {
             try Task.checkCancellation()
             throw EngineFailure.modelNotInstalled
         }
-        do { loaded = (try await load(from: files.folder), files) } catch {
+        do { loaded = (try await load(from: files.folder, mayLoad), files) } catch {
             await setup.release(files)
             throw error
         }
@@ -284,7 +286,7 @@ actor ParakeetEngine: TranscriptionEngine {
         return EngineCompute(requested: FluidAudioRuntime.computeUnitsName, actual: nil)
     }
 
-    private func load(from folder: URL) async throws -> any LoadedParakeet {
+    private func load(from folder: URL, _ mayLoad: @Sendable () async -> Bool) async throws -> any LoadedParakeet {
         if let missing = Self.missingFile(in: folder, encoder: encoder) {
             throw EngineFailure.loadFailed("Missing model file: \(missing)")
         }
@@ -292,6 +294,7 @@ actor ParakeetEngine: TranscriptionEngine {
             throw EngineFailure.loadFailed("Unexpected model file: \(unexpected)")
         }
         // It takes up to a minute and cannot be stopped.
+        guard await mayLoad() else { throw NotNow() }
         try Task.checkCancellation()
         do { return try await open(folder) } catch {
             throw EngineFailure.stopped(String(describing: error))

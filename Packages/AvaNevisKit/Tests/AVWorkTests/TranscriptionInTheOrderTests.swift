@@ -20,6 +20,9 @@ import Testing
         var said = "w"
         var beforeLoad: (@Sendable () async -> Void)?
         var holdsLoad = false
+        /// The files are looked at, before anything is loaded.
+        var holdsCheck = false
+        private(set) var checks = 0
         /// What there is to prepare. Set, it is as if a download had ended.
         var preparation: String? { didSet { ready.yield() } }
         private let signals: AsyncStream<Void>, ready: AsyncStream<Void>.Continuation
@@ -39,6 +42,12 @@ import Testing
         func loadKey(language: String?) async -> String {
             await beforeLoad?()
             return key
+        }
+        func prepare(language: String?, mayLoad: @escaping @Sendable () async -> Bool) async throws -> EngineCompute {
+            checks += 1
+            while holdsCheck { try? await Task.sleep(for: .microseconds(300)) }
+            guard await mayLoad() else { throw NotNow() }
+            return try await prepare(language: language)
         }
         func prepare(language: String?) async throws -> EngineCompute {
             loads += 1
@@ -774,6 +783,36 @@ import Testing
         await app.engine.set { $0.holdsLoad = false }
         try await app.isIdle()
         #expect(app.clock.sleepers.isEmpty && app.meter.isEmpty)
+    }
+
+    /// The check of the files takes a while, and what begins meanwhile comes first.
+    @Test(arguments: [true, false], [true, false]) func nothingLoadsWhenItsTimeWasOverDuringTheCheck(isJob: Bool, isLeft: Bool) async throws {
+        let root = folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = try await App(root, prepared: Note().prepared)
+        await app.engine.set { $0.holdsCheck = true }
+        var id: RecordingID?
+        if isJob {
+            id = try await app.record("a")
+            await app.transcription.resumePending()
+        } else {
+            await app.engine.set { $0.preparation = "p" }
+        }
+        try await eventually("the files are looked at") { await app.engine.checks == 1 }
+        if isLeft { await app.setActive(false) } else {
+            app.gate.recording.set(true)
+            await app.queue.setRecording(true)
+        }
+        await app.engine.set { $0.holdsCheck = false }
+        try await eventually("it gives way") { await app.gate.holder == nil }
+        #expect(await app.engine.loads == 0)
+
+        if isLeft { await app.setActive(true) } else {
+            app.gate.recording.set(false)
+            await app.queue.setRecording(false)
+        }
+        try await eventually("it loads after it") { await app.engine.loads == 1 }
+        if let id { try await app.isTranscribed(id) } else { try await app.isIdle() }
     }
 
     enum Hold: CaseIterable { case recording, justRecording, left, lowPower, heat }

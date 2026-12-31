@@ -3,6 +3,7 @@ import AVFAudio
 import CoreMedia
 import Foundation
 import Speech
+import Synchronization
 import Testing
 @testable import AVTranscription
 
@@ -205,6 +206,27 @@ import Testing
         await #expect(throws: EngineFailure.loadFailed("Unexpected model file: CtcHead.mlmodelc")) {
             _ = try await engine.prepare(language: nil)
         }
+    }
+
+    /// A recording can begin, or the app be left, while the files are checked.
+    @Test func nothingIsLoadedWhenTheAnswerChangedDuringTheCheck() async throws {
+        let folder = try modelFolder(encoderFile: "Encoder_v2.mlmodelc")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        struct Opened: Error {}
+        let setup = FakeSetup()
+        await setup.finish(folder)
+        await setup.hold(true)
+        let engine = ParakeetEngine(setup: setup, encoder: .corrected) { _ in
+            Issue.record("it was loaded")
+            throw Opened()
+        }
+        let mayLoad = Mutex(true)
+        let loading = Task { try await engine.prepare(language: nil) { mayLoad.withLock { $0 } } }
+        while await !setup.calls.contains("reserve") { await Task.yield() }
+        mayLoad.withLock { $0 = false }
+        await setup.hold(false)
+        await #expect(throws: NotNow.self) { _ = try await loading.value }
+        #expect(await setup.held.isEmpty)
     }
 
     // MARK: With the queue

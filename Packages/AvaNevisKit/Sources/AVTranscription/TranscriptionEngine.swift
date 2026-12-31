@@ -110,6 +110,11 @@ protocol TranscriptionEngine: Sendable {
     /// Loads the model. Called before `transcribe`, and again after `unload`.
     func prepare(language: String?) async throws -> EngineCompute
 
+    /// - Parameter mayLoad: Asked right before the load, which takes long and cannot be stopped. A check
+    ///   of the files can come before it, and meanwhile a recording may have begun or the app been left.
+    ///   Without its yes this throws `NotNow`, and nothing is loaded.
+    func prepare(language: String?, mayLoad: @escaping @Sendable () async -> Bool) async throws -> EngineCompute
+
     /// May be cancelled; an engine that cannot stop early just finishes the window.
     func transcribe(_ window: AudioWindow) async throws -> EngineOutput
 
@@ -120,4 +125,12 @@ protocol TranscriptionEngine: Sendable {
 extension TranscriptionEngine {
     func requiredModel(language: String?) async -> ModelID? { await descriptor().requiredModel }
     func preparationKey() async -> String? { nil }
+    /// For an engine with no check of its own before the load.
+    func prepare(language: String?, mayLoad: @escaping @Sendable () async -> Bool) async throws -> EngineCompute {
+        guard await mayLoad() else { throw NotNow() }
+        return try await prepare(language: language)
+    }
 }
+
+/// What must come before the load does: a recording, or that the app was left.
+struct NotNow: Error {}

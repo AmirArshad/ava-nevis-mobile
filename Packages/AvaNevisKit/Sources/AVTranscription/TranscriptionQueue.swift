@@ -636,13 +636,19 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
         let key = "\(engine.id.rawValue)|\(await engine.loadKey(language: nil))"
         // Nothing may come between this check and the call, as in `load`.
         guard await gate.mayGoOn(lease) else { return WorkTurn(.gaveWay(losesProgress: false)) }
-        // Before it: should the app end during it, no launch tries that again by itself.
-        prepared?.write(note)
         do {
-            let compute = try await bounded(seconds: tuning.loadLimitSeconds, engine: engine, job: nil, counted: false) {
-                try await engine.prepare(language: nil)
+            let compute = try await bounded(seconds: tuning.loadLimitSeconds, engine: engine, job: nil, counted: false) { [gate, prepared] in
+                try await engine.prepare(language: nil) {
+                    guard await gate.mayGoOn(lease) else { return false }
+                    // Before it: should the app end during it, no launch tries that again by itself.
+                    prepared?.write(note)
+                    return true
+                }
             }
             loaded = LoadedEngine(engine: engine, key: key, compute: compute)
+        } catch is NotNow {
+            await free(engine)
+            return WorkTurn(.gaveWay(losesProgress: false), model: isStuck ? .stuck : .closed)
         } catch {
             // The first job tries again and says what is wrong.
             if !(error is TimeLimitExceeded) { await free(engine) }
@@ -985,8 +991,8 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
         }
         setState(.preparing, for: job)
         do {
-            let compute = try await bounded(seconds: tuning.loadLimitSeconds, engine: engine, job: job, counted: false) {
-                try await engine.prepare(language: language)
+            let compute = try await bounded(seconds: tuning.loadLimitSeconds, engine: engine, job: job, counted: false) { [gate, lease] in
+                try await engine.prepare(language: language) { if let lease { await gate.mayGoOn(lease) } else { false } }
             }
             loaded = LoadedEngine(engine: engine, key: key, compute: compute)
             if engine.id == .parakeetV3, let (_, note) = await toPrepare() { prepared?.write(note) }
@@ -994,6 +1000,10 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
             let hung = error is TimeLimitExceeded
             if !hung { await free(engine) }
             guard isLive(job) else { throw Stop() }
+            if error is NotNow {
+                notePause(job)
+                throw Stop()
+            }
             if error as? EngineFailure == .modelNotInstalled { throw await needsSetup(job, engine) }
             try await mayGoOn(job)
             if hung {
