@@ -166,6 +166,11 @@ private final class Loaded {
         options.n_batch = UInt32(Self.largestBatch)
         options.n_ubatch = UInt32(Self.largestBatch)
         options.n_seq_max = 1
+        // The library's own number is 4. Its threads wait for each other without sleeping, so with more
+        // of them than processors nearly all the time goes into waiting.
+        let threads = Int32(max(1, min(4, ProcessInfo.processInfo.activeProcessorCount - 1)))
+        options.n_threads = threads
+        options.n_threads_batch = threads
         options.no_perf = true
         // As llama.cpp's own server: Gemma only looks back 512 tokens in most layers.
         options.swa_full = false
