@@ -77,7 +77,7 @@ struct SpeechStep: View {
         SetupFrame(.speech, title: speech.title, action: action(content)) {
             switch content {
             case .chooseLanguage:
-                Text("Choose the language you record, to see what it needs.").foregroundStyle(AvaTheme.secondary)
+                Text("Choose the language you record to see what it needs.").foregroundStyle(AvaTheme.secondary)
             case .checking:
                 ProgressView("Checking what is installed").frame(maxWidth: .infinity)
             case .unsupported(let language):
@@ -138,7 +138,7 @@ struct SpeechStep: View {
         } else if let model = AssetStates.model(of: asset) {
             DownloadSetup(
                 model: ModelSetupModel(model: model, services: services, dependencies: dependencies, preferences: preferences),
-                languages: speech.language.map { [$0] } ?? [], onAgree: agreed
+                languages: speech.language.map { [$0] } ?? [], showsHeading: false, onAgree: agreed
             )
         }
     }

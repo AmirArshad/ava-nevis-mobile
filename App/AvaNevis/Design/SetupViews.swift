@@ -152,7 +152,7 @@ private struct DownloadDetails: View {
     let model: ModelDescriptor
 
     var body: some View {
-        DisclosureGroup("Download details") {
+        DisclosureGroup {
             VStack(alignment: .leading, spacing: AvaTheme.gap) {
                 Text(verbatim: model.name).foregroundStyle(AvaTheme.ink)
                 // Always whole: an address is never cut off.
@@ -172,6 +172,8 @@ private struct DownloadDetails: View {
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, AvaTheme.gap)
+        } label: {
+            Text("Download details").multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
         }
         .tint(AvaTheme.accent)
         .frame(minHeight: AvaTheme.target)
