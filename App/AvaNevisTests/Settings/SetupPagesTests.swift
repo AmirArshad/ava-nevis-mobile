@@ -157,6 +157,48 @@ import Testing
     }
 }
 
+@Suite @MainActor struct SetupValueTests {
+    private let part = ModelSetupState.downloading(receivedBytes: 30, totalBytes: 100, fraction: 0.3)
+    private let model = ModelCatalogue.summaryBonsai
+
+    @Test func aDownloadIsOneShortWord() {
+        #expect(SetupValue.files(.ready) == "On device" && SetupValue.files(.notInstalled) == "Not set up")
+        #expect(SetupValue.files(part) == QueueWording.percent(0.3))
+        #expect(SetupValue.files(.waiting(.waitingForWiFi)) == "Waiting for Wi-Fi")
+        #expect(SetupValue.files(.failed(code: "", message: "")) == "Download failed")
+    }
+
+    @Test func transcriptionFollowsTheLanguage() {
+        #expect(SetupValue.speech(.chooseLanguage, nil) == "Not set up")
+        #expect(SetupValue.speech(.unsupported("zu"), nil) == "Not available")
+        #expect(SetupValue.speech(.download(.parakeet, isArriving: true), part) == QueueWording.percent(0.3))
+    }
+
+    @Test func speakersWithoutAChoiceAreNotSetUp() {
+        #expect(SetupValue.speakers(nil, nil, isChosen: false) == "Not set up")
+        #expect(SetupValue.speakers(ModelCatalogue.speakers, .ready, isChosen: true) == "On device")
+        #expect(SetupValue.speakers(ModelCatalogue.speakers, .ready, isChosen: false) == "Choose a model")
+    }
+
+    @Test func summariesSayTheSystemsModelOrTheDownload() {
+        #expect(SetupValue.summaries(.apple, wanted: nil, apple: .ready, state: nil) == "On device")
+        #expect(SetupValue.summaries(.apple, wanted: nil, apple: .turnedOff, state: nil) == "Off")
+        #expect(SetupValue.summaries(.apple, wanted: nil, apple: .deviceNotEligible, state: nil) == "Not set up")
+        #expect(SetupValue.summaries(.apple, wanted: model, apple: .ready, state: part) == QueueWording.percent(0.3))
+        #expect(SetupValue.summaries(.downloaded(model), wanted: nil, apple: .turnedOff, state: .ready) == "On device")
+    }
+
+    @Test func theTryOutSaysWhereItsTextStands() {
+        #expect(SetupValue.tryOut(nil, device: "iPhone") == "Not tried yet")
+        #expect(SetupValue.tryOut(.ready, device: "iPhone") == "Transcript ready")
+        var recording = Recording(id: RecordingID("r1"), title: "Try-out", date: .now, duration: 4)
+        recording.transcription = .pending
+        #expect(TextState(recording, job: nil) == .notStarted && TextState(recording, job: .running(fraction: 0.4)) == .transcribing(0.4))
+        recording.audioOnly = true
+        #expect(TextState(recording, job: nil) == .audioOnly)
+    }
+}
+
 @Suite struct SetupFooterTests {
     @Test func theFooterScrollsWithLargeTextAndWhereItWouldTakeHalfThePage() {
         #expect(!SetupFooter.scrolls(isLargeText: false, footer: 140, page: 600))
