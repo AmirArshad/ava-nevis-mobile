@@ -65,7 +65,7 @@ struct RootView: View {
                 RecordScreen()
             }
             Tab("Import", systemImage: "tray.and.arrow.down", value: AppTab.importing) {
-                ImportScreen(openSettings: { tab = .settings })
+                ImportScreen()
             }
             .badge(waitingBadgeCount)
             Tab("Library", systemImage: AppTab.librarySymbol, value: AppTab.history) {

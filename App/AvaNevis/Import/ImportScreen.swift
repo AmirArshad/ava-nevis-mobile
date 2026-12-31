@@ -6,8 +6,6 @@ import UniformTypeIdentifiers
 /// The Import tab: choose a file, decide, and see how it goes, all in one place, so that a
 /// visit to Settings comes back to the chosen file.
 struct ImportScreen: View {
-    /// Nothing here leads to Settings any more. The parameter goes with the caller's next change.
-    var openSettings: () -> Void = {}
     @Environment(ImportModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
 
