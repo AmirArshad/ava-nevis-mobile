@@ -408,15 +408,8 @@ final class ModelSetupModel {
         return ConsentWords.purpose(languages: languages.isEmpty ? chosenLanguages : languages, device: deviceName)
     }
 
-    /// Below the name of a speaker model in the chooser.
-    var speakerDetail: String {
-        guard model == ModelCatalogue.speakersNemotron else {
-            return ModelChoices.line(facts?.downloadBytes, SpeakerModels.reason(model))
-        }
-        return SpeakerModels.nemotronDetail(
-            facts?.downloadBytes, isInstalled: ownState?.isUsable == true, hasOther: dependencyState?.isUsable == true
-        )
-    }
+    /// What leads this speaker model's row. The size is what a tap would still download.
+    var speakerLead: String { SpeakerModels.lead(model, bytes: facts?.downloadBytes) }
 
     var gate: DownloadGate { DownloadGate(facts: facts, details: details, freeBytes: freeBytes) }
 

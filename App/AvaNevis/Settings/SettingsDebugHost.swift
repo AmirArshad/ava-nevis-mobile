@@ -29,6 +29,8 @@ struct SettingsDebugHost: View {
         case speakersunchosen
         /// The chooser of the summary model: nothing set up, one ready and chosen, too little memory.
         case summarymodels, summarymodelsready, summarymodelslow
+        /// The system's model turned off, and getting ready.
+        case summaryappleoff, summaryapplepreparing
         /// The setup of one summary model: to agree to, downloading, chosen.
         case summaryconsent, summarydownload, summarychosen
         case speech, speechlanguage, speechprogress, speechready
@@ -98,6 +100,8 @@ struct SettingsDebugHost: View {
         case .nemotron, .nemotronmore: NavigationStack { ModelChoicePage(model: ModelCatalogue.speakersNemotron) }
         case .summarymodels, .summarymodelsready: NavigationStack { SummaryModelScreen(fit: .fits) }
         case .summarymodelslow: NavigationStack { SummaryModelScreen(fit: .tooLittleMemory) }
+        case .summaryappleoff: NavigationStack { SummaryModelScreen(fit: .fits, readApple: { .turnedOff }) }
+        case .summaryapplepreparing: NavigationStack { SummaryModelScreen(fit: .fits, readApple: { .notReady }) }
         case .summaryconsent, .summarydownload, .summarychosen: NavigationStack { ModelChoicePage(model: ModelCatalogue.summaryGemma) }
         case .lock, .lockrecording: SettingsScreen().appLock()
         case .lockreturn:
@@ -149,7 +153,8 @@ struct SettingsDebugHost: View {
             }
         case .languageskept:
             return SettingsScript(models: ScriptedModelStore(.ready)) { $0.keep(engine: .parakeetV3, language: "fa") }
-        case .consent, .speakers, .nemotron, .summarymodels, .summarymodelslow, .summaryconsent: return SettingsScript()
+        case .consent, .speakers, .nemotron, .summarymodels, .summarymodelslow, .summaryconsent,
+             .summaryappleoff, .summaryapplepreparing: return SettingsScript()
         case .speakersunchosen:
             return SettingsScript(models: ScriptedModelStore(separate: [ModelCatalogue.speakers: .ready]))
         case .nemotronmore: return SettingsScript(models: ScriptedModelStore(separate: [ModelCatalogue.speakers: .ready]))

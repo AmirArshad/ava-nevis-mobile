@@ -6,13 +6,16 @@ import SwiftUI
 /// Opening it or a row never downloads anything.
 struct SummaryModelScreen: View {
     var fit = SummaryModelFit.thisDevice
+    /// For previews. `nil`: what the system says.
+    var readApple: (@Sendable () async -> SummaryAvailability?)?
     @Environment(AppServices.self) private var services
     @Environment(SettingsDependencies.self) private var dependencies: SettingsDependencies?
     @Environment(AppPreferences.self) private var preferences: AppPreferences?
 
     var body: some View {
         if let dependencies, let preferences {
-            SummaryModelList(fit: fit, rows: (fit == .fits ? ModelCatalogue.summaryModels : []).map {
+            let ordered = SummaryModels.ordered(for: preferences.languages.usual)
+            SummaryModelList(fit: fit, readApple: readApple, rows: (fit == .fits ? ordered : []).map {
                 ModelSetupModel(model: $0, services: services, dependencies: dependencies, preferences: preferences)
             })
         }
@@ -21,10 +24,13 @@ struct SummaryModelScreen: View {
 
 private struct SummaryModelList: View {
     let fit: SummaryModelFit
+    let readApple: (@Sendable () async -> SummaryAvailability?)?
     @State var rows: [ModelSetupModel]
     /// Why the system's model cannot be chosen, once that is known.
     @State private var appleProblem: SummaryAvailability?
     @State private var isAppleKnown = false
+    /// Counts the taps on Check again.
+    @State private var checks = 0
     @Environment(AppServices.self) private var services
     @Environment(AppPreferences.self) private var preferences
     @Environment(\.scenePhase) private var scenePhase
@@ -34,7 +40,7 @@ private struct SummaryModelList: View {
             Section {
                 apple
                 ForEach(rows, id: \.model) { row in
-                    ChoiceRow(model: row, name: SummaryModels.name(.downloaded(row.model)), detail: SummaryModels.detail(.downloaded(row.model))) {
+                    ChoiceRow(model: row, name: SummaryModels.lead(.downloaded(row.model)), detail: SummaryModels.name(.downloaded(row.model))) {
                         ModelChoicePage(model: row.model)
                     }
                 }
@@ -51,9 +57,9 @@ private struct SummaryModelList: View {
         .navigationBarTitleDisplayMode(.inline)
         .task { await ModelChoices.adopt(preferences, models: services.models) }
         // Again after a visit to Settings.
-        .task(id: scenePhase) {
+        .task(id: [scenePhase == .active ? 1 : 0, checks]) {
             isAppleKnown = false
-            let problem = await SummaryModels.appleProblem(services.summaryService)
+            let problem = if let readApple { await readApple() } else { await SummaryModels.appleProblem(services.summaryService) }
             guard !Task.isCancelled else { return }
             appleProblem = problem
             isAppleKnown = true
@@ -62,14 +68,20 @@ private struct SummaryModelList: View {
 
     @ViewBuilder private var apple: some View {
         let status = ChoiceStatus.apple(isKnown: isAppleKnown, problem: appleProblem, isChosen: preferences.summaryWriter == .apple)
-        if let appleProblem, let reason = SummaryWording.unavailable(appleProblem) {
+        if let appleProblem, let notice = AppleModelNotice(appleProblem) {
             ModelRow(name: SummaryModels.name(.apple), isTall: true) {
-                StatusLine(text: reason, tone: .warning).font(AvaTheme.metadata)
+                VStack(alignment: .leading, spacing: AvaTheme.small) {
+                    StatusLine(text: notice.reason, tone: .warning)
+                    if let directions = notice.directions {
+                        Text(directions).foregroundStyle(AvaTheme.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .font(AvaTheme.metadata)
             }
-            if appleProblem == .turnedOff { SettingsButton() }
+            if notice.canCheckAgain { Button("Check again") { checks += 1 } }
         } else {
             Button { ModelChoices.choose(.apple, preferences) } label: {
-                ModelRow(name: SummaryModels.name(.apple), detail: SummaryModels.detail(.apple)) {
+                ModelRow(name: SummaryModels.name(.apple), detail: SummaryModels.lead(.apple)) {
                     if let status { ChoiceStatusLine(status: status) }
                 }
             }
@@ -153,7 +165,7 @@ struct SpeakerSetupScreen: View {
 
     var body: some View {
         if let dependencies, let preferences {
-            SpeakerModelList(rows: SpeakerModels.all.map {
+            SpeakerModelList(rows: SpeakerModels.offered.map {
                 ModelSetupModel(model: $0, services: services, dependencies: dependencies, preferences: preferences)
             })
         }
@@ -172,7 +184,7 @@ private struct SpeakerModelList: View {
         Form {
             Section {
                 ForEach(rows, id: \.model) { row in
-                    ChoiceRow(model: row, name: SpeakerModels.name(row.model), detail: row.speakerDetail) { ModelChoicePage(model: row.model) }
+                    ChoiceRow(model: row, name: row.speakerLead, detail: SpeakerModels.second(row.model)) { ModelChoicePage(model: row.model) }
                 }
             } header: {
                 if !isReady {
