@@ -19,6 +19,8 @@ actor ScriptedModelStore: ModelSetupService, ModelSetupDetailsProviding {
     private(set) var current: ModelSetupState
     /// What a cancelled download goes back to.
     private let idle: ModelSetupState
+    /// An install that was asked for and has not said anything yet.
+    var holdsInstall = false
     private(set) var installCalls = 0
     private(set) var cancelCalls = 0
     private(set) var removeCalls = 0
@@ -70,6 +72,7 @@ actor ScriptedModelStore: ModelSetupService, ModelSetupDetailsProviding {
     }
 
     func script(install: [ModelSetupState], error: ModelSetupError? = nil) { installScript = install; installError = error }
+    func setHoldsInstall(_ holds: Bool) { holdsInstall = holds }
     func setRemoveError(_ error: ModelSetupError?) { removeError = error }
     func setFacts(_ change: @Sendable (inout ModelFacts) -> Void) { if var facts { change(&facts); self.facts = facts } }
     func setDetails(_ change: @Sendable (inout ModelProgressDetails) -> Void) { if var details { change(&details); self.details = details } }
@@ -85,6 +88,7 @@ actor ScriptedModelStore: ModelSetupService, ModelSetupDetailsProviding {
     func install(_ model: ModelID) async throws(ModelSetupError) {
         installCalls += 1
         installed.append(model)
+        while holdsInstall { try? await Task.sleep(for: .milliseconds(5)) }
         for state in installScript { set(state, of: model) }
         if let installError { throw installError }
     }

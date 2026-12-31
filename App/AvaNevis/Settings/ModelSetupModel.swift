@@ -606,7 +606,8 @@ final class ModelSetupModel {
         )
     }
 
-    private var isStarting = false
+    /// The cancels that had been counted when the running start began; nil without one.
+    private var started: [ModelID: Int]?
 
     /// - Parameter willDownload: called when the checks have let a download through,
     ///   before it starts. Not called when nothing is downloaded.
@@ -618,11 +619,11 @@ final class ModelSetupModel {
         let chooses = alsoChooses(action)
         switch action {
         case .download, .continueDownload, .tryAgain, .update:
-            // A second tap while the first one is still being checked.
-            guard !isStarting else { return }
-            isStarting = true
+            // A second tap before the page shows the first one. After a cancel it is a new start.
+            if let started, !isCancelled(since: started) { return }
+            started = cancels
+            defer { if started == cancels { started = nil } }
             await refresh()
-            isStarting = false
             guard gate == .allowed, !isCancelled(since: cancels) else { return }
             willDownload()
             if chooses { want(model) }

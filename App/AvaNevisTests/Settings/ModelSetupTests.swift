@@ -250,6 +250,26 @@ private let total: Int64 = 632_169_729
         watching.cancel()
     }
 
+    @Test func aSecondTapBeforeTheFirstShowsStartsNothing() async {
+        let script = SettingsScript()
+        await script.models.setHoldsInstall(true)
+        let model = makeModel(script)
+        var starts = 0
+        let first = Task { await model.perform(.download) { starts += 1 } }
+        #expect(await eventually { await script.models.installCalls == 1 })
+        await model.perform(.download) { starts += 1 }
+        #expect(starts == 1)
+        #expect(model.notice == nil)
+        // After a cancel the same tap is a new start.
+        await model.perform(.cancel)
+        let second = Task { await model.perform(.download) { starts += 1 } }
+        #expect(await eventually { await script.models.installCalls == 2 })
+        #expect(starts == 2)
+        await script.models.setHoldsInstall(false)
+        await first.value
+        await second.value
+    }
+
     @Test func aModelWithoutASizeIsNeverDownloaded() async {
         let script = SettingsScript()
         await script.models.setFacts { $0.downloadBytes = nil }
