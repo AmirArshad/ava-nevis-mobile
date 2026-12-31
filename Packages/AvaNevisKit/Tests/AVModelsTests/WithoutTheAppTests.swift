@@ -420,6 +420,28 @@ import Testing
         await going.value
     }
 
+    /// The same, and the disk is so full at the launch that the move cannot be noted at once.
+    @Test func aMovedFirstPartIsNoSwipeOnAFullDisk() async throws {
+        let killed = try await killed()
+        let first = killed.ids[0], file = killed.model.files[0]
+        let fates = try killed.arrive(0..<7).filter { $0.key != first }
+        var run = try #require(killed.rig.run(killed.model))
+        run.files[first.file]?.isAppending = true
+        try killed.rig.files.write(run, of: killed.model)
+        try await killed.rig.files.begin(file, of: killed.model, with: killed.rig.files.part(first, of: killed.model))
+
+        let system = FakeTransfer(limit: 8, outlivesApp: true, tasks: [killed.ids[7]], fates: fates)
+        let isFull = Mutex(true)
+        let store = try killed.store(system, checkpoint: { step in
+            if case .writingRun = step, isFull.withLock({ was in defer { was = false }; return was }) { throw POSIXError(.ENOSPC) }
+        })
+        let going = Task { await store.continueWanted() }
+        #expect(await system.waitForStarts(7).map(\.id.offset) == (8..<15).map { $0 * 100_000 })
+        #expect(killed.committed == 700_000 && isFull.withLock { !$0 })
+        await store.cancel(Rig.id)
+        await going.value
+    }
+
     /// The same while the opening waits for what the system owes about the swipe.
     @Test func anotherChoiceWhileTheSwipeIsLookedAt() async throws {
         let killed = try await killed()

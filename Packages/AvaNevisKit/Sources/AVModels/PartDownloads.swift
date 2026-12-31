@@ -145,7 +145,13 @@ extension PinnedModelStore {
 
     /// Those with a task that outlives the app.
     private func handedOver(_ run: DownloadRun, of model: PinnedModel) -> Set<PartID> {
-        ids(run, of: model).filter { id in run.files[id.file]?.parts.first { $0.offset == id.offset }?.isHandedOver == true }
+        // One that was moved has no task and no file of its own any more, whether or not that could be written.
+        let moved = Set(model.files.compactMap { file in
+            run.files[files.partialName(file)].flatMap { isMoved($0, of: file, model, run.generation) ? files.partialName(file) : nil }
+        })
+        return ids(run, of: model).filter { id in
+            run.files[id.file]?.parts.first { $0.offset == id.offset }?.isHandedOver == true && !(id.offset == 0 && moved.contains(id.file))
+        }
     }
 
     private func cannotTell(_ model: PinnedModel) -> Bool {
@@ -191,7 +197,11 @@ extension PinnedModelStore {
     ///   to be this one still, and wanted under the present choice.
     func beginRun(_ model: PinnedModel, continuing: UUID? = nil) async throws {
         files.pruneStaged(model)
-        try noteMoved(model)
+        do {
+            try noteMoved(model)
+        } catch where SetupFailure.meansFullStorage(error) {
+            throw storageLow(for: model)
+        }
         var run = DownloadRun(consent: consent(for: model))
         var old: DownloadRun?
         switch files.run(of: model) {
@@ -298,7 +308,8 @@ extension PinnedModelStore {
         case .noAccess: break
         case .absent: files.discardParts(of: model)
         case .run(let run) where isWanted(run, model):
-            try? noteMoved(model)
+            // On a full disk nothing is decided yet, and the parts behind it stay.
+            guard (try? noteMoved(model)) != nil else { break }
             files.discardParts(of: model, except: ids(run, of: model).union(run.unsettled ?? []))
         case .run, .damaged: await endRun(model, as: .cancelled)
         }
