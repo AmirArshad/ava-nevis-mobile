@@ -47,4 +47,15 @@ private let asset = SpeechAsset.tinyASR(ModelID(rawValue: "speech"))
         #expect(state(sample("a"), .running(fraction: 0.38)) == .transcribing(0.38))
         #expect(state(sample("a"), .waiting(.needsModelSetup)) == .waiting(.checkingModel))
     }
+
+    @Test func theBellIsForATranscriptThatIsAgreedToAndNotThere() {
+        for state in [TextState.waitingForDownload(.waitingForWiFi, bytes: nil), .downloading(language: "en", fraction: 0.2),
+                      .checkingDownload, .waiting(.turn), .preparing, .transcribing(0.4)] {
+            #expect(TranscriptBell.isWaiting(state))
+        }
+        for state in [TextState.setUp(language: "en", bytes: 1, isUpdate: false), .chooseLanguage, .audioOnly, .notStarted,
+                      .downloadFailed, .failed, .ready, .noSpeech] {
+            #expect(!TranscriptBell.isWaiting(state))
+        }
+    }
 }

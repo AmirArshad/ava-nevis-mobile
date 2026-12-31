@@ -586,6 +586,7 @@ private struct TranscriptStatus: View {
                 ) {
                     Text(verbatim: note).foregroundStyle(AvaTheme.secondary).fixedSize(horizontal: false, vertical: true)
                 }
+                if TranscriptBell.isWaiting(status.state) { TranscriptBell() }
                 if state.canChangeLanguage(recording) { language }
                 if case .unsupported = state {} else {
                     TranscriptionButton(row: row, actions: actions).contentButton(.secondary, maxWidth: .infinity)
