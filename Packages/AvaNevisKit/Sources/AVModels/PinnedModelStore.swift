@@ -11,6 +11,9 @@ public struct ModelSetupDetails: Hashable, Sendable {
     public var totalBytes: Int64
     /// Free space `install` asks for right now.
     public var neededBytes: Int64
+    /// The part of it that is kept for other downloads under way. For two models set up
+    /// together it counts once.
+    public var reservedBytes: Int64
     /// The revision that is on the device, also when it is an older set that is
     /// not used. `nil`: none.
     public var installedRevision: String?
@@ -200,10 +203,12 @@ public actor PinnedModelStore: ModelSetupService {
         let current = files.currentSet(pinned)
         let older = current == nil ? files.olderSet(pinned) : nil
         let staged = files.stagedBytes(pinned, receiving: await transfer.tasks().filter { $0.key.model == model })
+        let reserved = promisedToOthers(than: model)
         return ModelSetupDetails(
             stagedBytes: staged,
             totalBytes: pinned.totalSizeBytes,
-            neededBytes: Self.sum(neededBytes(for: pinned, staged: staged), promisedToOthers(than: model)),
+            neededBytes: Self.sum(neededBytes(for: pinned, staged: staged), reserved),
+            reservedBytes: reserved,
             installedRevision: (current ?? older)?.receipt.revision,
             updateAvailable: older != nil
         )

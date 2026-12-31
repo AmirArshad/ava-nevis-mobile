@@ -575,12 +575,15 @@ final class ModelSetupModel {
         return own
     }
 
-    private static func sum(_ own: ModelProgressDetails?, _ other: ModelProgressDetails?, ownIsThere: Bool) -> ModelProgressDetails? {
+    static func sum(_ own: ModelProgressDetails?, _ other: ModelProgressDetails?, ownIsThere: Bool) -> ModelProgressDetails? {
         guard var own, let other else { return nil }
         if ownIsThere { return other }
         own.stagedBytes += other.stagedBytes
         own.totalBytes += other.totalBytes
-        own.neededBytes += other.neededBytes
+        // Both keep room for the same other downloads. The larger of the two also counts the
+        // partner's own download, which is in the sum already.
+        own.neededBytes += other.neededBytes - max(own.reservedBytes, other.reservedBytes)
+        own.reservedBytes = min(own.reservedBytes, other.reservedBytes)
         return own
     }
 
@@ -603,6 +606,8 @@ final class ModelSetupModel {
         )
     }
 
+    private var isStarting = false
+
     /// - Parameter willDownload: called when the checks have let a download through,
     ///   before it starts. Not called when nothing is downloaded.
     func perform(_ action: ModelSetupPresentation.Action, willDownload: () -> Void = {}) async {
@@ -613,7 +618,11 @@ final class ModelSetupModel {
         let chooses = alsoChooses(action)
         switch action {
         case .download, .continueDownload, .tryAgain, .update:
+            // A second tap while the first one is still being checked.
+            guard !isStarting else { return }
+            isStarting = true
             await refresh()
+            isStarting = false
             guard gate == .allowed, !isCancelled(since: cancels) else { return }
             willDownload()
             if chooses { want(model) }

@@ -41,6 +41,20 @@ private let total: Int64 = 632_169_729
         #expect(DownloadGate(facts: unknown, details: details, freeBytes: 300) == .factsMissing)
     }
 
+    @Test func twoModelsKeepRoomForOtherDownloadsOnce() {
+        func details(needed: Int64, reserved: Int64) -> ModelProgressDetails {
+            ModelProgressDetails(stagedBytes: 0, totalBytes: 100, neededBytes: needed + reserved, reservedBytes: reserved)
+        }
+        func needed(_ own: ModelProgressDetails, _ other: ModelProgressDetails) -> Int64? {
+            ModelSetupModel.sum(own, other, ownIsThere: false)?.neededBytes
+        }
+        #expect(needed(details(needed: 200, reserved: 0), details(needed: 50, reserved: 0)) == 250)
+        // Speech is on its way.
+        #expect(needed(details(needed: 200, reserved: 900), details(needed: 50, reserved: 900)) == 1_150)
+        // The second model of the two is on its way as well.
+        #expect(needed(details(needed: 200, reserved: 950), details(needed: 50, reserved: 900)) == 1_150)
+    }
+
     @Test func tooLittleStorageBlocksAndUnknownStorageDoesNot() {
         #expect(DownloadGate(facts: facts, details: details, freeBytes: 299) == .notEnoughStorage(needed: 300, free: 299))
         #expect(DownloadGate(facts: facts, details: details, freeBytes: nil) == .allowed)

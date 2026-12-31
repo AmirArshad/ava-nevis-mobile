@@ -260,6 +260,8 @@ struct TransferSheet: View {
             }
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
+        // Cancelled or deleted: there is nothing left to show.
+        .onChange(of: contents.isEmpty) { _, isEmpty in if isEmpty { dismiss() } }
         .confirmationDialog(
             "Cancel download?", isPresented: Binding { cancelling != nil } set: { if !$0 { cancelling = nil } },
             titleVisibility: .visible, presenting: cancelling
