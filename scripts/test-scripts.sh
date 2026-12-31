@@ -315,6 +315,11 @@ check "a missing app gives 2" 2 "no app at"
 
 # build.sh, with an xcodebuild that puts the app prepared for a case and a
 # configuration where xcodebuild would, or nothing when there is none.
+# It runs in a small repository without llama.sh and tinyasr.sh. In a new checkout they
+# would build the real libraries here, with this xcodebuild.
+own="$tmp/own"
+mkdir -p "$own/scripts"
+for file in build.sh common.sh check-bundle.sh with-limit.py; do cp "$scripts/$file" "$own/scripts/"; done
 mkdir "$tmp/bin"
 cat >"$tmp/bin/xcodebuild" <<'EOF'
 #!/bin/sh
@@ -348,7 +353,7 @@ build() { # case name, exit code, text, arguments of build.sh
     name="$1" code="$2" text="$3"
     shift 3
     expect "build.sh: $name $*" "$code" "$text" env PATH="$tmp/bin:$PATH" BUILDS="$tmp/$name/builds" \
-        AVANEVIS_DERIVED_DATA="$tmp/$name/derived data" "$scripts/build.sh" "$@"
+        AVANEVIS_DERIVED_DATA="$tmp/$name/derived data" "$own/scripts/build.sh" "$@"
 }
 
 builds default Debug clean
@@ -394,7 +399,7 @@ asked() { # case name, text in xcodebuild's arguments, arguments of build.sh
     name="$1" text="$2"
     shift 2
     expect "build.sh: $name" 0 "$text" sh -c 'arguments="$1"; shift; "$@" >/dev/null && cat "$arguments"' sh "$tmp/archs/arguments" \
-        env PATH="$tmp/archs/bin:$PATH" BUILDS="$tmp/archs/builds" AVANEVIS_DERIVED_DATA="$tmp/archs/derived data" "$scripts/build.sh" "$@"
+        env PATH="$tmp/archs/bin:$PATH" BUILDS="$tmp/archs/builds" AVANEVIS_DERIVED_DATA="$tmp/archs/derived data" "$own/scripts/build.sh" "$@"
 }
 asked "one processor" "ARCHS=$(uname -m) -quiet"
 asked "a caller's ARCHS comes later and counts" "ARCHS=$(uname -m) ARCHS=x86_64" ARCHS=x86_64
