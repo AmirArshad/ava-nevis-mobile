@@ -1,8 +1,8 @@
-# AvaNevis for iPhone and iPad
+# AvaNevis for iPhone
 
-The home of AvaNevis on iPhone and iPad: the app, and the research behind it.
+The home of AvaNevis on iPhone: the app, and the research behind it.
 
-The app is a **proof of concept**, not a release. It is a native SwiftUI app for iOS and iPadOS 26 or later that records with the microphone or imports an audio or video file, keeps the recording safe on the device, transcribes it on the device, shows it back, can find out who speaks when, and can summarise it with the system's on-device model or a downloaded one. The desktop app, `AmirArshad/ava-nevis`, is the reference product.
+Version 1.0 is being prepared for the App Store and is not released yet. It is for iPhone only and has no sync. The iPad layout stays in the code (`TARGETED_DEVICE_FAMILY` in `App/Config/Shared.xcconfig`); until it is released, an iPad runs the iPhone app in a window. AvaNevis is a native SwiftUI app for iOS 26 or later that records with the microphone or imports an audio or video file, keeps the recording safe on the device, transcribes it on the device, shows it back, can find out who speaks when, and can summarise it with the system's on-device model or a downloaded one. The desktop app, `AmirArshad/ava-nevis`, is the reference product.
 
 ## Product rules
 
@@ -12,7 +12,7 @@ The same as the desktop app's.
 - No cloud processing, no telemetry, no analytics, no crash reporting and no background uploads.
 - No hidden downloads. Setting up a model is an explicit step that shows its size first. A download you started goes on when you leave the app, over Wi-Fi only unless you allow cellular data, and stops when you cancel it or close the app in the app switcher. Models come from Hugging Face. Idle, the app opens no network connection.
 - Summaries are started by the user, never automatically.
-- A phone cannot record what other apps play. AvaNevis on iPhone and iPad records what the microphone hears.
+- A phone cannot record what other apps play. AvaNevis on iPhone records what the microphone hears.
 
 ## What is here
 
@@ -99,7 +99,7 @@ They prove nothing about real audio, models, memory, heat or background behaviou
 
 ## Roadmap
 
-Before the first public release, which goes out together with private sync on the desktop:
+For the first release in the App Store:
 
 - Import an audio or video file, from Files, Photos or another app's share button, and transcribe it on the device. Of a video, only the sound is kept. Built.
 - Summaries made on the device with Apple's built-in model, started by the user. Built; long recordings are still to be tested on a real iPhone.
@@ -112,12 +112,13 @@ Before the first public release, which goes out together with private sync on th
 - A summary format for each kind of recording, as on the desktop: it follows the tag, or you pick one. Built; still to be tested on a real iPhone.
 - Downloads, transcription and summaries that go on after you leave the app, where the device allows it, with one list of what is running and waiting. Built; work after leaving needs iOS 27, can be switched off, and has run on a locked iPhone in a trial only, not yet from the list itself.
 - Light or dark, or as the system. Built.
-- A simpler first start that ends with your first transcript.
-- Better transcription, where real use shows a need.
-- Private sync, off until it is turned on.
+- A simpler first start that ends with your first transcript. Built.
 
 Later:
 
+- Better transcription, where real use shows a need.
+- Private sync with the desktop app, off until it is turned on.
+- iPad, with its own layout, after tests on a real one.
 - Questions about a recording, answered on the device with checked citations. No date; the desktop app has it.
 - A stats page, also on the desktop: recordings, transcripts, summaries and chats, by model and by device, counted from the library itself.
 
