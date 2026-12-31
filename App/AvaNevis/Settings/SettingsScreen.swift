@@ -123,7 +123,7 @@ private struct SettingsForm: View {
     var body: some View {
         Form {
             Group {
-                SetupSection(assets: assets, states: modelStates)
+                SetupSection(assets: assets, models: shown)
                 transcription
                 models
                 if dependencies.canWorkInBackground { backgroundWork }

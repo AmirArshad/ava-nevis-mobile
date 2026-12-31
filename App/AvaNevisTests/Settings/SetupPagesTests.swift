@@ -207,3 +207,46 @@ import Testing
         #expect(!SetupFooter.scrolls(isLargeText: false, footer: 0, page: 0), "before it was measured")
     }
 }
+
+@Suite struct SetupPlaceTests {
+    @Test func theTitleIsWholeOrGoneOnceAConsentIsThere() {
+        #expect(SetupPlace(title: 80, end: 500, content: 516, page: 600) == .stays)
+        #expect(SetupPlace(title: 80, end: 700, content: 716, page: 600) == .end)
+        // Only a part of the title would go: the page needs 80 - 46 more.
+        #expect(SetupPlace(title: 80, end: 630, content: 646, page: 600) == .belowTitle(extra: 34))
+        #expect(SetupPlace(title: 80, end: 630, content: 900, page: 600) == .belowTitle(extra: 0))
+        #expect(SetupPlace(title: 0, end: 630, content: 646, page: 600) == .end, "opened from Settings, without a title of its own")
+    }
+}
+
+@Suite @MainActor struct SetupProgressTests {
+    private func progress(
+        language: String? = "en", speech: SetupSpeech.Content = .ready(isApple: false), speakers: ModelID? = ModelCatalogue.speakers,
+        speakerState: ModelSetupState? = .ready, hasRecordings: Bool? = true, writer: SummaryWriter = .apple,
+        writerState: ModelSetupState? = nil, apple: SummaryAvailability? = .ready, fits: Bool = true
+    ) -> SetupProgress {
+        SetupProgress(
+            language: language, speech: speech, speakers: speakers, speakerState: speakerState, hasRecordings: hasRecordings,
+            writer: writer, writerState: writerState, apple: apple, summariesFit: fits
+        )
+    }
+
+    @Test func theRowSaysAtAGlanceWhetherSomethingIsOpen() {
+        #expect(progress().line == "Done")
+        #expect(progress(speakers: nil, hasRecordings: false).line == "3 of 5 done")
+        #expect(progress(language: nil, speech: .chooseLanguage, speakers: nil, hasRecordings: false, apple: .turnedOff).line == "0 of 5 done")
+        #expect(progress(hasRecordings: nil).line == "Checking" && progress(speakerState: nil).line == "Checking")
+    }
+
+    @Test func aModelCountsOnceItCanBeUsed() {
+        let bonsai = SummaryWriter.downloaded(ModelCatalogue.summaryBonsai)
+        #expect(progress(speakerState: .notInstalled).line == "4 of 5 done")
+        #expect(progress(writer: bonsai, writerState: .verifying).line == "4 of 5 done")
+        #expect(progress(writer: bonsai, writerState: .ready, apple: .deviceNotEligible).line == "Done")
+    }
+
+    @Test func whatThisDeviceCannotDoIsNotLeftOpen() {
+        #expect(progress(apple: .deviceNotEligible, fits: false).line == "Done")
+        #expect(progress(apple: .deviceNotEligible).line == "4 of 5 done")
+    }
+}

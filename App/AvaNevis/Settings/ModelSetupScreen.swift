@@ -26,6 +26,8 @@ struct DownloadSetup: View {
     /// The languages it is for here. Empty: the chosen ones that use it.
     private let languages: [String]
     private let showsHeading: Bool
+    /// `false`: the page above has said what it is for.
+    private let showsPurpose: Bool
     /// Called when the consent, with its button, comes up.
     private let onConsent: () -> Void
     /// Called when a download the user agreed to starts. Not when there turns out to
@@ -36,11 +38,12 @@ struct DownloadSetup: View {
     @State private var confirming: ModelSetupPresentation.Action?
 
     init(model: ModelSetupModel, title: String? = nil, languages: [String] = [], showsHeading: Bool = true,
-         onConsent: @escaping () -> Void = {}, onAgree: @escaping () -> Void = {}) {
+         showsPurpose: Bool = true, onConsent: @escaping () -> Void = {}, onAgree: @escaping () -> Void = {}) {
         _model = State(initialValue: model)
         self.title = title
         self.languages = languages
         self.showsHeading = showsHeading
+        self.showsPurpose = showsPurpose
         self.onConsent = onConsent
         self.onAgree = onAgree
     }
@@ -97,7 +100,7 @@ struct DownloadSetup: View {
     private var heading: String { model.heading(languages: languages) }
 
     private func stateCard(_ presentation: ModelSetupPresentation) -> some View {
-        let purpose = [model.purpose(languages: languages), ModelChoices.about(model.model)].compactMap(\.self)
+        let purpose = [showsPurpose ? model.purpose(languages: languages) : nil, ModelChoices.about(model.model)].compactMap(\.self)
         return InfoCard(
             title: presentation.title ?? (showsHeading ? heading : ""),
             purpose: (presentation.title == nil ? purpose.joined(separator: "\n") : presentation.notes.first) ?? ""
@@ -127,7 +130,7 @@ struct DownloadSetup: View {
         if let facts = model.facts, let action = presentation.actions.first(where: \.startsDownload) {
             MeteredReader { isMetered in
                 ConsentCard(
-                    model: descriptor(facts), heading: heading, showsHeading: showsHeading,
+                    model: descriptor(facts), heading: heading, showsHeading: showsHeading, showsPurpose: showsPurpose,
                     buttonTitle: model.button(for: action, isMetered: isMetered),
                     space: ConsentSpace(needed: model.details?.neededBytes, free: model.freeBytes),
                     mobileData: mobileData, block: DownloadBlock(model.gate),

@@ -19,6 +19,29 @@ enum SetupFooter {
     }
 }
 
+/// Where the page goes when a consent comes up, so that its button is in view and the bar does
+/// not cut through the title. Pure, for the tests.
+enum SetupPlace: Equatable {
+    /// All of it is in view.
+    case stays
+    /// The end of the consent stands at the lower edge.
+    case end
+    /// The page begins below its title. `extra`: room it needs at its end for that.
+    case belowTitle(extra: CGFloat)
+
+    /// - Parameters:
+    ///   - title: the lower edge of the title, like `end` from the top of the content.
+    ///   - end: of the consent.
+    ///   - content: the height of everything that scrolls, without extra room.
+    ///   - page: the height in which it is seen.
+    init(title: CGFloat, end: CGFloat, content: CGFloat, page: CGFloat) {
+        let hidden = end - page
+        if hidden <= 0 { self = .stays } else if hidden >= title { self = .end } else {
+            self = .belowTitle(extra: max(0, title - (content - page)))
+        }
+    }
+}
+
 /// One step: a scrolling column, and at the bottom its one main button and the way past it. In
 /// the first setup with the count and "Skip setup"; opened from Settings, alone, with neither.
 struct SetupFrame<Content: View, Controls: View>: View {
@@ -38,6 +61,10 @@ struct SetupFrame<Content: View, Controls: View>: View {
     @AccessibilityFocusState private var isTitleFocused: Bool
     @State private var pageHeight: CGFloat = 0
     @State private var footerHeight: CGFloat = 0
+    /// Of all that stays at the lower edge.
+    @State private var lowerHeight: CGFloat = 0
+    @State private var contentHeight: CGFloat = 0
+    @State private var titleEnd: CGFloat = 0
     @State private var reveal = SetupReveal()
 
     /// - Parameters:
@@ -73,12 +100,19 @@ struct SetupFrame<Content: View, Controls: View>: View {
                             }
                         }
                         heading
+                            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(SetupReveal.space)).maxY } action: { titleEnd = $0 }
+                            .overlay(alignment: .bottom) {
+                                Color.clear.frame(height: 1).alignmentGuide(.bottom) { $0[.top] }.id(SetupReveal.belowTitle)
+                            }
                     }
                     content
                     if footerScrolls { footer }
                 }
                 .frame(maxWidth: AvaTheme.columnWidth, alignment: .leading)
                 .padding()
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+                .coordinateSpace(.named(SetupReveal.space))
+                .padding(.bottom, reveal.extra)
                 .frame(maxWidth: .infinity)
             }
             .scrollBounceBehavior(.basedOnSize)
@@ -86,7 +120,23 @@ struct SetupFrame<Content: View, Controls: View>: View {
             .onChange(of: reveal.count) {
                 guard let model = reveal.model else { return }
                 // After the layout that has it.
-                Task { withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(model, anchor: .bottom) } }
+                Task {
+                    let place = SetupPlace(title: titleEnd, end: reveal.end, content: contentHeight, page: pageHeight - lowerHeight)
+                    if case .belowTitle(let extra) = place {
+                        reveal.extra = extra
+                        // Its room has to be there before the page can go so far.
+                        await Task.yield()
+                    } else {
+                        reveal.extra = 0
+                    }
+                    withAnimation(reduceMotion ? nil : .default) {
+                        switch place {
+                        case .stays: break
+                        case .end: proxy.scrollTo(model, anchor: .bottom)
+                        case .belowTitle: proxy.scrollTo(SetupReveal.belowTitle, anchor: .top)
+                        }
+                    }
+                }
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -97,6 +147,7 @@ struct SetupFrame<Content: View, Controls: View>: View {
                 }
             }
             .background(AvaTheme.background)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { lowerHeight = $0 }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pageHeight = $0 }
         .background(AvaTheme.background)
@@ -126,10 +177,15 @@ struct SetupFrame<Content: View, Controls: View>: View {
 
     private var heading: some View {
         VStack(alignment: .leading, spacing: AvaTheme.small) {
-            HStack(spacing: AvaTheme.groupGap) {
-                if step == .language, !isLarge { BrandMark(size: 34, limit: 44, relativeTo: .largeTitle) }
+            // The largest text needs the whole width for its words.
+            let line = isLarge
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: AvaTheme.gap)) : AnyLayout(HStackLayout(spacing: AvaTheme.groupGap))
+            line {
+                BrandMark(size: 34, limit: 44, relativeTo: .largeTitle)
                 Text(verbatim: title)
                     .font(AvaTheme.pageTitle)
+                    // Any larger, "transcription" would break inside the word on a small phone.
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility2)
                     .foregroundStyle(AvaTheme.ink)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
@@ -180,8 +236,15 @@ extension SetupFrame where Controls == EmptyView {
 @MainActor
 @Observable
 private final class SetupReveal {
+    nonisolated static let space = "setup"
+    nonisolated static let belowTitle = "belowTitle"
+
     private(set) var model: ModelID?
     private(set) var count = 0
+    /// The lower edge of the consent, from the top of the content.
+    var end: CGFloat = 0
+    /// Room at the end of the page, only while the consent is there.
+    var extra: CGFloat = 0
 
     func show(_ model: ModelID) { (self.model, count) = (model, count + 1) }
 }
@@ -200,9 +263,11 @@ struct SetupConsent: View {
         VStack(alignment: .leading, spacing: AvaTheme.section) {
             DownloadSetup(
                 model: ModelSetupModel(model: model, services: services, dependencies: dependencies, preferences: preferences),
-                showsHeading: false, onConsent: { reveal?.show(model) }, onAgree: onAgree
+                showsHeading: false, showsPurpose: false, onConsent: { reveal?.show(model) }, onAgree: onAgree
             )
         }
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(SetupReveal.space)).maxY } action: { reveal?.end = $0 }
+        .onDisappear { reveal?.extra = 0 }
         .id(model)
     }
 }

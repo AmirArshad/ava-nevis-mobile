@@ -3,7 +3,7 @@ import SwiftUI
 /// The star with the sound wave cut through it, without the tile it has on the Home Screen.
 /// Decoration: a name or a heading always stands with it.
 ///
-/// Only where the app speaks as itself: page titles, the welcome, an empty History, the
+/// Only where the app speaks as itself: page titles, the steps of the first setup, an empty Library, the
 /// cover of the lock, About. Never on a control, a row, a notice or behind the trace.
 struct BrandMark: View {
     /// At the default text size.

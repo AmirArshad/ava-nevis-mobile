@@ -8,6 +8,8 @@ import SwiftUI
 struct SettingsDebugHost: View {
     enum Page: String, CaseIterable {
         case settings, languages, persian, licences
+        /// The page behind "Set up AvaNevis".
+        case setupsteps
         /// The Languages page with several languages, and with a choice kept from before.
         case languagesmany, languageskept
         /// The consent for the download of one language.
@@ -77,6 +79,7 @@ struct SettingsDebugHost: View {
                 if page == .settingsmiddle { await Self.scroll(to: 0.5) }
                 if page == .settingsend || page == .settingsopen { await Self.scroll(to: 1) }
             }
+        case .setupsteps: NavigationStack { SetupStepsPreview() }
         case .languages, .languagesmany, .languageskept: NavigationStack { LanguagesScreen() }
         case .tinyasr:
             NavigationStack {
@@ -121,7 +124,7 @@ struct SettingsDebugHost: View {
         let total: Int64 = 632_169_729
         let received: Int64 = 187_400_000
         switch page {
-        case .settings, .settingsmiddle, .settingsend, .settingsopen, .languages, .licences, .tinyasr:
+        case .settings, .setupsteps, .settingsmiddle, .settingsend, .settingsopen, .languages, .licences, .tinyasr:
             return SettingsScript()
         case .languagepage, .allmodels:
             return SettingsScript(models: ScriptedModelStore(.ready)) {
@@ -219,4 +222,20 @@ struct SettingsDebugHost: View {
 #Preview("Partly downloaded") { SettingsDebugHost(page: .partial) }
 #Preview("Update required") { SettingsDebugHost(page: .update) }
 #Preview("Language pack") { SettingsDebugHost(page: .speech) }
+
+private struct SetupStepsPreview: View {
+    @Environment(AppServices.self) private var services
+    @Environment(SettingsDependencies.self) private var dependencies
+    @Environment(AppPreferences.self) private var preferences
+
+    var body: some View {
+        SetupOverview(
+            assets: AssetStates(),
+            models: (SpeakerModels.offered + ModelCatalogue.summaryModels).map {
+                ModelSetupModel(model: $0, services: services, dependencies: dependencies, preferences: preferences)
+            },
+            facts: SetupFacts()
+        )
+    }
+}
 #endif

@@ -26,17 +26,7 @@ struct InfoCard<Actions: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: AvaTheme.inset) {
-            VStack(alignment: .leading, spacing: AvaTheme.gap) {
-                if !title.isEmpty {
-                    HStack(alignment: .firstTextBaseline, spacing: AvaTheme.gap) {
-                        if let tone { RowSymbol(name: tone.symbol).foregroundStyle(tone.color) }
-                        Text(title).accessibilityAddTraits(.isHeader)
-                    }
-                    .font(AvaTheme.heading)
-                }
-                // Empty when the title says it all.
-                if !purpose.isEmpty { Text(purpose).foregroundStyle(AvaTheme.secondary) }
-            }
+            if !title.isEmpty || !purpose.isEmpty { words }
             actions()
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -45,6 +35,19 @@ struct InfoCard<Actions: View>: View {
         .foregroundStyle(AvaTheme.ink)
         .noticeShell()
         .accessibilityElement(children: .contain)
+    }
+
+    private var words: some View {
+        VStack(alignment: .leading, spacing: AvaTheme.gap) {
+            if !title.isEmpty {
+                HStack(alignment: .firstTextBaseline, spacing: AvaTheme.gap) {
+                    if let tone { RowSymbol(name: tone.symbol).foregroundStyle(tone.color) }
+                    Text(title).accessibilityAddTraits(.isHeader)
+                }
+                .font(AvaTheme.heading)
+            }
+            if !purpose.isEmpty { Text(purpose).foregroundStyle(AvaTheme.secondary) }
+        }
     }
 }
 
@@ -63,6 +66,7 @@ struct ConsentCard<Facts: View>: View {
     var heading: String?
     /// `false`: the page above has the same words as its title.
     var showsHeading = true
+    var showsPurpose = true
     var buttonTitle = String(localized: "Download")
     var isEnabled = true
     /// What the last attempt came to, when it has no card of its own.
@@ -76,7 +80,7 @@ struct ConsentCard<Facts: View>: View {
     @ViewBuilder let facts: () -> Facts
 
     var body: some View {
-        InfoCard(title: showsHeading ? heading ?? model.name : "", purpose: model.purpose) {
+        InfoCard(title: showsHeading ? heading ?? model.name : "", purpose: showsPurpose ? model.purpose : "") {
             if let status { ProgressRow(state: status) }
             VStack(alignment: .leading, spacing: AvaTheme.gap) {
                 if let bytes = model.downloadSize {
