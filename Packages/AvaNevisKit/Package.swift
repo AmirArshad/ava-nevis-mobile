@@ -7,7 +7,7 @@ import PackageDescription
 // `swift test`, without a simulator. iOS-only code (the audio session, Live
 // Activities) sits behind `#if os(iOS)`.
 //
-// Dependency rules (see AGENTS.md): pinned to exact versions, no analytics, no
+// Dependency rules: pinned to exact versions, no analytics, no
 // crash reporting, nothing that phones home.
 
 let package = Package(

@@ -1,7 +1,7 @@
 import Foundation
 
 // The recorder as the rest of the app sees it. AVCapture implements `Recorder`.
-// The rules behind these types are the recording rules in AGENTS.md and the
+// The rules behind these types are the recording rules of this app and the
 // desktop's recording contract.
 
 /// The states are the desktop's, plus `paused` and `interrupted` for the phone.
