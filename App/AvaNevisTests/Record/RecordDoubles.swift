@@ -183,7 +183,9 @@ actor ScriptedRecorder: Recorder {
             RecoverableCapture(id: $0.id, startedAt: $0.startedAt ?? .now, recoverableDuration: $0.audioDuration ?? 0, audioOnly: $0.audioOnly ?? false)
         }
     }
-    func keptCaptures() -> KeptCaptures { KeptCaptures(captures: captures, settled: settled) }
+    func keptCaptures() -> KeptCaptures { KeptCaptures(captures: captures, settled: settled, isComplete: canList) }
+    var canList = true
+    func set(canList: Bool) { self.canList = canList }
     func exportRawAudio(of id: CaptureSessionID, to directory: URL) async throws(RawAudioExportError) -> RawAudioExport {
         calls.append("export")
         exportFolders.append(directory)

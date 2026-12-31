@@ -930,7 +930,7 @@ public actor CaptureRecorder: Recorder {
         }
         // One that was settled and is kept again, because the library lost its audio.
         settled.removeAll { old in captures.contains { $0.id == old.id } }
-        return KeptCaptures(captures: captures, settled: settled)
+        return KeptCaptures(captures: captures, settled: settled, isComplete: ownsCaptures && CaptureFolder.canList(self.captures))
     }
 
     private struct Found {

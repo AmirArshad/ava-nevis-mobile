@@ -286,8 +286,9 @@ import Testing
         #expect(!bench.exists(id))
     }
 
-    /// Also when its size is still right.
-    @Test(arguments: [true, false]) func aDamagedEncodedFileIsReplacedFromTheRawAudio(sameSize: Bool) async throws {
+    /// Also when its size is still right, and when an earlier version noted only the size.
+    @Test(arguments: [(true, true), (true, false), (false, true)])
+    func aDamagedEncodedFileIsReplacedFromTheRawAudio(sameSize: Bool, hasDigest: Bool) async throws {
         let bench = Bench()
         let crash = CrashPoint(.markedEncoded)
         let recorder = bench.recorder(hook: crash.hook)
@@ -298,9 +299,28 @@ import Testing
         let file = bench.folder(id).appendingPathComponent("recording.raw")
         try (sameSize ? Data(count: try Data(contentsOf: file).count) : Data([1, 2, 3])).write(to: file)
 
+        if !hasDigest {
+            var manifest = try bench.manifest(id)
+            manifest.encoded?.sha256 = nil
+            try manifest.data().write(to: bench.folder(id).appendingPathComponent(CaptureFolder.manifestName))
+        }
+
         // The recording had been stopped; only its file is made again.
         #expect(try await bench.recorder().recover(id).endReason == .stopped)
         #expect(isPattern(bench.library.saved.first?.samples, seconds: 2))
+    }
+
+    @Test func whatCannotBeListedIsNotSaidToBeAbsent() async throws {
+        let bench = Bench()
+        let first = bench.recorder()
+        let id = try await first.start(RecordingOptions())
+        await bench.record(first, seconds: 1)
+        #expect(await first.keptCaptures().isComplete)
+        let captures = bench.folder(id).deletingLastPathComponent().path
+        chmod(captures, 0)
+        let kept = await first.keptCaptures()
+        chmod(captures, 0o755)
+        #expect(!kept.isComplete)
     }
 
     /// Damage can leave a manifest that reads well and whose counts no number can hold. Adding them

@@ -319,7 +319,7 @@ private struct Dice: RandomNumberGenerator {
         _ = await first.keptCaptures()
         let before = try bench.state(id)
         let second = bench.recorder(whileOthersLive: true)
-        #expect(await second.keptCaptures() == KeptCaptures())
+        #expect(await second.keptCaptures() == KeptCaptures(isComplete: false))
         #expect(await failure { () async throws(RecorderError) in try await second.discardRecoverable(id) } == .superseded)
         #expect(await exportFailure { () async throws(RawAudioExportError) in try await second.exportRawAudio(of: id, to: bench.out) } == .inUse)
         #expect(try bench.state(id) == before)

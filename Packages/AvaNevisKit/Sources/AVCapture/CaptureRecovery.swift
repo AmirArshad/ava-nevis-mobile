@@ -84,6 +84,13 @@ extension CaptureFolder {
         }
     }
 
+    /// Whether `all` can say what there is. A folder that does not exist holds nothing.
+    static func canList(_ captures: URL) -> Bool {
+        var info = stat()
+        if lstat(captures.path, &info) != 0 { return errno == ENOENT }
+        return (try? FileManager.default.contentsOfDirectory(atPath: captures.path)) != nil
+    }
+
     func removeTemporaryFiles() {
         for name in (try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []
         where name.hasPrefix(Self.temporaryManifestPrefix) {
@@ -237,7 +244,9 @@ extension CaptureFolder {
               !["", ".", ".."].contains(encoded.fileName), !encoded.fileName.contains("/"),
               (try? size(ofPlainFile: encoded.fileName)) == encoded.bytes
         else { return nil }
-        if hasRawAudio, let digest = encoded.sha256, (try? Self.digest(of: url.appendingPathComponent(encoded.fileName))) != digest { return nil }
+        if hasRawAudio {
+            guard let digest = encoded.sha256, (try? Self.digest(of: url.appendingPathComponent(encoded.fileName))) == digest else { return nil }
+        }
         return EncodedAudioFile(
             url: url.appendingPathComponent(encoded.fileName),
             frameCount: encoded.frames,

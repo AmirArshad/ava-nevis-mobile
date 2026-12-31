@@ -487,6 +487,14 @@ import os
         #expect(await eventually { bench.problem?.remedy == .recovery })
     }
 
+    @Test func anEarlyEndIsNotCalledEmptyWhenTheStorageCannotBeRead() async {
+        let bench = await RecordBench.recording()
+        await bench.recorder.set(canList: false)
+        bench.recorder.events.send(.endedEarlyUnsaved(CaptureSessionID(), .storageFull))
+        #expect(await eventually { bench.problem != nil })
+        #expect(bench.problem?.detail.contains("No recoverable audio") == false)
+    }
+
     /// What could not be looked at is not gone.
     @Test(arguments: [KeptCapture.Condition.libraryUnavailable, .unreadable, .noAudioFound])
     func anEarlyEndThatCannotBeCheckedIsNotCalledEmpty(_ condition: KeptCapture.Condition) async {

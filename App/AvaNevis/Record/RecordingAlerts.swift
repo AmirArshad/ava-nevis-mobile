@@ -82,7 +82,8 @@ enum UnsavedAudio {
 
 extension Recorder {
     func unsavedAudio(of id: CaptureSessionID) async -> UnsavedAudio {
-        guard let capture = await keptCaptures().captures.first(where: { $0.id == id }) else { return .none }
+        let kept = await keptCaptures()
+        guard let capture = kept.captures.first(where: { $0.id == id }) else { return kept.isComplete ? .none : .notChecked }
         if capture.canRecover { return .recoverable }
         return capture.condition == .noAudioFound ? .none : .notChecked
     }

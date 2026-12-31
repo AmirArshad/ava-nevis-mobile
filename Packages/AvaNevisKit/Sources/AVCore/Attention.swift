@@ -123,9 +123,13 @@ public struct KeptCaptures: Hashable, Sendable {
     /// was recovered or discarded through this recorder, and is settled now.
     public var settled: [SettledCapture]
 
-    public init(captures: [KeptCapture] = [], settled: [SettledCapture] = []) {
+    /// `false` when the storage could not be read: then a capture that is not here may still exist.
+    public var isComplete: Bool
+
+    public init(captures: [KeptCapture] = [], settled: [SettledCapture] = [], isComplete: Bool = true) {
         self.captures = captures
         self.settled = settled
+        self.isComplete = isComplete
     }
 }
 
