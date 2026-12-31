@@ -188,7 +188,7 @@ private struct SummariesPage: View {
             let isHere = row?.state?.isUsable == true
             SetupCard {
                 SetupChoice(
-                    title: SummaryModels.lead(.downloaded(model)), detail: SummaryModels.name(.downloaded(model)),
+                    title: SummaryModels.only(model), detail: SummaryModels.name(.downloaded(model)),
                     isSelected: selected == model
                 ) { selected = model } mark: {
                     if isHere { MarkLine.onDevice(spoken: String(localized: "Installed on this \(device), not in use")) }

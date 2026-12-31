@@ -359,6 +359,7 @@ private let nemotron = ModelCatalogue.speakersNemotron
         #expect(setup.speakerLead == "No speaker limit · " + (try size(community)))
         #expect(SummaryModels.lead(.apple) == "No download needed")
         #expect(SummaryModels.lead(.downloaded(bonsai)) == "Smaller download · " + (try size(bonsai)))
+        #expect(SummaryModels.only(bonsai) == "Summary model · " + (try size(bonsai)), "nothing to compare it with")
         #expect(SummaryModels.lead(.downloaded(gemma)) == "Better for Persian · " + (try size(gemma)))
         // The model's page says more.
         for id in [community, nemotron, bonsai, gemma] { #expect(ModelChoices.about(id) != nil) }

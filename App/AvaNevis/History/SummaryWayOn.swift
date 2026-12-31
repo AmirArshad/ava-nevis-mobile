@@ -96,7 +96,7 @@ struct SummaryWayOnView: View {
             Button { model.consent = id } label: {
                 HStack(spacing: AvaTheme.gap) {
                     VStack(alignment: .leading, spacing: AvaTheme.small) {
-                        Text(verbatim: SummaryModels.lead(.downloaded(id))).font(.headline).foregroundStyle(AvaTheme.ink)
+                        Text(verbatim: SummaryModels.only(id)).font(.headline).foregroundStyle(AvaTheme.ink)
                         Text(verbatim: name).font(.subheadline).foregroundStyle(AvaTheme.secondary)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)

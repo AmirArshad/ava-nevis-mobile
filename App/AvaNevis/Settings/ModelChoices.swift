@@ -27,6 +27,9 @@ enum SummaryModels {
         return ModelChoices.line(reason, size(id))
     }
 
+    /// Where only one is offered, so that there is nothing to compare it with.
+    static func only(_ id: ModelID) -> String { ModelChoices.line(String(localized: "Summary model"), size(id)) }
+
     /// The downloads, the one that fits the language first.
     static func ordered(for language: String?) -> [ModelID] {
         let persian = language.map(LanguageNames.base) == "fa"
