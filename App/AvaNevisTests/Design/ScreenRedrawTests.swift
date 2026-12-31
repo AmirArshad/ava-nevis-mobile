@@ -256,4 +256,22 @@ private func setupModel(
         await library.send(.added(RecordingID("b")))
         #expect(await eventually { facts.hasRecordings == true })
     }
+
+    /// The last one is gone, and that could not be read. The next change is a reason to read again.
+    @Test func afterAReadThatFailedAnyChangeReadsAgain() async {
+        let library = LibraryDouble([sample("a", title: "Garden")])
+        let facts = SetupFacts()
+        let following = Task { await facts.followLibrary(library) }
+        defer { following.cancel() }
+        await library.send(.reloaded)
+        #expect(await eventually { facts.hasRecordings == true })
+        let reads = await library.listReads
+        await library.set(items: [])
+        await library.set(failure: .notInRecentlyDeleted(DeletedRecordingID("a")))
+        await library.send(.deleted(RecordingID("a")))
+        while await library.listReads == reads { await Task.yield() }
+        await library.set(failure: nil)
+        await library.send(.recentlyDeletedChanged)
+        #expect(await eventually { facts.hasRecordings == false })
+    }
 }
