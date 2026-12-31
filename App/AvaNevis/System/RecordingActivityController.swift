@@ -59,6 +59,8 @@ final class RecordingActivityController {
     /// Takes the statuses and the keepalive's turns (`nil`), one after the other.
     private let turns = AsyncStream.makeStream(of: RecorderStatus?.self, bufferingPolicy: .bufferingNewest(64))
     private var keepalive: Task<Void, Never>?
+    /// Asks again when the shown activity has to be replaced: a long pause sends no statuses.
+    private var endOfLife: Task<Void, Never>?
     /// How many levels the recorder had sent when the bars last began from nothing. The
     /// levels are not followed: twenty readings per second for one update every few
     /// seconds. The recorder keeps the last ones, and they are read for an update.
@@ -123,6 +125,7 @@ final class RecordingActivityController {
     isolated deinit {
         for task in tasks { task.cancel() }
         keepalive?.cancel()
+        endOfLife?.cancel()
         backgroundTime?.end()
     }
 
@@ -157,9 +160,7 @@ final class RecordingActivityController {
         // Old bars must not come back as if they were new sound.
         if isNew || !state.isLive { beginLevels() }
 
-        if let current = shown, now().timeIntervalSince(current.requestedAt) >= timing.lifetime {
-            await renew(current)
-        }
+        if let current = shown, isAtItsEnd(current) { await renew(current) }
         if shown == nil {
             await requestIfPossible(status, state)
         } else if let current = shown, isDue(state, after: current.state) {
@@ -185,6 +186,7 @@ final class RecordingActivityController {
     }
 
     private func keepAlive() async {
+        if let current = shown, isAtItsEnd(current) { return await renew(current) }
         // A status handled in the meantime may have made the state live.
         guard let current = shown, !current.state.isLive, current.state.staleDate != nil else { return }
         var state = current.state
@@ -253,13 +255,21 @@ final class RecordingActivityController {
             let activity = try sink.request(sessionID: id, startedAt: status.startedAt ?? now(), state: state)
             shown = Shown(id: activity, session: id, requestedAt: now(), state: state)
             keepAliveLater(state)
+            endOfLife?.cancel()
+            endOfLife = Task { [turn = turns.continuation, lifetime = timing.lifetime] in
+                guard (try? await Task.sleep(for: .seconds(lifetime))) != nil else { return }
+                turn.yield(nil)
+            }
         } catch {
             log.notice("No Live Activity for this recording: \(error)")
         }
     }
 
+    private func isAtItsEnd(_ current: Shown) -> Bool { now().timeIntervalSince(current.requestedAt) >= timing.lifetime }
+
     private func renew(_ current: Shown) async {
         shown = nil
+        keepalive?.cancel()
         lastRequest = nil
         await sink.end(
             current.id, with: RecordingActivityState(outcome: .continuesInApp, duration: 0, at: now()), dismissal: .system
@@ -283,6 +293,7 @@ final class RecordingActivityController {
         guard let current = shown, current.session == last.sessionID else { return }
         shown = nil
         keepalive?.cancel()
+        endOfLife?.cancel()
         // Discarded: nothing is left, so nothing is shown.
         guard last.phase != .cancelling else {
             await sink.end(current.id, with: nil, dismissal: .immediate)

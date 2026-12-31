@@ -26,11 +26,12 @@ import Testing
 
     private func makeController(
         saved: RecordingActivityController.SavedRecording? = nil, eventWait: Duration = .milliseconds(200),
-        keepaliveInterval: TimeInterval = 30
+        keepaliveInterval: TimeInterval = 30, lifetime: TimeInterval = 7.75 * 3600
     ) async -> RecordingActivityController {
         var timing = RecordingActivityController.Timing()
         timing.eventWait = eventWait
         timing.keepaliveInterval = keepaliveInterval
+        timing.lifetime = lifetime
         let controller = RecordingActivityController(sink: sink, timing: timing) { [clock] in clock.read() }
         controller.start(recorder: recorder) { _ in saved }
         #expect(await becomesTrue { await recorder.isWatched })
@@ -392,6 +393,19 @@ import Testing
         await recorder.send(status(.recording, arriving: true))
         #expect(await becomesTrue { sink.requested.count == 2 })
         #expect(sink.ends == [.init(id: "activity-1", outcome: .continuesInApp, duration: 0, dismissal: .system)])
+        withExtendedLifetime(controller) {}
+    }
+
+    /// A pause without news sends no more statuses.
+    @Test func theLimitIsKeptAlsoInALongPause() async {
+        let controller = await makeController(lifetime: 0.3)
+        await beginRecording()
+        await recorder.send(status(.paused))
+        #expect(await becomesTrue { sink.updates.last?.phase == .paused })
+        #expect(sink.ends.isEmpty)
+        clock.now += 1
+        #expect(await becomesTrue { sink.ends.count == 1 })
+        #expect(sink.ends.first?.outcome == .continuesInApp && sink.requested.count == 1)
         withExtendedLifetime(controller) {}
     }
 
