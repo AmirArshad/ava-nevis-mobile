@@ -129,6 +129,10 @@ private struct RecordContent: View {
         .background(AvaTheme.background)
         .recordSession(model)
         .savedSetup($setup) { await model.chooseSavedLanguage($0, of: $1) }
+        // A recording started from outside must not begin behind the sheet.
+        .onChange(of: display.controls) { _, controls in
+            if controls != .start { setup = nil }
+        }
         // Its download is followed also in a language that is not among the chosen ones.
         .task(id: savedRequest) {
             if let savedRequest { textSetup?.need([savedRequest]) }

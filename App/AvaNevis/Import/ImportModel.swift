@@ -23,8 +23,6 @@ final class ImportModel {
     /// Why a file that arrived was not taken. What runs meanwhile goes on.
     private var refusal: String?
 
-    /// The last recording saved came from another app's share button.
-    private(set) var hasSavedSharedFile = false
     /// Saved after a tap on the notification: one window opens it. Claimed once via
     /// `takeRecordingToOpen()`.
     private(set) var recordingToOpen: RecordingID?
@@ -263,7 +261,6 @@ final class ImportModel {
     ) {
         abandon()
         latest = nil
-        hasSavedSharedFile = false
         recordingToOpen = nil
         refusal = nil
         unfinished = []
@@ -340,7 +337,6 @@ final class ImportModel {
                 if isShared, let onSavedSharedFile { await Task { await onSavedSharedFile() }.value }
                 let opens = importID == straightThrough
                 await end(.saved(.init(recording: recording, request: options.transcription)))
-                hasSavedSharedFile = isShared && isShowing(recording.recordingID)
                 await handOver(recording.recordingID, options: options)
                 // Not over what the person has begun since.
                 if opens, isShowing(recording.recordingID), !state.recorderIsBusy { recordingToOpen = recording.recordingID }
