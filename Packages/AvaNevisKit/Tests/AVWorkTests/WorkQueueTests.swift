@@ -264,6 +264,8 @@ import Testing
         try await eventually("b is saved") { world.state.results(.transcription, of: b).count == 1 }
         #expect(world.state.transcriptions[job] != nil && world.state.results(.transcription, of: a).count == 1)
         #expect(world.state.results(.speakers, of: a).isEmpty)
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(await launch.transcription.performed.filter { $0 == job }.count == 1)
 
         world.isFull = false
         await launch.transcription.finishSaved(SavedTranscription(id: job, recordingID: a, sequence: 1))

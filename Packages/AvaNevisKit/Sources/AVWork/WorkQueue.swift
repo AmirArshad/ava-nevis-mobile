@@ -1067,7 +1067,10 @@ public actor WorkQueue: WorkDesk {
             fail(id, failure)
         case .notReady(let answer):
             resetStarts(id)
-            if job.readinessIsOld { ask(id) } else { readiness[id] = answer }
+            // Without an answer until the new one is there. With the one it began with it would run again
+            // at once, and again without end when each turn makes its answer old.
+            readiness[id] = job.readinessIsOld ? nil : answer
+            if job.readinessIsOld { ask(id) }
         case .gaveWay(let losesProgress):
             resetStarts(id)
             if job.readinessIsOld, entries[id] != nil { ask(id) }

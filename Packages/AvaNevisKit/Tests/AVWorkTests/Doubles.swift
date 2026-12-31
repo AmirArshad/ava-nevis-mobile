@@ -184,6 +184,8 @@ actor ScriptedPerformer: WorkPerformer {
     private(set) var interruptions: [WorkInterruption] = []
     private(set) var performed: [WorkJobID] = []
     private var savingNow: WorkJobID?
+    /// The transcript is there, and the speakers' job could not be written.
+    private var unannounced: Set<WorkJobID> = []
     private var stuckLease: HeavyWorkGate.Lease?
 
     /// The piece does not come to its end until let go.
@@ -226,6 +228,11 @@ actor ScriptedPerformer: WorkPerformer {
         // Saved, and the app ended before the order file went.
         if kind != .transcription, world.state.saved.contains(where: { $0.job == job.id }) { return .saved }
         if job.origin == .automatic, kind == .speakers, !isWanted { return .notWanted }
+        if unannounced.contains(job.id) {
+            // It looks at the files, and that takes a moment.
+            try? await Task.sleep(for: .milliseconds(5))
+            return .saved
+        }
         return answer
     }
 
@@ -353,7 +360,11 @@ actor ScriptedPerformer: WorkPerformer {
         }
         if kind != .transcription { closeModel() }
         if kind == .transcription {
-            guard await desk.transcriptWasSaved(for: job.recordingID) else { return WorkTurn(.notReady(.saved), model: .loaded) }
+            guard await desk.transcriptWasSaved(for: job.recordingID) else {
+                unannounced.insert(job.id)
+                await desk.readinessChanged(kind)
+                return WorkTurn(.notReady(.saved), model: .loaded)
+            }
             await end(job, .done)
         }
         return WorkTurn(.done, model: hasModel ? .loaded : .closed)
