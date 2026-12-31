@@ -27,8 +27,9 @@ struct LanguageStep: View {
         SetupFrame(.language, title: String(localized: "Language"), action: action(shown)) {
             if flow != nil {
                 VStack(alignment: .leading, spacing: AvaTheme.gap) {
-                    Text("AvaNevis records the microphone, not calls or other apps.")
-                    Text("AvaNevis turns speech into text. Transcription stays on this \(device).")
+                    Text("AvaNevis records speech and turns it into text.").foregroundStyle(AvaTheme.ink)
+                    Text("Recordings and text stay on this \(device). Device backups can include them.")
+                    Text("It records the microphone, not calls or other apps.")
                 }
                 .foregroundStyle(AvaTheme.secondary)
             }
