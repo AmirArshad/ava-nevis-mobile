@@ -715,7 +715,9 @@ struct SharedFileFolderTests {
         let ditto = try Process.run(URL(filePath: "/usr/bin/ditto"), arguments: ["--hfsCompression", plain.path, packed.path])
         ditto.waitUntilExit()
         var info = stat()
-        try #require(stat(packed.path, &info) == 0 && info.st_flags & UInt32(UF_COMPRESSED) != 0)
+        try #require(stat(packed.path, &info) == 0)
+        // Not every disk does it: a Mac of GitHub leaves the file as it is, and then there is nothing to test.
+        if info.st_flags & UInt32(UF_COMPRESSED) == 0 { try Test.cancel("this disk keeps no file compressed") }
         let received = try await SharedFileFolder(root: box.shelfRoot).receive(from: packed)
         #expect(try Data(contentsOf: received.file) == bytes)
     }

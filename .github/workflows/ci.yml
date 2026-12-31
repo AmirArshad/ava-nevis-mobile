@@ -90,6 +90,11 @@ jobs:
         dir="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
         if [ "$RUNNER_KIND" = github-hosted ]; then
           dir="/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"
+          # Three processors. With all tests of a target at once, each one's waits run out of time.
+          # The second name is for tests in the simulator.
+          for name in SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH; do
+            echo "$name=4" >> "$GITHUB_ENV"
+          done
         fi
         if [ ! -d "$dir" ]; then
           echo "::error::Xcode $XCODE_VERSION is missing: no $dir. See the runner image's list and set XCODE_VERSION."
