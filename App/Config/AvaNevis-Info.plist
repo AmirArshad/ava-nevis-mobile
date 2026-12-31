@@ -11,7 +11,7 @@
 	<key>AvaNevisAppGroup</key>
 	<string>$(AVANEVIS_APP_GROUP)</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>AvaNevis records audio with the microphone and keeps it on this device.</string>
+	<string>AvaNevis uses the microphone for recordings you start. They are saved and transcribed on this device.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>AvaNevis uses Face ID to unlock the app when you turn on the app lock.</string>
 	<key>NSSupportsLiveActivities</key>
