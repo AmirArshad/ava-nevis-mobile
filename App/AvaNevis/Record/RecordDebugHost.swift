@@ -27,6 +27,8 @@ struct RecordDebugHost: View {
         /// Before a recording: no language yet, one that needs a download, one that nobody
         /// takes and one with more mistakes.
         case nolanguage, persian, unsupported, weak
+        /// Before a recording, with Live Activities switched off.
+        case liveoff
 
         var languages: [String] {
             switch self {
@@ -158,6 +160,8 @@ struct RecordDebugStage {
         let preferences = AppPreferences(defaults: UserDefaults(suiteName: suite) ?? .standard)
         preferences.recordingReminderSeen = state != .reminder
         for language in state.languages { preferences.languages.add(language) }
+        var system = system
+        if state == .liveoff { system.liveActivitiesEnabled = { false } }
         let model = RecordModel(services: services, preferences: preferences, system: system)
         let attention = NeedsAttentionModel(services: services)
         attention.follow()
@@ -168,7 +172,7 @@ struct RecordDebugStage {
     }
 
     func play(_ state: RecordDebugHost.State) async {
-        guard ![.idle, .recovery, .nolanguage, .persian, .unsupported, .weak].contains(state) else { return }
+        guard ![.idle, .recovery, .nolanguage, .persian, .unsupported, .weak, .liveoff].contains(state) else { return }
         await model.activate()
         if state == .tagidle || state == .tagged { await model.chooseTag("meeting", for: nil) }
         guard state != .tagidle else { return }

@@ -28,6 +28,9 @@ struct TextOfferSlot: View {
     var isSaidElsewhere = false
     /// Something else needs the screen.
     var isInTheWay = false
+    /// Record only. It stands in the same room, and below an offer when there is one, so that
+    /// alone it moves nothing.
+    var liveActivities: LiveActivityOffer?
 
     /// Absent in previews that offer nothing.
     @Environment(TextSetup.self) private var textSetup: TextSetup?
@@ -56,6 +59,7 @@ struct TextOfferSlot: View {
                     .contentButton(.quiet)
                     .font(.subheadline)
             }
+            liveActivities
         }
         .frame(maxWidth: .infinity, minHeight: AvaTheme.target)
         // Its download is followed also in a language that is not among the chosen ones.

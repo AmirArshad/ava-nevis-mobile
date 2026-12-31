@@ -28,6 +28,19 @@ struct LiveActivitySink: RecordingActivitySink {
 
     var isEnabled: Bool { ActivityAuthorizationInfo().areActivitiesEnabled }
 
+    /// Each change of `isEnabled` while the app runs.
+    nonisolated static func enablementChanges() -> AsyncStream<Bool> {
+        AsyncStream { continuation in
+            let task = Task {
+                for await isEnabled in ActivityAuthorizationInfo().activityEnablementUpdates {
+                    continuation.yield(isEnabled)
+                }
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
     func openActivities() -> [String] {
         RecordingActivity.activities.filter { [.active, .stale, .pending].contains($0.activityState) }.map(\.id)
     }

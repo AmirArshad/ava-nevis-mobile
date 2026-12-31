@@ -20,6 +20,9 @@ struct RecordEnvironment: Sendable {
     var canAskForNotifications: @Sendable () async -> Bool
     /// Shows the system's dialog. Called on the user's tap only.
     var requestNotifications: @Sendable () async -> Bool
+    /// `false` when Live Activities are off for AvaNevis. `nil`: not known.
+    var liveActivitiesEnabled: @MainActor @Sendable () -> Bool? = { nil }
+    var liveActivityChanges: @Sendable () -> AsyncStream<Bool> = { AsyncStream { $0.finish() } }
 
     static let live = RecordEnvironment(
         microphonePermission: {
@@ -40,7 +43,9 @@ struct RecordEnvironment: Sendable {
         },
         requestNotifications: {
             (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false
-        }
+        },
+        liveActivitiesEnabled: { LiveActivitySink().isEnabled },
+        liveActivityChanges: { LiveActivitySink.enablementChanges() }
     )
 
     /// The recorder's own estimate, from the same free-space reading and limits.

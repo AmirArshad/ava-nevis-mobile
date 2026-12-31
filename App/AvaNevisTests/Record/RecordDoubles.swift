@@ -310,6 +310,7 @@ struct RecordBench {
     let recorder = ScriptedRecorder()
     let queue = RecordingQueue()
     let permission: PermissionDouble
+    let liveActivities: LiveActivitiesDouble
     let preferences: AppPreferences
     let services: AppServices
     let model: RecordModel
@@ -336,12 +337,15 @@ struct RecordBench {
         audioOnly: Bool = false,
         recorder other: (any Recorder)? = nil,
         directories given: AppDirectories? = nil,
-        library: (any RecordingLibrary)? = nil
+        library: (any RecordingLibrary)? = nil,
+        liveActivitiesEnabled: Bool? = true
     ) {
         let directories = given ?? .temporary()
         leftovers = Leftovers(folder: given == nil ? directories : nil)
         let permission = PermissionDouble(permission)
         self.permission = permission
+        let liveActivities = LiveActivitiesDouble(liveActivitiesEnabled)
+        self.liveActivities = liveActivities
         preferences = AppPreferences(defaults: UserDefaults(suiteName: leftovers.suite)!)
         preferences.recordingReminderSeen = reminderSeen
         if let engine { preferences.keep(engine: engine) }
@@ -364,7 +368,9 @@ struct RecordBench {
                 expectedInput: { nil },
                 storage: { _ in nil },
                 canAskForNotifications: { false },
-                requestNotifications: { false }
+                requestNotifications: { false },
+                liveActivitiesEnabled: { liveActivities.isEnabled },
+                liveActivityChanges: { liveActivities.changes.stream() }
             ),
             device: "iPhone",
             markDuration: .milliseconds(50),
@@ -407,6 +413,14 @@ struct RecordBench {
     var problem: RecordNotice.Problem? {
         if case .problem(let problem) = model.notice { problem } else { nil }
     }
+}
+
+/// The switch for Live Activities in Settings.
+@MainActor
+final class LiveActivitiesDouble {
+    var isEnabled: Bool?
+    let changes = Broadcaster<Bool>()
+    init(_ isEnabled: Bool?) { self.isEnabled = isEnabled }
 }
 
 extension AppDirectories {

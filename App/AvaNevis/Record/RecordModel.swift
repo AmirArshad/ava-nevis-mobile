@@ -69,6 +69,8 @@ final class RecordModel {
     /// Looked at only while the question about backups is open.
     private(set) var hasNoRecordings = false
     private(set) var canAskForNotifications = false
+    /// `nil` until the system has been asked, or when it cannot say.
+    private(set) var liveActivitiesEnabled: Bool?
     /// Chosen for the next recording.
     private var chosenTag: String?
     private var chosenPick: LanguagePick?
@@ -185,6 +187,9 @@ final class RecordModel {
         BackupNote.isShown(questionSettled: preferences.backupQuestionSettled, hasNoRecordings: hasNoRecordings)
     }
 
+    /// Before a recording only, and only when it is known that the Lock Screen will not show it.
+    var showsLiveActivityOffer: Bool { display.controls == .start && liveActivitiesEnabled == false }
+
     var inputName: String? {
         shownStatus.phase == .idle || shownStatus.phase == .starting
             ? (shownStatus.input ?? expectedInput)?.name
@@ -203,11 +208,18 @@ final class RecordModel {
 
     /// Call each time the screen appears and each time the app becomes active.
     func activate() async {
+        // They may have been switched in Settings meanwhile.
+        liveActivitiesEnabled = system.liveActivitiesEnabled()
         subscribe()
         receive(await recorder.status())
         // The user is back from Settings, where the microphone was allowed.
         if startStep == .denied, system.microphonePermission() != .denied { dismissStartSheet() }
         await refreshIdle()
+    }
+
+    /// For a switch in Settings beside the app, which stays active then.
+    func followLiveActivities() async {
+        for await isEnabled in system.liveActivityChanges() { liveActivitiesEnabled = isEnabled }
     }
 
     private func subscribe() {

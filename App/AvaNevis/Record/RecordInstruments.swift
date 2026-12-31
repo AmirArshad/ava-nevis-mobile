@@ -232,6 +232,7 @@ private struct RecordSession: ViewModifier {
         content
             .sensoryFeedback(trigger: model.haptic) { _, new in new.kind.feedback }
             .task { await model.activate() }
+            .task { await model.followLiveActivities() }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { Task { await model.activate() } }
             }

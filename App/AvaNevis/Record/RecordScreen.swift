@@ -318,7 +318,9 @@ private struct RecordContent: View {
             audioOnly: preferences.recordAudioOnly,
             // By the notice of the recording that was just saved.
             isSaidElsewhere: savedText.map { $0.needsPerson || $0.isDownload } == true,
-            isInTheWay: model.isBeginning
+            isInTheWay: model.isBeginning,
+            // Here it is seen before Record is tapped, also on the first visit.
+            liveActivities: model.showsLiveActivityOffer ? LiveActivityOffer() : nil
         )
     }
 
