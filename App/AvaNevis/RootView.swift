@@ -49,6 +49,8 @@ struct RootView: View {
             host
         } else if let host = ImportDebugHost.requested {
             host
+        } else if let host = SetupDebugHost.requested {
+            host
         } else if SettingsDebugHost.isRequested {
             SettingsDebugHost()
         } else {
@@ -111,7 +113,7 @@ struct RootView: View {
         }
         .recoveryOffer(when: preferences.firstLaunchDone)
         .fullScreenCover(isPresented: firstLaunchShown) {
-            FirstLaunchFlow(onFinished: { Task { await waiting?.actOnArrivals() } })
+            SetupScreen(onFinished: { Task { await waiting?.actOnArrivals() } })
         }
         .onOpenRecording { open($0) }
     }

@@ -5,8 +5,8 @@
 #   scripts/build.sh                               first: the app to look at
 #   scripts/screenshots.sh Import <state>...       one picture per state and look
 #
-# The first word is the preview: Record, Import, History or Settings. The states
-# are listed in the *DebugHost.swift file of that page.
+# The first word is the preview: Record, Import, History, Settings or Setup. The
+# states are listed in the *DebugHost.swift file of that page.
 #
 # AVANEVIS_APPEARANCES   default: "light dark"
 # AVANEVIS_TEXT_SIZES    default: "large", the standard size; for a big one add
@@ -18,11 +18,11 @@
 set -eu
 . "$(dirname "$0")/common.sh"
 
-usage() { echo "usage: scripts/screenshots.sh Record|Import|History|Settings <state>..." >&2; exit 2; }
+usage() { echo "usage: scripts/screenshots.sh Record|Import|History|Settings|Setup <state>..." >&2; exit 2; }
 [ $# -ge 2 ] || usage
 preview="$1"
 shift
-case "$preview" in Record|Import|History|Settings) ;; *) usage ;; esac
+case "$preview" in Record|Import|History|Settings|Setup) ;; *) usage ;; esac
 
 app="$DERIVED_DATA/Build/Products/Debug-iphonesimulator/AvaNevis.app"
 [ -d "$app" ] || { echo "screenshots: no app at $app. Run scripts/build.sh first." >&2; exit 1; }

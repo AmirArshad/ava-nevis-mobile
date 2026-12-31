@@ -121,20 +121,6 @@ import Testing
         waiting.transcription = .completed
         #expect(await leftover("fa", script, services(waiting)) == .tinyASR(persian))
     }
-
-    @Test func firstLaunchKeepsNothingUntilAskedTo() {
-        let script = SettingsScript()
-        let model = FirstLaunchModel(preferences: script.preferences) {}
-        model.propose(["fa-IR", "de-DE"])
-        #expect(model.draft.languages == ["fa", "de-DE"] || model.draft.languages == ["fa", "de"])
-        #expect(model.draft.usual == "fa")
-        #expect(script.preferences.languages == LanguageSettings())
-        model.draft.remove("de-DE")
-        model.propose(["ja-JP"])
-        #expect(!model.draft.languages.contains("ja"))
-        model.keepLanguages()
-        #expect(script.preferences.languages == model.draft)
-    }
 }
 
 @Suite @MainActor struct SpeechLanguageTests {

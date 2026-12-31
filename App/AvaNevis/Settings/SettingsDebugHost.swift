@@ -32,7 +32,6 @@ struct SettingsDebugHost: View {
         /// The setup of one summary model: to agree to, downloading, chosen.
         case summaryconsent, summarydownload, summarychosen
         case speech, speechlanguage, speechprogress, speechready
-        case firstlaunch, firstbackup, firstchoice
         case lock, lockrecording
         /// Unlocks once, with a sheet open. Leave for 15 seconds and return.
         case lockreturn
@@ -43,7 +42,6 @@ struct SettingsDebugHost: View {
     private let page: Page
     @State private var script: SettingsScript
     @State private var attention: NeedsAttentionModel
-    @State private var finished = false
 
     init(page: Page? = nil) {
         let page = page ?? UserDefaults.standard.string(forKey: "SettingsPreview").flatMap(Page.init) ?? .settings
@@ -86,12 +84,6 @@ struct SettingsDebugHost: View {
         case .licences: NavigationStack { LicencesScreen() }
         case .speech, .speechlanguage, .speechprogress, .speechready:
             NavigationStack { SpeechSetupScreen(language: "en-GB") }
-        case .firstlaunch, .firstbackup, .firstchoice:
-            if finished { SettingsScreen() } else {
-                FirstLaunchFlow(startingAt: page == .firstbackup ? [.backup] : page == .firstchoice ? [.languages] : []) {
-                    finished = true
-                }
-            }
         case .speakers, .speakersready, .nemotronchosen, .speakersunchosen: NavigationStack { SpeakerSetupScreen() }
         case .nemotron, .nemotronmore: NavigationStack { ModelChoicePage(model: ModelCatalogue.speakersNemotron) }
         case .summarymodels, .summarymodelsready: NavigationStack { SummaryModelScreen(fit: .fits) }
@@ -123,8 +115,7 @@ struct SettingsDebugHost: View {
         let total: Int64 = 632_169_729
         let received: Int64 = 187_400_000
         switch page {
-        case .settings, .settingsmiddle, .settingsend, .settingsopen, .languages, .licences, .firstlaunch, .firstbackup, .firstchoice,
-             .tinyasr:
+        case .settings, .settingsmiddle, .settingsend, .settingsopen, .languages, .licences, .tinyasr:
             return SettingsScript()
         case .languagepage, .allmodels:
             return SettingsScript(models: ScriptedModelStore(.ready)) {
@@ -204,5 +195,4 @@ struct SettingsDebugHost: View {
 #Preview("Partly downloaded") { SettingsDebugHost(page: .partial) }
 #Preview("Update required") { SettingsDebugHost(page: .update) }
 #Preview("Language pack") { SettingsDebugHost(page: .speech) }
-#Preview("First launch") { SettingsDebugHost(page: .firstlaunch) }
 #endif
