@@ -69,30 +69,39 @@ struct RootView: View {
         TabView(selection: $tab) {
             Tab("Record", systemImage: "mic", value: AppTab.record) {
                 // The setup has the recorder until then.
-                if preferences.firstLaunchDone {
-                    RecordScreen(model: setupRecord)
-                } else {
-                    AvaTheme.background.ignoresSafeArea()
+                Group {
+                    if preferences.firstLaunchDone {
+                        RecordScreen(model: setupRecord)
+                    } else {
+                        AvaTheme.background.ignoresSafeArea()
+                    }
                 }
+                .tint(nil)
             }
             Tab("Import", systemImage: "tray.and.arrow.down", value: AppTab.importing) {
                 ImportScreen()
+                    .tint(nil)
             }
             .badge(waitingBadgeCount)
             Tab("Library", systemImage: AppTab.librarySymbol, value: AppTab.history) {
                 HistoryScreen(selection: historyOpening)
                     .id(historyToken)
                     .environment(historyHost)
+                    .tint(nil)
             }
             // Only a number: what it counts is behind the app lock with the rest of Library.
             .badge(attention.count)
             Tab("Settings", systemImage: "gearshape", value: AppTab.settings) {
                 SettingsScreen(opening: settingsOpening)
                     .id(settingsToken)
+                    .tint(nil)
             }
         }
         // A sidebar on iPad, the tab bar on iPhone.
         .tabViewStyle(.sidebarAdaptable)
+        // iOS 26 does not take the app's accent colour here: the selected tab was blue. For the
+        // bar only (`tint(nil)` above): it would also colour the symbols in the pages' toolbars.
+        .tint(AvaTheme.accent)
         .onAppear {
             if historyHost == nil { historyHost = makeHistoryHost() }
         }
