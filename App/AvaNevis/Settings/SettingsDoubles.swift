@@ -388,6 +388,7 @@ struct SettingsScript {
         storage: ScriptedStorage = ScriptedStorage(),
         recorder: RecorderStatus = .idle,
         authenticator: ScriptedAuthenticator = ScriptedAuthenticator(),
+        work: any WorkQueueService = NoWork(),
         prepare: (AppPreferences) -> Void = { _ in }
     ) {
         // Its own empty defaults, never the app's.
@@ -403,7 +404,7 @@ struct SettingsScript {
         services = AppServices(
             recorder: ScriptedRecorder(current: recorder), library: EmptyLibrary(),
             transcription: ScriptedTranscription(models: models, speech: speech), models: models,
-            audioDecoder: NoAudioDecoder(), directories: AppDirectories(root: folder, exports: folder.appendingPathComponent("Exports"))
+            audioDecoder: NoAudioDecoder(), directories: AppDirectories(root: folder, exports: folder.appendingPathComponent("Exports")), work: work
         )
         dependencies = SettingsDependencies(
             modelDetails: models, speech: speech, backup: backup, storage: storage,

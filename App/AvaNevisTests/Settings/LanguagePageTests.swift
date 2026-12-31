@@ -28,7 +28,7 @@ import Testing
         }
         #expect(line(nil) == "TinyASR")
         #expect(line(.ready) == "TinyASR")
-        #expect(line(.preparing) == "TinyASR")
+        #expect(line(.preparing) == "Loading model · slower the first time\nTinyASR")
         #expect(line(.notInstalled) == "Set up transcription · \(size)\nTinyASR")
         #expect(line(.notInstalled, bytes: nil) == "Set up transcription\nTinyASR")
         #expect(line(.downloading(receivedBytes: 1, totalBytes: 2, fraction: 0.42)) == "Downloading · \(QueueWording.percent(0.42))\nTinyASR")
@@ -39,6 +39,21 @@ import Testing
         #expect(line(.failed(code: "X", message: "Long.")) == "Download failed · Try again\nTinyASR")
         #expect(line(.failed(code: ModelSetupPresentation.removeFailedCode, message: "Long.")) == "Couldn’t remove\nTinyASR")
         #expect(LanguageRows.line(nil, state: nil, bytes: nil) == nil)
+    }
+
+    @Test func aRowSaysThatItsModelIsMadeReadyAfterTheDownload() async {
+        let work = ScriptedWorkQueue(), script = SettingsScript(models: ScriptedModelStore(.ready), work: work), assets = AssetStates()
+        let following = Task { await assets.follow([.parakeet], services: script.services, speech: script.speech) }
+        defer { following.cancel() }
+        #expect(await eventually { assets.shown(.parakeet) == .ready })
+        var snapshot = WorkSnapshot()
+        snapshot.isPreparingModel = true
+        await work.show(snapshot)
+        #expect(await eventually { assets.shown(.parakeet) == .preparing })
+        // Whoever asks whether it is there hears no change.
+        #expect(assets.states[.parakeet] == .ready)
+        await work.show(WorkSnapshot())
+        #expect(await eventually { assets.shown(.parakeet) == .ready })
     }
 
     @Test func aDownloadForALanguageSaysItsSizeWhenItIsKnown() {

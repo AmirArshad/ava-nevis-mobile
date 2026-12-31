@@ -9,6 +9,8 @@ final class AssetStates {
     /// To the whole percent: no page that reads them shows bytes, and every write draws each row
     /// of a recording that waits for text again.
     private(set) var states: [SpeechAsset: ModelSetupState] = [:]
+    /// The system makes the model of Parakeet ready for this device, once after its download.
+    private(set) var isPreparing = false
     /// Models of which a part has arrived and nothing downloads it.
     private(set) var partly: Set<SpeechAsset> = []
     /// Apple does not say how large its packs are.
@@ -54,6 +56,11 @@ final class AssetStates {
     ) async {
         for model in await services.models.models() { sizes[model.id] = model.downloadSize }
         await withTaskGroup(of: Void.self) { group in
+            if assets.contains(.parakeet) {
+                group.addTask { [self] in
+                    for await snapshot in await services.work.snapshots() { await set(isPreparing: snapshot.isPreparingModel) }
+                }
+            }
             for asset in Set(assets) {
                 group.addTask { [self] in
                     guard let updates = await Self.stream(of: asset, services: services, speech: speech) else { return }
@@ -75,6 +82,15 @@ final class AssetStates {
             guard let model = Self.model(of: asset) else { continue }
             if await details.progressDetails(of: model)?.stagedBytes ?? 0 == 0 { partly.remove(asset) }
         }
+    }
+
+    /// Its state, also while it is made ready.
+    func shown(_ asset: SpeechAsset) -> ModelSetupState? {
+        states[asset] == .ready && asset == .parakeet && isPreparing ? .preparing : states[asset]
+    }
+
+    private func set(isPreparing: Bool) {
+        if self.isPreparing != isPreparing { self.isPreparing = isPreparing }
     }
 
     private func set(_ state: ModelSetupState, isPartly: Bool, of asset: SpeechAsset) {

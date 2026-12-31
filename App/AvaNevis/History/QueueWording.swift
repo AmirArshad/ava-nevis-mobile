@@ -15,7 +15,7 @@ enum QueueWording {
 
     // MARK: - What runs
 
-    static var loadingModel: String { String(localized: "Loading model") }
+    static var loadingModel: String { String(localized: "Loading model · slower the first time") }
     static var saving: String { String(localized: "Saving") }
     static var pausing: String { String(localized: "Pausing") }
     static var downloading: String { String(localized: "Downloading") }

@@ -46,7 +46,7 @@ private let halfway = ModelSetupState.downloading(receivedBytes: 84_000_000, tot
     @Test func aStageKeepsThePlaceOfTheBar() {
         var job = ScriptedWorkQueue.Scene.running
         job.state = .preparing
-        #expect(queueModelDouble(WorkSnapshot(jobs: [job])).row == QueueRowLine(text: "Loading model", bar: .init(fraction: nil)))
+        #expect(queueModelDouble(WorkSnapshot(jobs: [job])).row == QueueRowLine(text: "Loading model · slower the first time", bar: .init(fraction: nil)))
         job.state = .saving
         #expect(queueModelDouble(WorkSnapshot(jobs: [job])).row?.text == "Saving")
     }

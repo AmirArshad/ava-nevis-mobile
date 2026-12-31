@@ -1879,7 +1879,7 @@
     "Listen to %@" : {
 
     },
-    "Loading model" : {
+    "Loading model · slower the first time" : {
 
     },
     "Loading model. First time can take over a minute." : {

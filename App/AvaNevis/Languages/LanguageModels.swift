@@ -19,6 +19,7 @@ enum LanguageRows {
         case .failed(code: ModelSetupPresentation.removeFailedCode, _)?: String(localized: "Couldn’t remove")
         // Nothing measured yet, so no number.
         case .downloading(_, _, 0)?: QueueWording.downloading
+        case .preparing?: QueueWording.loadingModel
         case let state?:
             TextState(asset: state, language: nil, bytes: bytes)?.line(device: SettingsDependencies.deviceName)
         case nil: nil

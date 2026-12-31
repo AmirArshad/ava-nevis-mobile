@@ -147,7 +147,7 @@ struct LanguageSections: View {
         table.chosen = settings.chosen
         let used = LanguageModels(language, settings: settings, table: table).current
         let line = LanguageRows.line(
-            used?.engine, state: used.flatMap { assets.states[$0.asset] }, bytes: used.flatMap { assets.bytes(of: $0.asset) }
+            used?.engine, state: used.flatMap { assets.shown($0.asset) }, bytes: used.flatMap { assets.bytes(of: $0.asset) }
         )
         return HStack(spacing: AvaTheme.gap) {
             VStack(alignment: .leading, spacing: 2) {
