@@ -282,7 +282,7 @@ private struct RecordingDetailContent: View {
             guard !Task.isCancelled, model.phase == .ready, let debugSpeakers else { return }
             await debugSpeakers.show(on: speakers)
             if debugSpeakers.state == .speakersdetails, let run = model.recording?.engineRun {
-                actions.sheet = .engine(run, model.speakers?.result, language: model.transcript?.pick)
+                actions.sheet = .details(run, model.speakers?.result, language: model.transcript?.pick, summary: nil)
             }
         }
         #endif
@@ -328,6 +328,7 @@ private struct RecordingDetailContent: View {
     private func header(_ row: HistoryRow) -> some View {
         RecordingHeader(row: row, timeline: model.timeline, actions: actions, player: player, editing: $editingTitle,
                         speakers: model.speakers?.result, transcriptLanguage: model.transcript?.pick,
+                        summary: summary.shown, summaryFirst: page == .summary,
                         makesRoom: page == .summary || row.recording.transcription == .pending)
             .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).minY < -40 } action: { titleHidden = $0 }
     }
@@ -358,7 +359,7 @@ private struct RecordingDetailContent: View {
                 }
             }
             ToolbarItem(placement: .primaryAction) {
-                Menu("More", systemImage: "ellipsis") { DetailMenu(row: row, actions: actions, speakers: speakers, editing: $editingTitle) }
+                Menu("More", systemImage: "ellipsis") { DetailMenu(row: row, actions: actions, speakers: speakers, summary: summary.shown, summaryFirst: page == .summary, editing: $editingTitle) }
             }
         }
         .onChange(of: model.timeline, initial: true) { player.show(model.timeline.lines) }
@@ -376,6 +377,8 @@ private struct DetailMenu: View {
     let row: HistoryRow
     let actions: RecordingActions
     let speakers: RecordingSpeakersModel
+    let summary: RecordingSummary?
+    let summaryFirst: Bool
     let editing: FocusState<Bool>.Binding
 
     var body: some View {
@@ -400,8 +403,8 @@ private struct DetailMenu: View {
             }
         }
         if let run = row.recording.engineRun {
-            Button("Transcript details", systemImage: "info.circle") {
-                actions.sheet = .engine(run, speakers.found?.result, language: speakers.page.transcript?.pick)
+            Button("Details", systemImage: "info.circle") {
+                actions.sheet = .details(run, speakers.found?.result, language: speakers.page.transcript?.pick, summary: summary, summaryFirst: summaryFirst)
             }
         }
         Divider()
@@ -418,6 +421,9 @@ private struct RecordingHeader: View {
     let editing: FocusState<Bool>.Binding
     let speakers: RecordingSpeakers.Result?
     let transcriptLanguage: LanguagePick?
+    /// The one on screen, for the details sheet.
+    let summary: RecordingSummary?
+    let summaryFirst: Bool
     /// At the largest text the facts fill a screen, and the summary, or the language and the
     /// set-up of a recording that waits, would start below it.
     var makesRoom = false
@@ -441,13 +447,13 @@ private struct RecordingHeader: View {
                     .frame(minHeight: AvaTheme.target)
                 HStack(spacing: 0) {
                     if let run = recording.engineRun {
-                        Button { actions.sheet = .engine(run, speakers, language: transcriptLanguage) } label: {
+                        Button { actions.sheet = .details(run, speakers, language: transcriptLanguage, summary: summary, summaryFirst: summaryFirst) } label: {
                             Image(systemName: "info.circle")
                                 .frame(minWidth: AvaTheme.target, minHeight: AvaTheme.target)
                                 .contentShape(.rect)
                         }
-                        .accessibilityLabel("Transcript details")
-                        .accessibilityHint("Shows what made this transcript")
+                        .accessibilityLabel("Details")
+                        .accessibilityHint("Shows what made the transcript and the summary")
                     }
                     Button {
                         withAnimation(reduceMotion ? nil : .snappy) { choice = !expanded }
@@ -751,60 +757,4 @@ extension Transcript {
 
 private extension String {
     var nilIfEmpty: String? { isEmpty ? nil : self }
-}
-
-/// The stored facts about what made a transcript.
-struct EngineInfoSheet: View {
-    let run: EngineRun
-    /// When somebody looked for speakers.
-    var speakers: RecordingSpeakers.Result?
-    var language: LanguagePick?
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                // Nothing in the transcript says so, and this is the place that does.
-                if let speakers, speakers.speakerCount < 2 { speakerSection }
-                Section {
-                    if let language {
-                        ModelRow(name: String(localized: "Language")) {
-                            Text(verbatim: LanguageNames.name(language)).foregroundStyle(AvaTheme.secondary)
-                        }
-                    }
-                    ForEach(EngineFact.all(for: run)) { fact in
-                        ModelRow(name: fact.label) {
-                            Text(verbatim: fact.value).foregroundStyle(AvaTheme.secondary).textSelection(.enabled)
-                        }
-                    }
-                } footer: {
-                    Text("Saved with the transcript when it was made.").foregroundStyle(AvaTheme.secondary)
-                }
-                .listRowBackground(AvaTheme.surface)
-                if (speakers?.speakerCount ?? 0) > 1 { speakerSection }
-            }
-            .settingsForm()
-            .navigationTitle("Transcript details")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-        }
-        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
-    }
-
-    @ViewBuilder private var speakerSection: some View {
-        if let speakers {
-            Section {
-                Text(verbatim: SpeakerWording.found(speakers.speakerCount)).foregroundStyle(AvaTheme.ink)
-                if let date = speakers.completedAt {
-                    ModelRow(name: String(localized: "Finished")) {
-                        Text(verbatim: HistoryText.date(date)).foregroundStyle(AvaTheme.secondary)
-                    }
-                }
-            } header: { Text("Speakers").foregroundStyle(AvaTheme.secondary) } footer: {
-                Text(verbatim: SpeakerWording.source(speakers)).foregroundStyle(AvaTheme.secondary)
-            }
-            .listRowBackground(AvaTheme.surface)
-        }
-    }
 }

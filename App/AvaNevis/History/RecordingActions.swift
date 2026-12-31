@@ -17,7 +17,7 @@ final class RecordingActions {
 
     enum Sheet: Hashable, Identifiable {
         case share(Recording, audioOnly: Bool)
-        case engine(EngineRun, RecordingSpeakers.Result? = nil, language: LanguagePick? = nil)
+        case details(EngineRun, RecordingSpeakers.Result?, language: LanguagePick?, summary: RecordingSummary?, summaryFirst: Bool = false)
         /// The language can be another one this time.
         case transcribeAgain(Recording)
         /// The setup of what a waiting recording needs.
@@ -241,7 +241,8 @@ private struct RecordingActionsPresenter: ViewModifier {
             .sheet(item: $actions.sheet, onDismiss: { Task { await actions.sheetClosed() } }) { sheet in
                 switch sheet {
                 case .share(let recording, let audioOnly): ShareRecordingSheet(recording: recording, audioOnly: audioOnly)
-                case .engine(let run, let speakers, let language): EngineInfoSheet(run: run, speakers: speakers, language: language)
+                case .details(let run, let speakers, let language, let summary, let summaryFirst):
+                    DetailsSheet(run: run, speakers: speakers, language: language, summary: summary, summaryFirst: summaryFirst)
                 case .transcribeAgain(let recording): TranscribeAgainSheet(recording: recording, actions: actions)
                 case .setUp(let asset, let language): SpeechAssetSetupSheet(asset: asset, language: language)
                 case .download(let asset, let language): SpeechDownloadSheet(item: .speech(asset, language: language))

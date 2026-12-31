@@ -154,44 +154,8 @@ extension HistoryText {
     }
 }
 
-/// The stored engine facts, one row each. What was not stored says so.
 extension HistoryText {
     static var languageTooLate: String {
         String(localized: "Transcription has started. Use Transcribe again when it finishes.")
-    }
-}
-
-struct EngineFact: Hashable, Identifiable {
-    let label: String
-    let value: String
-    var id: String { label }
-
-    static func all(for run: EngineRun, locale: Locale = .current) -> [EngineFact] {
-        func known(_ value: String?) -> String {
-            value.flatMap { $0.isEmpty || $0 == "unknown" ? nil : $0 } ?? String(localized: "Not recorded")
-        }
-        return [
-            EngineFact(label: String(localized: "Engine"), value: known(run.engineLabel)),
-            EngineFact(label: String(localized: "Model"), value: known(run.model)),
-            EngineFact(label: String(localized: "Revision"), value: known(run.modelRevision)),
-            EngineFact(label: String(localized: "Processor asked for"), value: compute(run.requestedCompute) ?? String(localized: "Not recorded")),
-            // `nil` means the system did not say. It never means "as requested".
-            EngineFact(label: String(localized: "Processor used"), value: compute(run.actualCompute) ?? String(localized: "Not reported by the system")),
-            EngineFact(label: String(localized: "Device"), value: known(run.deviceModel)),
-            EngineFact(label: String(localized: "System"), value: known(run.osVersion)),
-            EngineFact(label: String(localized: "App version"), value: known(run.appVersion)),
-            EngineFact(label: String(localized: "Finished"), value: run.completedAt.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: locale))),
-        ]
-    }
-
-    private static func compute(_ value: String?) -> String? {
-        switch value {
-        case nil, "": nil
-        case "all": String(localized: "Any available")
-        case "cpuOnly": String(localized: "Main processor")
-        case "cpuAndNeuralEngine": String(localized: "Main processor and Neural Engine")
-        case "cpuAndGPU": String(localized: "Main processor and graphics")
-        case .some(let other): other
-        }
     }
 }

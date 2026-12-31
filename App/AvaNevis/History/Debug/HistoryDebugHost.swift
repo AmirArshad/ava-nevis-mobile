@@ -260,7 +260,18 @@ struct HistoryDebugHost: View {
             }
         case .engine:
             if let run = fixture.gardenRecording?.engineRun {
-                Color.clear.sheet(isPresented: .constant(true)) { EngineInfoSheet(run: run) }
+                Color.clear.sheet(isPresented: .constant(true)) {
+                    DetailsSheet(
+                        run: run, speakers: .init(model: SpeakerEngineName.nemotron, speakerCount: 2, completedAt: .now),
+                        language: .language("en"),
+                        summary: RecordingSummary(
+                            id: SummaryID("preview"), text: nil, model: "Apple on-device model",
+                            device: SummaryDevice(model: RunEnvironment.current().deviceModel, name: "iPhone", osVersion: "27.3", appVersion: "1.0"),
+                            madeAt: .now, format: .other
+                        ),
+                        summaryFirst: UserDefaults.standard.bool(forKey: "SummaryFirst")
+                    )
+                }
             }
         }
     }
@@ -459,8 +470,8 @@ struct HistoryFixture {
     }
 
     static let run = EngineRun(
-        engine: .parakeetV3, engineLabel: "Parakeet v3 on this iPhone", model: "parakeet-tdt-0.6b-v3-coreml (int8-v2)", modelRevision: "preview",
-        requestedCompute: "cpuAndNeuralEngine", actualCompute: nil, deviceModel: "Simulator", osVersion: "27.3", appVersion: "0.1.0",
+        engine: .parakeetV3, engineLabel: "Parakeet v3", model: "parakeet-tdt-0.6b-v3-coreml (int8-v2)", modelRevision: "4f0c6d2a9be17385c1d04e6fa28b97d3510ce84b",
+        requestedCompute: "cpuAndNeuralEngine", actualCompute: nil, deviceModel: RunEnvironment.current().deviceModel, osVersion: "27.3", appVersion: "0.1.0",
         completedAt: .now
     )
 

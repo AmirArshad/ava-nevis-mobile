@@ -80,7 +80,7 @@ private struct OlderTranscriptsContent: View {
         .sheet(item: $sheet) { sheet in
             switch sheet {
             case .share(let version): ShareRecordingSheet(recording: recording, audioOnly: false, version: version)
-            case .engine(let run): EngineInfoSheet(run: run)
+            case .engine(let run): DetailsSheet(run: run)
             }
         }
     }
@@ -114,7 +114,7 @@ private struct OlderTranscriptsContent: View {
                 .contextMenu {
                     Button("Copy transcript", systemImage: "doc.on.doc") { Task { await model.copy(version) } }
                     Button("Share", systemImage: "square.and.arrow.up") { sheet = .share(version.id) }
-                    Button("Transcript details", systemImage: "info.circle") { sheet = .engine(version.engineRun) }
+                    Button("Details", systemImage: "info.circle") { sheet = .engine(version.engineRun) }
                     Divider()
                     Button("Delete", systemImage: "trash", role: .destructive) { model.question = .delete(version) }
                 }

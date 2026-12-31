@@ -175,6 +175,9 @@
         }
       }
     },
+    "%@ requested. The system did not report which one ran." : {
+
+    },
     "%@ The audio so far is on this %@ and can be recovered." : {
       "localizations" : {
         "en" : {
@@ -670,6 +673,9 @@
     "Also saved to Exports in Files. Not covered by app lock, and follows this %@’s backup." : {
 
     },
+    "Another %@" : {
+
+    },
     "Another import is still running. Try again when it has finished." : {
 
     },
@@ -1106,6 +1112,9 @@
 
     },
     "Dark" : {
+
+    },
+    "Date" : {
 
     },
     "Date not known" : {
@@ -1549,7 +1558,13 @@
     "For this file" : {
 
     },
+    "Format" : {
+
+    },
     "Forward 15 seconds" : {
+
+    },
+    "Found with" : {
 
     },
     "Free some space and try again." : {
@@ -1895,6 +1910,9 @@
 
     },
     "Made %@" : {
+
+    },
+    "Made on" : {
 
     },
     "Made on another %@" : {
@@ -2268,9 +2286,6 @@
     "Not moved to Recently Deleted. Cannot be recovered." : {
 
     },
-    "Not recorded" : {
-
-    },
     "Not recording. Resumes when the microphone is free. If not, open AvaNevis." : {
 
     },
@@ -2601,10 +2616,7 @@
     "Problem or goal" : {
 
     },
-    "Processor asked for" : {
-
-    },
-    "Processor used" : {
+    "Processor" : {
 
     },
     "Progress so far will be lost. It starts again when you resume." : {
@@ -2914,6 +2926,9 @@
     "Restore" : {
 
     },
+    "Result" : {
+
+    },
     "Resume" : {
 
     },
@@ -2960,9 +2975,6 @@
 
     },
     "Saved in Library" : {
-
-    },
-    "Saved with the transcript when it was made." : {
 
     },
     "Saves audio on this %@, without transcribing." : {
@@ -3077,6 +3089,9 @@
 
     },
     "Shows the transcripts that were kept when this recording was transcribed again" : {
+
+    },
+    "Shows what made the transcript and the summary" : {
 
     },
     "Shows what made this transcript" : {
@@ -3273,6 +3288,9 @@
     "Summarise with…" : {
 
     },
+    "Summarised with" : {
+
+    },
     "Summary" : {
 
     },
@@ -3340,6 +3358,9 @@
           }
         }
       }
+    },
+    "Technical details" : {
+
     },
     "Text edited" : {
 
@@ -3466,6 +3487,9 @@
 
     },
     "The list of tasks could not be read. Nothing was deleted." : {
+
+    },
+    "The Lock Screen won’t show this recording." : {
 
     },
     "The microphone was lost" : {
@@ -3596,6 +3620,9 @@
 
     },
     "They couldn’t be added to the library. Nothing can be done in the app." : {
+
+    },
+    "This %@" : {
 
     },
     "This %@ can’t run Apple Intelligence." : {
@@ -3752,6 +3779,9 @@
         }
       }
     },
+    "Transcribed with" : {
+
+    },
     "Transcribes on this %@." : {
 
     },
@@ -3778,9 +3808,6 @@
 
     },
     "Transcript could not be read" : {
-
-    },
-    "Transcript details" : {
 
     },
     "Transcript engine unknown" : {
@@ -3844,6 +3871,9 @@
 
     },
     "Try-out" : {
+
+    },
+    "Turn on Live Activities" : {
 
     },
     "Turn on the app lock" : {
@@ -4086,6 +4116,9 @@
 
     },
     "You can’t recover the audio after discarding it." : {
+
+    },
+    "Your computer" : {
 
     },
     "Your computer’s summary is kept. You can switch between the two." : {

@@ -59,18 +59,40 @@ private func line(_ start: Double, _ end: Double, _ text: String = "x", speaker:
     }
 
     @Test func unknownComputeIsNeverGuessed() {
-        let facts = Dictionary(uniqueKeysWithValues: EngineFact.all(for: run).map { ($0.label, $0.value) })
-        #expect(facts["Processor asked for"] == "Any available")
-        #expect(facts["Processor used"] == "Not reported by the system")
-        #expect(facts["Revision"] == "Not recorded")
-        #expect(facts["App version"] == "Not recorded")
-        #expect(facts["Device"] == "iPhone18,2")
+        func technical(_ run: EngineRun) -> [String: String] {
+            Dictionary(uniqueKeysWithValues: DetailFacts.technical(run).map { ($0.label, $0.value) })
+        }
+        #expect(technical(run)["Processor"] == "Any available requested. The system did not report which one ran.")
+        #expect(technical(run)["Device"] == "iPhone18,2")
+        #expect(technical(run)["Revision"] == nil && technical(run)["App version"] == nil, "not stored, so not shown")
+        var known = run
+        known.actualCompute = "cpuOnly"
+        #expect(technical(known)["Processor"] == "Main processor")
+    }
+
+    /// Where it was made is said only when it is known.
+    @Test func theDetailsSayWhereEachPartWasMade() {
+        func place(_ facts: [DetailFact]) -> String? { facts.first { $0.label == "Made on" }?.value }
+        #expect(place(DetailFacts.transcript(run, language: nil, thisModel: "iPhone18,2")) == "This \(HistoryText.device)")
+        #expect(place(DetailFacts.transcript(run, language: nil, thisModel: "iPhone17,1")) == "Another iPhone")
+        var desktop = run
+        desktop.deviceModel = ""
+        #expect(place(DetailFacts.transcript(desktop, language: nil, thisModel: "iPhone18,2")) == nil)
+
+        var summary = RecordingSummary(id: SummaryID("a"), text: nil, model: "Apple on-device model", device: nil, madeAt: nil)
+        #expect(place(DetailFacts.summary(summary, thisModel: "iPhone18,2")) == "Your computer")
+        summary.device = SummaryDevice(model: "iPad16,3", name: "iPad", osVersion: "27", appVersion: "1")
+        #expect(place(DetailFacts.summary(summary, thisModel: "iPhone18,2")) == "Another iPad")
+        #expect(DetailFacts.summary(summary, thisModel: "").map(\.label) == ["Summarised with", "Made on"], "no date and no format")
+
+        let found = RecordingSpeakers.Result(model: SpeakerEngineName.nemotron, speakerCount: 1, completedAt: nil)
+        #expect(DetailFacts.speakers(found).map(\.value) == ["One speaker found", "Nemotron 3"])
     }
 
     @Test func theStoredModelNameKeepsItsVariant() {
         var corrected = run
         corrected.model = "parakeet-tdt-0.6b-v3-coreml (int8-v2)"
-        #expect(EngineFact.all(for: corrected).first { $0.label == "Model" }?.value == "parakeet-tdt-0.6b-v3-coreml (int8-v2)")
+        #expect(DetailFacts.technical(corrected).first { $0.label == "Model" }?.value == "parakeet-tdt-0.6b-v3-coreml (int8-v2)")
     }
 
     @Test func theReaderSaysWhyThereIsNoText() {
