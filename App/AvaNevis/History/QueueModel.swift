@@ -202,11 +202,14 @@ final class QueueModel {
     /// Stored and written only when it differs, so that a tick of progress which changes
     /// nothing in it does not redraw the Library.
     private(set) var row: QueueRowLine?
+    /// Stored apart: the list as a whole asks only this, and is not to be drawn for each percent.
+    private(set) var hasRow = false
 
     /// Everything the row is made of is in `snapshot` and `states`, or changes just before them.
     private func refreshRow() {
         let next = currentRow
         if row != next { row = next }
+        if hasRow != (next != nil) { hasRow = next != nil }
     }
 
     private var currentRow: QueueRowLine? {

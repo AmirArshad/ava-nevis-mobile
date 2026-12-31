@@ -96,4 +96,18 @@ private func arriving(_ bytes: Int64, _ fraction: Double) -> ModelSetupState {
         #expect(await eventually { row()?.fraction == nil })
         #expect(redraws.count == 2)
     }
+
+    @Test func libraryIsNotDrawnAgainForAStepOfTheRowItHolds() {
+        var job = ScriptedWorkQueue.Scene.running
+        job.state = .running(fraction: 0.1)
+        let model = queueModelDouble(WorkSnapshot(jobs: [job]))
+        let redraws = Redraws { _ = model.hasRow }
+        for fraction in [0.2, 0.3, 0.4] {
+            job.state = .running(fraction: fraction)
+            model.apply(WorkSnapshot(jobs: [job]))
+        }
+        #expect(model.hasRow && redraws.count == 0)
+        model.apply(WorkSnapshot())
+        #expect(!model.hasRow && redraws.count == 1)
+    }
 }

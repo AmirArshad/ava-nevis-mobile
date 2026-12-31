@@ -82,6 +82,20 @@ struct HistoryList: View {
     }
 }
 
+/// The way to the queue, when there is one. A view of its own, so that a step of its progress
+/// does not draw the whole list again.
+private struct QueueListRow: View {
+    let queue: QueueModel
+    let isSelected: Bool
+
+    var body: some View {
+        if let line = queue.row {
+            NavigationLink(value: HistoryPage.queue) { QueueRow(line: line) }
+                .listRowBackground(HistoryRowBackground(isSelected: isSelected))
+        }
+    }
+}
+
 private struct HistoryListContent: View {
     @Binding var page: HistoryPage?
     @State private var model: HistoryModel
@@ -129,7 +143,7 @@ private struct HistoryListContent: View {
             // A section of its own: the first recording keeps the round corners of the list.
             if asksAboutBackup { Section { backupNotice } }
             if model.search == .idle {
-                if let line = queue.row { queueRow(line) }
+                QueueListRow(queue: queue, isSelected: page == .queue)
                 if !attention.isEmpty {
                     NeedsAttentionSection(
                         model: attention, questions: questions,
@@ -259,12 +273,7 @@ private struct HistoryListContent: View {
             }
         }
         guard model.search == .idle, hasFailed || model.rows.isEmpty else { return false }
-        return !attention.isEmpty || showsDeleted || queue.row != nil
-    }
-
-    private func queueRow(_ line: QueueRowLine) -> some View {
-        NavigationLink(value: HistoryPage.queue) { QueueRow(line: line) }
-            .listRowBackground(HistoryRowBackground(isSelected: page == .queue))
+        return !attention.isEmpty || showsDeleted || queue.hasRow
     }
 
     private var placeholderRow: some View {
