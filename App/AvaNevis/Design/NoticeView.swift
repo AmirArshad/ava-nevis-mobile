@@ -83,6 +83,8 @@ struct NoticeView: View {
     var showRecovery: () -> Void = {}
     /// Where a row leads that waits for a set-up.
     var setUp: () -> Void = {}
+    /// What VoiceOver says a tap does, where that is neither a recording nor a set-up of one.
+    var hint: String?
     @Environment(\.openRecording) private var openRecording
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -137,7 +139,7 @@ struct NoticeView: View {
             }
             .buttonStyle(NoticeButtonStyle())
             .accessibilityLabel(content.spoken)
-            .accessibilityHint(isSetUp ? RecordNoticeContent.setUpHint : RecordNoticeContent.openHint)
+            .accessibilityHint(hint ?? (isSetUp ? RecordNoticeContent.setUpHint : RecordNoticeContent.openHint))
         } else {
             NoticeRow(content: content, opens: false)
                 .noticeShell()

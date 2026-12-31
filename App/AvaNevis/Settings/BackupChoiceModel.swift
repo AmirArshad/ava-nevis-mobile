@@ -3,7 +3,7 @@ import SwiftUI
 /// The answer to "Include recordings in this device's backup?".
 @MainActor
 @Observable
-final class BackupChoiceModel {
+final class BackupChoiceModel: Identifiable {
     private let backup: any BackupSettingApplying
     private let preferences: AppPreferences
     private(set) var isApplying = false
@@ -36,6 +36,8 @@ final class BackupChoiceModel {
             return false
         }
         preferences.includeRecordingsInDeviceBackup = included
+        // Answered here or in Settings: Library has nothing left to ask.
+        preferences.backupQuestionSettled = true
         return true
     }
 }

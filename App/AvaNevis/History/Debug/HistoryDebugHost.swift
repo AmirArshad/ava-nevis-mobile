@@ -51,6 +51,8 @@ struct HistoryDebugHost: View {
         /// language nobody takes.
         case transcribeagain, needsdownload, unsupported
         case transcribemissing, transcribenone
+        /// The question about backups: its notice above the list, and the question itself.
+        case backupnotice, backupsheet
 
         var waiting: TranscriptionRequest? {
             switch self {
@@ -99,8 +101,10 @@ struct HistoryDebugHost: View {
         let ready = (summary?.ready ?? []).map { ($0, ModelSetupState.ready) }
         let queue = UserDefaults.standard.string(forKey: "HistoryPreview").flatMap(QueuePreview.init)
         let states = queue?.downloads ?? Dictionary(uniqueKeysWithValues: ready)
+        let isAsked = UserDefaults.standard.string(forKey: "HistoryPreview")?.hasPrefix("backup") == true
         return SettingsScript(models: summary == nil && queue == nil ? ScriptedModelStore() : ScriptedModelStore(separate: states)) {
             $0.summaryWriter = summary?.writer ?? .apple
+            $0.firstLaunchDone = isAsked
         }
     }
 
@@ -170,7 +174,11 @@ struct HistoryDebugHost: View {
 
     @ViewBuilder private func page(_ fixture: HistoryFixture) -> some View {
         switch page {
-        case .list, .empty, .states, .short, .onlydeleted, .tagged: HistoryScreen()
+        case .list, .empty, .states, .short, .onlydeleted, .tagged, .backupnotice: HistoryScreen()
+        case .backupsheet:
+            HistoryScreen().sheet(isPresented: .constant(true)) {
+                BackupQuestionSheet(backup: BackupChoiceModel(backup: script.backup, preferences: script.preferences))
+            }
         case .taggeddetail: HistoryScreen(selection: fixture.garden.map { HistorySelection($0) })
         case .search: HistoryScreen(selection: fixture.garden.map { HistorySelection($0, at: 18) })
         case .detail: HistoryScreen(selection: fixture.garden.map { HistorySelection($0) })

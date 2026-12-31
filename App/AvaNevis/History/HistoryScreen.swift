@@ -93,11 +93,17 @@ private struct HistoryListContent: View {
     @State private var query = ""
     @Environment(TextSetup.self) private var textSetup: TextSetup?
     @Environment(AppPreferences.self) private var preferences: AppPreferences?
+    @Environment(SettingsDependencies.self) private var dependencies: SettingsDependencies?
+    /// The question about backups, while it is open.
+    @State private var backupQuestion: BackupChoiceModel?
+    @State private var isRecording = false
+    private let services: AppServices
 
     init(services: AppServices, attention: NeedsAttentionModel, page: Binding<HistoryPage?>, isColumn: Bool) {
         _page = page
         self.isColumn = isColumn
         self.attention = attention
+        self.services = services
         _queue = State(initialValue: QueueModel(services: services))
         _model = State(initialValue: HistoryModel(library: services.library, transcription: services.transcription))
         _actions = State(initialValue: RecordingActions(
@@ -120,6 +126,7 @@ private struct HistoryListContent: View {
     var body: some View {
         List(selection: listSelection) {
             if model.tagFilter != .all { clearFilter }
+            if asksAboutBackup { backupNotice }
             if model.search == .idle {
                 if let line = queue.row { queueRow(line) }
                 if !attention.isEmpty {
@@ -179,8 +186,40 @@ private struct HistoryListContent: View {
             guard model.phase == .ready, let id = selection?.id, !model.contains(id) else { return }
             page = nil
         }
+        .task {
+            for await status in await services.recorder.statusStream() where isRecording != (status.phase != .idle) {
+                isRecording = status.phase != .idle
+            }
+        }
+        // Closed in any way, it is not asked again.
+        .sheet(item: $backupQuestion, onDismiss: { preferences?.backupQuestionSettled = true }) { BackupQuestionSheet(backup: $0) }
         .recordingActions(actions)
         .attentionQuestions(questions, model: attention)
+    }
+
+    private var asksAboutBackup: Bool {
+        guard let preferences, dependencies != nil else { return false }
+        return BackupQuestion.isDue(
+            settled: preferences.backupQuestionSettled, answered: preferences.includeRecordingsInDeviceBackup != nil,
+            setupDone: preferences.firstLaunchDone, hasRecording: !model.rows.isEmpty, isRecording: isRecording,
+            isRecovering: !attention.unsaved.isEmpty, isSearching: model.search != .idle || !query.isEmpty
+        )
+    }
+
+    private var backupNotice: some View {
+        NoticeView(
+            content: BackupQuestion.notice, recordingID: nil, dismiss: { preferences?.backupQuestionSettled = true },
+            setUp: {
+                if let preferences, let dependencies {
+                    backupQuestion = BackupChoiceModel(backup: dependencies.backup, preferences: preferences)
+                }
+            },
+            hint: String(localized: "Asks about backups")
+        )
+        .frame(maxWidth: .infinity)
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+        .listRowInsets(EdgeInsets())
     }
 
     /// The list too: it cannot know by itself that the library can be read again.
