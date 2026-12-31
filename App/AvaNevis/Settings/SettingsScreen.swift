@@ -123,6 +123,7 @@ private struct SettingsForm: View {
     var body: some View {
         Form {
             Group {
+                SetupSection(assets: assets, states: modelStates)
                 transcription
                 models
                 if dependencies.canWorkInBackground { backgroundWork }
@@ -155,9 +156,11 @@ private struct SettingsForm: View {
     }
 
     /// Without those whose state has not been heard yet.
-    private var busyModels: [ModelID: Bool] {
-        Dictionary(shown.compactMap { model in model.state.map { (model.model, $0.isBusy) } }, uniquingKeysWith: { first, _ in first })
+    private var modelStates: [ModelID: ModelSetupState] {
+        Dictionary(shown.compactMap { model in model.state.map { (model.model, $0) } }, uniquingKeysWith: { first, _ in first })
     }
+
+    private var busyModels: [ModelID: Bool] { modelStates.mapValues(\.isBusy) }
 
     private func measure<Key: Hashable>(after before: [Key: Bool], became now: [Key: Bool]) {
         Task { await measured.refresh(dependencies.storage, after: before, became: now) }

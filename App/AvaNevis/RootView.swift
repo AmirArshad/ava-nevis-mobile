@@ -32,6 +32,8 @@ struct RootView: View {
     @Environment(ImportModel.self) private var imports: ImportModel?
     /// The model a tap on "Download ready" opens.
     @State private var notifiedModel: NotifiedModel?
+    /// The first setup's, whose try-out Record goes on to tell about.
+    @State private var setupRecord: RecordModel?
     private let routes = NotificationRoutes.shared
     @Environment(\.scenePhase) private var scenePhase
 
@@ -49,6 +51,10 @@ struct RootView: View {
             host
         } else if let host = ImportDebugHost.requested {
             host
+        } else if let host = SetupDebugHost.requested {
+            host
+        } else if let host = TryOutDebugHost.requested {
+            host
         } else if SettingsDebugHost.isRequested {
             SettingsDebugHost()
         } else {
@@ -62,7 +68,12 @@ struct RootView: View {
     private var tabs: some View {
         TabView(selection: $tab) {
             Tab("Record", systemImage: "mic", value: AppTab.record) {
-                RecordScreen()
+                // The setup has the recorder until then.
+                if preferences.firstLaunchDone {
+                    RecordScreen(model: setupRecord)
+                } else {
+                    AvaTheme.background.ignoresSafeArea()
+                }
             }
             Tab("Import", systemImage: "tray.and.arrow.down", value: AppTab.importing) {
                 ImportScreen()
@@ -111,7 +122,15 @@ struct RootView: View {
         }
         .recoveryOffer(when: preferences.firstLaunchDone)
         .fullScreenCover(isPresented: firstLaunchShown) {
-            FirstLaunchFlow(onFinished: { Task { await waiting?.actOnArrivals() } })
+            SetupScreen { record in
+                setupRecord = record
+                Task { await waiting?.actOnArrivals() }
+            }
+        }
+        // For the whole life of the app: a try-out can also be stopped on the cover of the app
+        // lock, or be recovered after the setup.
+        .task {
+            await TryOutLink(preferences: preferences, library: services.library, directories: services.directories).follow()
         }
         .onOpenRecording { open($0) }
     }

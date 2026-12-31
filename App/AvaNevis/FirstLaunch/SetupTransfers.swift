@@ -1,0 +1,20 @@
+import AVCore
+
+/// Which downloads the row on a later page of the setup is about. The shared `TransferRow` says
+/// what they are doing, and nothing about those that nobody agreed to.
+@MainActor
+enum SetupTransfers {
+    /// Without what the page itself shows.
+    static func items(_ preferences: AppPreferences, on step: SetupStep) -> [TransferItem] {
+        var items: [TransferItem] = []
+        let speech = SetupSpeech(preferences.languages, table: preferences.table)
+        if step != .speech, let asset = speech.asset { items.append(.speech(asset, language: speech.language)) }
+        if step != .speakers, let model = preferences.wantedSpeakerModel ?? preferences.speakerModel {
+            items += SpeakerModels.needed(for: model).map(TransferItem.model)
+        }
+        if step != .summaries, let model = preferences.wantedSummaryModel ?? preferences.summaryWriter.downloadedModel {
+            items.append(.model(model))
+        }
+        return items
+    }
+}
