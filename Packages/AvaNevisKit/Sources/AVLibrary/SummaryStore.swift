@@ -2,7 +2,7 @@ import AVCore
 import Foundation
 
 /// Summaries in the library: `ai.summary` of the record names the files of the current one,
-/// `mobileKeptSummaries` those beside it.
+/// `keptSummaries` those beside it.
 ///
 /// A new summary gets files of its own, like a new transcript, and one metadata write makes
 /// it real. Until then the earlier one is untouched; a crash leaves files that no record

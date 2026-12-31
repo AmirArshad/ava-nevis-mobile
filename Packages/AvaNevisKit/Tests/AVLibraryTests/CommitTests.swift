@@ -32,7 +32,7 @@ import Testing
         let row = try files.rows()[0]
         #expect(row.keys == [
             "id", "title", "date", "duration", "durationSeconds", "audioPath", "transcriptPath", "language", "model",
-            "transcriptionStatus", "transcriptionError", "mobileTranscriptionRequest", "mobileCapture",
+            "transcriptionStatus", "transcriptionError", "mobileTranscriptionRequest", "captureInfo",
         ])
         #expect(row["date"] == .string("2026-12-25T15:30:00"))
         #expect(row["duration"] == .string("2:05"))
@@ -66,6 +66,13 @@ import Testing
         #expect(row["transcriptionError"] == .string("AUDIO_ONLY_NOT_TRANSCRIBED"))
         #expect(row["mobileTranscriptionRequest"] != nil && row["transcriptionRequest"] == nil)
         #expect(TranscriptMarkdown.note(in: try files.text("meeting_\(id).md")) == .audioOnly)
+    }
+
+    /// Once released, a library on somebody's phone has these names for ever.
+    @Test func theNamesThatTheDesktopCanShareStay() {
+        typealias Key = RecordMapping.Key
+        #expect([Key.capture, Key.imported, Key.versions, Key.keptSummaries]
+            == ["captureInfo", "importInfo", "transcriptVersions", "keptSummaries"])
     }
 
     @Test func aSecondCommitAddsNothing() async throws {

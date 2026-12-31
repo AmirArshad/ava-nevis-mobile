@@ -22,39 +22,40 @@ import Foundation
 /// is true for a transcript made on a phone. For the same reason
 /// `transcriptionDevice` and `transcriptionComputeType` are left out.
 ///
-/// Keys only this app writes. The desktop keeps keys it does not know:
+/// Keys only this app writes today. The desktop keeps keys it does not know. The first four
+/// stand for ideas that the desktop could share, so their names are neutral and stay for ever
+/// once released. Those with `mobile` in front describe this app's own work:
 ///
 /// | Key | Content |
 /// |---|---|
-/// | `mobileCapture.sessionId` | the capture's ID; makes `commit` idempotent |
-/// | `mobileCapture.startedAt` | the exact start in UTC |
-/// | `mobileCapture.audioOnly` | "Record audio only" was chosen at start |
-/// | `mobileCapture.endReason` | a `CaptureEndReason` |
-/// | `mobileCapture.gaps` | list of `{position, duration, reason}`, in seconds; a duration of 0 means that the length is not known |
-/// | `mobileCapture.markers` | list of positions in seconds |
-/// | `mobileCapture.audioBytes` | the size of the audio file at the save; missing in older records |
-/// | `mobileCapture.inputName`, `.inputPortType` | the microphone |
-/// | `mobileImport.id` | an `ImportID`, in a recording that was taken from a file; makes its `commit` idempotent. Such a row has no `mobileCapture` |
-/// | `mobileImport.source` | an `ImportSourceKind`: `audio` or `video` |
-/// | `mobileImport.audioBytes` | as `mobileCapture.audioBytes` |
+/// | `captureInfo.sessionId` | the capture's ID; makes `commit` idempotent |
+/// | `captureInfo.startedAt` | the exact start in UTC |
+/// | `captureInfo.audioOnly` | "Record audio only" was chosen at start |
+/// | `captureInfo.endReason` | a `CaptureEndReason` |
+/// | `captureInfo.gaps` | list of `{position, duration, reason}`, in seconds: time that is **not in the audio**; a duration of 0 means that the length is not known |
+/// | `captureInfo.markers` | list of positions in seconds |
+/// | `captureInfo.audioBytes` | the size of the audio file at the save; missing in older records |
+/// | `captureInfo.inputName`, `.inputPortType` | the microphone |
+/// | `importInfo.id` | an `ImportID`, in a recording that was taken from a file; makes its `commit` idempotent. Such a row has no `captureInfo` |
+/// | `importInfo.source` | an `ImportSourceKind`: `audio` or `video` |
+/// | `importInfo.audioBytes` | as `captureInfo.audioBytes` |
+/// | `transcriptVersions` | older transcripts the user kept, the last one kept at the end. Each is `id`, `keptAt` (UTC) and, word for word and under their own names, what this row said about the transcript while it was the current one: `transcriptKeys` and `ai.diarization` with the speaker names. What the row did not have is left out |
+/// | `keptSummaries` | summaries beside the current one, the last one kept at the end: each is, word for word, an `ai.summary` that a summary made here took the place of |
 /// | `mobileTranscriptionRequest` | `{engine, language, replacement: {choice, stamp}}`: asked for and not yet run. `replacement` is the user's answer about the transcript it replaces, `choice` a `ReplacedTranscriptChoice`; missing when nobody was asked |
 /// | `mobileTranscriptionFailure` | `{code, error}`; valid while `error` equals `transcriptionError` |
 /// | `mobileTranscriptionRun` | the engine run: `attemptId`, `engine`, `engineLabel`, `model`, `modelRevision`, `requestedCompute`, `actualCompute`, `deviceModel`, `osVersion`, `appVersion`, `completedAt`, `language`, `duration`; valid while `transcriptPath` names that attempt |
-///
-/// | `mobileTranscriptVersions` | older transcripts the user kept, the last one kept at the end. Each is `id`, `keptAt` (UTC) and, word for word and under their own names, what this row said about the transcript while it was the current one: `transcriptKeys` and `ai.diarization` with the speaker names. What the row did not have is left out |
-/// | `mobileKeptSummaries` | summaries beside the current one, the last one kept at the end: each is, word for word, an `ai.summary` that a summary made here took the place of |
 ///
 /// The caption timing file has one such key, `mobileSegments`: see `CaptionSidecar`. The
 /// speakers file has one, `mobile`: see `SpeakersFile`.
 struct RecordMapping {
     enum Key {
-        static let capture = "mobileCapture"
-        static let imported = "mobileImport"
+        static let capture = "captureInfo"
+        static let imported = "importInfo"
         static let request = "mobileTranscriptionRequest"
         static let failure = "mobileTranscriptionFailure"
         static let run = "mobileTranscriptionRun"
-        static let versions = "mobileTranscriptVersions"
-        static let keptSummaries = "mobileKeptSummaries"
+        static let versions = "transcriptVersions"
+        static let keptSummaries = "keptSummaries"
     }
 
     /// What a row says about its current transcript, besides `ai.diarization`.

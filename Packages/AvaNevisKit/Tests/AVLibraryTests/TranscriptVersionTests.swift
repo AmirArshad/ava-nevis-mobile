@@ -169,7 +169,7 @@ extension TestLibrary {
         try await library.save(Self.new(), for: id, choosing: .replace)
         #expect(try await library.transcript(for: id)?.segments.map(\.speaker) == ["Speaker 1"])
         #expect(try await library.transcriptVersions(for: id).isEmpty)
-        #expect(try files.rows()[0]["mobileTranscriptVersions"] == nil)
+        #expect(try files.rows()[0]["transcriptVersions"] == nil)
         #expect(!old.contains(where: files.exists))
         #expect(try files.transcriptFiles().count == 2)
         #expect(try files.notes().isEmpty)
@@ -377,7 +377,7 @@ extension TestLibrary {
         }
         files.failures.refuse { _ in false }
         try await library.deleteTranscriptVersion(versions[0].id, for: id)
-        #expect(try files.rows()[0]["mobileTranscriptVersions"] == nil)
+        #expect(try files.rows()[0]["transcriptVersions"] == nil)
         #expect(try files.transcriptFiles().count == 2)
         #expect(try await library.transcript(for: id)?.segments.map(\.text) == ["Third."])
     }
@@ -444,7 +444,7 @@ extension TestLibrary {
         var version = try files.versions()[0]
         try files.write("old words", to: "elsewhere.md")
         version["transcriptPath"] = .string("/x/elsewhere.md")
-        row["mobileTranscriptVersions"] = .array([.object(version)])
+        row["transcriptVersions"] = .array([.object(version)])
         #expect(try await library.ownedFiles(of: row, others: []).contains("elsewhere.md"))
         #expect(try await !library.ownedFiles(of: row, others: [row]).contains("elsewhere.md"))
     }

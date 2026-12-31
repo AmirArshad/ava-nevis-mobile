@@ -351,7 +351,7 @@ import Testing
         #expect(try summaryFiles(files).count == 4)
         let row = try files.rows()[0]
         // Word for word, and nothing else of the record changed.
-        #expect(row["mobileKeptSummaries"]?.arrayValue?.first == before["ai"]?.objectValue?["summary"])
+        #expect(row["keptSummaries"]?.arrayValue?.first == before["ai"]?.objectValue?["summary"])
         #expect(row["ai"]?.objectValue?["diarization"] == before["ai"]?.objectValue?["diarization"])
         for key in before.keys where key != "ai" { #expect(row[key] == before[key]) }
 
@@ -369,7 +369,7 @@ import Testing
         let theirs = try #require(await library.summaries(for: Self.desktopID).last)
         try await library.deleteSummary(theirs.id, for: Self.desktopID)
         #expect(try await library.summaries(for: Self.desktopID).map(\.isFromDesktop) == [false])
-        #expect(try files.rows()[0]["mobileKeptSummaries"] == nil && summaryFiles(files).count == 2)
+        #expect(try files.rows()[0]["keptSummaries"] == nil && summaryFiles(files).count == 2)
         await #expect(throws: SummarySaveError.notFound) { try await library.deleteSummary(theirs.id, for: Self.desktopID) }
     }
 

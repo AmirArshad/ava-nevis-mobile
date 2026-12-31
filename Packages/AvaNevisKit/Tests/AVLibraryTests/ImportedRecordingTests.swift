@@ -46,8 +46,8 @@ private let audioName = "meeting_20261225_153000.opus"
         #expect(try await library.recording(importedAs: ImportID()) == nil)
 
         let row = try files.rows()[0]
-        #expect(row["mobileCapture"] == nil)
-        #expect(row["mobileImport"] == .object(JSONObject([
+        #expect(row["captureInfo"] == nil)
+        #expect(row["importInfo"] == .object(JSONObject([
             ("id", .string("import-1")), ("source", .string("video")), ("audioBytes", .int(TestLibrary.audio.count)),
         ])))
         #expect(try files.text("meeting_20261225_153000.md").contains("Transcription pending"))
@@ -58,7 +58,7 @@ private let audioName = "meeting_20261225_153000.opus"
         let library = files.open()
         let id = try await library.commit(files.capture())
         #expect(try await library.recording(id)?.importedFrom == nil)
-        #expect(try files.rows()[0]["mobileImport"] == nil)
+        #expect(try files.rows()[0]["importInfo"] == nil)
     }
 
     @Test func audioOnly() async throws {
@@ -206,7 +206,7 @@ private let audioName = "meeting_20261225_153000.opus"
         #expect(try String(contentsOf: export, encoding: .utf8).contains("quarterly roadmap"))
         #expect(export.lastPathComponent.contains("Interview"))
         #expect(try await files.open().recording(id)?.importedFrom == .video)
-        #expect(try files.rows()[0]["mobileImport"]?.objectValue?["id"] == .string("import-1"))
+        #expect(try files.rows()[0]["importInfo"]?.objectValue?["id"] == .string("import-1"))
     }
 
     /// What the waiting copy of a shared file may be removed for.
