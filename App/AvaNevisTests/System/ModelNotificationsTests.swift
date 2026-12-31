@@ -235,6 +235,9 @@ import UserNotifications
         #expect(ModelWorkWording.title(of: one) == "Summary" && ModelWorkWording.subtitle(of: one) == "May pause until you open AvaNevis")
         let second = RunActivity(kind: .summary, stage: .loading, number: 2, count: 3)
         #expect(ModelWorkWording.subtitle(of: second) == "Task 2 of 3 · May pause")
+        for stage in [RunActivity.Stage.loading, .saving] {
+            #expect(ModelWorkWording.subtitle(of: RunActivity(kind: .summary, stage: stage, number: 1, count: 1)).contains("May pause"))
+        }
         // Behind one that cannot go on off screen.
         let waiting = RunActivity(kind: .transcription, stage: .waiting, number: 1, count: 2)
         #expect(ModelWorkWording.title(of: waiting) == "Transcription" && ModelWorkWording.subtitle(of: waiting) == "Task 1 of 2 · Waiting")

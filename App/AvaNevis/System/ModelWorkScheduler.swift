@@ -77,7 +77,7 @@ enum ModelWorkWording {
     /// The name of the work, not that it is being done: it can wait, and the words stay while iOS has frozen the app.
     static func title(of activity: RunActivity) -> String { QueueWording.kind(activity.kind) }
 
-    /// One task alone says what it is doing; of several, which one it is.
+    /// One task alone says that it waits or may pause; of several, also which one it is.
     static func subtitle(of activity: RunActivity) -> String {
         if activity.count > 1 {
             return activity.stage == .waiting
@@ -86,10 +86,8 @@ enum ModelWorkWording {
         }
         return switch activity.stage {
         case .waiting: QueueWording.waitingSection
-        case .loading: QueueWording.loadingModel
         // Not that it is in progress: iOS can freeze the app without a word, and then this stays there.
-        case .working: String(localized: "May pause until you open AvaNevis")
-        case .saving: QueueWording.saving
+        case .loading, .working, .saving: String(localized: "May pause until you open AvaNevis")
         }
     }
 }
