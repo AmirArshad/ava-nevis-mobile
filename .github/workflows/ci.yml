@@ -1,0 +1,255 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  XCODE_VERSION: '27.3'
+  SIMULATOR_NAME: iPhone 18 Pro Max
+
+jobs:
+  changes:
+    name: Detect Changed Surfaces
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      docs_only: ${{ steps.filter.outputs.docs_only }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+
+    - name: Tell a documentation-only change apart
+      id: filter
+      shell: bash
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+        PUSH_BEFORE: ${{ github.event.before }}
+        PUSH_FORCED: ${{ github.event.forced }}
+        PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      run: |
+        set -euo pipefail
+        run_all() {
+          echo "Everything runs: $1"
+          echo "docs_only=false" >> "$GITHUB_OUTPUT"
+          exit 0
+        }
+        case "$EVENT_NAME" in
+          push) base="$PUSH_BEFORE" ;;
+          # The whole pull request, not the last push: a note pushed after code still runs everything.
+          pull_request) base="$PR_BASE_SHA" ;;
+          *) run_all "$EVENT_NAME" ;;
+        esac
+        [ "$PUSH_FORCED" != true ] || run_all "forced push"
+        [[ -n "$base" && ! "$base" =~ ^0+$ ]] || run_all "no base commit"
+        git cat-file -e "${base}^{commit}" 2>/dev/null || run_all "base commit not found"
+        # --no-renames: a source file that became a document must show its old path too.
+        git diff -z --no-renames --name-only "$base" HEAD > "$RUNNER_TEMP/changed" || run_all "diff failed"
+        [ -s "$RUNNER_TEMP/changed" ] || run_all "empty diff"
+        docs='^([^/]+\.md|Packages/[^/]+/README\.md)$'
+        while IFS= read -r -d '' file; do
+          [[ "$file" =~ $docs ]] || run_all "not documentation: $file"
+        done < "$RUNNER_TEMP/changed"
+        echo "Documentation only: the Mac jobs are skipped."
+        echo "docs_only=true" >> "$GITHUB_OUTPUT"
+
+  host:
+    name: Script and package tests (Mac)
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
+    # The owner's Mac, when it is offered for exactly this commit and this is the first attempt.
+    # Otherwise, and always for a fork or a rerun, a Mac of GitHub.
+    runs-on: ${{ github.run_attempt == 1 && !github.event.pull_request.head.repo.fork && startsWith(vars.MAC_RUNNER_OFFER, github.event.pull_request.head.sha || github.sha) && vars.MAC_RUNNER_OFFER || 'xcode-27' }}
+    timeout-minutes: 40
+    # A newer code run stops this one. A documentation run gets a group of its own, so it stops nothing.
+    concurrency:
+      group: ci-host-${{ github.event_name }}-${{ github.ref }}-${{ needs.changes.outputs.docs_only == 'true' && github.run_id || 'code' }}
+      cancel-in-progress: true
+    env:
+      AVANEVIS_TIME_LIMIT: '900'
+    steps:
+    - &checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - &xcode
+      name: Select Xcode
+      shell: bash
+      env:
+        RUNNER_KIND: ${{ runner.environment }}
+      run: |
+        # The owner's Mac sets DEVELOPER_DIR itself.
+        dir="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+        if [ "$RUNNER_KIND" = github-hosted ]; then
+          dir="/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"
+        fi
+        if [ ! -d "$dir" ]; then
+          echo "::error::Xcode $XCODE_VERSION is missing: no $dir. See the runner image's list and set XCODE_VERSION."
+          ls -d /Applications/Xcode* || true
+          exit 1
+        fi
+        found="$(DEVELOPER_DIR="$dir" xcodebuild -version)"
+        if [ "${found%%$'\n'*}" != "Xcode $XCODE_VERSION" ]; then
+          echo "::error::Xcode $XCODE_VERSION is needed, $dir is ${found%%$'\n'*}."
+          exit 1
+        fi
+        echo "DEVELOPER_DIR=$dir" >> "$GITHUB_ENV"
+    - &rust
+      name: Rust for Apple's systems
+      # scripts/tinyasr.sh builds a speech library from its source.
+      # dtolnay/rust-toolchain master as of 2026-12-09
+      uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+      with:
+        toolchain: '1.101.0'
+        targets: aarch64-apple-ios,aarch64-apple-ios-sim,aarch64-apple-darwin
+    - name: Script and package tests
+      shell: bash
+      run: |
+        mkdir -p build
+        scripts/test.sh host 2>&1 | tee build/host.log
+    - name: Keep the log of a failure
+      # Not from the owner's Mac: its paths name its user.
+      if: failure() && runner.environment == 'github-hosted'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: host-log
+        path: build/host.log
+        retention-days: 3
+        if-no-files-found: ignore
+
+  app:
+    name: App tests (simulator)
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
+    runs-on: ${{ github.run_attempt == 1 && !github.event.pull_request.head.repo.fork && startsWith(vars.MAC_RUNNER_OFFER, github.event.pull_request.head.sha || github.sha) && vars.MAC_RUNNER_OFFER || 'xcode-27' }}
+    timeout-minutes: 45
+    concurrency:
+      group: ci-app-${{ github.event_name }}-${{ github.ref }}-${{ needs.changes.outputs.docs_only == 'true' && github.run_id || 'code' }}
+      cancel-in-progress: true
+    env:
+      AVANEVIS_TIME_LIMIT: '2100'
+    steps:
+    - *checkout
+    - *xcode
+    - *rust
+    - &simulator
+      name: Find the simulator
+      shell: bash
+      run: |
+        # The newest iOS that has it. Without a version Xcode looks for its own, which a Mac of GitHub may lack.
+        version="$(xcrun simctl list devices available --json | python3 -c '
+        import json, os, re, sys
+        found = []
+        for system, devices in json.load(sys.stdin)["devices"].items():
+            number = re.search(r"\.iOS-(\d+)-(\d+)$", system)
+            if number and any(device["name"] == os.environ["SIMULATOR_NAME"] for device in devices):
+                found.append(tuple(map(int, number.groups())))
+        print("%d.%d" % max(found) if found else "")
+        ')"
+        if [ -z "$version" ]; then
+          echo "::error::No available simulator $SIMULATOR_NAME."
+          xcrun simctl list devices available
+          exit 1
+        fi
+        echo "$SIMULATOR_NAME with iOS $version"
+        echo "AVANEVIS_SIMULATOR=$SIMULATOR_NAME,OS=$version" >> "$GITHUB_ENV"
+    - name: App tests
+      run: scripts/test.sh sim -only-testing:AvaNevisTests
+    - name: Keep the results of a failure
+      if: failure() && runner.environment == 'github-hosted'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: app-xcresult
+        path: build/DerivedData/Logs/Test/*.xcresult
+        retention-days: 3
+        if-no-files-found: ignore
+
+  package-sim:
+    name: Package tests (simulator)
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
+    runs-on: ${{ github.run_attempt == 1 && !github.event.pull_request.head.repo.fork && startsWith(vars.MAC_RUNNER_OFFER, github.event.pull_request.head.sha || github.sha) && vars.MAC_RUNNER_OFFER || 'xcode-27' }}
+    timeout-minutes: 45
+    concurrency:
+      group: ci-package-sim-${{ github.event_name }}-${{ github.ref }}-${{ needs.changes.outputs.docs_only == 'true' && github.run_id || 'code' }}
+      cancel-in-progress: true
+    env:
+      AVANEVIS_TIME_LIMIT: '2100'
+    steps:
+    - *checkout
+    - *xcode
+    - *rust
+    - *simulator
+    - name: Package tests, every test folder
+      shell: bash
+      run: |
+        # From the folders, so that a new test target cannot be forgotten.
+        filters=()
+        for folder in Packages/AvaNevisKit/Tests/*/; do
+          filters+=("-only-testing:$(basename "$folder")")
+        done
+        printf '%s\n' "${filters[@]}"
+        scripts/test.sh sim "${filters[@]}"
+    - name: Keep the results of a failure
+      if: failure() && runner.environment == 'github-hosted'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: package-xcresult
+        path: build/DerivedData-package/Logs/Test/*.xcresult
+        retention-days: 3
+        if-no-files-found: ignore
+
+  release-build:
+    name: Release build and licence check
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
+    runs-on: ${{ github.run_attempt == 1 && !github.event.pull_request.head.repo.fork && startsWith(vars.MAC_RUNNER_OFFER, github.event.pull_request.head.sha || github.sha) && vars.MAC_RUNNER_OFFER || 'xcode-27' }}
+    timeout-minutes: 40
+    concurrency:
+      group: ci-release-${{ github.event_name }}-${{ github.ref }}-${{ needs.changes.outputs.docs_only == 'true' && github.run_id || 'code' }}
+      cancel-in-progress: true
+    env:
+      AVANEVIS_TIME_LIMIT: '1800'
+    steps:
+    - *checkout
+    - *xcode
+    - *rust
+    # build.sh ends with check-bundle.sh, which fails on an excluded part.
+    - name: Release build and check-bundle.sh
+      run: scripts/build.sh -configuration Release
+
+  result:
+    # The one check for a branch rule.
+    name: CI result
+    needs: [ changes, host, app, package-sim, release-build ]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - name: Judge the jobs
+      shell: bash
+      env:
+        CHANGES: ${{ needs.changes.result }}
+        DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
+        RESULTS: ${{ join(needs.*.result, ' ') }}
+      run: |
+        set -euo pipefail
+        echo "changes=$CHANGES docs_only=$DOCS_ONLY results=$RESULTS"
+        if [ "$CHANGES" != success ] || [ -z "$RESULTS" ]; then
+          echo "::error::The changes were not told apart."
+          exit 1
+        fi
+        for result in $RESULTS; do
+          if [ "$result" != success ] && ! { [ "$result" = skipped ] && [ "$DOCS_ONLY" = true ]; }; then
+            echo "::error::A job ended as: $result"
+            exit 1
+          fi
+        done

@@ -67,6 +67,8 @@ scripts/test.sh changed # only what your changes since the upstream branch can a
 
 The scripts use the full Xcode even when `xcode-select` points elsewhere, and they never ask the keychain for credentials, so they can run unattended.
 
+GitHub runs the same tests and a Release build for every pull request and every push to `main` (`.github/workflows/ci.yml`). A change to documentation alone skips them. For a pull request from outside, a maintainer starts them.
+
 ### Run on an iPhone
 
 Set up once:
