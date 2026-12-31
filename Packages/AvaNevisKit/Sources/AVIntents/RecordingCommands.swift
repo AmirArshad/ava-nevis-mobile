@@ -6,9 +6,12 @@ import Foundation
 /// with `AppDependencyManager` by the app at launch.
 public struct RecordingCommands: Sendable {
     private let actions: any RecordingActions
+    private let audioLimit: Duration
 
-    public init(_ actions: any RecordingActions) {
+    /// - Parameter audioLimit: how long an answer waits for the first audio.
+    public init(_ actions: any RecordingActions, audioLimit: Duration = .seconds(4)) {
         self.actions = actions
+        self.audioLimit = audioLimit
     }
 
     /// Makes the intents work. Call it in the app's `init()`: the system may launch
@@ -22,12 +25,12 @@ public struct RecordingCommands: Sendable {
     /// The app must be in the foreground.
     public func start(audioOnly: Bool?) async -> RecordingReply {
         let phase = await actions.status().phase
-        guard phase == .idle else { return .alreadyOpen(phase) }
+        guard phase == .idle else { return await onceAudioArrives(.alreadyOpen(phase)) }
         return switch await actions.requestStart(audioOnly: audioOnly) {
         case .recording: .started
         case .openWithoutAudio: .startedWithoutAudio
         case .waitingInApp: .startWaitsInApp
-        case .alreadyOpen(let phase): .alreadyOpen(phase)
+        case .alreadyOpen(let phase): await onceAudioArrives(.alreadyOpen(phase))
         case .notShown: .startNotShown
         case .waitsForUnlock: .startWaitsForUnlock
         case .alreadyStarting: .busy(.starting)
@@ -84,15 +87,34 @@ public struct RecordingCommands: Sendable {
     public func resume(openApp: @Sendable () async throws -> Void) async throws -> RecordingReply {
         switch await actions.status().phase {
         case .idle: return .nothingRecording
-        case .recording: return .alreadyOpen(.recording)
+        case .recording: return await onceAudioArrives(.alreadyOpen(.recording))
         case let phase where phase.isBusy: return .busy(phase)
         default: break
         }
-        if let reply = try await resumeOnce(retrying: true) { return reply }
+        if let reply = try await resumeOnce(retrying: true) { return await onceAudioArrives(reply) }
         try await openApp()
         // Coming to the foreground may have resumed an interrupted recording already.
-        if await actions.status().phase == .recording { return .resumed }
-        return try await resumeOnce(retrying: false) ?? .resumed
+        if await actions.status().phase == .recording { return await onceAudioArrives(.resumed) }
+        return await onceAudioArrives(try await resumeOnce(retrying: false) ?? .resumed)
+    }
+
+    /// An open microphone is not a recording yet. `reply` is given only when audio backs it up;
+    /// one that does not say that something is being recorded is given as it is.
+    private func onceAudioArrives(_ reply: RecordingReply) async -> RecordingReply {
+        guard reply == .resumed || reply == .alreadyOpen(.recording) else { return reply }
+        let clock = ContinuousClock()
+        let deadline = clock.now + audioLimit
+        while true {
+            let status = await actions.status()
+            switch status.phase {
+            case .recording where status.audioArriving: return reply
+            case .recording: break
+            case .idle: return .nothingRecording
+            case let phase: return phase.isBusy ? .busy(phase) : .alreadyOpen(phase)
+            }
+            if clock.now >= deadline || Task.isCancelled { return .startedWithoutAudio }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
     }
 
     /// `nil`: the microphone did not open and it is worth trying in the foreground.

@@ -120,6 +120,24 @@ private struct CannotOpen: Error {}
         #expect(await app.calls == calls)
     }
 
+    /// The recorder answers when the microphone is open, before any audio has come.
+    @Test(arguments: [RecorderPhase.paused, .interrupted, .recording])
+    func withoutAudioNothingIsCalledRecording(_ phase: RecorderPhase) async throws {
+        let app = ActionsDouble(phase)
+        await app.set(hasAudio: false)
+        #expect(try await RecordingCommands(app, audioLimit: .milliseconds(20)).resume {} == .startedWithoutAudio)
+        #expect(await RecordingCommands(app, audioLimit: .milliseconds(20)).start(audioOnly: nil) == .startedWithoutAudio)
+    }
+
+    @Test func theFirstAudioIsWaitedFor() async throws {
+        let app = ActionsDouble(.paused)
+        await app.set(hasAudio: false)
+        async let reply = RecordingCommands(app, audioLimit: .seconds(20)).resume {}
+        try await Task.sleep(for: .milliseconds(150))
+        await app.set(hasAudio: true)
+        #expect(try await reply == .resumed)
+    }
+
     @Test func resumeOpensTheAppWhenTheMicrophoneIsRefusedInTheBackground() async throws {
         let app = ActionsDouble(.paused)
         await app.set(resume: [.startFailed("background")])

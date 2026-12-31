@@ -64,7 +64,10 @@ actor SystemRecorderDouble: Recorder {
         throw .startFailed("scripted")
     }
     func pause() throws(RecorderError) { calls.append("pause") }
-    func resume() throws(RecorderError) { calls.append("resume") }
+    func resume() throws(RecorderError) {
+        calls.append("resume")
+        (current.phase, current.audioArriving) = (.recording, true)
+    }
     func addMarker() {
         calls.append("mark")
         if current.phase == .recording { current.markers.append(current.capturedDuration) }

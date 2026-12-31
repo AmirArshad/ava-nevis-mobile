@@ -16,9 +16,19 @@ actor ActionsDouble: RecordingActions {
     /// What the one step inside the recorder answers; `nil` means by the phase.
     var markResult: MarkResult?
 
-    init(_ phase: RecorderPhase) { current = RecorderStatus(phase: phase) }
+    init(_ phase: RecorderPhase) { current = RecorderStatus(phase: phase, audioArriving: phase == .recording) }
 
-    func set(phase: RecorderPhase) { current.phase = phase }
+    /// Whether audio comes once the microphone is open.
+    var hasAudio = true
+    func set(hasAudio: Bool) {
+        self.hasAudio = hasAudio
+        current.audioArriving = hasAudio && current.phase == .recording
+    }
+
+    func set(phase: RecorderPhase) {
+        current.phase = phase
+        current.audioArriving = hasAudio && phase == .recording
+    }
     func set(start: RecordingStartOutcome) { startOutcome = start }
     func set(stop: Result<StoppedRecording, RecorderError>) { stopResult = stop }
     func set(pause: RecorderError?) { pauseError = pause }
@@ -42,6 +52,7 @@ actor ActionsDouble: RecordingActions {
     func resume() throws(RecorderError) {
         calls.append("resume")
         if !resumeErrors.isEmpty { throw resumeErrors.removeFirst() }
+        set(phase: .recording)
     }
     func mark() -> MarkResult {
         calls.append("mark")
