@@ -103,10 +103,20 @@ struct RecordingStatus: Hashable {
     }
 }
 
+private struct SpokenAsText: ViewModifier {
+    let text: String?
+
+    func body(content: Content) -> some View {
+        if let text { content.accessibilityRepresentation { Text(verbatim: text) } } else { content }
+    }
+}
+
 /// The line, with its bar while something can be measured. A button where a tap leads on.
 struct RecordingStatusLine: View {
     let status: RecordingStatus
     var act: ((RecordingStatus.Tap) -> Void)?
+    /// In a row that VoiceOver reads as one, the row itself has the action, under these words.
+    var isInRow = false
 
     var body: some View {
         if let tap = status.tap, let act {
@@ -117,6 +127,7 @@ struct RecordingStatusLine: View {
             }
             // Only this line: the rest of a list's row still opens the recording.
             .buttonStyle(.borderless)
+            .modifier(SpokenAsText(text: isInRow ? status.text : nil))
         } else {
             content(isButton: false)
         }

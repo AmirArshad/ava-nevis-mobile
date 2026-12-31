@@ -17,6 +17,7 @@ struct QueueJobRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .combine)
                 .accessibilityActions {
+                    if let lineStatus, let tap = lineStatus.tap { Button(lineStatus.text) { sheet = tap } }
                     ForEach(actions, id: \.self) { action in
                         Button(QueueWording.button(action)) { choose(action) }
                     }
@@ -65,7 +66,7 @@ struct QueueJobRow: View {
             } else if case .failed = job.state {
                 StatusLine(text: model.status(of: job), tone: .error)
             } else if let lineStatus, lineStatus.tap != nil {
-                RecordingStatusLine(status: lineStatus) { sheet = $0 }
+                RecordingStatusLine(status: lineStatus, act: { sheet = $0 }, isInRow: true)
             } else {
                 StatusLine(text: model.status(of: job), symbol: symbol(of: job))
             }

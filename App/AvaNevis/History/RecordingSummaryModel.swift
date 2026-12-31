@@ -169,8 +169,11 @@ final class RecordingSummaryModel {
             let availability = await service.availability(for: id, with: .downloaded(model))
             said[model] = availability
             guard await models.state(of: model).isUsable else { continue }
-            // One that does not know the language could only fail.
-            if case .unsupportedLanguage = availability { continue }
+            // One that does not know the language, or has too little memory, could only fail.
+            switch availability {
+            case .unsupportedLanguage, .tooLittleMemory: continue
+            default: break
+            }
             found.append(model)
         }
         if downloadable != said { downloadable = said }

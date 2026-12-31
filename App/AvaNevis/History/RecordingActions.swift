@@ -72,6 +72,9 @@ final class RecordingActions {
         do {
             try await library.rename(recording.id, to: title)
             return true
+        } catch LibraryError.notFound {
+            // Deleted in another window, which its page says.
+            return false
         } catch {
             report(String(localized: "The recording was not renamed"), error)
             return false

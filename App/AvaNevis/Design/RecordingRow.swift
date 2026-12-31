@@ -32,13 +32,17 @@ struct RecordingRow: View {
         .padding(.vertical, AvaTheme.small)
         .separatorFromEdge()
         .accessibilityElement(children: .combine)
+        .accessibilityActions {
+            if let act, let tap = line.tap { Button(line.text) { act(tap) } }
+        }
+    }
+
+    private var line: RecordingStatus {
+        .of(recording, job: job, setup: textSetup, preferences: preferences, device: HistoryText.device)
     }
 
     private var status: some View {
-        RecordingStatusLine(
-            status: .of(recording, job: job, setup: textSetup, preferences: preferences, device: HistoryText.device),
-            act: act
-        )
+        RecordingStatusLine(status: line, act: act, isInRow: true)
     }
 }
 
