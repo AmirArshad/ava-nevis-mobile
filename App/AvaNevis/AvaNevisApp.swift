@@ -50,6 +50,7 @@ struct AvaNevisApp: App {
             .environment(live.settings)
             .environment(live.startRequests)
             .environment(live.needsAttention)
+            .environment(live.textSetup)
             .environment(live.imports)
             .environment(live.waitingFiles)
             .environment(live.services)

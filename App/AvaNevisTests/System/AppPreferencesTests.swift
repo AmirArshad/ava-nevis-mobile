@@ -25,6 +25,40 @@ import Testing
         }
     }
 
+    @Test func whoFinishedTheEarlierFirstLaunchIsAskedNothingAgain() {
+        withDefaults { defaults, _ in
+            defaults.set(true, forKey: "firstLaunchDone")
+            let updated = AppPreferences(defaults: defaults)
+            #expect(updated.firstLaunchDone && updated.backupQuestionSettled)
+            #expect(updated.includeRecordingsInDeviceBackup == nil)
+        }
+    }
+
+    @Test func anEarlierFirstLaunchLeftHalfwayKeepsItsAnswers() {
+        withDefaults { defaults, _ in
+            var languages = LanguageSettings()
+            languages.add("fa")
+            defaults.set(try? JSONEncoder().encode(languages), forKey: "languageSettings")
+            defaults.set(false, forKey: "includeRecordingsInDeviceBackup")
+            let updated = AppPreferences(defaults: defaults)
+            #expect(!updated.firstLaunchDone && updated.setupStep == nil)
+            #expect(updated.languages.usual == "fa" && updated.backupQuestionSettled)
+        }
+    }
+
+    @Test func aNewPersonIsStillAskedAboutBackupsAfterTheSetup() {
+        withDefaults { defaults, _ in
+            let first = AppPreferences(defaults: defaults)
+            #expect(!first.backupQuestionSettled)
+            first.setupStep = .tryOut
+            first.tryOutRecording = RecordingID("r1")
+            first.firstLaunchDone = true
+            let second = AppPreferences(defaults: defaults)
+            #expect(!second.backupQuestionSettled)
+            #expect(second.setupStep == .tryOut && second.tryOutRecording == RecordingID("r1"))
+        }
+    }
+
     @Test func everyChoiceSurvivesARelaunch() {
         withDefaults { defaults, _ in
             let first = AppPreferences(defaults: defaults)

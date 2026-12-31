@@ -33,6 +33,9 @@ final class AppPreferences {
         static let wantedSpeakerModel = "wantedSpeakerModel"
         static let wantedSummaryModel = "wantedSummaryModel"
         static let lateTags = "lateTags"
+        static let setupStep = "setupStep"
+        static let tryOutRecording = "tryOutRecording"
+        static let backupQuestionSettled = "backupQuestionSettled"
     }
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -40,8 +43,20 @@ final class AppPreferences {
     /// First launch has been completed (or skipped).
     var firstLaunchDone: Bool { didSet { defaults.set(firstLaunchDone, forKey: Key.firstLaunchDone) } }
 
+    /// Where the first setup was left, so that a new launch goes on there. `nil`: at its start.
+    var setupStep: SetupStep? { didSet { defaults.set(setupStep?.rawValue, forKey: Key.setupStep) } }
+
+    /// The recording made on the setup's try-out page. It can have been deleted since.
+    var tryOutRecording: RecordingID? {
+        didSet { defaults.set(tryOutRecording?.rawValue, forKey: Key.tryOutRecording) }
+    }
+
+    /// The question about backups was answered or put off, here or by a version that asked it at
+    /// first launch. Library asks nobody again; Settings always has it.
+    var backupQuestionSettled: Bool { didSet { defaults.set(backupQuestionSettled, forKey: Key.backupQuestionSettled) } }
+
     /// Whether recordings go into the device backup. `nil` until the user has
-    /// answered the question asked once at first launch.
+    /// answered the question. Until then the system includes them.
     var includeRecordingsInDeviceBackup: Bool? {
         didSet { defaults.set(includeRecordingsInDeviceBackup, forKey: Key.backupChoice) }
     }
@@ -135,6 +150,13 @@ final class AppPreferences {
         summaryWriter = SummaryWriter(stored: defaults.string(forKey: Key.summaryWriter))
         wantedSpeakerModel = defaults.string(forKey: Key.wantedSpeakerModel).map(ModelID.init(rawValue:))
         wantedSummaryModel = defaults.string(forKey: Key.wantedSummaryModel).map(ModelID.init(rawValue:))
+        setupStep = defaults.string(forKey: Key.setupStep).flatMap(SetupStep.init)
+        tryOutRecording = defaults.string(forKey: Key.tryOutRecording).map(RecordingID.init(rawValue:))
+        // Without a value an earlier version ran here, or none. The earlier one asked everybody
+        // who finished its first launch.
+        let isSettled = defaults.object(forKey: Key.backupQuestionSettled) as? Bool
+            ?? (defaults.bool(forKey: Key.firstLaunchDone) || defaults.object(forKey: Key.backupChoice) != nil)
+        backupQuestionSettled = isSettled
         lateTags = defaults.dictionary(forKey: Key.lateTags) as? [String: String] ?? [:]
         systemLanguages = defaults.stringArray(forKey: Key.systemLanguages)
         speechPackLanguages = defaults.stringArray(forKey: Key.speechPacks) ?? []
@@ -151,6 +173,8 @@ final class AppPreferences {
             save(languages, as: Key.languageSettings)
         }
         if !hasEarlierSpeakerDefault { settleSpeakerChoice() }
+        // Kept at once: after the new setup is done nothing would tell the two apart.
+        defaults.set(isSettled, forKey: Key.backupQuestionSettled)
     }
 
     private func save(_ value: some Encodable, as key: String) {

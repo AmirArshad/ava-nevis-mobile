@@ -1,0 +1,89 @@
+import AVCore
+import Observation
+
+/// What stands between a recording and its text: the downloads for languages and why a job
+/// waits. One for the whole app, so that every page says the same at the same time. It only
+/// looks: nothing here downloads.
+@MainActor
+@Observable
+final class TextSetup {
+    let assets = AssetStates()
+    private(set) var waits: [RecordingID: WorkWait] = [:]
+    /// Of recordings in a language that is not among the chosen ones.
+    private var wanted: Set<SpeechAsset> = []
+
+    @ObservationIgnored private let services: AppServices
+    @ObservationIgnored private let preferences: AppPreferences
+    @ObservationIgnored private let speech: (any SpeechLanguageSetup)?
+
+    init(services: AppServices, preferences: AppPreferences, speech: (any SpeechLanguageSetup)?) {
+        self.services = services
+        self.preferences = preferences
+        self.speech = speech
+    }
+
+    /// Until the task is cancelled.
+    func follow() async {
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { await self.followWork() }
+            group.addTask { await self.followAssets() }
+        }
+    }
+
+    /// Call when a page shows recordings: their downloads are followed too.
+    func need(_ requests: some Sequence<TranscriptionRequest>) {
+        let found = Set(requests.compactMap { preferences.withEngine($0).asset })
+        if !found.isSubset(of: wanted) { wanted.formUnion(found) }
+    }
+
+    /// What the download for `request` is doing. `nil`: its files can be used, or no engine
+    /// takes it.
+    func download(for request: TranscriptionRequest?) -> TextState? {
+        guard let request, let asset = preferences.withEngine(request).asset else { return nil }
+        // Nothing is said before it is known: "Set up" would flash at each launch.
+        guard let state = assets.states[asset] else { return nil }
+        return TextState(asset: state, language: request.language ?? preferences.languages.usual, bytes: assets.bytes(of: asset))
+    }
+
+    /// For a saved recording. `job` is the latest state of its job, when it has one.
+    func state(of recording: Recording, job: TranscriptionJobState?) -> TextState {
+        if recording.audioOnly { return .audioOnly }
+        if let job { return TextState(job: job, wait: waits[recording.id], download: download(for: recording.transcriptionRequest)) }
+        switch recording.transcription {
+        case .completed: return .ready
+        case .failed(let code, _): return code == TranscriptionStatus.audioOnlyCode ? .audioOnly : .failed
+        case .pending: return before(recording.transcriptionRequest) ?? .notStarted
+        }
+    }
+
+    /// What stands in the way of a transcript with this request. `nil`: nothing.
+    func before(_ request: TranscriptionRequest?) -> TextState? {
+        guard let request = request.map(preferences.withEngine) else { return .chooseLanguage }
+        guard request.engine == .unassigned else { return download(for: request) }
+        guard let language = request.language else { return .chooseLanguage }
+        if preferences.table.apple == nil { return .checkingLanguage }
+        return preferences.table.isUnsupported(language) ? .unsupported(language: language) : nil
+    }
+
+    private func followWork() async {
+        for await snapshot in await services.work.snapshots() {
+            var found: [RecordingID: WorkWait] = [:]
+            for job in snapshot.jobs where job.kind == .transcription {
+                if case .waiting(let wait) = job.state { found[job.recordingID] = wait }
+            }
+            if waits != found { waits = found }
+        }
+    }
+
+    private func followAssets() async {
+        var following: Task<Void, Never>?
+        defer { following?.cancel() }
+        var last: Set<SpeechAsset>?
+        for await now in Observations({ self.wanted.union(self.preferences.languages.downloads(self.preferences.table).map(\.asset)) }) {
+            guard now != last else { continue }
+            last = now
+            following?.cancel()
+            following = Task { await self.assets.follow(Array(now), services: self.services, speech: self.speech) }
+        }
+    }
+}

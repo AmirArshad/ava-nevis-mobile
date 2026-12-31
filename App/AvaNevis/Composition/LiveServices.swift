@@ -58,6 +58,7 @@ final class LiveServices {
     /// Kept captures and what the library found. One for the whole app, so that every
     /// window, the tab and the recovery sheet say the same.
     let needsAttention: NeedsAttentionModel
+    let textSetup: TextSetup
     /// The import that may be going on. One for the whole app.
     let imports: ImportModel
     /// Files shared from other apps that wait to be imported. One for the whole app.
@@ -155,6 +156,7 @@ final class LiveServices {
         )
         memoryWarnings = MemoryWarnings(handlers: [work, library])
         needsAttention = NeedsAttentionModel(services: services)
+        textSetup = TextSetup(services: services, preferences: preferences, speech: speechAssets)
 
         let launchSequence = LaunchSequence()
         let appLock = AppLockController(preferences: preferences)
@@ -272,6 +274,7 @@ final class LiveServices {
                 self.modelNotifications = ModelNotifications(work: self.work, models: self.models)
                 self.modelNotifications?.start()
                 self.needsAttention.follow()
+                Task { await self.textSetup.follow() }
                 self.imports.follow()
                 Task { [recorder = self.recorder, work = self.work] in
                     // A recording goes first, from its first moment to the last. The gate hears of it
