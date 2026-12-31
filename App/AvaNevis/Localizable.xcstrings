@@ -1709,6 +1709,12 @@
     "It held no audio and was removed." : {
 
     },
+    "It is in the library. Its audio cannot be repaired right now." : {
+
+    },
+    "It is in the library. Recover repairs its audio from this copy." : {
+
+    },
     "It is no longer in Recently Deleted." : {
 
     },
@@ -2977,6 +2983,9 @@
     "Saved in Library" : {
 
     },
+    "Saved recording with damaged audio" : {
+
+    },
     "Saves audio on this %@, without transcribing." : {
 
     },
@@ -3605,6 +3614,9 @@
 
     },
     "The work done so far will be lost." : {
+
+    },
+    "Their audio is still on this %@." : {
 
     },
     "There is no internet connection." : {

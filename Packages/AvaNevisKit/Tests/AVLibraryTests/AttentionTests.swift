@@ -111,7 +111,7 @@ private extension TestLibrary {
         let recording = try #require(await library.recording(new))
         #expect(try await files.attention(library).items == [.audioMissing(recording)])
         // The recorder hears the same.
-        #expect(try await library.recordingID(forCapture: capture.sessionID) == .notSaved)
+        #expect(try await library.recordingID(forCapture: capture.sessionID) == .audioLost(new))
         _ = try await library.commit(capture)
         #expect(try await files.attention(library).items.isEmpty)
     }

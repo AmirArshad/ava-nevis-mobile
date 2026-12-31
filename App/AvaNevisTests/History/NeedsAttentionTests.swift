@@ -42,6 +42,16 @@ private struct AttentionBench {
 }
 
 @MainActor @Suite struct AttentionWordingTests {
+    /// The library lists it, so "Not in the library" beside Delete would cost the whole copy.
+    @Test(arguments: [KeptCapture.Condition.cutOff, .saveFailed]) func aListedRecordingIsOfferedAsARepair(_ condition: KeptCapture.Condition) {
+        var capture = kept("a", condition)
+        #expect(entry(capture).reason.contains("Not in the library"))
+        capture.repairs = RecordingID("r")
+        #expect(entry(capture).title == "Saved recording with damaged audio")
+        #expect(entry(capture).reason == "It is in the library. Recover repairs its audio from this copy.")
+        #expect(entry(capture).actions == [.recover, .saveRawAudio, .deleteCapture])
+    }
+
     private func entry(_ capture: KeptCapture) -> AttentionEntry { AttentionWording.entry(for: capture) }
     private func entry(_ item: LibraryAttentionItem) -> AttentionEntry {
         AttentionWording.entry(for: LibraryFinding(item: item), in: LibraryAttention())

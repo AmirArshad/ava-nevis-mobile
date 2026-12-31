@@ -28,6 +28,12 @@ import Testing
         #expect(!ErrorReason.technical(place).contains(NSHomeDirectory()))
     }
 
+    /// Such an error comes from hashing a folder, for example. Its number has no name.
+    @Test func anErrorWithoutANameIsRead() {
+        #expect(underlyingErrno(NSError(domain: NSPOSIXErrorDomain, code: 0) as? POSIXError ?? POSIXError(.EIO)) == 0)
+        #expect(underlyingErrno(POSIXError(.ENOSPC)) == ENOSPC)
+    }
+
     @Test func aFullDiskIsSaidAsSuch() {
         #expect(ErrorReason.text(POSIXError(.ENOSPC)) == "There is not enough free storage.")
     }

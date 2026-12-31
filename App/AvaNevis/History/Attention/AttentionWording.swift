@@ -73,6 +73,12 @@ enum AttentionWording {
                 details: capture.canExportRawAudio ? [] : [place(capture.location)]
             )
         }
+        if capture.repairs != nil, capture.condition == .cutOff || capture.condition == .saveFailed {
+            entry.title = String(localized: "Saved recording with damaged audio")
+            entry.reason = capture.canRecover
+                ? String(localized: "It is in the library. Recover repairs its audio from this copy.")
+                : String(localized: "It is in the library. Its audio cannot be repaired right now.")
+        }
         entry.facts = facts(of: capture)
         if capture.deletion == .libraryUnavailable, capture.condition != .libraryUnavailable {
             entry.reason += " " + String(localized: "It may already be saved, so it can’t be deleted yet.")

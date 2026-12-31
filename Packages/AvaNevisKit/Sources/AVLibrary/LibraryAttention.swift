@@ -53,7 +53,7 @@ extension FileRecordingLibrary {
         if let damage {
             result.items.append(.listDamaged(problem: damage.problem, backupName: damage.backupName, recordingsKept: damage.recordingsKept))
         }
-        // The same test that tells the recorder whether a capture is still needed.
+        // By size only. The recorder's question also reads the bytes; that is too slow for a list.
         result.items += rows.filter { !hasWholeAudio($0) }.map { .audioMissing(recording($0)) }
 
         var problems = report.problems.filter { !entryState.problemsAtStart.contains($0) } + entryState.problems

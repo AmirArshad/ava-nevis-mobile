@@ -64,7 +64,14 @@ struct RecoverySheet: View {
                     ForEach(model.items) { row($0) }
                 } header: {
                     if !model.items.isEmpty {
-                        Text("Not saved. Their audio is still on this \(model.device).")
+                        // "Not saved" is untrue for one that the library lists.
+                        Group {
+                            if model.items.contains(where: { $0.capture.repairs != nil }) {
+                                Text("Their audio is still on this \(model.device).")
+                            } else {
+                                Text("Not saved. Their audio is still on this \(model.device).")
+                            }
+                        }
                             .font(.subheadline)
                             .foregroundStyle(AvaTheme.secondary)
                             .textCase(nil)

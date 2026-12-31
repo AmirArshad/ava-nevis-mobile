@@ -186,7 +186,9 @@ private extension TestLibrary {
             for (name, bytes) in outside where name != "recordings/meetings.json" { #expect(after[name] == bytes, "\(index) \(name)") }
             let hasAudioOutside = outside["recordings/meeting_\(first).opus"] != nil
             #expect(imported.map(\.rawValue) == (left.isEmpty && hasAudioOutside ? [first] : []), "\(index)")
-            #expect(try await next.recordingID(forCapture: CaptureSessionID(rawValue: "session-1")) != .notSaved)
+            let answer = try await next.recordingID(forCapture: CaptureSessionID(rawValue: "session-1"))
+            if case .audioLost = answer { Issue.record("\(index)") }
+            #expect(answer != .notSaved, "\(index)")
         }
     }
 
@@ -210,7 +212,7 @@ private extension TestLibrary {
         try Data("[1".utf8).write(to: files.record(token))
 
         let next = files.open()
-        #expect(try await next.recordingID(forCapture: capture.sessionID) == .notSaved)
+        #expect(try await next.recordingID(forCapture: capture.sessionID) == .audioLost(id))
         if !sameBytes { try (Data(contentsOf: capture.audioFile) + Data([1, 2])).write(to: capture.audioFile) }
         #expect(try await next.commit(capture) == id)
         #expect(files.exists(audio) && !files.exists(extra))

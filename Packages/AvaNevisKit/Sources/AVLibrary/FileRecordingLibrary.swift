@@ -487,6 +487,12 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
                 if try !(hasWholeAudio(known) || hasAudioAfterSettling(known)) || !hasSavedAudio(known) {
                     // Listed, but its audio is gone, cut off or damaged. The capture still has it.
                     guard sourceSize > 0 else { throw LibraryError.audioMissing(id) }
+                    if hasWholeAudio(known), capture.duration < RecordMapping.duration(known) - 1 {
+                        // What is left of a capture whose removal was cut short. Damaged audio of
+                        // the full length is worth more than a whole piece of it.
+                        try completeCommit(of: session, audioName: audio)
+                        return id
+                    }
                     let digest = try copyAudio(from: capture.audioFile, size: sourceSize, sha256: capture.audioSHA256, to: audio)
                     if RecordMapping.audioBytes(known) != sourceSize || RecordMapping.audioSHA256(known) != digest {
                         // Encoded again. Until this is saved the record does not fit the file, and
@@ -582,7 +588,10 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
         do {
             return try DurableFile.sha256(of: folder[name]) == digest
         } catch {
-            if underlyingErrno(error) == EIO { return false }
+            // An error that will not pass is damage: waiting for it would keep the whole copy
+            // from the user for ever.
+            let code = underlyingErrno(error).flatMap(POSIXErrorCode.init(rawValue:))
+            if let code, !Self.passes(code), isLibraryReadable() { return false }
             throw LibraryError.writeFailed("The saved audio could not be checked: \(ErrorReason.text(error))")
         }
     }
@@ -618,9 +627,10 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
         if let row = try load().first(where: { RecordMapping.sessionID($0) == session }) {
             if !hasWholeAudio(row) { _ = try settleRecentlyDeleted(for: row) }
             // Listed, but its audio is gone, cut off or damaged: the capture has the only whole copy.
-            guard let audio = RecordMapping.fileName(row, "audioPath"), try hasSavedAudio(row) else { return .notSaved }
+            let id = RecordingID(RecordMapping.id(row))
+            guard let audio = RecordMapping.fileName(row, "audioPath"), try hasSavedAudio(row) else { return .audioLost(id) }
             try completeCommit(of: session, audioName: audio)
-            return .saved(RecordingID(RecordMapping.id(row)))
+            return .saved(id)
         }
         return try isDeletedCapture(session) ? .deleted : .notSaved
     }

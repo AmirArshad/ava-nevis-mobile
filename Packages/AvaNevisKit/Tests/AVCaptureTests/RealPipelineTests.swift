@@ -802,8 +802,40 @@ private final class LateFailures: FinishedCaptureSink, @unchecked Sendable {
         await recorder.housekeeping()
         #expect(crashed.exists(session))
         #expect(await recorder.recoverableCaptures().map(\.id) == [session])
+        #expect(await recorder.keptCaptures().captures.map(\.repairs) == [id])
         #expect(try await recorder.recover(session).recordingID == id)
         try await expectAudio(library, id, seconds: 2)
+        #expect(crashed.captures().isEmpty)
+    }
+
+    /// Part of the raw audio is gone, and the encoded file is damaged or cannot be opened. It
+    /// still holds the most: what is left of the raw audio must not take its place.
+    @Test(arguments: ["whole", "damaged", "closed"]) func incompleteRawAudioDoesNotReplaceTheEncodedFile(_ how: String) async throws {
+        let bench = try RealBench()
+        let snapshots = Snapshots(of: bench.root)
+        let first = bench.recorder(bench.library(), hook: { if $0 == .markedEncoded { snapshots.take("encoded") } })
+        let session = try await first.start(RecordingOptions())
+        await bench.record(first, seconds: 4)
+        _ = try await first.stop()
+        let crashed = try #require(snapshots.all.first).bench
+        let encoded = crashed.folder(session).appendingPathComponent("recording.opus")
+        try FileManager.default.removeItem(at: crashed.folder(session).appendingPathComponent("piece-000002.pcm"))
+        var data = try Data(contentsOf: encoded)
+        data[data.count / 2] ^= 1
+        if how == "damaged" { try data.write(to: encoded) }
+        if how == "closed" { chmod(encoded.path, 0) }
+
+        let library = crashed.library()
+        let recorder = crashed.recorder(library)
+        #expect(await recorder.recoverableCaptures().map(\.id) == [session])
+        if how == "closed" {
+            guard case .saveFailed = await failure({ () async throws(RecorderError) in try await recorder.recover(session) }) else { Issue.record("saved?"); return }
+            #expect(crashed.exists(session))
+            chmod(encoded.path, 0o644)
+        }
+        let id = try await recorder.recover(session).recordingID
+        #expect(near(try await library.recording(id)?.duration, 4))
+        #expect(try Data(contentsOf: await library.audioURL(for: id)).count == data.count)
         #expect(crashed.captures().isEmpty)
     }
 

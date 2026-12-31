@@ -63,6 +63,9 @@ public struct KeptCapture: Hashable, Identifiable, Sendable {
     /// `exportRawAudio` can write a playable file.
     public var canExportRawAudio: Bool
     public var deletion: Deletion
+    /// The library lists this recording, and its audio there is missing or damaged: `recover`
+    /// puts it back. "Not saved" would be untrue, and deleting could cost the only whole copy.
+    public var repairs: RecordingID?
     /// Where the folder is, below the app's private storage, for example
     /// `captures/<id>.capture`. Never an absolute path.
     public var location: String
@@ -77,6 +80,7 @@ public struct KeptCapture: Hashable, Identifiable, Sendable {
         canRecover: Bool = false,
         canExportRawAudio: Bool = false,
         deletion: Deletion = .allowed,
+        repairs: RecordingID? = nil,
         location: String
     ) {
         self.id = id
@@ -88,6 +92,7 @@ public struct KeptCapture: Hashable, Identifiable, Sendable {
         self.canRecover = canRecover
         self.canExportRawAudio = canExportRawAudio
         self.deletion = deletion
+        self.repairs = repairs
         self.location = location
     }
 }

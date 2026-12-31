@@ -154,7 +154,7 @@ import Testing
         try Self.damage(audio)
 
         let library = files.open()
-        #expect(try await library.recordingID(forCapture: capture.sessionID) == .notSaved)
+        #expect(try await library.recordingID(forCapture: capture.sessionID) == .audioLost(id))
         #expect(try await library.commit(capture) == id)
         #expect(try Data(contentsOf: audio) == TestLibrary.audio)
         #expect(try await library.recordingID(forCapture: capture.sessionID) == .saved(id))
@@ -174,7 +174,7 @@ import Testing
         files.failures.refuse { $0 == "meetings.json" }
         await #expect(throws: LibraryError.self) { try await library.commit(capture) }
         files.failures.refuse { _ in false }
-        #expect(try await files.open().recordingID(forCapture: capture.sessionID) == .notSaved)
+        #expect(try await files.open().recordingID(forCapture: capture.sessionID) == .audioLost(id))
 
         let next = files.open()
         #expect(try await next.commit(capture) == id)
@@ -182,19 +182,52 @@ import Testing
         #expect(try Data(contentsOf: files["meeting_\(id).opus"]) == Data(TestLibrary.audio.reversed()))
     }
 
-    /// Not known is neither "saved" nor "not saved": the capture stays, and is not offered.
-    @Test func savedAudioThatCannotBeReadNowGivesNoAnswer() async throws {
+    /// The audio cannot be read, for a reason that does not pass by waiting. The capture has a
+    /// whole copy and may be recovered.
+    @Test func savedAudioThatStaysUnreadableIsReplaced() async throws {
         let files = try TestLibrary()
         let capture = try files.capture()
         let library = files.open()
         let id = try await library.commit(capture)
         let audio = files["meeting_\(id).opus"]
         chmod(audio.path, 0)
-        defer { chmod(audio.path, 0o644) }
-        await #expect(throws: LibraryError.self) { try await library.recordingID(forCapture: capture.sessionID) }
-        await #expect(throws: LibraryError.self) { try await library.commit(capture) }
-        chmod(audio.path, 0o644)
+        #expect(try await library.recordingID(forCapture: capture.sessionID) == .audioLost(id))
+        #expect(try await library.commit(capture) == id)
+        #expect(try Data(contentsOf: audio) == TestLibrary.audio)
         #expect(try await library.recordingID(forCapture: capture.sessionID) == .saved(id))
+    }
+
+    /// Before the first unlock nothing can be read, the list neither. Not known is neither
+    /// "saved" nor "lost": the capture stays, and is not offered.
+    @Test func aLockedLibraryGivesNoAnswerAboutTheAudio() async throws {
+        let files = try TestLibrary()
+        let capture = try files.capture()
+        let library = files.open()
+        let id = try await library.commit(capture)
+        let closed = [files["meeting_\(id).opus"], files["meetings.json"]]
+        for file in closed { chmod(file.path, 0) }
+        defer { for file in closed { chmod(file.path, 0o644) } }
+        await #expect(throws: LibraryError.self) { try await library.recordingID(forCapture: capture.sessionID) }
+        for file in closed { chmod(file.path, 0o644) }
+        #expect(try await library.recordingID(forCapture: capture.sessionID) == .saved(id))
+        #expect(try Data(contentsOf: files["meeting_\(id).opus"]) == TestLibrary.audio)
+    }
+
+    /// What a removal that was cut short left of the capture is not worth damaged audio of the
+    /// full length. When that is cut off too, it is.
+    @Test(arguments: [true, false]) func aShorterRestDoesNotReplaceTheWholeLength(_ hasFullLength: Bool) async throws {
+        let files = try TestLibrary()
+        var capture = try files.capture()
+        let library = files.open()
+        let id = try await library.commit(capture)
+        let audio = files["meeting_\(id).opus"]
+        if hasFullLength { try Self.damage(audio) } else { #expect(truncate(audio.path, 100) == 0) }
+        let before = try Data(contentsOf: audio)
+        let rest = Data(TestLibrary.audio.prefix(200))
+        try rest.write(to: capture.audioFile)
+        capture.duration /= 3
+        #expect(try await library.commit(capture) == id)
+        #expect(try Data(contentsOf: audio) == (hasFullLength ? before : rest))
     }
 
     /// The file changed after the encoder wrote it. Nothing of it reaches the library.
@@ -224,7 +257,7 @@ import Testing
         try JSONValue.array([.object(row)]).serialized().write(to: files["meetings.json"])
         #expect(try await files.open().recordingID(forCapture: capture.sessionID) == .saved(id))
         #expect(truncate(files["meeting_\(id).opus"].path, 100) == 0)
-        #expect(try await files.open().recordingID(forCapture: capture.sessionID) == .notSaved)
+        #expect(try await files.open().recordingID(forCapture: capture.sessionID) == .audioLost(id))
     }
 
     @Test func theLibraryTellsWhatBecameOfACapture() async throws {

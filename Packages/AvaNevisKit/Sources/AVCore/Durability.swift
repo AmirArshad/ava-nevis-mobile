@@ -168,7 +168,8 @@ public protocol SystemErrorCarrying: Error {
 public func underlyingErrno(_ error: any Error) -> Int32? { underlyingErrno(error, depth: 0) }
 
 private func underlyingErrno(_ error: any Error, depth: Int) -> Int32? {
-    if let error = error as? POSIXError { return error.code.rawValue }
+    // Not `POSIXError.code`: that stops the app for a number without a name, 0 for example.
+    if let error = error as? POSIXError { return Int32((error as NSError).code) }
     if let error = error as? DurableFile.Failure {
         switch error {
         case .open(_, let code), .sync(_, let code), .makeDirectory(_, let code): return code

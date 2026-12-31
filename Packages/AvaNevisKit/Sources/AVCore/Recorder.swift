@@ -464,10 +464,12 @@ public struct FinishedCapture: Hashable, Codable, Sendable {
 
 /// What the library knows about a capture.
 public enum CaptureSaveState: Hashable, Sendable {
-    /// The library does not have it. Also when a recording lists the capture but
-    /// its audio file is gone, not complete or not the bytes that were saved: the capture then holds the only whole
-    /// copy, and `commit` puts it back.
+    /// The library does not have it.
     case notSaved
+    /// This recording lists the capture, but its audio file is gone, not complete or not the
+    /// bytes that were saved. The capture may hold the only whole copy, and `commit` puts it
+    /// back. For an import the answer is `notSaved`.
+    case audioLost(RecordingID)
     /// The library has it, forced to disk. The capture is no longer needed.
     case saved(RecordingID)
     /// It was saved and the user deleted the recording. It must not come back.

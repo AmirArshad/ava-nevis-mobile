@@ -245,7 +245,7 @@ final class NeedsAttentionModel {
                 switch try? await services.library.recordingID(forCapture: item.id) {
                 case .saved(let id): .alreadySaved(id)
                 case .deleted: .recordingDeleted
-                case .notSaved, nil: .unexplained
+                case .notSaved, .audioLost, nil: .unexplained
                 }
             }
         }

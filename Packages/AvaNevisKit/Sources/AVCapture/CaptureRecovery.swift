@@ -169,7 +169,7 @@ extension CaptureFolder {
             let mayBeSaved = manifest.state != .recording
             let committed = committedFrames(manifest)
             let corrected = correct(manifest, committed: committed, framesOnDisk: framesOnDisk)
-            let finding: CaptureFinding = if let file = completeEncodedFile(of: manifest, hasRawAudio: corrected.frames > 0) {
+            let finding: CaptureFinding = if let file = completeEncodedFile(of: manifest, hasWholeRawAudio: corrected.frames > 0 && corrected.frames >= manifest.frames) {
                 .recoverable(manifest, encodedFile: file, mayBeSaved: mayBeSaved)
             } else if corrected.frames > 0 {
                 .recoverable(corrected, encodedFile: nil, mayBeSaved: mayBeSaved)
@@ -236,14 +236,15 @@ extension CaptureFolder {
     /// file in the folder itself: a damaged manifest must not name a folder, and a link
     /// is not followed.
     ///
-    /// The raw audio is removed after this file is saved, so while there is any, the bytes must be
-    /// the ones that were written. Without raw audio the file is the only copy, whatever it holds.
-    private func completeEncodedFile(of manifest: CaptureManifest, hasRawAudio: Bool) -> EncodedAudioFile? {
+    /// The raw audio is removed after this file is saved, so while all of it is there, the bytes
+    /// must be the ones that were written. Without it, or with only a part, the file holds the
+    /// most, whatever its bytes are.
+    private func completeEncodedFile(of manifest: CaptureManifest, hasWholeRawAudio: Bool) -> EncodedAudioFile? {
         guard manifest.state == .encoded, let encoded = manifest.encoded, encoded.bytes > 0,
               !["", ".", ".."].contains(encoded.fileName), !encoded.fileName.contains("/"),
               (try? size(ofPlainFile: encoded.fileName)) == encoded.bytes
         else { return nil }
-        if hasRawAudio {
+        if hasWholeRawAudio {
             guard let digest = encoded.sha256, (try? DurableFile.sha256(of: url.appendingPathComponent(encoded.fileName))) == digest else { return nil }
         }
         return EncodedAudioFile(

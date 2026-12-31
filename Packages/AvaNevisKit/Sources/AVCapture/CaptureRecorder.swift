@@ -104,6 +104,8 @@ public actor CaptureRecorder: Recorder {
     private var savedCaptures: [CaptureSessionID: StoppedRecording] = [:]
     /// The library's last answer about these was that it does not have them.
     private var unsavedCaptures: Set<CaptureSessionID> = []
+    /// Those of them that a recording lists all the same, without its whole audio.
+    private var repairs: [CaptureSessionID: RecordingID] = [:]
     /// The library's last answer about these was that the user deleted the recording.
     private var deletedRecordings: Set<CaptureSessionID> = []
     /// Kept captures whose raw audio is being copied out. They are also in `busy`.
@@ -838,8 +840,10 @@ public actor CaptureRecorder: Recorder {
         guard isIdle(folder.id) else { return }
         unsavedCaptures.remove(folder.id)
         deletedRecordings.remove(folder.id)
+        repairs[folder.id] = nil
         switch answer {
-        case .notSaved:
+        case .notSaved, .audioLost:
+            if case .audioLost(let id) = answer { repairs[folder.id] = id }
             unsavedCaptures.insert(folder.id)
             // Saved once, but the library's audio is gone since: this is the only copy.
             // Without the folder, the earlier answer still stands for a late Recover.
@@ -982,7 +986,11 @@ public actor CaptureRecorder: Recorder {
             case .libraryUnavailable: capture.condition = .libraryUnavailable
             }
         }
-        if isUnknown { (capture.condition, capture.deletion) = (.libraryUnavailable, .libraryUnavailable) }
+        if isUnknown {
+            (capture.condition, capture.deletion) = (.libraryUnavailable, .libraryUnavailable)
+        } else {
+            capture.repairs = repairs[folder.id]
+        }
         capture.byteCount = folder.byteCount()
         return Found(capture: capture, manifest: manifest)
     }

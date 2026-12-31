@@ -297,7 +297,7 @@ private extension TestLibrary {
         _ = try await library.commit(capture)
         files.failures.refuse { $0 == "meetings.json" || $0.hasPrefix("recordings/") }
         await #expect(throws: LibraryError.self) { try await library.delete(id) }
-        #expect(try await library.recordingID(forCapture: capture.sessionID) == .notSaved)
+        #expect(try await library.recordingID(forCapture: capture.sessionID) == .audioLost(id))
         await #expect(throws: LibraryError.self) { try await library.commit(capture) }
         files.failures.refuse { _ in false }
         #expect(try await library.commit(capture) == id)

@@ -176,7 +176,7 @@ private extension TestLibrary {
         await #expect(throws: LibraryError.self) { try await library.delete(id) }
         files.failures.refuse { _ in false }
         let capture = try files.capture()
-        if try await library.recordingID(forCapture: capture.sessionID) == .notSaved { _ = try await library.commit(capture) }
+        if try await library.recordingID(forCapture: capture.sessionID) == .audioLost(id) { _ = try await library.commit(capture) }
         let next = files.open()
         #expect(try await next.recordings().map(\.id) == [id])
         #expect(try await next.transcript(for: id) != nil)
