@@ -192,7 +192,7 @@ private struct SummaryStatus: View {
                     .accessibilityValue(SummaryWording.formatLine(model.nextFormat))
                 VStack(alignment: .leading, spacing: AvaTheme.small) {
                     formatAndModel
-                    Text(verbatim: SummaryWording.oftenWrong(model.writer, model.nextFormat) ?? SummaryWording.disclaimer)
+                    Text(verbatim: SummaryWording.caution(model.writer, model.nextFormat))
                 }
                 .font(.subheadline)
                 .foregroundStyle(AvaTheme.secondary)
@@ -537,7 +537,7 @@ private struct SummaryCautions: View {
                 .background(AvaTheme.warningBannerFill, in: .rect(cornerRadius: AvaTheme.contentRadius))
                 .overlay { RoundedRectangle(cornerRadius: AvaTheme.contentRadius).strokeBorder(AvaTheme.warningBannerEdge, lineWidth: 1) }
             }
-            row(.neutral) { Text(verbatim: SummaryWording.oftenWrong(summary.writer, summary.format) ?? SummaryWording.disclaimer) }.noticeShell()
+            row(.neutral) { Text(verbatim: SummaryWording.caution(summary.writer, summary.format)) }.noticeShell()
             if let other = model.offer(under: summary) {
                 SummaryOffer(model: model, offer: other, format: summary.format ?? model.nextFormat) { model.askToMake(with: $0, under: summary) }
             }

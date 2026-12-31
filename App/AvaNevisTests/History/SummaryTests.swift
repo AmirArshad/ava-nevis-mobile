@@ -402,6 +402,12 @@ private actor SummariesDouble: SummaryLibrary, SummaryService {
             #expect(SummaryWording.oftenWrong(nil, format) == nil)
         }
         #expect(SummaryWording.oftenWrong(.apple, nil) == nil)
+        for format in SummaryFormat.allCases {
+            let caution = SummaryWording.caution(.downloaded(gemma), format)
+            #expect(caution.contains("Made by AI") && caution.contains("Details may be wrong"))
+            #expect(caution.contains("doctor") == (format == .appointment))
+            #expect(SummaryWording.caution(.apple, format).contains("doctor") == (format == .appointment))
+        }
         #expect(Set(weak.compactMap { SummaryWording.oftenWrong(.apple, $0) }).count == 4)
         #expect(SummaryWording.oftenWrong(.apple, .lecture) == "Apple Intelligence often gets details wrong in lecture summaries. Check the recording.")
     }

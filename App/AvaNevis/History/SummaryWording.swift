@@ -4,7 +4,13 @@ import Foundation
 /// The words around a summary. None of them come from the summary itself.
 @MainActor
 enum SummaryWording {
-    static var disclaimer: String { String(localized: "Disclaimer: Details may be wrong. Check the recording.") }
+    /// Stands under every summary and before one is made. A summary of an appointment can be
+    /// about health: Apple asks apps to send people to their doctor there.
+    static func caution(_ writer: SummaryWriter?, _ format: SummaryFormat?) -> String {
+        let caution = oftenWrong(writer, format) ?? String(localized: "Disclaimer: Made by AI. Details may be wrong. Check the recording.")
+        guard format == .appointment else { return caution }
+        return caution + " " + String(localized: "For health questions, ask your doctor.")
+    }
 
     /// Where a writer often gets details wrong: Apple's model in four formats. The warning for it, else `nil`.
     static func oftenWrong(_ writer: SummaryWriter?, _ format: SummaryFormat?) -> String? {

@@ -1327,7 +1327,7 @@
     "Discarding recording" : {
 
     },
-    "Disclaimer: Details may be wrong. Check the recording." : {
+    "Disclaimer: Made by AI. Details may be wrong. Check the recording." : {
 
     },
     "Dismiss" : {
@@ -1538,6 +1538,9 @@
 
     },
     "Follow-up questions" : {
+
+    },
+    "For health questions, ask your doctor." : {
 
     },
     "For this file" : {
