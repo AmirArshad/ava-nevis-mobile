@@ -74,7 +74,7 @@ final class HistoryModel {
     }
     /// Where each recording stands in `rows`, so that a search result is found without
     /// going through all of them. Read it only after `rows`, which is what views observe. Made by
-    /// the first search after a change: progress changes a row again and again.
+    /// the first search after a change of the list.
     @ObservationIgnored private var places: [RecordingID: Int]?
     /// Also of recordings that are not listed yet.
     @ObservationIgnored private var jobs: [RecordingID: TranscriptionJobState] = [:]
@@ -241,7 +241,11 @@ final class HistoryModel {
 
     /// Every write to `rows` redraws the list, so an equal row is not written.
     private func set(_ row: HistoryRow, at index: Int) {
-        if rows[index] != row { rows[index] = row }
+        guard rows[index] != row else { return }
+        // The same recording in the same place.
+        let places = places
+        rows[index] = row
+        self.places = places
     }
 
     private func countDeleted() async {
