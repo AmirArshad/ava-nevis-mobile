@@ -71,7 +71,6 @@ import Testing
         #expect(SetupSpeakers.title(nemotron, bytes: 123_700_000, isHere: false) == "Up to 8 speakers · \(ModelSetupPresentation.bytes(123_700_000))")
         #expect(SetupSpeakers.title(community, bytes: nil, isHere: false) == "No speaker limit")
         #expect(SetupSpeakers.title(community, bytes: 21_600_000, isHere: true) == "No speaker limit")
-        #expect(SetupSpeakers.detail(nemotron) == "Nemotron 3 · Best in our tests")
     }
 
     @Test func theMainButtonFollowsTheSelection() {
@@ -85,35 +84,18 @@ import Testing
 }
 
 @Suite @MainActor struct SetupTransfersTests {
-    private let part = ModelSetupState.downloading(receivedBytes: 30, totalBytes: 100, fraction: 0.3)
-    private let failure = ModelSetupState.failed(code: "", message: "")
-
-    @Test func oneDownloadSaysWhatItIsAndHowFar() {
-        let speech = SetupTransfers(speech: part, language: "en-GB", bytes: 100)
-        #expect(speech.line == "Downloading \(LanguageNames.name("en")) · \(QueueWording.percent(0.3))" && speech.fraction == 0.3)
-        #expect(SetupTransfers(speakers: part).line == "Speakers · \(QueueWording.percent(0.3))")
-        let waiting = SetupTransfers(summaries: .waiting(.waitingForWiFi))
-        #expect(waiting.line == "Summaries · Waiting for Wi-Fi" && waiting.fraction == nil, "no part is invented")
-    }
-
-    @Test func severalAreCountedAndAFailureIsSaid() {
-        #expect(SetupTransfers(speech: part, language: "en", speakers: part).line == "2 downloads")
-        let failed = SetupTransfers(speech: failure, language: "en", speakers: part)
-        #expect(failed.line == "2 downloads · Needs attention" && failed.fraction == nil)
-    }
-
-    /// Nothing that was never agreed to, or that is done, has a row.
-    @Test func onlyWhatIsOnItsWayHasARow() {
-        for state in [ModelSetupState.notInstalled, .ready, .preparing, .updateRequired, .removing] {
-            #expect(SetupTransfers(speech: state, language: "en", speakers: state, summaries: state).line == nil)
-        }
-        #expect(SetupTransfers().line == nil)
-    }
-
-    @Test func aPageDoesNotRepeatItsOwnDownload() {
-        let both = SetupTransfers(speakers: part, summaries: failure)
-        #expect(both.besides(.speakers).line == "Summaries · Download failed")
-        #expect(both.besides(.speech) == both && both.besides(nil) == both)
+    @Test func aPageShowsTheDownloadsOfTheOthers() {
+        let script = SettingsScript { $0.systemLanguages = ScriptedSpeech.languages }
+        #expect(SetupTransfers.items(script.preferences, on: .tryOut).isEmpty)
+        script.preferences.languages.add("en-GB")
+        script.preferences.wantedSpeakerModel = ModelCatalogue.speakersNemotron
+        script.preferences.wantedSummaryModel = ModelCatalogue.summaryBonsai
+        let speech = TransferItem.speech(.parakeet, language: "en-GB")
+        let speakers = [TransferItem.model(ModelCatalogue.speakers), .model(ModelCatalogue.speakersNemotron)]
+        let summaries = TransferItem.model(ModelCatalogue.summaryBonsai)
+        #expect(SetupTransfers.items(script.preferences, on: .speakers) == [speech, summaries])
+        #expect(SetupTransfers.items(script.preferences, on: .tryOut) == [speech] + speakers + [summaries])
+        #expect(SetupTransfers.items(script.preferences, on: .summaries) == [speech] + speakers)
     }
 }
 

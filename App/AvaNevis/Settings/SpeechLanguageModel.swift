@@ -104,7 +104,7 @@ final class SpeechLanguageModel {
         guard !Task.isCancelled else { return }
         if var found {
             // The system's sentence repeats what the card says about the size.
-            found.purpose = String(localized: "Transcribes \(LanguageNames.name(language)) on this \(deviceName).")
+            found.purpose = ConsentWords.purpose(languages: [language], device: deviceName)
             descriptor = found
         }
         hasLoaded = true

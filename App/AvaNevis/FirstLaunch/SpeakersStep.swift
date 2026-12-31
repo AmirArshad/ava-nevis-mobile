@@ -4,21 +4,9 @@ import SwiftUI
 
 /// The page about finding speakers. Pure.
 enum SetupSpeakers {
-    /// The better one first.
-    static let models = [ModelCatalogue.speakersNemotron, ModelCatalogue.speakers]
-
-    /// - Parameter bytes: what is still to be downloaded for it. Not said once it is here.
-    static func title(_ model: ModelID, bytes: Int64?, isHere: Bool) -> String {
-        let what = model == ModelCatalogue.speakersNemotron
-            ? String(localized: "Up to 8 speakers") : String(localized: "No speaker limit")
-        guard !isHere, let bytes else { return what }
-        return QueueWording.joined([what, ModelSetupPresentation.bytes(bytes)])
-    }
-
-    static func detail(_ model: ModelID) -> String {
-        let reason = model == ModelCatalogue.speakersNemotron
-            ? String(localized: "Best in our tests") : String(localized: "Smaller download")
-        return QueueWording.joined([SpeakerModels.name(model), reason])
+    /// The size is what is still to come, and is not said once it is here.
+    @MainActor static func title(_ model: ModelID, bytes: Int64?, isHere: Bool) -> String {
+        SpeakerModels.lead(model, bytes: isHere ? nil : bytes)
     }
 
     enum Next: Equatable {
@@ -42,7 +30,7 @@ struct SpeakersStep: View {
     @Environment(SettingsDependencies.self) private var dependencies
 
     var body: some View {
-        SpeakersPage(rows: SetupSpeakers.models.map {
+        SpeakersPage(rows: SpeakerModels.offered.map {
             ModelSetupModel(model: $0, services: services, dependencies: dependencies, preferences: preferences)
         })
     }
@@ -64,15 +52,18 @@ private struct SpeakersPage: View {
     var body: some View {
         let state = rows.first { $0.model == selected }?.state
         SetupFrame(.speakers, title: String(localized: "Find speakers"), isOptional: true, action: action(state)) {
-            Text("Label each speaker in new transcripts on this \(SettingsDependencies.deviceName).").foregroundStyle(AvaTheme.secondary)
-            SetupTransferRow(besides: .speakers)
+            // Closer than sections, because the row is often not there.
+            VStack(alignment: .leading, spacing: AvaTheme.gap) {
+                Text("Label each speaker in new transcripts on this \(SettingsDependencies.deviceName).").foregroundStyle(AvaTheme.secondary)
+                if flow != nil { TransferRow(SetupTransfers.items(preferences, on: .speakers)) }
+            }
             SetupCard {
                 ForEach(rows, id: \.model) { row in
                     if row.model != rows.first?.model { Hairline() }
                     let isHere = row.state?.isUsable == true
                     SetupChoice(
                         title: SetupSpeakers.title(row.model, bytes: row.facts?.downloadBytes, isHere: isHere),
-                        detail: SetupSpeakers.detail(row.model), isSelected: row.model == selected
+                        detail: SpeakerModels.second(row.model), isSelected: row.model == selected
                     ) { picked = row.model } mark: {
                         if isHere {
                             if row.isChosen { MarkLine.inUse } else {

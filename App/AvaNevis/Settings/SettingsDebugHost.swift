@@ -29,9 +29,13 @@ struct SettingsDebugHost: View {
         case speakersunchosen
         /// The chooser of the summary model: nothing set up, one ready and chosen, too little memory.
         case summarymodels, summarymodelsready, summarymodelslow
+        /// The system's model turned off, and getting ready.
+        case summaryappleoff, summaryapplepreparing
         /// The setup of one summary model: to agree to, downloading, chosen.
         case summaryconsent, summarydownload, summarychosen
         case speech, speechlanguage, speechprogress, speechready
+        /// The compact row of downloads: one running, one waiting, one failed, several, the system's.
+        case transferrow, transferwaiting, transferfailed, transfers, transferspeech
         case lock, lockrecording
         /// Unlocks once, with a sheet open. Leave for 15 seconds and return.
         case lockreturn
@@ -88,6 +92,8 @@ struct SettingsDebugHost: View {
         case .nemotron, .nemotronmore: NavigationStack { ModelChoicePage(model: ModelCatalogue.speakersNemotron) }
         case .summarymodels, .summarymodelsready: NavigationStack { SummaryModelScreen(fit: .fits) }
         case .summarymodelslow: NavigationStack { SummaryModelScreen(fit: .tooLittleMemory) }
+        case .summaryappleoff: NavigationStack { SummaryModelScreen(fit: .fits, readApple: { .turnedOff }) }
+        case .summaryapplepreparing: NavigationStack { SummaryModelScreen(fit: .fits, readApple: { .notReady }) }
         case .summaryconsent, .summarydownload, .summarychosen: NavigationStack { ModelChoicePage(model: ModelCatalogue.summaryGemma) }
         case .lock, .lockrecording: SettingsScreen().appLock()
         case .lockreturn:
@@ -138,7 +144,8 @@ struct SettingsDebugHost: View {
             }
         case .languageskept:
             return SettingsScript(models: ScriptedModelStore(.ready)) { $0.keep(engine: .parakeetV3, language: "fa") }
-        case .consent, .speakers, .nemotron, .summarymodels, .summarymodelslow, .summaryconsent: return SettingsScript()
+        case .consent, .speakers, .nemotron, .summarymodels, .summarymodelslow, .summaryconsent,
+             .summaryappleoff, .summaryapplepreparing: return SettingsScript()
         case .speakersunchosen:
             return SettingsScript(models: ScriptedModelStore(separate: [ModelCatalogue.speakers: .ready]))
         case .nemotronmore: return SettingsScript(models: ScriptedModelStore(separate: [ModelCatalogue.speakers: .ready]))
@@ -173,6 +180,23 @@ struct SettingsDebugHost: View {
         case .update: return SettingsScript(models: ScriptedModelStore(.updateRequired))
         case .updatepartial: return SettingsScript(models: ScriptedModelStore(.updateRequired, staged: received))
         case .speech, .speechlanguage: return SettingsScript()
+        case .transferrow:
+            return SettingsScript(models: ScriptedModelStore(
+                .downloading(receivedBytes: received, totalBytes: total, fraction: Double(received) / Double(total))
+            ))
+        case .transferwaiting: return SettingsScript(models: ScriptedModelStore(.waiting(.waitingForWiFi)))
+        case .transferfailed:
+            return SettingsScript(models: ScriptedModelStore(
+                .failed(code: "MODEL_DOWNLOAD_FAILED", message: "The download stopped: the source could not be reached."),
+                staged: received
+            ))
+        case .transfers:
+            return SettingsScript(models: ScriptedModelStore(separate: [
+                ModelCatalogue.parakeetV3: .downloading(receivedBytes: received, totalBytes: total, fraction: 0.3),
+                ModelCatalogue.speakers: .waiting(.waitingForWiFi),
+            ]))
+        case .transferspeech:
+            return SettingsScript(speech: ScriptedSpeech(.downloading(receivedBytes: 0, totalBytes: nil, fraction: 0.42)))
         case .speechprogress:
             return SettingsScript(speech: ScriptedSpeech(.downloading(receivedBytes: 0, totalBytes: nil, fraction: 0.42)))
         case .speechready: return SettingsScript(speech: ScriptedSpeech(.ready))

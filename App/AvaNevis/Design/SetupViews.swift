@@ -1,4 +1,5 @@
 import AVCore
+import Network
 import SwiftUI
 
 struct EmptyState: View {
@@ -44,64 +45,168 @@ struct InfoCard<Actions: View>: View {
     }
 }
 
-/// `facts` holds whatever else must be read before the button, and stands above it.
+/// The free space a download asks for and what is there.
+struct ConsentSpace: Hashable {
+    var needed: Int64?
+    var free: Int64?
+}
+
+/// What is read before a download, in one order: what it is for, its size, the room it
+/// needs, what stays here, the technical facts behind a closed row, mobile data and the
+/// button. `facts` holds warnings and limits, which are never behind that row.
 struct ConsentCard<Facts: View>: View {
     let model: ModelDescriptor
+    /// What it is for. `nil`: the model's name, where an engine is chosen.
+    var heading: String?
     var buttonTitle = String(localized: "Download")
     var isEnabled = true
     /// What the last attempt came to, when it has no card of its own.
     var status: ModelSetupState?
+    var space: ConsentSpace?
+    var mobileData: Binding<Bool>?
+    /// Stands in place of the button.
+    var block: DownloadBlock?
+    var checkAgain: () -> Void = {}
     let download: () -> Void
     @ViewBuilder let facts: () -> Facts
 
     var body: some View {
-        InfoCard(title: model.name, purpose: model.purpose) {
+        InfoCard(title: heading ?? model.name, purpose: model.purpose) {
             if let status { ProgressRow(state: status) }
-            if let bytes = model.downloadSize {
-                Text("Download size: \(bytes, format: .byteCount(style: .file))").font(.headline)
-            } else if model.kind == .systemAsset {
-                Text("Apple doesn’t report the download size. Once installed, the system updates this pack automatically.")
-            } else {
-                StatusLine(text: "Download unavailable until the size is known.", tone: .warning)
+            VStack(alignment: .leading, spacing: AvaTheme.gap) {
+                if let bytes = model.downloadSize {
+                    FactRow("Download size", ModelSetupPresentation.bytes(bytes)).font(.headline)
+                } else if model.kind != .systemAsset {
+                    StatusLine(text: String(localized: "Download unavailable until the size is known."), tone: .warning)
+                }
+                if let space {
+                    if let needed = space.needed { FactRow("Free space needed", ModelSetupPresentation.bytes(needed)) }
+                    FactRow(
+                        "Free space available",
+                        space.free.map(ModelSetupPresentation.bytes) ?? String(localized: "Not reported by the system")
+                    )
+                }
+                Text("Stays on this \(SettingsDependencies.deviceName) and is used only here.")
+                    .foregroundStyle(AvaTheme.secondary)
             }
-            // Below the size: two long addresses would push it off the first screen.
-            if let source = model.source {
-                SourceLine(source: source)
-            }
+            .font(.subheadline.monospacedDigit())
             facts()
-            if model.downloadSize != nil || model.kind == .systemAsset {
+            DownloadDetails(model: model)
+            if let mobileData { MobileDataChoice(isOn: mobileData, bytes: model.downloadSize) }
+            if model.kind == .systemAsset {
+                Text("Apple doesn’t report the download size.")
+            }
+            if let block {
+                StatusLine(text: block.reason, tone: .warning)
+                if let hint = block.hint { Text(hint).foregroundStyle(AvaTheme.secondary) }
+                if block.canCheckAgain {
+                    Button("Check again", action: checkAgain).contentButton(.secondary, maxWidth: .infinity)
+                }
+            } else if model.downloadSize != nil || model.kind == .systemAsset {
                 Button(action: download) {
                     Label(buttonTitle, systemImage: "arrow.down.circle")
                 }
                 .contentButton(.primary, maxWidth: .infinity)
                 .disabled(!isEnabled)
-                .accessibilityLabel("\(buttonTitle), \(model.name)")
+                .accessibilityLabel("\(buttonTitle), \(heading ?? model.name)")
                 .accessibilityHint(model.purpose)
             }
         }
     }
 }
 
-/// Where a download comes from, always whole. An address says by itself what it is; a
-/// name needs the word before it, and VoiceOver says it for both.
-private struct SourceLine: View {
-    let source: String
-
-    var body: some View {
-        (source.contains("/") ? Text(verbatim: source) : spoken)
-            .font(.footnote)
-            .foregroundStyle(AvaTheme.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityLabel(spoken)
-    }
-
-    private var spoken: Text { Text("From \(source)") }
-}
-
 extension ConsentCard where Facts == EmptyView {
     init(model: ModelDescriptor, download: @escaping () -> Void) {
         self.init(model: model, download: download) { EmptyView() }
     }
+}
+
+/// A label and its value on one line where both fit, and below each other otherwise.
+struct FactRow: View {
+    private let label: LocalizedStringKey
+    private let value: String
+
+    init(_ label: LocalizedStringKey, _ value: String) {
+        self.label = label
+        self.value = value
+    }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack { Text(label); Spacer(); Text(value).foregroundStyle(AvaTheme.ink) }
+            VStack(alignment: .leading, spacing: 0) { Text(label); Text(value).foregroundStyle(AvaTheme.ink) }
+        }
+        .foregroundStyle(AvaTheme.secondary)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The technical facts, closed until asked for: the model, every place it comes from and
+/// what pins it.
+private struct DownloadDetails: View {
+    let model: ModelDescriptor
+
+    var body: some View {
+        DisclosureGroup("Download details") {
+            VStack(alignment: .leading, spacing: AvaTheme.gap) {
+                Text(verbatim: model.name).foregroundStyle(AvaTheme.ink)
+                // Always whole: an address is never cut off.
+                if let source = model.source {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("From")
+                        Text(verbatim: source).foregroundStyle(AvaTheme.ink)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+                if let revision = model.revision { FactRow("Revision", revision) }
+                if let license = model.license { FactRow("Licence", license) }
+                if let bytes = model.downloadSize { FactRow("Exact size", ModelSetupPresentation.exactBytes(bytes)) }
+            }
+            .font(.footnote.monospacedDigit())
+            .foregroundStyle(AvaTheme.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, AvaTheme.gap)
+        }
+        .tint(AvaTheme.accent)
+        .frame(minHeight: AvaTheme.target)
+    }
+}
+
+/// The actual setting, and what it means for this download. Switching it starts nothing.
+struct MobileDataChoice: View {
+    @Binding var isOn: Bool
+    var bytes: Int64?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AvaTheme.small) {
+            Toggle("Use mobile data", isOn: $isOn).tint(AvaTheme.deep)
+            Text(ConsentWords.mobileData(allowed: isOn, bytes: bytes))
+                .font(.footnote).foregroundStyle(AvaTheme.secondary)
+        }
+    }
+}
+
+/// Whether the connection is one a download does not use unless allowed: mobile data, a
+/// hotspot or Low Data Mode. It only looks, and opens no connection.
+struct MeteredReader<Content: View>: View {
+    @ViewBuilder let content: (Bool) -> Content
+    @Environment(\.assumedMeteredConnection) private var assumed
+    @State private var isMetered = false
+
+    var body: some View {
+        content(assumed ?? isMetered)
+            .task {
+                for await path in NWPathMonitor() {
+                    isMetered = path.isExpensive || path.isConstrained || path.usesInterfaceType(.cellular)
+                }
+            }
+    }
+}
+
+extension EnvironmentValues {
+    /// For previews. `nil`: what the system says.
+    @Entry var assumedMeteredConnection: Bool?
 }
 
 struct ProgressRow: View {

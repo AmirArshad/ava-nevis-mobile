@@ -76,6 +76,7 @@ struct LanguagePage: View {
                 SpeechAssetScreen(
                     asset: choice.asset, languages: [language],
                     note: String(localized: "\(name) will use \(LanguageNames.engine(choice.engine)) once it’s downloaded."),
+                    showsModelName: true,
                     onAgree: { agreed(to: choice) }
                 )
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { setUp = nil } } }
@@ -122,8 +123,7 @@ struct LanguagePage: View {
                 DownloadSetup(
                     model: ModelSetupModel(model: model, services: services, dependencies: dependencies, preferences: preferences),
                     title: current.asset == .parakeet ? nil : LanguageNames.asset(current.asset, languages: [language]),
-                    summary: current.asset == .parakeet ? nil : String(localized: "Transcribes \(name) on this \(device)."),
-                    onAgree: onAgree
+                    languages: [language], onAgree: onAgree
                 )
                 .id(current.asset)
             }
@@ -148,7 +148,8 @@ struct LanguagePage: View {
                         }
                         .contentButton(.secondary, maxWidth: .infinity)
                     } else {
-                        Button("Download and use for \(name)") { setUp = choice }.contentButton(.secondary, maxWidth: .infinity)
+                        Button(LanguageRows.downloadButton(name, bytes: assets.bytes(of: choice.asset))) { setUp = choice }
+                            .contentButton(.secondary, maxWidth: .infinity)
                     }
                 }
             }

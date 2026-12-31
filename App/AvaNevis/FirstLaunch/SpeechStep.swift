@@ -40,18 +40,10 @@ struct SetupSpeech: Equatable {
         return .download(asset, isArriving: state.isArriving)
     }
 
-    var title: String {
-        name.map { String(localized: "\($0) transcription") } ?? String(localized: "Transcription")
-    }
+    var title: String { ConsentWords.heading(languages: language.map { [$0] } ?? []) }
 
     var readyLine: String {
         name.map { String(localized: "\($0) is ready") } ?? String(localized: "Transcription is ready")
-    }
-
-    /// For the consent.
-    func purpose(device: String) -> String {
-        name.map { String(localized: "Turns \($0) speech into text on this \(device).") }
-            ?? String(localized: "Turns speech into text on this \(device).")
     }
 
     /// Without its country, as in the status line of a recording.
@@ -146,7 +138,7 @@ struct SpeechStep: View {
         } else if let model = AssetStates.model(of: asset) {
             DownloadSetup(
                 model: ModelSetupModel(model: model, services: services, dependencies: dependencies, preferences: preferences),
-                title: speech.title, summary: speech.purpose(device: device), onAgree: agreed
+                languages: speech.language.map { [$0] } ?? [], onAgree: agreed
             )
         }
     }
@@ -165,7 +157,7 @@ struct SpeechStep: View {
             if state?.isUsable == true {
                 Button("Use for \(name)") { use(choice, isAgreed: false) }.contentButton(.secondary, maxWidth: .infinity)
             } else {
-                Button("Download and use for \(name)") { alternative = choice }
+                Button(LanguageRows.downloadButton(name, bytes: assets.bytes(of: choice.asset))) { alternative = choice }
                     .contentButton(.secondary, maxWidth: .infinity)
                     .disabled(state == nil)
             }

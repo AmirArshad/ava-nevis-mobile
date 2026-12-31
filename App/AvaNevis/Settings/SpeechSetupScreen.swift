@@ -18,7 +18,7 @@ struct SpeechSetupScreen: View {
                 onAgree()
             }
         }
-        .navigationTitle("Apple Speech")
+        .navigationTitle("Transcription")
         .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -51,10 +51,10 @@ struct SpeechSetup: View {
                     if let action {
                         // After a failure the same card says what happened, instead of two that name the pack.
                         ConsentCard(
-                            model: descriptor, buttonTitle: action.title, status: presentation.row,
+                            model: descriptor, heading: heading, buttonTitle: action.title, status: presentation.row,
                             download: { onAgree(); run(action) }
                         ) {
-                            Text("The pack stays on this \(model.deviceName).")
+                            Text("The system updates this language pack automatically.")
                                 .font(.footnote).foregroundStyle(AvaTheme.secondary)
                         }
                     }
@@ -89,6 +89,8 @@ struct SpeechSetup: View {
         }
     }
 
+    private var heading: String { ConsentWords.heading(languages: [language]) }
+
     @ViewBuilder private var notice: some View {
         if let notice = model.notice { StatusLine(text: notice) }
     }
@@ -96,7 +98,7 @@ struct SpeechSetup: View {
     private func stateCard(
         _ presentation: SpeechLanguagePresentation, row: ModelSetupState, descriptor: ModelDescriptor
     ) -> some View {
-        InfoCard(title: descriptor.name, purpose: descriptor.purpose) {
+        InfoCard(title: model.state == .ready ? String(localized: "Apple Speech · On device") : heading, purpose: descriptor.purpose) {
             ProgressRow(state: row)
             ForEach(presentation.notes, id: \.self) {
                 Text($0).font(.footnote).foregroundStyle(AvaTheme.secondary)

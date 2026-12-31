@@ -25,6 +25,64 @@ enum DownloadGate: Hashable {
     }
 }
 
+/// What stands in place of the button when a download cannot start.
+struct DownloadBlock: Hashable {
+    var reason: String
+    var hint: String?
+    var canCheckAgain = false
+
+    init?(_ gate: DownloadGate) {
+        switch gate {
+        case .allowed:
+            return nil
+        case .factsMissing:
+            reason = String(localized: "Download details are missing, so it can’t start.")
+        case .notEnoughStorage(let needed, let free):
+            reason = String(localized: "\(ModelSetupPresentation.bytes(needed)) needed · \(ModelSetupPresentation.bytes(free)) available")
+            hint = String(localized: "Free some space and try again.")
+            canCheckAgain = true
+        }
+    }
+}
+
+/// The plain words of a consent card. Pure.
+enum ConsentWords {
+    /// `English transcription`. `nil` for none, and for so many that they say nothing.
+    private static func spoken(_ languages: [String]) -> String? {
+        var names: [String] = []
+        for code in languages {
+            let name = LanguageNames.name(LanguageNames.base(code))
+            if !names.contains(name) { names.append(name) }
+        }
+        return names.isEmpty || names.count > 3 ? nil : names.formatted(.list(type: .and))
+    }
+
+    static func heading(languages: [String]) -> String {
+        spoken(languages).map { String(localized: "\($0) transcription") } ?? String(localized: "Transcription")
+    }
+
+    static func purpose(languages: [String], device: String) -> String {
+        spoken(languages).map { String(localized: "Turns \($0) speech into text on this \(device).") }
+            ?? String(localized: "Turns speech into text on this \(device).")
+    }
+
+    /// The button says the size, and says when nothing will move until there is Wi-Fi.
+    /// - Parameter title: what the button says without them.
+    static func button(_ title: String, bytes: Int64?, waitsForWiFi: Bool) -> String {
+        guard let bytes else { return title }
+        let size = ModelSetupPresentation.bytes(bytes)
+        if waitsForWiFi { return String(localized: "Wait for Wi-Fi · \(size)") }
+        if title == ModelSetupPresentation.Action.download.title { return String(localized: "Download \(size)") }
+        return String(localized: "\(title) · \(size)")
+    }
+
+    static func mobileData(allowed: Bool, bytes: Int64?) -> String {
+        guard allowed else { return String(localized: "Waits for Wi-Fi.") }
+        guard let bytes else { return String(localized: "Uses mobile data.") }
+        return String(localized: "Up to \(ModelSetupPresentation.bytes(bytes)) of mobile data.")
+    }
+}
+
 /// What the setup screen shows and offers for one state. Pure, so every state
 /// is covered by a test.
 struct ModelSetupPresentation: Hashable {
@@ -106,6 +164,7 @@ struct ModelSetupPresentation: Hashable {
             notes = [
                 Self.staged(details, deviceName: deviceName),
                 String(localized: "Continues only when you tap \(continueTitle)."),
+                String(localized: "Downloaded files so far are kept."),
             ]
             actions = [.continueDownload, .deletePartial]
             showsMobileData = true
@@ -316,21 +375,41 @@ final class ModelSetupModel {
     /// The words of the button that starts a download.
     func title(of action: ModelSetupPresentation.Action) -> String {
         guard alsoChooses(action), let title = ModelSetupPresentation.titleWithChoice(action) else { return action.title }
-        if action == .download, dependency != nil, dependencyState?.isUsable != true, ownState?.isUsable != true {
-            return String(localized: "Download both and use Nemotron 3")
-        }
         return title
     }
 
-    /// Below the name of a speaker model in the chooser.
-    var speakerDetail: String {
-        guard model == ModelCatalogue.speakersNemotron else {
-            return ModelChoices.line(facts?.downloadBytes, SpeakerModels.reason(model))
-        }
-        return SpeakerModels.nemotronDetail(
-            facts?.downloadBytes, isInstalled: ownState?.isUsable == true, hasOther: dependencyState?.isUsable == true
+    /// The words on the consent card's button.
+    /// - Parameter isMetered: on mobile data, a hotspot or in Low Data Mode.
+    func button(for action: ModelSetupPresentation.Action, isMetered: Bool) -> String {
+        ConsentWords.button(
+            title(of: action), bytes: facts?.downloadBytes,
+            waitsForWiFi: isMetered && !preferences.allowCellularModelDownloads
         )
     }
+
+    /// The chosen languages this download is for.
+    var chosenLanguages: [String] {
+        guard !findsSpeakers, !writesSummaries else { return [] }
+        let asset: SpeechAsset = model == ModelCatalogue.parakeetV3 ? .parakeet : .tinyASR(model)
+        return preferences.languages.downloads(preferences.table).first { $0.asset == asset }?.languages ?? []
+    }
+
+    /// What the download is for, which heads its card. The model's name is in the details.
+    /// - Parameter languages: empty for the chosen ones.
+    func heading(languages: [String] = []) -> String {
+        if findsSpeakers { return String(localized: "Find speakers") }
+        if writesSummaries { return String(localized: "Summaries") }
+        return ConsentWords.heading(languages: languages.isEmpty ? chosenLanguages : languages)
+    }
+
+    func purpose(languages: [String] = []) -> String {
+        if findsSpeakers { return String(localized: "Labels each speaker in new transcripts on this \(deviceName).") }
+        if writesSummaries { return String(localized: "Makes summaries on this \(deviceName).") }
+        return ConsentWords.purpose(languages: languages.isEmpty ? chosenLanguages : languages, device: deviceName)
+    }
+
+    /// What leads this speaker model's row. The size is what a tap would still download.
+    var speakerLead: String { SpeakerModels.lead(model, bytes: facts?.downloadBytes) }
 
     var gate: DownloadGate { DownloadGate(facts: facts, details: details, freeBytes: freeBytes) }
 
@@ -480,11 +559,13 @@ final class ModelSetupModel {
         guard var own, let other, let first = other.downloadBytes, let second = own.downloadBytes else { return nil }
         let one = SpeakerModels.name(ModelCatalogue.speakers)
         if ownIsThere {
+            own.name = one
             own.downloadBytes = first
             own.purpose = String(localized: "Needs \(one). Downloads \(one) (\(ModelSetupPresentation.bytes(first))).")
             (own.source, own.revision, own.license, own.attribution) = (other.source, other.revision, other.license, other.attribution)
             return own
         }
+        own.name = String(localized: "\(SpeakerModels.name(ModelCatalogue.speakersNemotron)) and \(one)")
         own.downloadBytes = first + second
         own.purpose += "\n" + String(localized: "Downloads \(one) (\(ModelSetupPresentation.bytes(first))) and Nemotron 3 (\(ModelSetupPresentation.bytes(second))).")
         own.source = own.source + "\n" + other.source

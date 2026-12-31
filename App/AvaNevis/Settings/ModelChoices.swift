@@ -18,12 +18,21 @@ enum SummaryModels {
 
     static func size(_ id: ModelID) -> Int64? { catalogue?[id]?.totalSizeBytes }
 
-    /// Its size, and why one would take it.
-    static func detail(_ writer: SummaryWriter) -> String {
+    /// What leads the row of a downloaded model: why one would take it, and its size. The
+    /// name stands below. The system's model has only its name, and this says what it costs.
+    static func lead(_ writer: SummaryWriter) -> String {
         guard let id = writer.downloadedModel else { return String(localized: "No download needed") }
         let reason = id == ModelCatalogue.summaryGemma
-            ? String(localized: "Better for Persian") : String(localized: "Smaller than Gemma")
-        return ModelChoices.line(size(id), reason)
+            ? String(localized: "Better for Persian") : String(localized: "Smaller download")
+        return ModelChoices.line(reason, size(id))
+    }
+
+    /// The downloads, the one that fits the language first.
+    static func ordered(for language: String?) -> [ModelID] {
+        let persian = language.map(LanguageNames.base) == "fa"
+        return persian
+            ? [ModelCatalogue.summaryGemma, ModelCatalogue.summaryBonsai]
+            : [ModelCatalogue.summaryBonsai, ModelCatalogue.summaryGemma]
     }
 
     /// Why no downloaded model is offered here. `nil` when they are.
@@ -62,24 +71,21 @@ enum SpeakerModels {
         id == ModelCatalogue.speakersNemotron ? "Nemotron 3" : "Community-1"
     }
 
-    /// Why one would take it.
-    static func reason(_ id: ModelID) -> String {
-        id == ModelCatalogue.speakersNemotron
-            ? String(localized: "Best in our tests, up to 8 speakers")
-            : String(localized: "Small, no speaker limit")
+    /// In the order a chooser offers them.
+    static let offered = [ModelCatalogue.speakersNemotron, ModelCatalogue.speakers]
+
+    /// What leads the row: what one can count on, and the size of what is still to come.
+    static func lead(_ id: ModelID, bytes: Int64?) -> String {
+        let limit = id == ModelCatalogue.speakersNemotron
+            ? String(localized: "Up to 8 speakers") : String(localized: "No speaker limit")
+        return ModelChoices.line(limit, bytes)
     }
 
-    /// The size says what it includes: both models, what is still missing, or itself.
-    static func nemotronDetail(_ bytes: Int64?, isInstalled: Bool, hasOther: Bool) -> String {
-        let reason = reason(ModelCatalogue.speakersNemotron)
-        guard let bytes else { return reason }
-        let size = ModelSetupPresentation.bytes(bytes)
-        let what = switch (isInstalled, hasOther) {
-        case (true, true): size
-        case (false, false): String(localized: "\(size) including Community-1")
-        case (false, true), (true, false): String(localized: "\(size) more")
-        }
-        return what + " · " + reason
+    /// Below it: the model's name, and why one would take it.
+    static func second(_ id: ModelID) -> String {
+        let reason = id == ModelCatalogue.speakersNemotron
+            ? String(localized: "Best in our tests") : String(localized: "Smaller download")
+        return name(id) + " · " + reason
     }
 
     /// What must be downloaded before this one works, and in which order.
@@ -154,6 +160,28 @@ struct ModelRemoval: Hashable {
     }
 }
 
+/// What stands where the system's summary model cannot be chosen. There is no way from
+/// the app to its switch, so the way is written out.
+struct AppleModelNotice: Hashable {
+    var reason: String
+    var directions: String?
+    var canCheckAgain = false
+
+    @MainActor init?(_ problem: SummaryAvailability) {
+        switch problem {
+        case .turnedOff:
+            reason = String(localized: "Apple Intelligence is off.")
+            directions = String(localized: "In the Settings app, open Apple Intelligence & Siri and turn on Apple Intelligence.")
+        case .notReady:
+            reason = String(localized: "Apple Intelligence is getting ready.")
+            canCheckAgain = true
+        default:
+            guard let words = SummaryWording.unavailable(problem) else { return nil }
+            reason = words
+        }
+    }
+}
+
 /// What a row of a chooser says on its right.
 enum ChoiceStatus: Hashable {
     case chosen
@@ -182,10 +210,10 @@ enum ChoiceStatus: Hashable {
 }
 
 enum ModelChoices {
-    /// The line below a name.
-    static func line(_ bytes: Int64?, _ reason: String) -> String {
+    /// A purpose and its size on one line.
+    static func line(_ reason: String, _ bytes: Int64?) -> String {
         guard let bytes else { return reason }
-        return ModelSetupPresentation.bytes(bytes) + " · " + reason
+        return reason + " · " + ModelSetupPresentation.bytes(bytes)
     }
 
     /// What the model's own page says besides, for the models that find speakers or write

@@ -336,33 +336,55 @@ private let nemotron = ModelCatalogue.speakersNemotron
         #expect(!ModelSetupState.ready.needsWidth && !ModelSetupState.updateRequired.needsWidth)
     }
 
-    @Test func nemotronsRowSaysWhatItsSizeIncludes() async throws {
+    /// The size leads with the purpose, and only what is still to come is counted.
+    @Test func aSpeakerRowSaysTheLimitAndWhatIsStillToDownload() async throws {
         let catalogue = try ModelCatalogue.bundled()
         let own = try #require(catalogue[nemotron]).totalSizeBytes
         let other = try #require(catalogue[community]).totalSizeBytes
-        let why = " · Best in our tests, up to 8 speakers"
         let setup = await model(nemotron)
-        #expect(setup.speakerDetail == ModelSetupPresentation.bytes(own + other) + " including Community-1" + why)
+        #expect(setup.speakerLead == "Up to 8 speakers · " + ModelSetupPresentation.bytes(own + other))
         await store.set(.ready, of: community)
         await setup.load()
-        #expect(setup.speakerDetail == ModelSetupPresentation.bytes(own) + " more" + why)
-        await store.set(.ready, of: nemotron)
-        await setup.load()
-        #expect(setup.speakerDetail == ModelSetupPresentation.bytes(own) + why)
+        #expect(setup.speakerLead == "Up to 8 speakers · " + ModelSetupPresentation.bytes(own))
+        #expect(SpeakerModels.second(nemotron) == "Nemotron 3 · Best in our tests")
+        #expect(SpeakerModels.second(community) == "Community-1 · Smaller download")
+        #expect(SpeakerModels.offered == [nemotron, community])
     }
 
-    @Test func everyRowGivesItsSizeAndAReason() async throws {
+    @Test func everyRowLeadsWithPurposeAndSizeFromTheCatalogue() async throws {
         let catalogue = try ModelCatalogue.bundled()
         func size(_ id: ModelID) throws -> String { ModelSetupPresentation.bytes(try #require(catalogue[id]).totalSizeBytes) }
         #expect(SpeakerModels.name(nemotron) == "Nemotron 3")
         let setup = await model(community)
-        #expect(setup.speakerDetail == (try size(community)) + " · Small, no speaker limit")
-        #expect(SummaryModels.detail(.apple) == "No download needed")
-        #expect(SummaryModels.detail(.downloaded(bonsai)) == (try size(bonsai)) + " · Smaller than Gemma")
-        #expect(SummaryModels.detail(.downloaded(gemma)) == (try size(gemma)) + " · Better for Persian")
+        #expect(setup.speakerLead == "No speaker limit · " + (try size(community)))
+        #expect(SummaryModels.lead(.apple) == "No download needed")
+        #expect(SummaryModels.lead(.downloaded(bonsai)) == "Smaller download · " + (try size(bonsai)))
+        #expect(SummaryModels.lead(.downloaded(gemma)) == "Better for Persian · " + (try size(gemma)))
         // The model's page says more.
         for id in [community, nemotron, bonsai, gemma] { #expect(ModelChoices.about(id) != nil) }
         #expect(ModelChoices.about(ModelCatalogue.parakeetV3) == nil)
+    }
+
+    @Test func theDownloadThatFitsTheLanguageComesFirst() {
+        #expect(SummaryModels.ordered(for: "fa") == [gemma, bonsai])
+        #expect(SummaryModels.ordered(for: "en-GB") == [bonsai, gemma])
+        #expect(SummaryModels.ordered(for: nil) == [bonsai, gemma])
+        #expect(Set(SummaryModels.ordered(for: "fa")) == Set(ModelCatalogue.summaryModels))
+    }
+
+    /// No button leads to the system's switch, so the way is written.
+    @Test func anUnavailableSystemModelSaysWhatToDo() {
+        let off = AppleModelNotice(.turnedOff)
+        #expect(off?.reason == "Apple Intelligence is off.")
+        #expect(off?.directions == "In the Settings app, open Apple Intelligence & Siri and turn on Apple Intelligence.")
+        #expect(off?.canCheckAgain == false)
+        let preparing = AppleModelNotice(.notReady)
+        #expect(preparing?.reason == "Apple Intelligence is getting ready.")
+        #expect(preparing?.canCheckAgain == true)
+        let never = AppleModelNotice(.deviceNotEligible)
+        #expect(never?.reason == SummaryWording.unavailable(.deviceNotEligible))
+        #expect(never?.directions == nil && never?.canCheckAgain == false)
+        #expect(AppleModelNotice(.ready) == nil)
     }
 
     @Test(arguments: [

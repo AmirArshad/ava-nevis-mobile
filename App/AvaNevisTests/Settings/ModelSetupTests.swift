@@ -47,6 +47,79 @@ private let total: Int64 = 632_169_729
     }
 }
 
+/// The words of a consent card.
+@Suite @MainActor struct ConsentWordsTests {
+    private let size = ModelSetupPresentation.bytes(total)
+
+    @Test func aCardIsHeadedByWhatItIsForAndNotByTheModel() async {
+        #expect(ConsentWords.heading(languages: ["en-GB", "en-US"]) == "\(LanguageNames.name("en")) transcription")
+        #expect(ConsentWords.heading(languages: []) == "Transcription")
+        #expect(ConsentWords.heading(languages: ["de", "fr", "es", "it"]) == "Transcription")
+        #expect(ConsentWords.purpose(languages: ["de"], device: "iPhone")
+            == "Turns \(LanguageNames.name("de")) speech into text on this iPhone.")
+
+        let script = SettingsScript()
+        script.preferences.languages.add("de")
+        let speech = makeModel(script)
+        #expect(speech.heading() == "\(LanguageNames.name("de")) transcription")
+        // Where the page is about one language, the others stay out of it.
+        #expect(speech.heading(languages: ["fr"]) == "\(LanguageNames.name("fr")) transcription")
+        func model(_ id: ModelID) -> ModelSetupModel {
+            ModelSetupModel(model: id, setup: script.models, details: script.models, storage: script.storage,
+                            preferences: script.preferences, deviceName: "iPhone")
+        }
+        #expect(model(ModelCatalogue.speakersNemotron).heading() == "Find speakers")
+        #expect(model(ModelCatalogue.summaryGemma).heading() == "Summaries")
+        #expect(model(ModelCatalogue.summaryGemma).purpose() == "Makes summaries on this iPhone.")
+    }
+
+    @Test func theButtonSaysTheSizeAndWhenItWaitsForWiFi() async {
+        #expect(ConsentWords.button("Download", bytes: total, waitsForWiFi: false) == "Download \(size)")
+        #expect(ConsentWords.button("Download and use", bytes: total, waitsForWiFi: false) == "Download and use · \(size)")
+        #expect(ConsentWords.button("Try again", bytes: total, waitsForWiFi: false) == "Try again · \(size)")
+        #expect(ConsentWords.button("Download and use", bytes: total, waitsForWiFi: true) == "Wait for Wi-Fi · \(size)")
+        #expect(ConsentWords.button("Download", bytes: nil, waitsForWiFi: true) == "Download")
+
+        let script = SettingsScript()
+        let model = makeModel(script)
+        await model.refresh()
+        #expect(model.button(for: .download, isMetered: false) == "Download \(size)")
+        #expect(model.button(for: .download, isMetered: true) == "Wait for Wi-Fi · \(size)")
+        await model.setMobileData(true)
+        #expect(model.button(for: .download, isMetered: true) == "Download \(size)")
+    }
+
+    @Test func mobileDataSaysWhatTheSwitchMeans() {
+        #expect(ConsentWords.mobileData(allowed: false, bytes: total) == "Waits for Wi-Fi.")
+        #expect(ConsentWords.mobileData(allowed: true, bytes: total) == "Up to \(size) of mobile data.")
+    }
+
+    @Test func whatBlocksStandsInPlaceOfTheButton() {
+        #expect(DownloadBlock(.allowed) == nil)
+        let short = DownloadBlock(.notEnoughStorage(needed: 1_720_000_000, free: 900_000_000))
+        #expect(short?.reason
+            == "\(ModelSetupPresentation.bytes(1_720_000_000)) needed · \(ModelSetupPresentation.bytes(900_000_000)) available")
+        #expect(short?.hint == "Free some space and try again.")
+        #expect(short?.canCheckAgain == true)
+        let missing = DownloadBlock(.factsMissing)
+        #expect(missing?.reason == "Download details are missing, so it can’t start.")
+        #expect(missing?.canCheckAgain == false)
+    }
+
+    /// The model's name is in the details, also when a tap downloads two.
+    @Test func thePairIsNamedInTheDetailsAndNotOnTheButton() async {
+        let script = SettingsScript(models: ScriptedModelStore(separate: [:]))
+        let model = ModelSetupModel(model: ModelCatalogue.speakersNemotron, services: script.services,
+                                    dependencies: script.dependencies, preferences: script.preferences)
+        await model.load()
+        #expect(model.title(of: .download) == "Download and use")
+        #expect(model.facts?.name == "Nemotron 3 and Community-1")
+        await script.models.set(.ready, of: ModelCatalogue.speakers)
+        await model.load()
+        #expect(model.facts?.name != "Nemotron 3 and Community-1")
+    }
+}
+
 @Suite @MainActor struct ModelSetupPresentationTests {
     private func details(staged: Int64 = 0) -> ModelProgressDetails {
         ModelProgressDetails(stagedBytes: staged, totalBytes: total, neededBytes: 1, installedRevision: nil)
@@ -106,6 +179,7 @@ private let total: Int64 = 632_169_729
     @Test func partlyDownloadedSaysHowMuchIsHere() {
         let shown = show(.notInstalled, staged: 187_400_000)
         #expect(shown.title == "Partly downloaded")
+        #expect(shown.notes.last == "Downloaded files so far are kept.")
         #expect(shown.notes.first == "\(ModelSetupPresentation.bytes(187_400_000)) of \(ModelSetupPresentation.bytes(total)) already on this iPhone.")
     }
 

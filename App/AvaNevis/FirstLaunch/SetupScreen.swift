@@ -4,23 +4,15 @@ import SwiftUI
 struct SetupScreen: View {
     private let onFinished: @MainActor () -> Void
     @Environment(AppPreferences.self) private var preferences
-    @Environment(AppServices.self) private var services
-    @Environment(SettingsDependencies.self) private var dependencies
 
     /// `onFinished` runs once, after `firstLaunchDone` was set.
     init(onFinished: @escaping @MainActor () -> Void) { self.onFinished = onFinished }
 
-    var body: some View {
-        SetupPages(
-            flow: SetupFlow(preferences: preferences, onFinished: onFinished),
-            transfers: SetupTransfersModel(services: services, dependencies: dependencies, preferences: preferences)
-        )
-    }
+    var body: some View { SetupPages(flow: SetupFlow(preferences: preferences, onFinished: onFinished)) }
 }
 
 private struct SetupPages: View {
     @State var flow: SetupFlow
-    @State var transfers: SetupTransfersModel
 
     var body: some View {
         NavigationStack(path: $flow.path) {
@@ -28,10 +20,8 @@ private struct SetupPages: View {
                 .navigationDestination(for: SetupStep.self) { SetupStepPage(step: $0) }
         }
         .environment(flow)
-        .environment(transfers)
         .background(AvaTheme.background)
         .interactiveDismissDisabled()
-        .task { await transfers.follow() }
     }
 }
 
