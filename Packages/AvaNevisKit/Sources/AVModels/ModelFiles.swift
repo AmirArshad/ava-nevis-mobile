@@ -27,10 +27,11 @@ struct FileState: Hashable {
     }
 }
 
-/// Which file it is and when it was last written to. The same before and after a move, and another
-/// one as soon as anybody writes to the file or puts another in its place.
+/// Which file it is and when it or anything about it last changed. Another one as soon as anybody
+/// writes to the file, moves it, sets its dates or puts another in its place. A move of the folder
+/// around it changes nothing.
 struct FileStamp: Hashable {
-    private var volume: dev_t, number: ino_t, size: off_t, seconds: Int, nanoseconds: Int
+    private var volume: dev_t, number: ino_t, size: off_t, seconds: Int, nanoseconds: Int, changedSeconds: Int, changedNanoseconds: Int
 
     /// `nil` also when the file cannot be read now.
     static func of(_ url: URL) -> FileStamp? {
@@ -40,7 +41,8 @@ struct FileStamp: Hashable {
         var info = stat()
         guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
         return FileStamp(
-            volume: info.st_dev, number: info.st_ino, size: info.st_size, seconds: info.st_mtimespec.tv_sec, nanoseconds: info.st_mtimespec.tv_nsec
+            volume: info.st_dev, number: info.st_ino, size: info.st_size, seconds: info.st_mtimespec.tv_sec, nanoseconds: info.st_mtimespec.tv_nsec,
+            changedSeconds: info.st_ctimespec.tv_sec, changedNanoseconds: info.st_ctimespec.tv_nsec
         )
     }
 }

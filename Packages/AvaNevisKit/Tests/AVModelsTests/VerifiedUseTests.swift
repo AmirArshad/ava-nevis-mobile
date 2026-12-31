@@ -359,6 +359,24 @@ import Testing
         await rig.expectNotInstalled(try rig.store(model))
     }
 
+    /// Its dates say that nobody wrote to it.
+    @Test func aFileThatChangedWithItsOldDateIsHashedAndRefused() async throws {
+        let rig = try await Rig()
+        let model = try rig.publish()
+        let vocab = rig.installFolder().appendingPathComponent("vocab.json")
+        let again = try await hashedAgain(rig, model) {
+            var before = stat(), after = stat()
+            #expect(stat(vocab.path, &before) == 0)
+            let file = try FileHandle(forWritingTo: vocab)
+            try file.write(contentsOf: Rig.bytes(1_234, seed: 77))
+            try file.close()
+            #expect(utimensat(AT_FDCWD, vocab.path, [before.st_atimespec, before.st_mtimespec], 0) == 0)
+            #expect(stat(vocab.path, &after) == 0 && after.st_mtimespec.tv_nsec == before.st_mtimespec.tv_nsec && after.st_size == before.st_size)
+        }
+        #expect(again == ["vocab.json"])
+        await rig.expectNotInstalled(try rig.store(model))
+    }
+
     /// Nothing is remembered over an end of the app.
     @Test func afterAnEndOfTheAppEveryFileIsHashed() async throws {
         let rig = try await Rig()

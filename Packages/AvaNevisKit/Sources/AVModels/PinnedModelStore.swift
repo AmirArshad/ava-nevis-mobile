@@ -589,8 +589,10 @@ public actor PinnedModelStore: ModelSetupService {
                 }
                 stamp = FileStamp.of(files.unpacked(file, of: model))
             }
+            // The move changes the stamp, so the new one counts only if the old one still held.
+            let isSame = stamp != nil && FileStamp.of(file.packed == nil ? partial : files.unpacked(file, of: model)) == stamp
             try files.keep(file, of: model)
-            hashed[model.id, default: [:]][file.path] = stamp
+            hashed[model.id, default: [:]][file.path] = isSame ? FileStamp.of(files.stagedFiles(model).appendingPathComponent(file.path)) : nil
             try forgetParts(of: file, model)
         case .wrong, .missing:
             try files.discard(partial)
@@ -799,7 +801,7 @@ public actor PinnedModelStore: ModelSetupService {
         let folder = files.installFolder(model)
         for file in model.files {
             let url = folder.appendingPathComponent(file.path)
-            // A move changes nothing in a file. One that cannot be opened has no stamp and is not let through.
+            // The move of their folder changes nothing in the files. One that cannot be opened has no stamp and is not let through.
             if let stamp = FileStamp.of(url), stamp == hashed[model.id]?[file.path] { continue }
             try environment.checkpoint(.hashingMoved(file.path))
             switch try await files.check(file, at: url) {

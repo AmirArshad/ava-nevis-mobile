@@ -216,15 +216,16 @@ extension Rig {
     @Test func theFirstPartIsMovedAndTheOthersAreCopied() async throws {
         let rig = try await Rig()
         let model = try rig.publish(contents: [Rig.contents()[1]])
-        let part = Mutex<FileStamp?>(nil)
+        @Sendable func number(_ url: URL) -> Int? { try? FileManager.default.attributesOfItem(atPath: url.path)[.systemFileNumber] as? Int }
+        let part = Mutex<Int?>(nil)
         try await rig.store(model, parts: small, checkpoint: { step in
             if step == .partArrived(0) {
                 let folder = rig.files.partsFolder(model)
                 let whole = rig.files.contents(folder).first { $0.lastPathComponent.hasSuffix("-0") }
-                part.withLock { $0 = whole.flatMap(FileStamp.of) }
+                part.withLock { $0 = whole.flatMap(number) }
                 #expect(part.withLock { $0 } != nil)
             }
-            if step == .partAppended(0) { #expect(FileStamp.of(rig.partialFile(model, Rig.big)) == part.withLock { $0 }) }
+            if step == .partAppended(0) { #expect(number(rig.partialFile(model, Rig.big)) == part.withLock { $0 }) }
         }).install(Rig.id)
         #expect(rig.ranges(Rig.big) == bigParts)
     }
