@@ -250,6 +250,7 @@ private struct RecordingDetailContent: View {
             }
         }
         .task {
+            summary.language = model.transcript?.language
             summary.isLocked = { [settings] in settings?.appLock.isLocked ?? false }
             summary.copier.isLocked = { [settings] in settings?.appLock.isClosed ?? false }
             await summary.run()
@@ -264,6 +265,7 @@ private struct RecordingDetailContent: View {
             hasLeftTranscript = false
             page = .transcript
         }
+        .onChange(of: model.transcript?.language) { summary.language = model.transcript?.language }
         // Back to the list. Beside the list there is nothing to go back to; the page then says it is gone.
         .onChange(of: model.phase) { if model.phase == .gone, isPresented { dismiss() } }
         .recordingActions(actions)
@@ -291,7 +293,7 @@ private struct RecordingDetailContent: View {
 
     @ViewBuilder private func content(_ row: HistoryRow) -> some View {
         if page == .summary, hasPages {
-            SummaryPage(model: summary, player: player) { header(row) }
+            SummaryPage(model: summary, player: player, readTranscript: showTranscript) { header(row) }
         } else {
             TranscriptReader(timeline: model.timeline, player: player, openAt: hasLeftTranscript ? returnsTo : position,
                              seeksOnOpening: !hasLeftTranscript,
@@ -310,6 +312,12 @@ private struct RecordingDetailContent: View {
                 SpeakersSection(model: speakers) { model.timeline.color(of: $0) }
             }
         }
+    }
+
+    private func showTranscript() {
+        returnsTo = playingLine
+        hasLeftTranscript = true
+        page = .transcript
     }
 
     private var playingLine: TimeInterval? {

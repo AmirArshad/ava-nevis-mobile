@@ -36,6 +36,12 @@ final class RecordingSummaryModel {
     /// The downloaded models that can write one now.
     private(set) var readyModels: [ModelID] = []
     var isSettingUp = false
+    /// The downloaded model whose consent page is open.
+    var consent: ModelID?
+    /// What each downloaded model says about this recording.
+    private(set) var downloadable: [ModelID: SummaryAvailability] = [:]
+    /// Of the transcript, once the page has read it.
+    var language: String?
     /// What was tapped for a summary that is still being asked about.
     @ObservationIgnored private var pending: Pending?
 
@@ -158,13 +164,31 @@ final class RecordingSummaryModel {
 
     func refreshModels() async {
         var found: [ModelID] = []
+        var said: [ModelID: SummaryAvailability] = [:]
         for model in ModelCatalogue.summaryModels where fit == .fits {
+            let availability = await service.availability(for: id, with: .downloaded(model))
+            said[model] = availability
             guard await models.state(of: model).isUsable else { continue }
             // One that does not know the language could only fail.
-            if case .unsupportedLanguage = await service.availability(for: id, with: .downloaded(model)) { continue }
+            if case .unsupportedLanguage = availability { continue }
             found.append(model)
         }
+        if downloadable != said { downloadable = said }
         if readyModels != found { readyModels = found }
+    }
+
+    /// `nil` where a summary can be offered, or the chosen model only has to be set up.
+    var wayOn: SummaryWayOn? {
+        availability.flatMap {
+            SummaryWayOn($0, writer: writer, fit: fit, models: downloadable, installed: readyModels,
+                         language: language ?? preferences?.languages.usual)
+        }
+    }
+
+    /// An installed model writes summaries from now on. None is made by this.
+    func use(_ model: ModelID) {
+        guard let preferences else { return }
+        ModelChoices.choose(.downloaded(model), preferences)
     }
 
     /// The one on screen.
@@ -215,10 +239,8 @@ final class RecordingSummaryModel {
             }
             for setup in setups {
                 group.addTask {
-                    for await state in setup where !state.isBusy {
-                        await self.refreshModels()
-                        await self.refreshAvailability()
-                    }
+                    // A download agreed to from the page is taken up as soon as it is here.
+                    for await state in setup where !state.isBusy { await self.follow(self.preferences) }
                 }
             }
             group.addTask {
@@ -422,6 +444,15 @@ private struct SummaryQuestions: ViewModifier {
                 NavigationStack {
                     SummaryModelScreen(fit: model.fit)
                         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { model.isSettingUp = false } } }
+                }
+            }
+            .sheet(isPresented: Binding { model.consent != nil } set: { if !$0 { model.consent = nil } },
+                   onDismiss: { Task { await model.follow(preferences) } }) {
+                if let id = model.consent {
+                    NavigationStack {
+                        ModelChoicePage(model: id)
+                            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { model.consent = nil } } }
+                    }
                 }
             }
             .sensoryFeedback(.warning, trigger: deletions)

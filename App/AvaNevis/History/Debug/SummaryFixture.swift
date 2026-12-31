@@ -22,10 +22,13 @@ actor SummaryFixture: SummaryLibrary, SummaryService {
         /// Apple's model in a format it often gets wrong, with a downloaded model ready: before and after.
         /// Without one, before: `summarymenu`.
         case summaryweak, summaryweakmade
+        /// Apple's model cannot be used here, and a downloaded one is installed.
+        case summaryinstalled
 
         var ready: [ModelID] {
             switch self {
             case .summaryrefused, .summarydownloaded, .summaryweak, .summaryweakmade: [ModelCatalogue.summaryGemma]
+            case .summaryinstalled: [ModelCatalogue.summaryBonsai]
             case .summaryrefusedtwo: ModelCatalogue.summaryModels
             default: []
             }
@@ -124,8 +127,12 @@ actor SummaryFixture: SummaryLibrary, SummaryService {
     func plainSummary(_ summary: SummaryID, for id: RecordingID) -> String { "Garden interview" }
 
     func availability(for id: RecordingID, with writer: SummaryWriter) -> SummaryAvailability {
-        switch state {
-        case .summaryineligible: .deviceNotEligible
+        // What Apple's model cannot do says nothing about a downloaded one.
+        if let model = writer.downloadedModel, state.writer == .apple, state != .summarylittle {
+            return state.ready.contains(model) ? .ready : .needsSetup
+        }
+        return switch state {
+        case .summaryineligible, .summaryinstalled: .deviceNotEligible
         case .summaryoff: .turnedOff
         case .summarygetting: .notReady
         case .summarypersian, .summaryfa: .unsupportedLanguage("fa")

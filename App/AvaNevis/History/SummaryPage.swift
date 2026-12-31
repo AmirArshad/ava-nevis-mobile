@@ -48,6 +48,7 @@ struct DetailPagePicker: View {
 struct SummaryPage<Header: View>: View {
     let model: RecordingSummaryModel
     let player: PlayerModel
+    var readTranscript: () -> Void = {}
     @ViewBuilder let header: Header
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -61,7 +62,7 @@ struct SummaryPage<Header: View>: View {
             VStack(alignment: .leading, spacing: AvaTheme.inset) {
                 header
                 Group {
-                    SummaryStatus(model: model)
+                    SummaryStatus(model: model, readTranscript: readTranscript)
                     if let shown = model.shown {
                         // At the largest text the source fills a screen, and what to be careful about comes first.
                         if typeSize.isAccessibilitySize { SummaryCautions(model: model, summary: shown) }
@@ -98,6 +99,7 @@ struct SummaryPage<Header: View>: View {
 /// The offer, the work, or why there is neither.
 private struct SummaryStatus: View {
     let model: RecordingSummaryModel
+    let readTranscript: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.mayGoOnAway) private var mayGoOnAway
 
@@ -130,11 +132,10 @@ private struct SummaryStatus: View {
             if job == .waiting(.needsSetup) {
                 if model.asked != .apple {
                     Button("Set up") { model.isSettingUp = true }.contentButton(.secondary, maxWidth: .infinity)
-                } else if let reason = model.unavailableInSettings {
-                    Text(verbatim: reason)
+                } else if model.unavailableInSettings != nil, let notice = AppleModelNotice(.turnedOff) {
+                    Text(verbatim: [notice.reason, notice.directions].compactMap(\.self).joined(separator: " "))
                         .font(.subheadline).foregroundStyle(AvaTheme.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-                    SettingsButton()
                 }
             } else if job != .saving, job != .waiting(.paused) {
                 Text(mayGoOnAway.contains(.summary)
@@ -171,11 +172,18 @@ private struct SummaryStatus: View {
     }
 
     @ViewBuilder private func offer(_ availability: SummaryAvailability) -> some View {
+        if let way = model.wayOn {
+            SummaryWayOnView(way: way, model: model, readTranscript: readTranscript)
+        } else {
+            make(availability)
+        }
+    }
+
+    private func make(_ availability: SummaryAvailability) -> some View {
         VStack(alignment: .leading, spacing: AvaTheme.groupGap) {
             if let reason = SummaryWording.unavailable(availability, writer: model.writer) {
                 StatusLine(text: reason)
-                if availability == .turnedOff { SettingsButton() }
-                if availability == .needsSetup || availability == .tooLittleMemory {
+                if availability == .needsSetup {
                     SummaryOffer(model: model, offer: .settings, format: model.nextFormat) { _ in }
                 }
             } else {
