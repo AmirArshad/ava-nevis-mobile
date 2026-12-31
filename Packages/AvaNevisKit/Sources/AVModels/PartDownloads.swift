@@ -318,19 +318,43 @@ extension PinnedModelStore {
     /// Writes the present choice about cellular data into a wanted run. A new choice is a new
     /// generation, so everything asked for under the old one is no longer wanted. Where nobody is at
     /// the download, the choice is no tap for it: what a swipe away left stays to be looked at.
+    /// The parts that are here already go along: the choice is about what is still to be fetched.
     @discardableResult
     func renew(_ model: PinnedModel) throws -> DownloadRun {
         try noteMoved(model)
-        return try change(model) { run in
+        var here: [(old: PartID, new: PartID)] = []
+        let renewed = try change(model) { run in
             guard run.state == .wanted, run.consent.allowsCellular != allowsCellular else { return }
+            let whole = ids(run, of: model).filter { id in
+                run.files[id.file]?.parts.first { $0.offset == id.offset }.map { FileState.of(files.part(id, of: model)).size == $0.length } == true
+            }
             if operations[model.id]?.kind != .install {
-                let parts = handedOver(run, of: model).union(run.unsettled ?? [])
+                let parts = handedOver(run, of: model).subtracting(whole).union(run.unsettled ?? [])
                 run.unsettled = parts.isEmpty ? nil : parts
             }
             run.consent.allowsCellular = allowsCellular
+            let old = run.generation
             run.generation = UUID()
-            for name in run.files.keys { run.files[name]?.parts = [] }
+            for (name, file) in run.files {
+                run.files[name]?.parts = file.parts.compactMap { part in
+                    let id = PartID(generation: old, model: model.id, file: name, offset: part.offset)
+                    // It is on its way into the partial file, which needs its record and has its address.
+                    let isAppended = file.isAppending && part.offset == file.committed
+                    guard isAppended || whole.contains(id) else { return nil }
+                    var part = part
+                    part.isHandedOver = nil
+                    if !isAppended {
+                        var new = id
+                        new.generation = run.generation
+                        here.append((id, new))
+                    }
+                    return part
+                }
+            }
         }
+        // Killed before this, or without success, they are asked for again.
+        for (old, new) in here { _ = rename(files.part(old, of: model).path, files.part(new, of: model).path) }
+        return renewed
     }
 
     // MARK: Preflight
@@ -758,7 +782,11 @@ extension PinnedModelStore {
                 let generation = run.generation
                 await transfer.end { [id = model.id] in $0.model == id && $0.generation != generation }
                 for file in model.files {
-                    guard let part = known.files[files.partialName(file)]?.parts.first else { continue }
+                    let name = files.partialName(file)
+                    guard let part = known.files[name]?.parts.first else { continue }
+                    // It was here already and went along.
+                    let place = files.part(PartID(generation: generation, model: model.id, file: name, offset: part.offset), of: model)
+                    if FileState.of(place).size == part.length { continue }
                     try await giveUp(part, generation: known.generation, of: file, model)
                 }
                 files.discardParts(of: model, except: ids(run, of: model))

@@ -442,6 +442,66 @@ import Testing
         await going.value
     }
 
+    /// The choice about cellular data changes while the first part is moved, and then the app is ended.
+    @Test func anotherChoiceDuringTheMoveOfTheFirstPart() async throws {
+        let killed = try await killed()
+        let first = killed.ids[0], file = killed.model.files[0]
+        _ = try killed.arrive([0])
+        var run = try #require(killed.rig.run(killed.model))
+        run.files[first.file]?.isAppending = true
+        try killed.rig.files.write(run, of: killed.model)
+        await (try killed.store(FakeTransfer(limit: 8, outlivesApp: true, tasks: Array(killed.ids.dropFirst())))).setAllowsCellular(false)
+        try await killed.rig.files.begin(file, of: killed.model, with: killed.rig.files.part(first, of: killed.model))
+
+        let system = FakeTransfer(limit: 8, outlivesApp: true)
+        let store = try killed.store(system, allowsCellular: false)
+        let going = Task { try await store.install(Rig.id) }
+        #expect(await system.waitForStarts(8).map(\.id.offset) == (1..<9).map { $0 * 100_000 })
+        #expect(killed.committed == 100_000)
+        await store.cancel(Rig.id)
+        _ = await going.result
+    }
+
+    /// The choice changes when parts are here that nobody has taken in yet, also behind a gap.
+    @Test func whatIsHereSurvivesAnotherChoice() async throws {
+        let killed = try await killed()
+        let fates = try killed.arrive([0, 1, 3])
+        let system = FakeTransfer(limit: 8, outlivesApp: true, tasks: [2, 4, 5, 6, 7].map { killed.ids[$0] }, fates: fates)
+        let store = try killed.store(system)
+        await store.setAllowsCellular(false)
+        let going = Task { await store.continueWanted() }
+        let offsets = await system.waitForStarts(7).map(\.id.offset)
+        #expect(offsets == [2, 4, 5, 6, 7, 8, 9].map { $0 * 100_000 })
+        #expect(killed.committed == 200_000)
+        await store.cancel(Rig.id)
+        await going.value
+    }
+
+    /// The same while the download waits for the answer of the second source.
+    @Test func whatIsHereSurvivesAnotherChoiceDuringTheCheckOfTheSources() async throws {
+        let rig = try await Rig()
+        try await rig.mirrorServer.start()
+        rig.mirrorServer.serve(Self.data, at: Rig.mirrorAddress(Rig.big))
+        let model = try rig.publish(contents: [Rig.contents()[1]], mirror: Rig.mirror)
+        rig.server.planProbes([.stall(after: 0)])
+        let system = FakeTransfer(limit: 8, outlivesApp: true)
+        let store = try rig.store(model, parts: Self.size, transfer: system, allowsCellular: true)
+        let install = Task { try await store.install(Rig.id) }
+        let parts = await system.waitForStarts(8)
+        #expect(await eventually { rig.server.probes.count == 1 })
+        for part in parts.prefix(4) {
+            let start = Self.data.startIndex + Int(part.id.offset)
+            try Self.data[start..<start + 100_000].write(to: part.place)
+            system.state.withLock { $0.tasks[part.id] = nil }
+        }
+        await store.setAllowsCellular(false)
+        let started = await system.waitForStarts(16).dropFirst(8)
+        #expect(started.map(\.id.offset) == (4..<12).map { $0 * 100_000 } && started.allSatisfy { !$0.allowsCellular })
+        #expect(await eventually { rig.entry(model, Rig.big)?.committed == 400_000 })
+        await store.cancel(Rig.id)
+        _ = await install.result
+    }
+
     /// The same while the opening waits for what the system owes about the swipe.
     @Test func anotherChoiceWhileTheSwipeIsLookedAt() async throws {
         let killed = try await killed()
