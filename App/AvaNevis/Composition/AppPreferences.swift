@@ -35,6 +35,7 @@ final class AppPreferences {
         static let lateTags = "lateTags"
         static let setupStep = "setupStep"
         static let tryOutRecording = "tryOutRecording"
+        static let tryOutSession = "tryOutSession"
         static let backupQuestionSettled = "backupQuestionSettled"
     }
 
@@ -50,6 +51,9 @@ final class AppPreferences {
     var tryOutRecording: RecordingID? {
         didSet { defaults.set(tryOutRecording?.rawValue, forKey: Key.tryOutRecording) }
     }
+
+    /// The capture of a try-out that is not in the library yet. See `TryOutLink`.
+    var tryOutSession: String? { didSet { defaults.set(tryOutSession, forKey: Key.tryOutSession) } }
 
     /// The question about backups was answered or put off, here or by a version that asked it at
     /// first launch. Library asks nobody again; Settings always has it.
@@ -152,6 +156,7 @@ final class AppPreferences {
         wantedSummaryModel = defaults.string(forKey: Key.wantedSummaryModel).map(ModelID.init(rawValue:))
         setupStep = defaults.string(forKey: Key.setupStep).flatMap(SetupStep.init)
         tryOutRecording = defaults.string(forKey: Key.tryOutRecording).map(RecordingID.init(rawValue:))
+        tryOutSession = defaults.string(forKey: Key.tryOutSession)
         // Without a value an earlier version ran here, or none. The earlier one asked everybody
         // who finished its first launch.
         let isSettled = defaults.object(forKey: Key.backupQuestionSettled) as? Bool
