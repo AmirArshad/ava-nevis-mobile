@@ -24,6 +24,20 @@ import Testing
         #expect(try Data(contentsOf: files["meetings.json"]) == before)
     }
 
+    /// An empty answer would let the next save write over the whole list.
+    @Test func aListThatCannotBeLookedUpIsNotAnEmptyOne() async throws {
+        let files = try TestLibrary()
+        try files.seedDesktop()
+        let library = files.open()
+        #expect(try await library.recordings().count == 1)
+        let folder = files["meetings.json"].deletingLastPathComponent().path
+        chmod(folder, 0)
+        defer { chmod(folder, 0o755) }
+        await #expect(throws: (any Error).self) { try await library.recordings() }
+        chmod(folder, 0o755)
+        #expect(try await library.recordings().map(\.id) == [id])
+    }
+
     @Test func renamingChangesOnlyTheTitle() async throws {
         let files = try TestLibrary()
         try files.seedDesktop()

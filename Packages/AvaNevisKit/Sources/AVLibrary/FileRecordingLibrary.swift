@@ -128,8 +128,7 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
     /// The rows of `meetings.json`. A damaged file gives its sound rows, after
     /// its bytes were copied aside.
     func load() throws -> [JSONObject] {
-        guard let info = folder.info(LibraryFolder.libraryName) else {
-            guard !folder.exists(LibraryFolder.libraryName) else { throw LibraryError.damaged("meetings.json is not a file") }
+        guard let info = try folder.infoUnlessMissing(LibraryFolder.libraryName) else {
             cache = nil
             return []
         }
@@ -210,7 +209,7 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
             } catch {
                 throw .notSaved(.damaged("The library is damaged and couldn’t be backed up. Nothing was changed. \(ErrorReason.text(error))"))
             }
-        } else if !folder.exists(LibraryFolder.libraryName) {
+        } else if folder.isMissing(LibraryFolder.libraryName) {
             // The list was lost, or this is a new library. Old leftovers cannot be judged by it.
             do { try rememberLeftoversInDoubt() } catch { throw .notSaved(.writeFailed(ErrorReason.text(error))) }
         } else {
@@ -224,7 +223,7 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
             let failure = LibraryError.writeFailed("The library could not be saved: \(ErrorReason.text(error))")
             // The write can fail after its rename. Then the new list is the library already.
             let present = try? Data(contentsOf: folder[LibraryFolder.libraryName])
-            if present == data || (present == nil && folder.exists(LibraryFolder.libraryName)) { throw .inDoubt(failure) }
+            if present == data || (present == nil && !folder.isMissing(LibraryFolder.libraryName)) { throw .inDoubt(failure) }
             throw .notSaved(failure)
         }
         if let info = folder.info(LibraryFolder.libraryName) { cache = (info, rows) }

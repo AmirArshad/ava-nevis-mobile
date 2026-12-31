@@ -63,6 +63,20 @@ struct LibraryFolder: Sendable {
         )
     }
 
+    /// `nil` only when nothing has this name. An error that may pass is thrown, and so is
+    /// anything that is not a file: neither is an absent file.
+    func infoUnlessMissing(_ name: String) throws -> Info? {
+        if let info = info(name) { return info }
+        if isMissing(name) { return nil }
+        if exists(name) { throw LibraryError.damaged("\(name) is not a file") }
+        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
+
+    func isMissing(_ name: String) -> Bool {
+        var value = stat()
+        return lstat(self[name].path, &value) != 0 && errno == ENOENT
+    }
+
     /// Anything under this name, also a link or a folder.
     func exists(_ name: String) -> Bool {
         var value = stat()

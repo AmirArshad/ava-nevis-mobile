@@ -56,7 +56,7 @@ extension FileRecordingLibrary {
     /// file without permission. The library file has the same protection, so it tells
     /// the two apart. Asked for now: its rows can come from memory.
     func isLibraryReadable() -> Bool {
-        guard folder.exists(LibraryFolder.libraryName) else { return true }
+        guard !folder.isMissing(LibraryFolder.libraryName) else { return true }
         return (try? folder.contents(LibraryFolder.libraryName)) != nil
     }
 
