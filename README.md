@@ -124,4 +124,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). For a security or privacy problem, see [
 
 ## Licence and credits
 
-The project is MIT-licensed (see [LICENSE](LICENSE)), like the desktop app. Third-party code, fonts and models keep their own licences: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The app shows them under Licences and credits in Settings.
+The code is MIT-licensed (see [LICENSE](LICENSE)), like the desktop app's.
+
+The name AvaNevis, the app icon and the star mark are not part of that licence. You may use, change and publish the code, but an app that you publish needs a name and an icon of its own, and must not look as if it came from this project.
+
+Third-party code, fonts and models keep their own licences: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The app shows them under Licences and credits in Settings.
