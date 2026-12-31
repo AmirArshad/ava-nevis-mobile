@@ -21,6 +21,8 @@ struct SetupPage<Content: View>: View {
 /// The cards for every state of a downloadable model.
 struct DownloadSetup: View {
     @State private var model: ModelSetupModel
+    /// The page around this follows the model already.
+    private let isFollowed: Bool
     /// The model's name, where its own list of languages is longer than what was chosen.
     private let title: String?
     /// The languages it is for here. Empty: the chosen ones that use it.
@@ -37,9 +39,10 @@ struct DownloadSetup: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var confirming: ModelSetupPresentation.Action?
 
-    init(model: ModelSetupModel, title: String? = nil, languages: [String] = [], showsHeading: Bool = true,
+    init(model: ModelSetupModel, isFollowed: Bool = false, title: String? = nil, languages: [String] = [], showsHeading: Bool = true,
          showsPurpose: Bool = true, onConsent: @escaping () -> Void = {}, onAgree: @escaping () -> Void = {}) {
         _model = State(initialValue: model)
+        self.isFollowed = isFollowed
         self.title = title
         self.languages = languages
         self.showsHeading = showsHeading
@@ -72,7 +75,7 @@ struct DownloadSetup: View {
                 ProgressView("Checking what is installed").frame(maxWidth: .infinity)
             }
         }
-        .task { await model.observe() }
+        .task { if isFollowed { await model.reopen() } else { await model.observe() } }
         // What may be removed follows the choice.
         .onChange(of: preferences.speakerModel) { Task { await model.refresh() } }
         .onChange(of: preferences.summaryWriter) { Task { await model.refresh() } }

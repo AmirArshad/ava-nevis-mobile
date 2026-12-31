@@ -511,6 +511,13 @@ final class ModelSetupModel {
         if next.isUsable { await ModelChoices.adopt(preferences, models: setup) }
     }
 
+    /// For a card that comes up over a model that is followed: the free space and whether it
+    /// can be removed are read as they are now, and an old answer to a tap is gone.
+    func reopen() async {
+        notice = nil
+        await refresh()
+    }
+
     /// Reads both states, for a page that does not follow them.
     func load() async {
         ownState = await setup.state(of: model)

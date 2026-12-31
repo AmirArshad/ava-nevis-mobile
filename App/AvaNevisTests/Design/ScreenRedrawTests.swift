@@ -200,6 +200,42 @@ private func setupModel(
     }
 }
 
+/// A consent that is handed what the page already knows.
+@Suite(.oneAtATimeOnScreen) @MainActor struct ReadyConsentTests {
+    @Test func theButtonIsThereWhileTheFactsAreReadAgain() async throws {
+        let script = SettingsScript()
+        let details = Details(script.models)
+        let model = setupModel(parakeet, script, details: details)
+        await model.load()
+        await details.hold()
+        let footer = SetupDownload()
+        let view = SetupConsent(model: model)
+            .environment(footer)
+            .environment(script.preferences)
+            .environment(script.services)
+            .environment(script.dependencies)
+        let hosted = try Hosted(view, takesFocus: false)
+        #expect(await eventually(within: .seconds(20)) { footer.action != nil })
+        // And it is read again, so that the free space is that of now.
+        #expect(await eventually(within: .seconds(20)) { await details.factsReads > 1 })
+        await details.release()
+        _ = hosted
+    }
+
+    @Test func aPackThatWasReadBeforeItsCardStaysWhileTheCardFollowsIt() async {
+        let speech = ScriptedSpeech()
+        let model = SpeechLanguageModel(speech: speech, deviceName: "iPhone")
+        await model.load("de-DE")
+        #expect(model.presentation != nil && model.hasLoaded)
+        let gone = Redraws { #expect(model.presentation != nil) }
+        let watching = Task { await model.observe("de-DE") }
+        defer { watching.cancel() }
+        await speech.set(.ready)
+        #expect(await eventually { model.state == .ready })
+        _ = gone
+    }
+}
+
 @Suite @MainActor struct SetupFactsTests {
     @Test func whereThereIsARecordingAChangedOneReadsNothing() async {
         let library = LibraryDouble([sample("a", title: "Garden")])

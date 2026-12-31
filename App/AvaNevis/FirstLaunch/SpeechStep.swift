@@ -59,6 +59,8 @@ struct SpeechStep: View {
     @Environment(\.dismiss) private var dismiss
     @State private var assets = AssetStates()
     @State private var isChoosing = false
+    /// What the card of the download shows, read before the card is shown.
+    @State private var prepared: Prepared?
     /// Another model for the language, with a size, in place of Apple's pack.
     @State private var alternative: Alternative?
 
@@ -68,6 +70,17 @@ struct SpeechStep: View {
         let choice: LanguageModels.Choice
         let language: String
         var id: String { language }
+    }
+
+    private enum Prepared {
+        case pack(SpeechAsset, SpeechLanguageModel)
+        case model(SpeechAsset, ModelSetupModel)
+
+        var asset: SpeechAsset {
+            switch self {
+            case .pack(let asset, _), .model(let asset, _): asset
+            }
+        }
     }
 
     private var device: String { SettingsDependencies.deviceName }
@@ -92,10 +105,15 @@ struct SpeechStep: View {
                 LanguageLimits(language: language)
                 Text("You can still record audio.").foregroundStyle(AvaTheme.secondary)
             case .download(let asset, let isArriving):
-                Text("You can record while this downloads.").foregroundStyle(AvaTheme.secondary)
-                if let language = speech.language { LanguageLimits(language: language) }
-                consent(asset, speech).consentInFooter().id(asset)
-                if !isArriving, let language = speech.language { ForEach(alternatives) { offer($0, for: language) } }
+                if let prepared, prepared.asset == asset {
+                    Text("You can record while this downloads.").foregroundStyle(AvaTheme.secondary)
+                    if let language = speech.language { LanguageLimits(language: language) }
+                    consent(prepared, speech).consentInFooter().id(asset)
+                    if !isArriving, let language = speech.language { ForEach(alternatives) { offer($0, for: language) } }
+                } else {
+                    // The same wait as for the files: one, and then the whole page.
+                    ProgressView("Checking what is installed").frame(maxWidth: .infinity)
+                }
             case .ready(let isApple):
                 VStack(alignment: .leading, spacing: AvaTheme.gap) {
                     StatusLine(text: speech.readyLine, tone: .success)
@@ -116,6 +134,8 @@ struct SpeechStep: View {
             }
         }
         .task { await preferences.readSystemLanguages(services.transcription) }
+        // Beside the look at the files below, not after it.
+        .task(id: speech.asset) { await prepare(speech.asset) }
         .task(id: [speech.asset].compactMap(\.self) + alternatives.map(\.asset)) {
             await assets.follow(
                 [speech.asset].compactMap(\.self) + alternatives.map(\.asset), services: services, speech: dependencies.speech
@@ -135,21 +155,35 @@ struct SpeechStep: View {
     /// The page goes on once a download is agreed to. Opened alone, it stays and shows it.
     private func agreed() { flow?.next(from: .speech) }
 
-    @ViewBuilder private func consent(_ asset: SpeechAsset, _ speech: SetupSpeech) -> some View {
+    private func prepare(_ asset: SpeechAsset?) async {
+        guard let asset, prepared?.asset != asset else { return }
+        let found: Prepared
         if case .appleSpeech(let code) = asset {
-            SpeechSetup(
-                language: code,
-                model: SpeechLanguageModel(speech: dependencies.speech, deviceName: device, services: services, preferences: preferences)
-            ) {
-                // Remembered, so that the pack can be removed also after the language is.
-                if !preferences.speechPackLanguages.contains(code) { preferences.speechPackLanguages.append(code) }
-                agreed()
+            let model = SpeechLanguageModel(speech: dependencies.speech, deviceName: device, services: services, preferences: preferences)
+            await model.load(code)
+            found = .pack(asset, model)
+        } else if let id = AssetStates.model(of: asset) {
+            let model = ModelSetupModel(model: id, services: services, dependencies: dependencies, preferences: preferences)
+            await model.load()
+            found = .model(asset, model)
+        } else {
+            return
+        }
+        if !Task.isCancelled { prepared = found }
+    }
+
+    @ViewBuilder private func consent(_ prepared: Prepared, _ speech: SetupSpeech) -> some View {
+        switch prepared {
+        case .pack(let asset, let model):
+            if case .appleSpeech(let code) = asset {
+                SpeechSetup(language: code, model: model) {
+                    // Remembered, so that the pack can be removed also after the language is.
+                    if !preferences.speechPackLanguages.contains(code) { preferences.speechPackLanguages.append(code) }
+                    agreed()
+                }
             }
-        } else if let model = AssetStates.model(of: asset) {
-            DownloadSetup(
-                model: ModelSetupModel(model: model, services: services, dependencies: dependencies, preferences: preferences),
-                languages: speech.language.map { [$0] } ?? [], showsHeading: false, onAgree: agreed
-            )
+        case .model(_, let model):
+            DownloadSetup(model: model, languages: speech.language.map { [$0] } ?? [], showsHeading: false, onAgree: agreed)
         }
     }
 

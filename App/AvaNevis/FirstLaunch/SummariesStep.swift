@@ -148,7 +148,8 @@ private struct SummariesPage: View {
         }
         .task {
             await withTaskGroup(of: Void.self) { group in
-                for row in rows { group.addTask { await row.observe(forRow: true) } }
+                // Not as rows: a card takes its model from here, with the free space.
+                for row in rows { group.addTask { await row.observe() } }
             }
         }
         // Again after a visit to the Settings app.
@@ -204,8 +205,8 @@ private struct SummariesPage: View {
     }
 
     /// The consent, and then its progress. It stays: "Done" is there at once.
-    private func setup(_ model: ModelID) -> some View {
-        SetupConsent(model: model)
+    @ViewBuilder private func setup(_ model: ModelID) -> some View {
+        if let row = rows.first(where: { $0.model == model }) { SetupConsent(model: row) }
     }
 
     /// Without the language, which its list knows nothing about.

@@ -72,14 +72,15 @@ private struct SpeakersPage: View {
                     }
                 }
             }
-            if let selected, let state, !state.isUsable {
-                SetupConsent(model: selected) { flow?.next(from: .speakers) }
+            if let row = rows.first(where: { $0.model == selected }), let state, !state.isUsable {
+                SetupConsent(model: row) { flow?.next(from: .speakers) }
             }
         }
         .task { await ModelChoices.adopt(preferences, models: services.models) }
         .task {
             await withTaskGroup(of: Void.self) { group in
-                for row in rows { group.addTask { await row.observe(forRow: true) } }
+                // Not as rows: a card takes its model from here, with the free space.
+                for row in rows { group.addTask { await row.observe() } }
             }
         }
     }

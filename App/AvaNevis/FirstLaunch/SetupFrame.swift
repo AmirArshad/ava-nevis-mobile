@@ -224,27 +224,25 @@ private final class SetupReveal {
     func show(_ model: ModelID) { (self.model, count) = (model, count + 1) }
 }
 
-/// The consent for the model that was just chosen on the page, and then its progress.
+/// The consent for the model that was just chosen on the page, and then its progress. The page
+/// hands over the model it follows, so that the button is there at once.
 struct SetupConsent: View {
-    let model: ModelID
+    let model: ModelSetupModel
     var onAgree: () -> Void = {}
     @Environment(SetupReveal.self) private var reveal: SetupReveal?
     @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(AppPreferences.self) private var preferences
-    @Environment(AppServices.self) private var services
-    @Environment(SettingsDependencies.self) private var dependencies
 
     var body: some View {
         VStack(alignment: .leading, spacing: AvaTheme.section) {
             DownloadSetup(
-                model: ModelSetupModel(model: model, services: services, dependencies: dependencies, preferences: preferences),
-                showsHeading: false, showsPurpose: false, onConsent: { reveal?.show(model) }, onAgree: onAgree
+                model: model, isFollowed: true,
+                showsHeading: false, showsPurpose: false, onConsent: { reveal?.show(model.model) }, onAgree: onAgree
             )
             .consentInFooter()
         }
         // Clear of the bar when the page goes there.
         .padding(.top, typeSize.isAccessibilitySize ? AvaTheme.inset : 0)
-        .id(model)
+        .id(model.model)
     }
 }
 

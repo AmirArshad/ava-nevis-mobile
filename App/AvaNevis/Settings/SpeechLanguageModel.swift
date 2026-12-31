@@ -94,25 +94,37 @@ final class SpeechLanguageModel {
 
     /// Follows one language until the task is cancelled. Never starts a download.
     func observe(_ language: String?) async {
+        await load(language)
+        guard let language, descriptor != nil else { return }
+        for await next in await speech.stateStream(for: language) {
+            guard !Task.isCancelled else { return }
+            state = next
+        }
+    }
+
+    /// Reads what the system has of `language`. A page calls it before it shows the card, which
+    /// then starts with the answer and keeps it while it follows.
+    func load(_ language: String?) async {
+        if language != self.language { (descriptor, state, hasLoaded) = (nil, nil, false) }
         self.language = language
-        descriptor = nil
-        state = nil
         notice = nil
-        hasLoaded = false
         guard let language, speech.isDeviceSupported else { hasLoaded = true; return }
         let found = await speech.descriptor(for: language)
         guard !Task.isCancelled else { return }
         if var found {
             // The system's sentence repeats what the card says about the size.
             found.purpose = ConsentWords.purpose(languages: [language], device: deviceName)
+            if state == nil {
+                for await first in await speech.stateStream(for: language) {
+                    state = first
+                    break
+                }
+            }
             descriptor = found
+        } else {
+            descriptor = nil
         }
         hasLoaded = true
-        guard descriptor != nil else { return }
-        for await next in await speech.stateStream(for: language) {
-            guard !Task.isCancelled else { return }
-            state = next
-        }
     }
 
     /// Call before the question about removing the pack.
