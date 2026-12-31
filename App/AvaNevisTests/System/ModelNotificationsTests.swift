@@ -344,6 +344,10 @@ import UserNotifications
         let page = Page()
         let hosted = try Hosted(Deep(page: page))
         hosted.window.windowLevel = .normal
+        // The app's own window: on a new simulator it has its first setup open.
+        let others = hosted.window.windowScene?.windows.filter { $0 !== hosted.window && !$0.isHidden } ?? []
+        for window in others { window.isHidden = true }
+        defer { for window in others { window.isHidden = false } }
         #expect(await eventually { !NotificationRoutes.isSomethingOpen() })
         if asASheet { page.hasSheet = true } else { page.hasAlert = true }
         #expect(await eventually { NotificationRoutes.isSomethingOpen() })
