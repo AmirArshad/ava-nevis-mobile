@@ -294,6 +294,8 @@ final class ModelSetupModel {
     @ObservationIgnored private var heardFrom: Set<Bool> = []
     private var ownState: ModelSetupState?
     private var dependencyState: ModelSetupState?
+    /// Of the one that needs this one. It only decides whether this one may be removed.
+    private var dependentState: ModelSetupState?
     /// Of this model alone.
     private var ownBytes: Int64?
 
@@ -489,7 +491,10 @@ final class ModelSetupModel {
 
     private func follow(_ next: ModelSetupState, ofOther: Bool) async {
         if ofOther, dependency == nil {
-            await refresh()
+            let previous = dependentState
+            dependentState = next
+            // Its progress changes nothing here.
+            if heardFrom.insert(ofOther).inserted || previous?.isSameKind(as: next) != true { await refresh() }
             return
         }
         let previous = ofOther ? dependencyState : ownState

@@ -36,6 +36,43 @@ private func arriving(_ bytes: Int64, _ fraction: Double) -> ModelSetupState {
     .downloading(receivedBytes: bytes, totalBytes: 600_000_000, fraction: fraction)
 }
 
+/// The scripted store's facts, counting what is asked, and able to hold every later answer back.
+private actor Details: ModelSetupDetailsProviding {
+    private let store: ScriptedModelStore
+    private(set) var factsReads = 0
+    private(set) var progressReads = 0
+    private var isHeld = false
+    private var held: [CheckedContinuation<Void, Never>] = []
+
+    init(_ store: ScriptedModelStore) { self.store = store }
+
+    func hold() { isHeld = true }
+    func release() { isHeld = false; held.forEach { $0.resume() }; held = [] }
+
+    func facts(for model: ModelID, deviceName: String) async -> ModelFacts? {
+        factsReads += 1
+        if isHeld { await withCheckedContinuation { held.append($0) } }
+        return await store.facts(for: model, deviceName: deviceName)
+    }
+    func progressDetails(of model: ModelID) async -> ModelProgressDetails? {
+        progressReads += 1
+        return await store.progressDetails(of: model)
+    }
+    func checkFiles(of model: ModelID) async throws(ModelSetupError) -> Bool { try await store.checkFiles(of: model) }
+    func setMobileDataAllowed(_ allowed: Bool) async { await store.setMobileDataAllowed(allowed) }
+    func deletePartial(of model: ModelID) async throws(ModelSetupError) { try await store.deletePartial(of: model) }
+}
+
+@MainActor
+private func setupModel(
+    _ id: ModelID, _ script: SettingsScript, details: (any ModelSetupDetailsProviding)? = nil
+) -> ModelSetupModel {
+    ModelSetupModel(
+        model: id, setup: script.models, details: details ?? script.models, storage: script.storage,
+        preferences: script.preferences, deviceName: "iPhone"
+    )
+}
+
 @Suite @MainActor struct DownloadRedrawTests {
     @Test func theLanguagePagesAndRowsHearOfAWholePercentAndNotOfBytes() async {
         let script = SettingsScript(models: ScriptedModelStore(separate: [:]))
@@ -109,5 +146,22 @@ private func arriving(_ bytes: Int64, _ fraction: Double) -> ModelSetupState {
         #expect(model.hasRow && redraws.count == 0)
         model.apply(WorkSnapshot())
         #expect(!model.hasRow && redraws.count == 1)
+    }
+
+    @Test func communityReadsAgainForANewStageOfNemotronAndNotForItsBytes() async {
+        let script = SettingsScript(models: ScriptedModelStore(separate: [community: .ready]))
+        let details = Details(script.models)
+        let model = setupModel(community, script, details: details)
+        let watching = Task { await model.observe() }
+        defer { watching.cancel() }
+        #expect(await eventually { model.state == .ready && model.removal.blocked == nil })
+        await script.models.set(arriving(1, 0.01), of: nemotron)
+        #expect(await eventually { model.removal.blocked != nil })
+        let reads = await details.progressReads
+        for step in 2...20 { await script.models.set(arriving(Int64(step), Double(step) / 100), of: nemotron) }
+        // Told last, so that every tick before it has been heard.
+        await script.models.set(.notInstalled, of: nemotron)
+        #expect(await eventually { model.removal.blocked == nil })
+        #expect(await details.progressReads == reads + 1)
     }
 }
