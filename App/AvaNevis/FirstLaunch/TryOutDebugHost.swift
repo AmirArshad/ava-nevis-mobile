@@ -122,7 +122,10 @@ struct TryOutDebugHost: View {
                 do {
                     let made = try await TryOutDebugStage.make(state)
                     stage = made
-                    try await made.play(state)
+                    // This view, and its task, end as soon as the page is there.
+                    Task {
+                        do { try await made.play(state) } catch { print("TryOutDebugHost: \(error)") }
+                    }
                 } catch {
                     print("TryOutDebugHost: \(error)")
                 }
