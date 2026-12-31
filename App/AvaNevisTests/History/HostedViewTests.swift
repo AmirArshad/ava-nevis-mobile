@@ -85,6 +85,8 @@ extension Trait where Self == OneAtATimeOnScreen {
 private final class Page {
     var recording: RecordingID? = RecordingID("a")
     var position: TimeInterval?
+    /// The position that the view was last drawn with.
+    @ObservationIgnored var shown: TimeInterval?
 }
 
 @MainActor @Suite(.oneAtATimeOnScreen) struct HostedViewTests {
@@ -94,6 +96,7 @@ private final class Page {
         let timeline: ReadingTimeline
         var body: some View {
             TranscriptReader(timeline: timeline, player: player, openAt: page.position) { EmptyView() }
+                .onChange(of: page.position, initial: true) { page.shown = page.position }
         }
     }
 
@@ -112,14 +115,15 @@ private final class Page {
         let hosted = try Hosted(Reader(page: page, player: player, timeline: ReadingTimeline(segments: lines, gaps: [], markers: [])))
         #expect(await eventually { player.position == 10 })
         page.position = 20
-        #expect(await eventually(within: .seconds(2)) { player.position == 20 })
+        #expect(await eventually { player.position == 20 })
         // A place the user went to since then is theirs until another hit is opened.
         player.seek(to: 3)
         page.position = nil
-        try await Task.sleep(for: .milliseconds(100))
+        // Not a fixed time: on a busy machine the view could miss that there was no hit in between.
+        #expect(await eventually { page.shown == nil })
         #expect(player.position == 3)
         page.position = 20
-        #expect(await eventually(within: .seconds(2)) { player.position == 20 })
+        #expect(await eventually { player.position == 20 })
         withExtendedLifetime(hosted) {}
     }
 
