@@ -139,7 +139,7 @@ struct RecordDebugStage {
             encoders: state == .notsaved ? NoEncoder() : OpusFileEncoderFactory(),
             library: library,
             makeSource: { SyntheticAudioSource(script: script, input: Self.input) },
-            storage: state == .storage ? NearlyFullStorage() : VolumeFreeStorage(),
+            storage: PreviewStorage(minutes: state == .storage ? 10 : 9_000),
             configuration: configuration
         )
         let services = AppServices(
@@ -206,9 +206,10 @@ struct RecordDebugStage {
     }
 }
 
-/// Room for about ten minutes.
-private struct NearlyFullStorage: FreeStorageProvider {
-    func freeBytes(at url: URL) -> Int64? { 200_000_000 + 112_000 * 600 }
+/// Room for about this long, as on a phone. The disk of the Mac has far more.
+private struct PreviewStorage: FreeStorageProvider {
+    let minutes: Int64
+    func freeBytes(at url: URL) -> Int64? { 200_000_000 + 112_000 * 60 * minutes }
 }
 
 private struct NoEncoder: AudioEncoderFactory {
