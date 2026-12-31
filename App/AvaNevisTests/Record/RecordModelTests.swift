@@ -19,12 +19,7 @@ import os
 
         await bench.model.acceptReminder()
         #expect(bench.preferences.recordingReminderSeen)
-        #expect(bench.model.startStep == .microphone)
-        #expect(bench.permission.asked == 0, "the system asks only after the explanation")
-        #expect(await bench.recorder.calls.isEmpty)
-
-        await bench.model.askForMicrophone()
-        #expect(bench.permission.asked == 1)
+        #expect(bench.permission.asked == 1, "Continue is followed by the system's question, with no page between")
         #expect(bench.model.startStep == nil)
         #expect(await bench.recorder.calls == ["start"])
         #expect(bench.model.display.controls == .session)
@@ -57,10 +52,19 @@ import os
         await bench.follow()
         bench.permission.answer = false
         await bench.model.startTapped()
-        await bench.model.askForMicrophone()
-        #expect(bench.model.startStep == .denied)
+        #expect(bench.permission.asked == 1)
+        #expect(bench.model.startStep == .denied, "also when the refusal comes just now")
         #expect(bench.model.display.line.text == "Microphone access is off")
         #expect(await bench.recorder.calls.isEmpty)
+    }
+
+    @Test func afterTheReminderRecordAsksTheSystemAtOnce() async {
+        let bench = RecordBench(permission: .undetermined)
+        await bench.follow()
+        await bench.model.startTapped()
+        #expect(bench.permission.asked == 1)
+        #expect(bench.model.startStep == nil)
+        #expect(await bench.recorder.calls == ["start"])
     }
 
     @Test func aDeniedMicrophoneIsNotAskedForAgain() async {

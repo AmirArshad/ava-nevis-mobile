@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// What the user reads before the microphone opens: the reminder once, then why
-/// the system is about to ask, or how to allow the microphone again.
+/// What the user reads before the microphone opens: the reminder once, and how to allow
+/// the microphone again.
 struct RecordStartSheet: View {
     let model: RecordModel
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -36,13 +36,6 @@ struct RecordStartSheet: View {
             ) {
                 Text("AvaNevis keeps the recording on this \(model.device).").foregroundStyle(AvaTheme.secondary)
                 primary("Continue") { await model.acceptReminder() }
-            }
-        case .microphone:
-            InfoCard(
-                title: String(localized: "Allow the microphone"),
-                purpose: String(localized: "AvaNevis needs the microphone. Your \(model.device) will ask next.")
-            ) {
-                primary("Continue") { await model.askForMicrophone() }
                     .disabled(model.isAskingForMicrophone)
             }
         case .denied:
