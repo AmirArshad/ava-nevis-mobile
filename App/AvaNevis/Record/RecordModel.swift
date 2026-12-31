@@ -33,8 +33,8 @@ enum RecordNotice: Equatable {
 @MainActor
 @Observable
 final class RecordModel {
-    /// The steps before the microphone opens, one sheet.
-    enum StartStep: Equatable { case reminder, microphone, denied }
+    /// What stands before the microphone on a sheet. The system asks for the permission by itself.
+    enum StartStep: Equatable { case reminder, denied }
 
     private enum Request { case starting, stopping, discarding }
 
@@ -480,11 +480,11 @@ final class RecordModel {
 
     // MARK: - Start
 
-    /// Reminder (once), then the microphone permission, then the recorder.
+    /// Reminder (once), then the system's question about the microphone, then the recorder.
     /// - Parameter audioOnly: set by a start that came from Siri, a shortcut, the
     ///   Action Button or Control Center. `nil` means the user's own setting.
     func startTapped(audioOnly: Bool? = nil) async {
-        guard request == nil, startStep == nil, status.phase == .idle else { return }
+        guard request == nil, startStep == nil, !isAskingForMicrophone, status.phase == .idle else { return }
         audioOnlyOverride = audioOnly
         notice = nil
         if preferences.recordingReminderSeen {
@@ -500,13 +500,13 @@ final class RecordModel {
     func startFromOutside(audioOnly: Bool?) async -> Bool {
         subscribe()
         receive(await recorder.status())
-        guard request == nil, startStep == nil, status.phase == .idle else { return false }
+        guard request == nil, startStep == nil, !isAskingForMicrophone, status.phase == .idle else { return false }
         await startTapped(audioOnly: audioOnly)
         return true
     }
 
     func acceptReminder() async {
-        guard startStep == .reminder else { return }
+        guard startStep == .reminder, !isAskingForMicrophone else { return }
         preferences.recordingReminderSeen = true
         await checkMicrophone()
     }
@@ -514,7 +514,7 @@ final class RecordModel {
     private func checkMicrophone() async {
         switch system.microphonePermission() {
         case .undetermined:
-            startStep = .microphone
+            await askForMicrophone()
         case .denied:
             microphoneIsDenied = true
             startStep = .denied
@@ -524,15 +524,15 @@ final class RecordModel {
         }
     }
 
-    /// The user read why and pressed Continue. Only now the system asks.
-    func askForMicrophone() async {
-        guard startStep == .microphone, !isAskingForMicrophone else { return }
+    private func askForMicrophone() async {
+        // The reminder stays behind the system's question, so that nothing flashes by.
+        let step = startStep
         isAskingForMicrophone = true
         let isGranted = await system.requestMicrophone()
         isAskingForMicrophone = false
         microphoneIsDenied = !isGranted
         // The user closed the sheet meanwhile: they do not want to record now.
-        guard startStep == .microphone else { return }
+        guard startStep == step else { return }
         if isGranted {
             startStep = nil
             await start()
