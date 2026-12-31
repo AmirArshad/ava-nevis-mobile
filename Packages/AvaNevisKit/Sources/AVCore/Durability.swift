@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// The file operations every module uses when data must survive a crash or a
@@ -88,6 +89,19 @@ public enum DurableFile {
             rmdir(url.path)
             throw error
         }
+    }
+
+    /// SHA-256 of a file's bytes, in hexadecimal. Reads the whole file, in small parts.
+    public static func sha256(of file: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while try autoreleasepool(invoking: {
+            guard let data = try handle.read(upToCount: 1 << 20), !data.isEmpty else { return false }
+            hasher.update(data: data)
+            return true
+        }) {}
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
     /// Writes `data` so that the file at `url` is either the old content or the

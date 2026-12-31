@@ -1,5 +1,4 @@
 import AVCore
-import CryptoKit
 import Foundation
 
 /// A capture that holds something but cannot be offered for recovery. It is
@@ -245,7 +244,7 @@ extension CaptureFolder {
               (try? size(ofPlainFile: encoded.fileName)) == encoded.bytes
         else { return nil }
         if hasRawAudio {
-            guard let digest = encoded.sha256, (try? Self.digest(of: url.appendingPathComponent(encoded.fileName))) == digest else { return nil }
+            guard let digest = encoded.sha256, (try? DurableFile.sha256(of: url.appendingPathComponent(encoded.fileName))) == digest else { return nil }
         }
         return EncodedAudioFile(
             url: url.appendingPathComponent(encoded.fileName),
@@ -253,18 +252,6 @@ extension CaptureFolder {
             duration: manifest.format.duration(ofFrames: encoded.frames),
             byteCount: encoded.bytes
         )
-    }
-
-    static func digest(of file: URL) throws -> String {
-        let handle = try FileHandle(forReadingFrom: file)
-        defer { try? handle.close() }
-        var hasher = SHA256()
-        while try autoreleasepool(invoking: {
-            guard let data = try handle.read(upToCount: 1 << 20), !data.isEmpty else { return false }
-            hasher.update(data: data)
-            return true
-        }) {}
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
     /// What each piece held for certain, by number: the manifest's counts, and for the piece

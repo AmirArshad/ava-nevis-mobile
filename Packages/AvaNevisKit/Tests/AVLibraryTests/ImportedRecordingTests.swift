@@ -49,6 +49,7 @@ private let audioName = "meeting_20261225_153000.opus"
         #expect(row["captureInfo"] == nil)
         #expect(row["importInfo"] == .object(JSONObject([
             ("id", .string("import-1")), ("source", .string("video")), ("audioBytes", .int(TestLibrary.audio.count)),
+            ("audioSha256", .string(try DurableFile.sha256(of: imported.audioFile))),
         ])))
         #expect(try files.text("meeting_20261225_153000.md").contains("Transcription pending"))
         #expect(await library.attention() == LibraryAttention())

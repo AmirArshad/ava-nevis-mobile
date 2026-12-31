@@ -783,6 +783,30 @@ private final class LateFailures: FinishedCaptureSink, @unchecked Sendable {
         #expect(crashed.captures().isEmpty)
     }
 
+    /// The saved audio has its full length and is damaged. Only its bytes tell.
+    @Test func aCaptureStaysWhenTheSavedAudioIsDamaged() async throws {
+        let bench = try RealBench()
+        let snapshots = Snapshots(of: bench.root)
+        let first = bench.recorder(bench.library(), hook: { if $0 == .libraryCommitted { snapshots.take("saved") } })
+        let session = try await first.start(RecordingOptions())
+        await bench.record(first, seconds: 2)
+        let id = try await first.stop().recordingID
+        let crashed = try #require(snapshots.all.first).bench
+        let copy = crashed.directories.recordings.appendingPathComponent(try #require(crashed.audioCopies.first))
+        var data = try Data(contentsOf: copy)
+        for index in data.count / 2 ..< data.count / 2 + 500 { data[index] ^= 0xFF }
+        try data.write(to: copy)
+
+        let library = crashed.library()
+        let recorder = crashed.recorder(library)
+        await recorder.housekeeping()
+        #expect(crashed.exists(session))
+        #expect(await recorder.recoverableCaptures().map(\.id) == [session])
+        #expect(try await recorder.recover(session).recordingID == id)
+        try await expectAudio(library, id, seconds: 2)
+        #expect(crashed.captures().isEmpty)
+    }
+
     /// The same when the capture has to be encoded again, which gives another size.
     @Test func cutOffAudioIsReplacedByANewEncoding() async throws {
         let bench = try RealBench()

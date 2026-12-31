@@ -137,6 +137,96 @@ import Testing
         #expect(try Data(contentsOf: await library.audioURL(for: id)) == TestLibrary.audio)
     }
 
+    /// As many bytes as before, one of them another one.
+    static func damage(_ url: URL) throws {
+        var data = try Data(contentsOf: url)
+        data[data.count / 2] ^= 1
+        try data.write(to: url)
+    }
+
+    /// The recorder removes the capture on the answer "saved", so the size is not enough.
+    @Test func savedAudioWithOtherBytesIsNotSaved() async throws {
+        let files = try TestLibrary()
+        let capture = try files.capture()
+        let id = try await files.open().commit(capture)
+        #expect(try files.rows()[0]["captureInfo"]?.objectValue?["audioSha256"]?.stringValue == DurableFile.sha256(of: capture.audioFile))
+        let audio = files["meeting_\(id).opus"]
+        try Self.damage(audio)
+
+        let library = files.open()
+        #expect(try await library.recordingID(forCapture: capture.sessionID) == .notSaved)
+        #expect(try await library.commit(capture) == id)
+        #expect(try Data(contentsOf: audio) == TestLibrary.audio)
+        #expect(try await library.recordingID(forCapture: capture.sessionID) == .saved(id))
+        #expect(try files.rows().count == 1)
+    }
+
+    /// Encoded again, with the same size and other bytes. Until the record says so, the
+    /// capture is still needed.
+    @Test func aNewEncodingOfTheSameSizeIsNotedBeforeItCounts() async throws {
+        let files = try TestLibrary()
+        let capture = try files.capture()
+        let library = files.open()
+        let id = try await library.commit(capture)
+        try Self.damage(files["meeting_\(id).opus"])
+        try Data(TestLibrary.audio.reversed()).write(to: capture.audioFile)
+
+        files.failures.refuse { $0 == "meetings.json" }
+        await #expect(throws: LibraryError.self) { try await library.commit(capture) }
+        files.failures.refuse { _ in false }
+        #expect(try await files.open().recordingID(forCapture: capture.sessionID) == .notSaved)
+
+        let next = files.open()
+        #expect(try await next.commit(capture) == id)
+        #expect(try await next.recordingID(forCapture: capture.sessionID) == .saved(id))
+        #expect(try Data(contentsOf: files["meeting_\(id).opus"]) == Data(TestLibrary.audio.reversed()))
+    }
+
+    /// Not known is neither "saved" nor "not saved": the capture stays, and is not offered.
+    @Test func savedAudioThatCannotBeReadNowGivesNoAnswer() async throws {
+        let files = try TestLibrary()
+        let capture = try files.capture()
+        let library = files.open()
+        let id = try await library.commit(capture)
+        let audio = files["meeting_\(id).opus"]
+        chmod(audio.path, 0)
+        defer { chmod(audio.path, 0o644) }
+        await #expect(throws: LibraryError.self) { try await library.recordingID(forCapture: capture.sessionID) }
+        await #expect(throws: LibraryError.self) { try await library.commit(capture) }
+        chmod(audio.path, 0o644)
+        #expect(try await library.recordingID(forCapture: capture.sessionID) == .saved(id))
+    }
+
+    /// The file changed after the encoder wrote it. Nothing of it reaches the library.
+    @Test func aFileThatIsNotTheEncodersIsRefused() async throws {
+        let files = try TestLibrary()
+        var capture = try files.capture()
+        capture.audioSHA256 = try DurableFile.sha256(of: capture.audioFile)
+        try Self.damage(capture.audioFile)
+        let library = files.open()
+        await #expect(throws: LibraryError.self) { try await library.commit(capture) }
+        #expect(try await library.recordings().isEmpty)
+        #expect(try files.names { $0.hasSuffix(".opus") || $0.hasSuffix(".copying") }.isEmpty)
+
+        try TestLibrary.audio.write(to: capture.audioFile)
+        #expect(try await library.commit(capture).rawValue == "20261225_153000")
+    }
+
+    /// From before the digest was noted.
+    @Test func withoutADigestTheSizeDecides() async throws {
+        let files = try TestLibrary()
+        let capture = try files.capture()
+        let id = try await files.open().commit(capture)
+        var row = try files.rows()[0]
+        var info = try #require(row["captureInfo"]?.objectValue)
+        info["audioSha256"] = nil
+        row["captureInfo"] = .object(info)
+        try JSONValue.array([.object(row)]).serialized().write(to: files["meetings.json"])
+        #expect(try await files.open().recordingID(forCapture: capture.sessionID) == .saved(id))
+        #expect(truncate(files["meeting_\(id).opus"].path, 100) == 0)
+        #expect(try await files.open().recordingID(forCapture: capture.sessionID) == .notSaved)
+    }
+
     @Test func theLibraryTellsWhatBecameOfACapture() async throws {
         let files = try TestLibrary()
         var library = files.open()

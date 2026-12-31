@@ -683,7 +683,7 @@ public actor CaptureRecorder: Recorder {
         manifest.endReason = reason
         manifest.encoded = .init(
             fileName: file.url.lastPathComponent, frames: file.frameCount, bytes: file.byteCount,
-            sha256: try CaptureFolder.digest(of: file.url)
+            sha256: try DurableFile.sha256(of: file.url)
         )
         try folder.write(manifest)
         await hook?(.markedEncoded)
@@ -695,6 +695,7 @@ public actor CaptureRecorder: Recorder {
             recordingID = try await library.commit(FinishedCapture(
                 sessionID: folder.id,
                 audioFile: file.url,
+                audioSHA256: manifest.encoded?.sha256,
                 startedAt: manifest.startedAt,
                 duration: manifest.duration,
                 audioOnly: manifest.audioOnly,

@@ -421,6 +421,8 @@ public struct FinishedCapture: Hashable, Codable, Sendable {
     public var sessionID: CaptureSessionID
     /// The complete audio file, already forced to disk, inside the capture folder.
     public var audioFile: URL
+    /// SHA-256 of the file as the encoder wrote it. `nil`: the library takes the file as it is.
+    public var audioSHA256: String?
     public var startedAt: Date
     public var duration: TimeInterval
     public var audioOnly: Bool
@@ -434,6 +436,7 @@ public struct FinishedCapture: Hashable, Codable, Sendable {
     public init(
         sessionID: CaptureSessionID,
         audioFile: URL,
+        audioSHA256: String? = nil,
         startedAt: Date,
         duration: TimeInterval,
         audioOnly: Bool,
@@ -446,6 +449,7 @@ public struct FinishedCapture: Hashable, Codable, Sendable {
     ) {
         self.sessionID = sessionID
         self.audioFile = audioFile
+        self.audioSHA256 = audioSHA256
         self.startedAt = startedAt
         self.duration = duration
         self.audioOnly = audioOnly
@@ -461,7 +465,7 @@ public struct FinishedCapture: Hashable, Codable, Sendable {
 /// What the library knows about a capture.
 public enum CaptureSaveState: Hashable, Sendable {
     /// The library does not have it. Also when a recording lists the capture but
-    /// its audio file is gone or not complete: the capture then holds the only whole
+    /// its audio file is gone, not complete or not the bytes that were saved: the capture then holds the only whole
     /// copy, and `commit` puts it back.
     case notSaved
     /// The library has it, forced to disk. The capture is no longer needed.
@@ -486,7 +490,7 @@ public protocol FinishedCaptureSink: Sendable {
     ///
     /// The recorder deletes the capture on the answers `saved` and `deleted`, so
     /// they are given only when that is safe: `saved` means that audio and
-    /// metadata are forced to disk. Throws when the library cannot tell.
+    /// metadata are forced to disk, and that the audio was read again and is what was saved. Throws when the library cannot tell.
     func recordingID(forCapture sessionID: CaptureSessionID) async throws -> CaptureSaveState
 
     /// Removes what an unfinished commit of this capture left behind (a copied audio

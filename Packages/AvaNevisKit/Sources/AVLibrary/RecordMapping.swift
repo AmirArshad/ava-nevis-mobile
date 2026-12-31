@@ -35,10 +35,11 @@ import Foundation
 /// | `captureInfo.gaps` | list of `{position, duration, reason}`, in seconds: time that is **not in the audio**; a duration of 0 means that the length is not known |
 /// | `captureInfo.markers` | list of positions in seconds |
 /// | `captureInfo.audioBytes` | the size of the audio file at the save; missing in older records |
+/// | `captureInfo.audioSha256` | SHA-256 of those bytes, in hexadecimal; missing in older records. The capture goes only while the file still has it |
 /// | `captureInfo.inputName`, `.inputPortType` | the microphone |
 /// | `importInfo.id` | an `ImportID`, in a recording that was taken from a file; makes its `commit` idempotent. Such a row has no `captureInfo` |
 /// | `importInfo.source` | an `ImportSourceKind`: `audio` or `video` |
-/// | `importInfo.audioBytes` | as `captureInfo.audioBytes` |
+/// | `importInfo.audioBytes`, `.audioSha256` | as in `captureInfo` |
 /// | `transcriptVersions` | older transcripts the user kept, the last one kept at the end. Each is `id`, `keptAt` (UTC) and, word for word and under their own names, what this row said about the transcript while it was the current one: `transcriptKeys` and `ai.diarization` with the speaker names. What the row did not have is left out |
 /// | `keptSummaries` | summaries beside the current one, the last one kept at the end: each is, word for word, an `ai.summary` that a summary made here took the place of |
 /// | `mobileTranscriptionRequest` | `{engine, language, replacement: {choice, stamp}}`: asked for and not yet run. `replacement` is the user's answer about the transcript it replaces, `choice` a `ReplacedTranscriptChoice`; missing when nobody was asked |
@@ -87,10 +88,16 @@ struct RecordMapping {
         (row[Key.capture] ?? row[Key.imported])?.objectValue?["audioBytes"]?.intValue.map(Int64.init)
     }
 
-    static func setAudioBytes(_ bytes: Int64, in row: inout JSONObject) {
+    /// SHA-256 of the audio when it was saved, if the record says so.
+    static func audioSHA256(_ row: JSONObject) -> String? {
+        (row[Key.capture] ?? row[Key.imported])?.objectValue?["audioSha256"]?.stringValue
+    }
+
+    static func setAudio(bytes: Int64, sha256: String, in row: inout JSONObject) {
         let key = row[Key.capture] == nil ? Key.imported : Key.capture
         guard var origin = row[key]?.objectValue else { return }
         origin["audioBytes"] = .int(Int(bytes))
+        origin["audioSha256"] = .string(sha256)
         row[key] = .object(origin)
     }
 
