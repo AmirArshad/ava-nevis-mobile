@@ -1,217 +1,6 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "%lld downloads" : {
-      "localizations" : {
-        "en" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld download"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld downloads"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "%lld failed" : {
-
-    },
-    "%lld paused" : {
-
-    },
-    "%lld remaining" : {
-
-    },
-    "%lld waiting" : {
-
-    },
-    "A saved task could not be read and was set aside." : {
-
-    },
-    "Add a word to narrow the search." : {
-
-    },
-    "All progress finding speakers will be lost." : {
-
-    },
-    "Cancel download?" : {
-
-    },
-    "Cancel finding speakers?" : {
-
-    },
-    "Cancel summary?" : {
-
-    },
-    "Cancel transcription" : {
-
-    },
-    "Cancel transcription?" : {
-
-    },
-    "Checking model files" : {
-
-    },
-    "Collapsed" : {
-
-    },
-    "Continue anyway" : {
-
-    },
-    "Couldn’t write audio to storage" : {
-
-    },
-    "Cut off before you stopped it" : {
-
-    },
-    "Do next" : {
-
-    },
-    "Don’t cancel" : {
-
-    },
-    "Don’t pause" : {
-
-    },
-    "Download failed" : {
-
-    },
-    "Downloaded files are kept. You can continue later." : {
-
-    },
-    "Downloads" : {
-
-    },
-    "Ended early, saved" : {
-
-    },
-    "Expanded" : {
-
-    },
-    "Finding speakers failed" : {
-
-    },
-    "In progress" : {
-
-    },
-    "Interrupted and couldn’t continue" : {
-
-    },
-    "Loading model" : {
-
-    },
-    "Low Power Mode is on. Work pauses when you leave AvaNevis." : {
-
-    },
-    "Needs attention" : {
-
-    },
-    "None of the first matches fit this filter" : {
-
-    },
-    "Nothing changed" : {
-
-    },
-    "Nothing in the queue" : {
-
-    },
-    "Pause finding speakers?" : {
-
-    },
-    "Paused because you left AvaNevis" : {
-
-    },
-    "Paused by the system" : {
-
-    },
-    "Paused in Low Power Mode" : {
-
-    },
-    "Paused until this %@ cools down" : {
-
-    },
-    "Pauses when you leave AvaNevis." : {
-
-    },
-    "Pausing" : {
-
-    },
-    "Progress so far will be lost. It starts over when you resume." : {
-
-    },
-    "Queue" : {
-
-    },
-    "Queue paused" : {
-
-    },
-    "Runs next: %@, %@" : {
-
-    },
-    "Set up %@ to transcribe" : {
-
-    },
-    "Set up model" : {
-
-    },
-    "Set up the model in AvaNevis Settings." : {
-
-    },
-    "Some matches aren’t shown. Add a word to narrow the search." : {
-
-    },
-    "Summary failed" : {
-
-    },
-    "That didn’t work." : {
-
-    },
-    "The %@ of the summary made so far will be lost." : {
-
-    },
-    "The %@ transcribed so far will be lost." : {
-
-    },
-    "The change could not be saved. Check your free storage." : {
-
-    },
-    "The download continues if you leave AvaNevis. Closing AvaNevis in the app switcher stops it." : {
-
-    },
-    "The list of tasks could not be read. Nothing was deleted." : {
-
-    },
-    "The microphone was lost" : {
-
-    },
-    "The work done so far will be lost." : {
-
-    },
-    "This %@ is low on memory. Trying again shortly." : {
-
-    },
-    "This %@ is too hot. Paused until it cools down." : {
-
-    },
-    "This recording has no transcript." : {
-
-    },
-    "Transcribing…" : {
-
-    },
-    "Transcript ready" : {
-
-    },
     "“%@” has no complete audio file" : {
 
     },
@@ -221,6 +10,16 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "%1$@ · %2$@"
+          }
+        }
+      }
+    },
+    "%@ and %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ and %2$@"
           }
         }
       }
@@ -278,14 +77,57 @@
     "%@ bytes" : {
 
     },
+    "%@ can’t summarise %@ on this %@." : {
+
+    },
+    "%@ couldn’t be loaded. Close other apps and try again." : {
+
+    },
+    "%@ declined to summarise this recording." : {
+
+    },
+    "%@ didn’t return a usable summary." : {
+
+    },
     "%@ does not support the chosen language." : {
+
+    },
+    "%@ download failed · Try again" : {
+
+    },
+    "%@ format" : {
+
+    },
+    "%@ is busy. Try again later." : {
+
+    },
+    "%@ is needed again. The language was kept." : {
 
     },
     "%@ is not available." : {
 
     },
+    "%@ is ready" : {
+
+    },
+    "%@ isn’t available for %@ on this %@, so %@ is used." : {
+
+    },
+    "%@ isn’t set up." : {
+
+    },
     "%@ microphone" : {
 
+    },
+    "%@ needed · %@ available" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ needed · %2$@ available"
+          }
+        }
+      }
     },
     "%@ No recoverable audio was found." : {
 
@@ -320,6 +162,16 @@
         }
       }
     },
+    "%@ on this %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ on this %2$@"
+          }
+        }
+      }
+    },
     "%@ The audio so far is on this %@ and can be recovered." : {
       "localizations" : {
         "en" : {
@@ -330,10 +182,19 @@
         }
       }
     },
+    "%@ The recording is not affected." : {
+
+    },
     "%@ There will be no transcript." : {
 
     },
     "%@ to %@" : {
+
+    },
+    "%@ transcription" : {
+
+    },
+    "%@ will use %@ once it’s downloaded." : {
 
     },
     "%@, %@" : {
@@ -356,24 +217,18 @@
         }
       }
     },
-    "%lld unlisted audio files were added to the library." : {
+    "%@, default" : {
+
+    },
+    "%@, recording tag" : {
+
+    },
+    "%@. %@" : {
       "localizations" : {
         "en" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld unlisted audio file was added to the library."
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld unlisted audio files were added to the library."
-                }
-              }
-            }
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@. %2$@"
           }
         }
       }
@@ -400,6 +255,78 @@
         }
       }
     },
+    "%lld downloads" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld download"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld downloads"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld downloads failed" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld download failed"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld downloads failed"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld downloads needed" : {
+
+    },
+    "%lld downloads ready" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld download ready"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld downloads ready"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld failed" : {
+
+    },
     "%lld files" : {
       "localizations" : {
         "en" : {
@@ -422,6 +349,16 @@
         }
       }
     },
+    "%lld finished · %lld failed" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$lld finished · %2$lld failed"
+          }
+        }
+      }
+    },
     "%lld more need attention. See Library." : {
       "localizations" : {
         "en" : {
@@ -440,6 +377,26 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "%lld of %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$lld of %2$lld"
+          }
+        }
+      }
+    },
+    "%lld of %lld done" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$lld of %2$lld done"
           }
         }
       }
@@ -513,6 +470,9 @@
         }
       }
     },
+    "%lld remaining" : {
+
+    },
     "%lld speakers" : {
       "localizations" : {
         "en" : {
@@ -538,6 +498,50 @@
     "%lld speakers found" : {
 
     },
+    "%lld tasks failed" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld task failed"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld tasks failed"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld tasks finished" : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld task finished"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld tasks finished"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "%lld unfinished tasks" : {
       "localizations" : {
         "en" : {
@@ -560,7 +564,35 @@
         }
       }
     },
+    "%lld unlisted audio files were added to the library." : {
+      "localizations" : {
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld unlisted audio file was added to the library."
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld unlisted audio files were added to the library."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "1 download needed" : {
+
+    },
     "1 other file waiting" : {
+
+    },
+    "A copy of the damaged file was kept. Nothing more can be done in the app." : {
 
     },
     "A downloaded file was damaged and deleted. Nothing was installed. Try again." : {
@@ -575,7 +607,7 @@
     "A recording is in progress. Finish it, then choose the file again." : {
 
     },
-    "A room, a lecture, an interview or your own notes." : {
+    "A saved task could not be read and was set aside." : {
 
     },
     "About" : {
@@ -587,16 +619,43 @@
     "About 6 hours left" : {
 
     },
+    "Action items" : {
+
+    },
+    "Add a word to narrow the search." : {
+
+    },
+    "Add language…" : {
+
+    },
+    "Advice and guidance" : {
+
+    },
     "After each new transcription. When off, you can still find them in any recording." : {
+
+    },
+    "All" : {
 
     },
     "All files verified." : {
 
     },
+    "All models" : {
+
+    },
+    "All progress finding speakers will be lost." : {
+
+    },
+    "All tags" : {
+
+    },
+    "Allow in background" : {
+
+    },
     "Allow microphone access in Settings to record." : {
 
     },
-    "Allow the microphone" : {
+    "Allow transcription and summaries in background" : {
 
     },
     "Already imported" : {
@@ -633,10 +692,22 @@
     "App version" : {
 
     },
-    "Apple doesn’t report the download size. Once installed, the system updates this pack automatically." : {
+    "Appearance" : {
 
     },
-    "Apple Intelligence is still getting ready. Try again later." : {
+    "Apple doesn’t report the download size." : {
+
+    },
+    "Apple Intelligence is getting ready." : {
+
+    },
+    "Apple Intelligence is getting ready. Try again later." : {
+
+    },
+    "Apple Intelligence is off." : {
+
+    },
+    "Apple Intelligence is off. In the Settings app, open Apple Intelligence & Siri and turn on Apple Intelligence." : {
 
     },
     "Apple Intelligence often gets details wrong in appointment summaries. Check the recording." : {
@@ -654,10 +725,19 @@
     "Apple Speech" : {
 
     },
+    "Apple Speech · On device" : {
+
+    },
     "As saved" : {
 
     },
+    "Asks about backups" : {
+
+    },
     "Audio" : {
+
+    },
+    "Audio arriving" : {
 
     },
     "Audio file is damaged or unreadable." : {
@@ -719,6 +799,9 @@
     "AvaNevis" : {
 
     },
+    "AvaNevis can also notify you about other tasks and downloads." : {
+
+    },
     "AvaNevis can’t import this item. Share an audio or video file instead." : {
 
     },
@@ -734,10 +817,10 @@
     "AvaNevis is locked" : {
 
     },
-    "AvaNevis keeps the recording on this %@." : {
+    "AvaNevis records speech and turns it into text." : {
 
     },
-    "AvaNevis needs the microphone. Your %@ will ask next." : {
+    "AvaNevis saves the recording on this %@." : {
 
     },
     "AvaNevis still has this copy. Try again." : {
@@ -749,16 +832,34 @@
     "Back 15 seconds" : {
 
     },
-    "Backups can restore them if this %@ is lost. With iCloud Backup on, they upload to your iCloud." : {
+    "Background and themes" : {
+
+    },
+    "Backups can restore them if this %@ is lost. With iCloud Backup on, they upload to iCloud." : {
 
     },
     "Before you record" : {
+
+    },
+    "Better for Persian" : {
+
+    },
+    "Call details" : {
+
+    },
+    "Can’t add speakers. This transcript has no timestamps or uses another format." : {
+
+    },
+    "Can’t be transcribed on this %@." : {
 
     },
     "Can’t check the library" : {
 
     },
     "Can’t check waiting files" : {
+
+    },
+    "Can’t import yet. AvaNevis can’t check whether these files are already in the library." : {
 
     },
     "Can’t read this entry to see which recording it holds." : {
@@ -770,22 +871,34 @@
     "Cancel download" : {
 
     },
+    "Cancel download?" : {
+
+    },
     "Cancel finding speakers" : {
+
+    },
+    "Cancel finding speakers?" : {
 
     },
     "Cancel summary" : {
 
     },
-    "Cancelling" : {
+    "Cancel summary?" : {
 
     },
-    "Cancelling keeps downloaded files." : {
+    "Cancel transcription" : {
+
+    },
+    "Cancel transcription?" : {
+
+    },
+    "Cancelling" : {
 
     },
     "Cancelling may not stop a download the system shares with other apps." : {
 
     },
-    "Change this anytime in Settings. If you skip, the system includes recordings in backups." : {
+    "Chapters and segments" : {
 
     },
     "Check again" : {
@@ -794,13 +907,16 @@
     "Check files" : {
 
     },
-    "Check storage again" : {
-
-    },
     "Checking" : {
 
     },
-    "Checking file sizes and fingerprints before use." : {
+    "Checking download…" : {
+
+    },
+    "Checking model files" : {
+
+    },
+    "Checking that the downloaded files are intact before use." : {
 
     },
     "Checking the file" : {
@@ -809,10 +925,34 @@
     "Checking what is installed" : {
 
     },
+    "Checking your language" : {
+
+    },
+    "Choice saved. Unfinished recordings and temporary files may still be in backups. Retries on next launch." : {
+
+    },
+    "Choose a format for this summary only. The recording tag stays the same." : {
+
+    },
+    "Choose a model" : {
+
+    },
     "Choose a recording to read or listen." : {
 
     },
     "Choose a summary" : {
+
+    },
+    "Choose another language" : {
+
+    },
+    "Choose another language…" : {
+
+    },
+    "Choose another summary model before removing this one." : {
+
+    },
+    "Choose Community-1 before removing Nemotron 3." : {
 
     },
     "Choose each file again to import it." : {
@@ -824,10 +964,25 @@
     "Choose from Photos" : {
 
     },
+    "Choose language" : {
+
+    },
+    "Choose summary model" : {
+
+    },
     "Choose the file again to import it." : {
 
     },
+    "Choose the language you record to see what it needs." : {
+
+    },
+    "Clear filter, %@" : {
+
+    },
     "Close" : {
+
+    },
+    "Collapsed" : {
 
     },
     "Components" : {
@@ -836,7 +991,16 @@
     "Continue" : {
 
     },
+    "Continue and use" : {
+
+    },
+    "Continue anyway" : {
+
+    },
     "Continue download" : {
+
+    },
+    "Continues only when you tap %@." : {
 
     },
     "Continues when AvaNevis is open." : {
@@ -851,7 +1015,13 @@
     "Copy transcript" : {
 
     },
+    "Copy: %@" : {
+
+    },
     "Copying file" : {
+
+    },
+    "Core concepts" : {
 
     },
     "Could not be measured" : {
@@ -881,6 +1051,9 @@
     "Could not write more audio to this %@’s storage." : {
 
     },
+    "Couldn’t check this %@’s memory, so downloaded summary models aren’t offered." : {
+
+    },
     "Couldn’t copy file" : {
 
     },
@@ -893,6 +1066,9 @@
     "Couldn’t make a summary" : {
 
     },
+    "Couldn’t remove" : {
+
+    },
     "Couldn’t remove “%@”" : {
 
     },
@@ -902,10 +1078,22 @@
     "Couldn’t save the name." : {
 
     },
+    "Couldn’t transcribe" : {
+
+    },
+    "Couldn’t write audio to storage" : {
+
+    },
+    "Covers %lld languages" : {
+
+    },
     "Current files stay on this %@ until the update is verified." : {
 
     },
     "Current line" : {
+
+    },
+    "Cut off before you stopped it" : {
 
     },
     "Cut off before you stopped it." : {
@@ -914,10 +1102,19 @@
     "Damaged recording without audio" : {
 
     },
+    "Dark" : {
+
+    },
     "Date not known" : {
 
     },
     "Decide later" : {
+
+    },
+    "Decisions" : {
+
+    },
+    "Default" : {
 
     },
     "Delete" : {
@@ -927,6 +1124,9 @@
 
     },
     "Delete “%@”?" : {
+
+    },
+    "Delete %@" : {
 
     },
     "Delete all" : {
@@ -939,6 +1139,21 @@
 
     },
     "Delete exported files?" : {
+
+    },
+    "Delete language, keep model" : {
+
+    },
+    "Delete language, keep pack" : {
+
+    },
+    "Delete language, remove model" : {
+
+    },
+    "Delete language, remove model (%@)" : {
+
+    },
+    "Delete language, remove pack" : {
 
     },
     "Delete now" : {
@@ -1031,21 +1246,37 @@
     "Deletes audio and transcript from this %@ permanently. Cannot be undone." : {
 
     },
-    "Deletes downloaded files so far. Recordings and transcripts stay." : {
-
-    },
     "Deletes everything in this recording from this %@. Audio length is unknown." : {
 
     },
-    "Deletes the installed model and partial update from this %@. Recordings and transcripts stay. To use it again, download it again." : {
+    "Deletes Nemotron 3 (%@) from this %@. Community-1, speaker labels and names stay." : {
 
     },
-    "Deletes the model (%@) from this %@. Recordings and transcripts stay. To use it again, download it again." : {
+    "Deletes Nemotron 3 from this %@. Community-1, speaker labels and names stay." : {
+
+    },
+    "Deletes the files downloaded so far. Recordings and transcripts stay." : {
+
+    },
+    "Deletes the installed model and partial update from this %@. Recordings and transcripts stay. Download it again to use it." : {
+
+    },
+    "Deletes the model (%@) from this %@. Recordings and transcripts stay. Download it again to use it." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Deletes the model (%1$@) from this %2$@. Recordings and transcripts stay. To use it again, download it again."
+            "value" : "Deletes the model (%1$@) from this %2$@. Recordings and transcripts stay. Download it again to use it."
+          }
+        }
+      }
+    },
+    "Deletes the model (%@) from this %@. Recordings, transcripts and summaries stay. Download it again to use it." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Deletes the model (%1$@) from this %2$@. Recordings, transcripts and summaries stay. Download it again to use it."
           }
         }
       }
@@ -1063,6 +1294,9 @@
     "Deleting" : {
 
     },
+    "Demos and steps" : {
+
+    },
     "Design gallery" : {
 
     },
@@ -1075,6 +1309,9 @@
     "Device backup" : {
 
     },
+    "Device backups include recordings. With iCloud Backup on, they upload to iCloud." : {
+
+    },
     "Discard" : {
 
     },
@@ -1084,7 +1321,7 @@
     "Discard recording…" : {
 
     },
-    "Discard this recording?" : {
+    "Discard this recording permanently?" : {
 
     },
     "Discarding recording" : {
@@ -1099,13 +1336,43 @@
     "Dismiss speaker suggestion permanently" : {
 
     },
+    "Do next" : {
+
+    },
+    "Don’t cancel" : {
+
+    },
+    "Don’t pause" : {
+
+    },
     "Done" : {
 
     },
     "Download" : {
 
     },
-    "Download details are missing, so it can’t start." : {
+    "Download %@" : {
+
+    },
+    "Download and use" : {
+
+    },
+    "Download and use for %@" : {
+
+    },
+    "Download details" : {
+
+    },
+    "Download failed" : {
+
+    },
+    "Download needed" : {
+
+    },
+    "Download ready" : {
+
+    },
+    "Download size" : {
 
     },
     "Download size: %@" : {
@@ -1114,10 +1381,31 @@
     "Download stopped: %@. Progress is kept. Try again to continue." : {
 
     },
+    "Download unavailable until the size is known." : {
+
+    },
     "Download update" : {
 
     },
     "Downloaded models" : {
+
+    },
+    "Downloading" : {
+
+    },
+    "Downloading %@" : {
+
+    },
+    "Downloading speaker model" : {
+
+    },
+    "Downloading summary model" : {
+
+    },
+    "Downloads" : {
+
+    },
+    "Downloads %@ (%@) and Nemotron 3 (%@)." : {
 
     },
     "Due to be deleted" : {
@@ -1150,6 +1438,9 @@
     "Ended early · Storage full" : {
 
     },
+    "Ended early, saved" : {
+
+    },
     "Ends early if storage runs out. Audio so far stays on this %@." : {
 
     },
@@ -1162,16 +1453,34 @@
     "Exact size" : {
 
     },
+    "Examples and cases" : {
+
+    },
+    "Expanded" : {
+
+    },
+    "Expect more mistakes in this language." : {
+
+    },
     "Exports" : {
 
     },
     "Face ID and Touch ID aren’t available, so the lock uses the device passcode." : {
 
     },
+    "File copied" : {
+
+    },
     "File is shorter than the %@ shown." : {
 
     },
+    "Files downloaded so far are kept." : {
+
+    },
     "Files that match no recording" : {
+
+    },
+    "Filter by tag" : {
 
     },
     "Find and keep old" : {
@@ -1201,6 +1510,9 @@
     "Finding speakers cancelled" : {
 
     },
+    "Finding speakers failed" : {
+
+    },
     "Finding speakers now. Wait until it finishes to check the models." : {
 
     },
@@ -1222,10 +1534,10 @@
     "Fixture" : {
 
     },
-    "last changed %@" : {
+    "Follow playback" : {
 
     },
-    "Follow playback" : {
+    "Follow-up questions" : {
 
     },
     "For this file" : {
@@ -1234,13 +1546,16 @@
     "Forward 15 seconds" : {
 
     },
+    "Free some space and try again." : {
+
+    },
     "Free space available" : {
 
     },
     "Free space needed" : {
 
     },
-    "From %@" : {
+    "From" : {
 
     },
     "Gap of %@ marked at %@" : {
@@ -1256,6 +1571,12 @@
     "Garden interview" : {
 
     },
+    "General" : {
+
+    },
+    "Getting ready" : {
+
+    },
     "Getting the file" : {
 
     },
@@ -1268,7 +1589,16 @@
     "Hide recording details" : {
 
     },
+    "Ideas" : {
+
+    },
+    "Ideas explored" : {
+
+    },
     "If excluded, they stay only on this %@ and are lost with it." : {
+
+    },
+    "If you cancel, files downloaded so far are kept." : {
 
     },
     "Import" : {
@@ -1298,34 +1628,22 @@
     "Importing" : {
 
     },
+    "In our tests it did about as well as Gemma in English. Its Persian often read unnaturally." : {
+
+    },
+    "In our tests its Persian was clearly better than Bonsai’s. It needs more memory." : {
+
+    },
+    "In progress" : {
+
+    },
+    "In the Settings app, open Apple Intelligence & Siri and turn on Apple Intelligence." : {
+
+    },
+    "In use" : {
+
+    },
     "Include recordings" : {
-
-    },
-    "Runs on this %@. May continue when you leave AvaNevis." : {
-
-    },
-    "Runs on this %@. Pauses when you leave AvaNevis." : {
-
-    },
-    "May continue when you leave AvaNevis." : {
-
-    },
-    "Pauses when you leave AvaNevis and resumes when you return." : {
-
-    },
-    "May continue when you leave AvaNevis. Starts over if paused or if you record." : {
-
-    },
-    "Starts over if you leave AvaNevis or record." : {
-
-    },
-    "Allow transcription and summaries in background" : {
-
-    },
-    "Allow in background" : {
-
-    },
-    "Transcription and summaries" : {
 
     },
     "Include recordings in device backup" : {
@@ -1334,10 +1652,16 @@
     "Include recordings in device backup?" : {
 
     },
-    "Included in this %@’s backup. With iCloud Backup on, they upload to your iCloud." : {
+    "Included in this %@’s backup. With iCloud Backup on, they upload to iCloud." : {
 
     },
     "Installed and verified. Works offline." : {
+
+    },
+    "Installed on this %@" : {
+
+    },
+    "Installed on this %@, not in use" : {
 
     },
     "Installed on this %@. The system updates it automatically." : {
@@ -1349,7 +1673,16 @@
     "Interrupted and could not continue." : {
 
     },
-    "It can’t record other apps or calls" : {
+    "Interrupted and couldn’t continue" : {
+
+    },
+    "It can’t be deleted until the library is readable." : {
+
+    },
+    "It can’t be recovered." : {
+
+    },
+    "It has no transcript." : {
 
     },
     "It held no audio and was removed." : {
@@ -1361,7 +1694,10 @@
     "It isn’t available in iCloud right now." : {
 
     },
-    "It records what the microphone hears" : {
+    "It may already be saved, so it can’t be deleted yet." : {
+
+    },
+    "It records from the microphone, not calls or other apps." : {
 
     },
     "It won’t include your text edits either." : {
@@ -1377,6 +1713,12 @@
         }
       }
     },
+    "Its audio may not be recoverable." : {
+
+    },
+    "Its transcript is still in the library." : {
+
+    },
     "Jump to %@" : {
 
     },
@@ -1384,6 +1726,9 @@
 
     },
     "Keep" : {
+
+    },
+    "Keep downloading" : {
 
     },
     "Keep out of backups" : {
@@ -1411,13 +1756,37 @@
     "Kept when “%@” was transcribed again. Current transcript not listed." : {
 
     },
+    "Key findings" : {
+
+    },
+    "Key insights" : {
+
+    },
     "Key points" : {
 
     },
     "Key questions and answers" : {
 
     },
+    "Key takeaways" : {
+
+    },
+    "Key thoughts" : {
+
+    },
+    "Label each speaker in new transcripts on this %@." : {
+
+    },
+    "Labels each speaker in new transcripts on this %@." : {
+
+    },
     "Language" : {
+
+    },
+    "Language · %@" : {
+
+    },
+    "Language for %@" : {
 
     },
     "Language pack is busy. Try again shortly." : {
@@ -1426,7 +1795,16 @@
     "Language pack removed from AvaNevis. The system deletes it once no other app needs it." : {
 
     },
+    "Languages" : {
+
+    },
+    "Languages you speak" : {
+
+    },
     "Large, not compressed" : {
+
+    },
+    "last changed %@" : {
 
     },
     "Last checked at %@." : {
@@ -1465,10 +1843,16 @@
     "Licences and credits" : {
 
     },
+    "Light" : {
+
+    },
     "Listen" : {
 
     },
     "Listen to %@" : {
+
+    },
+    "Loading model" : {
 
     },
     "Loading model. First time can take over a minute." : {
@@ -1495,6 +1879,12 @@
     "Lock with passcode" : {
 
     },
+    "Low Power Mode is on. Work pauses when you leave AvaNevis." : {
+
+    },
+    "Lyrics and themes" : {
+
+    },
     "M4A" : {
 
     },
@@ -1519,13 +1909,25 @@
     "Main processor and Neural Engine" : {
 
     },
+    "Make a new summary in %@ format?" : {
+
+    },
     "Make a summary" : {
 
     },
     "Make a summary on this %@" : {
 
     },
+    "Make a summary on this %@ whenever you choose." : {
+
+    },
     "Make again" : {
+
+    },
+    "Make again in %@ format" : {
+
+    },
+    "Make again, %@" : {
 
     },
     "Make another summary?" : {
@@ -1534,7 +1936,16 @@
     "Make the summary again?" : {
 
     },
+    "Makes summaries on this %@." : {
+
+    },
     "Making a copy" : {
+
+    },
+    "Making a summary now. Wait until it finishes to check the model." : {
+
+    },
+    "Making a summary now. Wait until it finishes to remove the model." : {
 
     },
     "Making summary" : {
@@ -1564,6 +1975,15 @@
     "Marked moments" : {
 
     },
+    "May continue when you leave AvaNevis." : {
+
+    },
+    "May continue when you leave AvaNevis. Starts over if paused or if you record." : {
+
+    },
+    "May pause until you open AvaNevis" : {
+
+    },
     "Measuring" : {
 
     },
@@ -1580,6 +2000,9 @@
 
     },
     "Microphone: %@" : {
+
+    },
+    "Mix and arrangement" : {
 
     },
     "Model" : {
@@ -1606,6 +2029,9 @@
     "More" : {
 
     },
+    "More accurate in our tests" : {
+
+    },
     "More recording actions" : {
 
     },
@@ -1615,13 +2041,22 @@
     "Moves to Recently Deleted for %lld days, using storage until deleted permanently." : {
 
     },
+    "Musical ideas" : {
+
+    },
     "Name" : {
 
     },
     "Name %@" : {
 
     },
+    "Needs %@. Downloads %@ (%@)." : {
+
+    },
     "Needs a device passcode. Set one in Settings first." : {
+
+    },
+    "Needs attention" : {
 
     },
     "Needs attention (%lld)" : {
@@ -1633,10 +2068,31 @@
     "Needs setup" : {
 
     },
+    "Nemotron 3 is chosen and needs Community-1. Choose Community-1 first." : {
+
+    },
+    "Nemotron 3 needs Community-1. Remove Nemotron 3 first." : {
+
+    },
     "Network is used only for model downloads you start. The system updates installed Apple Speech packs automatically." : {
 
     },
+    "New recordings might not save. Unsaved ones stay here to recover." : {
+
+    },
+    "New recordings start on %@." : {
+
+    },
+    "Next experiments" : {
+
+    },
+    "Next recording language" : {
+
+    },
     "Next steps" : {
+
+    },
+    "Next takes" : {
 
     },
     "No analytics, no telemetry and no background uploads." : {
@@ -1666,10 +2122,34 @@
     "No device passcode set. Add one in Settings, then try again." : {
 
     },
+    "No download needed" : {
+
+    },
+    "No engine" : {
+
+    },
+    "No longer needed. Nothing to do." : {
+
+    },
     "No longer needs attention (reason unknown)." : {
 
     },
+    "No matching recordings" : {
+
+    },
+    "No model is on this %@." : {
+
+    },
+    "No models found." : {
+
+    },
     "No older transcripts" : {
+
+    },
+    "No other language needs this language pack. Apple doesn’t report its size. The system removes it once no other app needs it. Recordings and transcripts stay." : {
+
+    },
+    "No other language needs this model. Recordings and transcripts stay." : {
 
     },
     "No readable audio in this recording to save." : {
@@ -1690,13 +2170,28 @@
     "No recoverable audio was found." : {
 
     },
+    "No set limit on speakers. In our tests with real meetings of 5 to 7 people, Nemotron 3 counted them correctly more often." : {
+
+    },
+    "No speaker limit" : {
+
+    },
     "No speakers found" : {
 
     },
-    "No speech transcribed" : {
+    "No speech found" : {
 
     },
-    "No speech transcribed." : {
+    "No speech found." : {
+
+    },
+    "No tag" : {
+
+    },
+    "None of the first matches fit this filter" : {
+
+    },
+    "Not available" : {
 
     },
     "Not available on this %@" : {
@@ -1706,6 +2201,12 @@
 
     },
     "Not deleted. Already saved in the library." : {
+
+    },
+    "Not downloaded" : {
+
+    },
+    "Not enough space to record." : {
 
     },
     "Not enough storage on this %@." : {
@@ -1727,10 +2228,23 @@
         }
       }
     },
-    "Not enough storage. %@ more needed." : {
+    "Not enough storage. Needs %@." : {
 
     },
-    "Not enough storage. Needs %@." : {
+    "Not enough storage. Needs about %@, %@ free." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Not enough storage. Needs about %1$@, %2$@ free."
+          }
+        }
+      }
+    },
+    "Not enough storage. Needs about %@." : {
+
+    },
+    "Not enough storage. Needs about %@. Free some space, then try again." : {
 
     },
     "Not imported" : {
@@ -1751,6 +2265,9 @@
     "Not recorded" : {
 
     },
+    "Not recording. Resumes when the microphone is free. If not, open AvaNevis." : {
+
+    },
     "Not removed. Already gone from Recently Deleted." : {
 
     },
@@ -1763,19 +2280,40 @@
     "Not saved. Their audio is still on this %@." : {
 
     },
+    "Not set up" : {
+
+    },
     "Not the current transcript" : {
 
     },
     "Not transcribed yet" : {
 
     },
+    "Not transcribed yet." : {
+
+    },
     "Not transcribed. %@" : {
+
+    },
+    "Not transcribing yet. Recordings are saved and wait until you change your languages." : {
+
+    },
+    "Not tried yet" : {
+
+    },
+    "Notable quotes" : {
 
     },
     "Nothing can be recovered from it." : {
 
     },
+    "Nothing changed" : {
+
+    },
     "Nothing in Recently Deleted" : {
+
+    },
+    "Nothing in the queue" : {
 
     },
     "Nothing is being recorded." : {
@@ -1787,13 +2325,22 @@
     "Nothing is downloaded until you agree to it." : {
 
     },
+    "Nothing is removed" : {
+
+    },
     "Nothing to save" : {
+
+    },
+    "Nothing was changed. Choose whether to keep or replace your edited transcript." : {
 
     },
     "Nothing was deleted" : {
 
     },
     "Nothing was recorded. %@" : {
+
+    },
+    "Nothing was recorded. Allow access in Settings, unless it is restricted." : {
 
     },
     "Nothing was recorded. Allow the microphone in Settings." : {
@@ -1811,13 +2358,25 @@
     "Notices" : {
 
     },
+    "Notifications are off. Check Library for your transcript." : {
+
+    },
+    "Notifications are on." : {
+
+    },
     "Notify me if a recording is interrupted" : {
 
     },
-    "Notify me when a shared file is ready to import" : {
+    "Notify me when a shared file is ready" : {
+
+    },
+    "Notify me when the transcript is ready" : {
 
     },
     "Number of speakers" : {
+
+    },
+    "Off" : {
 
     },
     "OK" : {
@@ -1832,7 +2391,10 @@
     "Older transcripts could not be read" : {
 
     },
-    "On mobile data, hotspot, or Low Data Mode." : {
+    "On device" : {
+
+    },
+    "On mobile data, a hotspot or Low Data Mode." : {
 
     },
     "Once set up, speakers are found on this %@ after each new transcription." : {
@@ -1850,7 +2412,13 @@
     "Open AvaNevis" : {
 
     },
-    "Open AvaNevis to import this file." : {
+    "Open AvaNevis and tap Import to save it in Library." : {
+
+    },
+    "Open AvaNevis settings" : {
+
+    },
+    "Open AvaNevis to continue." : {
 
     },
     "Open Files, then On My %@, AvaNevis, Exports." : {
@@ -1862,13 +2430,16 @@
     "Open questions" : {
 
     },
-    "Open Settings" : {
-
-    },
     "Opening the microphone. Not recording yet." : {
 
     },
+    "Opens AvaNevis and starts recording. If a recording is open, stops and saves it." : {
+
+    },
     "Opens in any app" : {
+
+    },
+    "Opens summary model choices in AvaNevis" : {
 
     },
     "Opens the AvaNevis page in Settings" : {
@@ -1877,10 +2448,28 @@
     "Opens the recording at this line" : {
 
     },
+    "Optional" : {
+
+    },
     "Original" : {
 
     },
+    "Other language…" : {
+
+    },
+    "Other models" : {
+
+    },
+    "Other options" : {
+
+    },
+    "Outcomes and commitments" : {
+
+    },
     "Outcomes and takeaways" : {
+
+    },
+    "Parakeet v3 detects the language. Your choice only labels the recording." : {
 
     },
     "Part %lld of %lld" : {
@@ -1895,7 +2484,13 @@
     "Pause" : {
 
     },
+    "Pause finding speakers?" : {
+
+    },
     "Pause or resume" : {
+
+    },
+    "Pause recording" : {
 
     },
     "Pause Recording" : {
@@ -1907,7 +2502,19 @@
     "Paused" : {
 
     },
+    "Paused because you left AvaNevis" : {
+
+    },
+    "Paused by the system" : {
+
+    },
     "Paused by the system. Resumes when the microphone is free. The gap is marked." : {
+
+    },
+    "Paused in Low Power Mode" : {
+
+    },
+    "Paused until this %@ cools down" : {
 
     },
     "Paused, and writing audio failed" : {
@@ -1917,6 +2524,12 @@
 
     },
     "Paused, storage is low" : {
+
+    },
+    "Pauses when you leave AvaNevis." : {
+
+    },
+    "Pausing" : {
 
     },
     "Permanently deletes the summary made in this app. The recording and transcript stay." : {
@@ -1949,6 +2562,12 @@
     "Played" : {
 
     },
+    "Prep and instructions" : {
+
+    },
+    "Preparing model" : {
+
+    },
     "Preparing summary" : {
 
     },
@@ -1958,19 +2577,34 @@
     "Preparing to find speakers" : {
 
     },
-    "Preparing to transcribe" : {
-
-    },
     "Privacy" : {
 
     },
+    "Private storage, not in Files: %@" : {
+
+    },
     "Private text in a sheet" : {
+
+    },
+    "Problem or goal" : {
 
     },
     "Processor asked for" : {
 
     },
     "Processor used" : {
+
+    },
+    "Progress so far will be lost. It starts again when you resume." : {
+
+    },
+    "Questions to follow up" : {
+
+    },
+    "Queue" : {
+
+    },
+    "Queue paused" : {
 
     },
     "Queued behind another recording, or starting shortly." : {
@@ -1982,16 +2616,22 @@
     "Raw audio as WAV. The unsaved recording stays here unchanged." : {
 
     },
+    "Read transcript" : {
+
+    },
     "Readable again in Recently Deleted." : {
 
     },
     "Ready" : {
 
     },
-    "Ready to import" : {
+    "Ready for summaries" : {
 
     },
-    "Ready to import. %@. Open AvaNevis to import this file." : {
+    "Ready to find speakers" : {
+
+    },
+    "Ready to import" : {
 
     },
     "Ready to record" : {
@@ -2004,6 +2644,9 @@
 
     },
     "Record" : {
+
+    },
+    "Record again" : {
 
     },
     "Record audio only" : {
@@ -2066,6 +2709,12 @@
     "Recording interrupted. Nothing is being recorded." : {
 
     },
+    "Recording language" : {
+
+    },
+    "Recording language, %@" : {
+
+    },
     "Recording may already be saved" : {
 
     },
@@ -2096,6 +2745,12 @@
     "Recording stopped but not saved" : {
 
     },
+    "Recording tag" : {
+
+    },
+    "Recording tag, %@" : {
+
+    },
     "Recording that cannot be read right now" : {
 
     },
@@ -2114,7 +2769,19 @@
     "Recordings and storage" : {
 
     },
+    "Recordings and text stay on this %@. Device backups can include them." : {
+
+    },
     "Recordings and transcripts stay. The system removes the pack when unused." : {
+
+    },
+    "Recordings are hidden until it can be read." : {
+
+    },
+    "Recordings are included" : {
+
+    },
+    "Recordings are saved and wait." : {
 
     },
     "Recordings could not be read" : {
@@ -2124,6 +2791,9 @@
 
     },
     "Recordings to recover: %lld" : {
+
+    },
+    "Recordings waiting for this language will need the pack again. Recordings and transcripts stay. The system removes the pack when unused." : {
 
     },
     "Recover" : {
@@ -2141,7 +2811,13 @@
     "Recovered to the library." : {
 
     },
+    "References mentioned" : {
+
+    },
     "Remaining: %@" : {
+
+    },
+    "Reminders and to-dos" : {
 
     },
     "Remove" : {
@@ -2151,6 +2827,9 @@
 
     },
     "Remove %@" : {
+
+    },
+    "Remove %@ too?" : {
 
     },
     "Remove %@?" : {
@@ -2171,6 +2850,9 @@
     "Remove speakers?" : {
 
     },
+    "Remove the %@ language pack too?" : {
+
+    },
     "Remove this entry anyway?" : {
 
     },
@@ -2181,6 +2863,12 @@
 
     },
     "Removed. Its recording was deleted earlier." : {
+
+    },
+    "Removing" : {
+
+    },
+    "Removing model" : {
 
     },
     "Rename" : {
@@ -2202,6 +2890,12 @@
     "Renames this speaker" : {
 
     },
+    "Replaces the %@ summary made in this app once the new one is saved." : {
+
+    },
+    "Replaces the current transcript once saved." : {
+
+    },
     "Replaces the summary made in this app once the new one is saved." : {
 
     },
@@ -2211,10 +2905,16 @@
     "Resume" : {
 
     },
+    "Resume recording" : {
+
+    },
     "Resume Recording" : {
 
     },
     "Resume the recording" : {
+
+    },
+    "Retries on next launch." : {
 
     },
     "Retry" : {
@@ -2226,16 +2926,28 @@
     "Revision" : {
 
     },
+    "Risks" : {
+
+    },
+    "Runs next: %@, %@" : {
+
+    },
+    "Runs on this %@. May continue when you leave AvaNevis." : {
+
+    },
+    "Runs on this %@. Pauses when you leave AvaNevis." : {
+
+    },
     "Save" : {
 
     },
     "Save raw audio" : {
 
     },
-    "Saved and transcribed here. Nothing is processed in the cloud. Next, choose whether device backups include them." : {
+    "Saved as audio only. Audio is transcribed on this %@ and stays here." : {
 
     },
-    "Saved as audio only. Audio is transcribed on this %@ and stays here." : {
+    "Saved in Library" : {
 
     },
     "Saved with the transcript when it was made." : {
@@ -2244,7 +2956,25 @@
     "Saves audio on this %@, without transcribing." : {
 
     },
+    "Saves now. %@" : {
+
+    },
+    "Saves now. Checking your language." : {
+
+    },
+    "Saves now. Text needs a download." : {
+
+    },
+    "Saves on this %@. Choose a language to transcribe." : {
+
+    },
+    "Saves without transcribing. %@" : {
+
+    },
     "Saving" : {
+
+    },
+    "Saving audio. This can take minutes. Keep AvaNevis open." : {
 
     },
     "Saving speakers" : {
@@ -2262,7 +2992,22 @@
     "Search languages" : {
 
     },
+    "Search models or languages" : {
+
+    },
+    "Sections" : {
+
+    },
     "See who spoke when. Runs on this %@." : {
+
+    },
+    "Selected" : {
+
+    },
+    "Selected for this recording once it’s downloaded." : {
+
+    },
+    "Set as usual language" : {
 
     },
     "Set aside %@" : {
@@ -2274,10 +3019,25 @@
     "Set up %@" : {
 
     },
-    "Settings" : {
+    "Set up AvaNevis" : {
 
     },
-    "Setup did not finish" : {
+    "Set up model" : {
+
+    },
+    "Set up the model in Settings." : {
+
+    },
+    "Set up transcription" : {
+
+    },
+    "Set up transcription to get the text." : {
+
+    },
+    "Sets up transcription" : {
+
+    },
+    "Settings" : {
 
     },
     "Share" : {
@@ -2310,19 +3070,43 @@
     "Shows what made this transcript" : {
 
     },
+    "Signals and highlights" : {
+
+    },
+    "Silent" : {
+
+    },
     "size not known" : {
 
     },
     "Size not known" : {
 
     },
+    "Size unavailable" : {
+
+    },
     "Skip setup" : {
+
+    },
+    "Skip this step" : {
+
+    },
+    "Small models, each made for a few languages." : {
+
+    },
+    "Small, for a few languages" : {
 
     },
     "Small, plays everywhere" : {
 
     },
+    "Smaller download" : {
+
+    },
     "Some exported files could not be deleted. Try again." : {
+
+    },
+    "Some matches aren’t shown. Add a word to narrow the search." : {
 
     },
     "Some recordings were not deleted" : {
@@ -2332,6 +3116,9 @@
 
     },
     "Speaker actions" : {
+
+    },
+    "Speaker model" : {
 
     },
     "Speaker names won’t be carried over: %@." : {
@@ -2349,7 +3136,7 @@
     "Speakers can be mixed up." : {
 
     },
-    "Can’t add speakers. This transcript has no timestamps or uses another format." : {
+    "Speakers found" : {
 
     },
     "Speakers found by %@ on your computer." : {
@@ -2359,6 +3146,9 @@
 
     },
     "Speakers found on your computer." : {
+
+    },
+    "Standout concepts" : {
 
     },
     "Start in Record. Audio and transcripts appear here." : {
@@ -2382,6 +3172,9 @@
     "Starting a recording" : {
 
     },
+    "Starts over if you leave AvaNevis or record." : {
+
+    },
     "Starts over when you return to AvaNevis." : {
 
     },
@@ -2394,10 +3187,26 @@
     "Stays on this %@ and is used only here." : {
 
     },
+    "Step %lld of %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Step %1$lld of %2$lld"
+          }
+        }
+      }
+    },
+    "Still using %@ for %@ until you change your languages." : {
+
+    },
     "Stop" : {
 
     },
     "Stop and save" : {
+
+    },
+    "Stop and save recording" : {
 
     },
     "Stop and save the recording" : {
@@ -2407,6 +3216,9 @@
 
     },
     "Storage is not keeping up" : {
+
+    },
+    "Storage is too slow. Some audio may be lost. Any gap is marked." : {
 
     },
     "Storage left is unknown" : {
@@ -2425,10 +3237,28 @@
     "Storage too slow, audio lost" : {
 
     },
+    "Study questions" : {
+
+    },
     "Subtitles, SRT" : {
 
     },
     "Subtitles, WebVTT" : {
+
+    },
+    "Summaries" : {
+
+    },
+    "Summaries go back to Apple Intelligence." : {
+
+    },
+    "Summarise as…" : {
+
+    },
+    "Summarise with %@" : {
+
+    },
+    "Summarise with…" : {
 
     },
     "Summary" : {
@@ -2443,6 +3273,12 @@
     "Summary copied" : {
 
     },
+    "Summary failed" : {
+
+    },
+    "Summary model" : {
+
+    },
     "Summary paused" : {
 
     },
@@ -2455,19 +3291,60 @@
     "System" : {
 
     },
-    "Tap the notification or open AvaNevis to import this file." : {
+    "Tag" : {
+
+    },
+    "Tap a language for its model. Swipe left to delete." : {
+
+    },
+    "Tap a language for its model. Swipe right to delete." : {
+
+    },
+    "Tap Record, say a sentence, then tap Stop." : {
+
+    },
+    "Tap the notification to finish importing." : {
 
     },
     "Tap to import the shared file." : {
 
     },
+    "Task %lld of %lld · May pause" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Task %1$lld of %2$lld · May pause"
+          }
+        }
+      }
+    },
+    "Task %lld of %lld · Waiting" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Task %1$lld of %2$lld · Waiting"
+          }
+        }
+      }
+    },
     "Text edited" : {
+
+    },
+    "That didn’t work." : {
 
     },
     "That didn’t work. Try again." : {
 
     },
     "That was not possible" : {
+
+    },
+    "The %@ of the summary made so far will be lost." : {
+
+    },
+    "The %@ transcribed so far will be lost." : {
 
     },
     "The audio could not be converted." : {
@@ -2501,13 +3378,19 @@
     "The audio so far is stored on this %@." : {
 
     },
-    "The audio will be deleted. It cannot be recovered." : {
+    "The change could not be saved. Check your free storage." : {
 
     },
     "The connection failed." : {
 
     },
     "The copy could not be written." : {
+
+    },
+    "The damaged file has no copy yet." : {
+
+    },
+    "The download continues if you leave AvaNevis. Closing AvaNevis in the app switcher stops it." : {
 
     },
     "The earlier transcript is shown below." : {
@@ -2534,7 +3417,22 @@
     "The imports of %@ did not finish." : {
 
     },
+    "The installed files can garble words and are no longer used. Update to transcribe." : {
+
+    },
+    "The installed model can no longer be used. Update to make summaries." : {
+
+    },
     "The installed speaker models can no longer be used. Update to find speakers." : {
+
+    },
+    "The language pack couldn’t be removed." : {
+
+    },
+    "The language was kept." : {
+
+    },
+    "The language was not changed" : {
 
     },
     "The library can be read again." : {
@@ -2555,7 +3453,16 @@
     "The list of recordings was damaged" : {
 
     },
+    "The list of tasks could not be read. Nothing was deleted." : {
+
+    },
+    "The microphone was lost" : {
+
+    },
     "The microphone was lost and could not be reopened." : {
+
+    },
+    "The model couldn’t be removed." : {
 
     },
     "The new transcript won’t include your %lld speaker names." : {
@@ -2576,7 +3483,7 @@
     "The other app didn’t send this file. Try again." : {
 
     },
-    "The pack stays on this %@." : {
+    "The partial download could not be deleted. Try again." : {
 
     },
     "The recording is busy. Try again in a moment." : {
@@ -2625,13 +3532,22 @@
     "The system didn’t let AvaNevis read this file." : {
 
     },
-    "The system doesn’t allow apps to record them on this %@." : {
+    "The system keeps these language packs up to date. Apple doesn’t report their size." : {
 
     },
     "The system reports progress, not size." : {
 
     },
     "The system stores Apple Speech packs, so they aren’t counted here." : {
+
+    },
+    "The system updates this language pack automatically." : {
+
+    },
+    "The tag was not changed" : {
+
+    },
+    "The tag was not saved" : {
 
     },
     "The transcript changed while the summary was being made." : {
@@ -2652,7 +3568,7 @@
     "The transcript was not copied" : {
 
     },
-    "The whole download is %@. When off, it waits for Wi-Fi." : {
+    "The work done so far will be lost." : {
 
     },
     "There is no internet connection." : {
@@ -2667,10 +3583,34 @@
     "There will be no transcript." : {
 
     },
+    "They couldn’t be added to the library. Nothing can be done in the app." : {
+
+    },
     "This %@ can’t run Apple Intelligence." : {
 
     },
+    "This %@ can’t transcribe %@." : {
+
+    },
+    "This %@ doesn’t have enough memory for %@." : {
+
+    },
+    "This %@ doesn’t have enough memory to run downloaded summary models." : {
+
+    },
+    "This %@ is low on memory. Trying again shortly." : {
+
+    },
+    "This %@ is too hot. Open AvaNevis when it cools down." : {
+
+    },
+    "This %@ is too hot. Paused until it cools down." : {
+
+    },
     "This cannot be undone." : {
+
+    },
+    "This download can’t start because its details are missing." : {
 
     },
     "This engine doesn’t support this recording’s language." : {
@@ -2691,6 +3631,9 @@
     "This file is longer than the %lld-day limit." : {
 
     },
+    "This file only links to sound stored elsewhere." : {
+
+    },
     "This file’s sample rate is too low or too high to import." : {
 
     },
@@ -2698,6 +3641,9 @@
 
     },
     "this language" : {
+
+    },
+    "This model can tell up to %lld speakers apart. Some voices may share a label." : {
 
     },
     "This older transcript is no longer in the library." : {
@@ -2710,6 +3656,9 @@
 
     },
     "This recording changed. Review it again first." : {
+
+    },
+    "This recording has no transcript." : {
 
     },
     "This recording is gone. It was saved or deleted." : {
@@ -2760,6 +3709,12 @@
     "Today, %@" : {
 
     },
+    "Topics" : {
+
+    },
+    "Trade-offs and concerns" : {
+
+    },
     "Transcribe" : {
 
     },
@@ -2788,15 +3743,8 @@
         }
       }
     },
-    "Transcribes %@ on this %@." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Transcribes %1$@ on this %2$@."
-          }
-        }
-      }
+    "Transcribes on this %@." : {
+
     },
     "Transcribing" : {
 
@@ -2829,7 +3777,13 @@
     "Transcript engine unknown" : {
 
     },
+    "Transcript ready" : {
+
+    },
     "Transcription" : {
+
+    },
+    "Transcription and summaries" : {
 
     },
     "Transcription did not start" : {
@@ -2844,7 +3798,10 @@
     "Transcription failed. %@" : {
 
     },
-    "Transcription paused" : {
+    "Transcription has started. Use Transcribe again when it finishes." : {
+
+    },
+    "Transcription is ready" : {
 
     },
     "Transcription paused. Continues while AvaNevis is open." : {
@@ -2853,13 +3810,22 @@
     "Transcription was cancelled." : {
 
     },
+    "Transcription, speakers and Apple Intelligence summaries may continue when you leave AvaNevis, if the system allows. Downloaded summary models pause." : {
+
+    },
     "Transcripts you keep when transcribing again appear here." : {
 
     },
     "Try again" : {
 
     },
+    "Try again and use" : {
+
+    },
     "Try again." : {
+
+    },
+    "Try recording" : {
 
     },
     "Try removing again" : {
@@ -2868,10 +3834,23 @@
     "Try to continue now" : {
 
     },
-    "Turn on Apple Intelligence in Settings to make a summary." : {
+    "Try-out" : {
 
     },
     "Turn on the app lock" : {
+
+    },
+    "Turns %@ speech into text on this %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Turns %1$@ speech into text on this %2$@."
+          }
+        }
+      }
+    },
+    "Turns speech into text on this %@." : {
 
     },
     "Uncertain speaker" : {
@@ -2892,7 +3871,22 @@
     "Unreadable transcript. Can only be deleted." : {
 
     },
+    "Unresolved issues" : {
+
+    },
+    "Until you choose, backups include recordings." : {
+
+    },
+    "Up to %@ of mobile data." : {
+
+    },
+    "Up to 8 speakers" : {
+
+    },
     "Upcoming" : {
+
+    },
+    "Update %@" : {
 
     },
     "Update AvaNevis to read and recover it." : {
@@ -2901,10 +3895,55 @@
     "Update required" : {
 
     },
+    "Update transcription" : {
+
+    },
+    "Updated by the system" : {
+
+    },
+    "Use %@" : {
+
+    },
     "Use %lld characters or fewer." : {
 
     },
+    "Use Apple Intelligence" : {
+
+    },
+    "Use for %@" : {
+
+    },
+    "Use for %@ once downloaded" : {
+
+    },
+    "Use for summaries" : {
+
+    },
     "Use mobile data" : {
+
+    },
+    "Use to find speakers" : {
+
+    },
+    "Used for %@. If you remove it, download it again before transcribing." : {
+
+    },
+    "Uses %@ on this %@." : {
+
+    },
+    "Uses mobile data." : {
+
+    },
+    "Uses storage until you remove it." : {
+
+    },
+    "Uses the model you pick for this summary only, in %@ format." : {
+
+    },
+    "Uses this model for this summary only, in %@ format." : {
+
+    },
+    "Usual" : {
 
     },
     "Version" : {
@@ -2913,7 +3952,25 @@
     "Video" : {
 
     },
+    "View in Library" : {
+
+    },
+    "View recording" : {
+
+    },
+    "Wait for Wi-Fi · %@" : {
+
+    },
     "Waiting" : {
+
+    },
+    "Waiting · Next" : {
+
+    },
+    "Waiting for a connection" : {
+
+    },
+    "Waiting for a download." : {
 
     },
     "Waiting for a summary" : {
@@ -2925,13 +3982,7 @@
     "Waiting for audio" : {
 
     },
-    "Waiting for device" : {
-
-    },
-    "Waiting for model setup" : {
-
-    },
-    "Waiting for other work on this %@" : {
+    "Waiting for other work" : {
 
     },
     "Waiting for speaker labels" : {
@@ -2946,13 +3997,13 @@
     "Waiting for transcript" : {
 
     },
+    "Waiting for Wi-Fi" : {
+
+    },
     "Waiting to import" : {
 
     },
     "Waiting to import (%lld)" : {
-
-    },
-    "Waiting to transcribe" : {
 
     },
     "Waiting to transcribe on this %@ with %@." : {
@@ -2965,16 +4016,16 @@
         }
       }
     },
-    "Waiting · Next" : {
+    "Waits for Wi-Fi." : {
 
     },
     "WAV" : {
 
     },
-    "Welcome" : {
+    "What happens to your recordings" : {
 
     },
-    "What happens to your recordings" : {
+    "What language will you record?" : {
 
     },
     "When the lock is on, AvaNevis locks after %lld seconds away. Recording continues while locked." : {
@@ -2983,10 +4034,22 @@
     "Who: %@" : {
 
     },
+    "With more than 8 speakers, some people will share a label." : {
+
+    },
     "With title and timestamps" : {
 
     },
+    "Work paused" : {
+
+    },
     "Work that could not be finished" : {
+
+    },
+    "Works offline." : {
+
+    },
+    "Writing to storage failed. Audio on the timer is stored. Stop soon to save it." : {
 
     },
     "You are signed out of the service that holds it." : {
@@ -3001,7 +4064,13 @@
     "You can keep the old transcript as an older version. Replacing deletes it and these edits permanently (not moved to Recently Deleted)." : {
 
     },
+    "You can record while this downloads." : {
+
+    },
     "You can remove these copies." : {
+
+    },
+    "You can still record audio." : {
 
     },
     "You can transcribe it now on this %@." : {
@@ -3013,876 +4082,19 @@
     "Your computer’s summary is kept. You can switch between the two." : {
 
     },
-    "Your recordings stay on this %@" : {
+    "Your edits were kept. No new transcript was saved. Try again to keep or replace them." : {
+
+    },
+    "Your recording will appear in Library as ‘%@’." : {
+
+    },
+    "Your text will appear in Library when %@ is ready." : {
 
     },
     "Your transcript hasn’t changed." : {
 
     },
-    "This model can tell up to %lld speakers apart. Some voices may share a label." : {
-
-    },
-    "Summary model" : {
-
-    },
-    "Better for Persian" : {
-
-    },
-    "This %@ doesn’t have enough memory to run downloaded summary models." : {
-
-    },
-    "Couldn’t check this %@’s memory, so downloaded summary models aren’t offered." : {
-
-    },
-    "%@ including Community-1" : {
-
-    },
-    "%@ more" : {
-
-    },
-    "Choose another summary model before removing this one." : {
-
-    },
-    "Summaries go back to Apple Intelligence." : {
-
-    },
-    "Choose Community-1 before removing Nemotron 3." : {
-
-    },
-    "Nemotron 3 needs Community-1. Remove Nemotron 3 first." : {
-
-    },
-    "Nemotron 3 is chosen and needs Community-1. Choose Community-1 first." : {
-
-    },
-    "The tag was not saved" : {
-
-    },
-    "Download and use" : {
-
-    },
-    "Continue and use" : {
-
-    },
-    "Try again and use" : {
-
-    },
-    "Continues only when you tap %@." : {
-
-    },
-    "The installed model can no longer be used. Update to make summaries." : {
-
-    },
-    "Download both and use Nemotron 3" : {
-
-    },
-    "Deletes the model (%@) from this %@. Recordings, transcripts and summaries stay. To use it again, download it again." : {
-
-    },
-    "Deletes Nemotron 3 (%@) from this %@. Community-1, speaker labels and names stay." : {
-
-    },
-    "Deletes Nemotron 3 from this %@. Community-1, speaker labels and names stay." : {
-
-    },
-    "Needs %@. Downloads %@ (%@)." : {
-
-    },
-    "Downloads %@ (%@) and Nemotron 3 (%@)." : {
-
-    },
-    "Making a summary now. Wait until it finishes to check the model." : {
-
-    },
-    "Making a summary now. Wait until it finishes to remove the model." : {
-
-    },
-    "The partial download could not be deleted. Try again." : {
-
-    },
-    "The tag was not changed" : {
-
-    },
-    "%@ The recording is not affected." : {
-
-    },
-    "Not set up" : {
-
-    },
-    "Tag" : {
-
-    },
-    "Recording tag, %@" : {
-
-    },
-    "Choose summary model" : {
-
-    },
-    "Opens summary model choices in AvaNevis" : {
-
-    },
-    "Summarise with %@" : {
-
-    },
-    "Summarise with…" : {
-
-    },
-    "Uses %@ on this %@." : {
-
-    },
-    "%@ isn’t set up." : {
-
-    },
-    "This %@ doesn’t have enough memory for %@." : {
-
-    },
-    "%@ can’t summarise %@ on this %@." : {
-
-    },
-    "%@ declined to summarise this recording." : {
-
-    },
-    "%@ is busy. Try again later." : {
-
-    },
-    "%@ didn’t return a usable summary." : {
-
-    },
-    "%@ couldn’t be loaded. Close other apps and try again." : {
-
-    },
-    "Recording tag" : {
-
-    },
-    "No tag" : {
-
-    },
-    "All tags" : {
-
-    },
-    "Clear filter, %@" : {
-
-    },
-    "Filter by tag" : {
-
-    },
-    "No matching recordings" : {
-
-    },
-    "Makes summaries on this %@." : {
-
-    },
-    "Use for summaries" : {
-
-    },
-    "Use to find speakers" : {
-
-    },
-    "Saves on this %@. Choose a language to transcribe." : {
-
-    },
-    "Transcribes on this %@." : {
-
-    },
-    "Saves now. Transcription waits for a download." : {
-
-    },
-    "Saves now. Checking your language." : {
-
-    },
-    "Saves now. %@" : {
-
-    },
-    "Saves without transcribing. %@" : {
-
-    },
-    "Not transcribed yet." : {
-
-    },
-    "Waiting for a download." : {
-
-    },
-    "Language for %@" : {
-
-    },
-    "Languages" : {
-
-    },
-    "Languages you speak" : {
-
-    },
-    "Still using %@ for %@ until you change your languages." : {
-
-    },
-    "Not transcribing yet. Recordings are saved and wait until you change your languages." : {
-
-    },
-    "New recordings start on %@." : {
-
-    },
-    "Size unavailable" : {
-
-    },
-    "Add language…" : {
-
-    },
-    "Usual" : {
-
-    },
-    "Can’t be transcribed on this %@." : {
-
-    },
-    "Transcription has started. Use Transcribe again when it finishes." : {
-
-    },
-    "The language was not changed" : {
-
-    },
-    "Parakeet v3 detects the language. Your choice only labels the recording." : {
-
-    },
-    "Other language…" : {
-
-    },
-    "Recording language" : {
-
-    },
-    "Transcription waits for a download." : {
-
-    },
-    "Downloading" : {
-
-    },
-    "Choose language" : {
-
-    },
-    "No engine" : {
-
-    },
-    "Expect more mistakes in this language." : {
-
-    },
-    "This %@ can’t transcribe %@." : {
-
-    },
-    "Choose a language to transcribe." : {
-
-    },
-    "Transcription waits until you choose a language." : {
-
-    },
-    "Recording language, %@" : {
-
-    },
-    "Waiting for a download" : {
-
-    },
-    "Language not supported" : {
-
-    },
-    "Recording saved. %@" : {
-
-    },
-    "Recording saved. %@ needs %@ (%@)." : {
-
-    },
-    "Recording saved. Transcription needs %@ (%@)." : {
-
-    },
-    "Recordings waiting for this language will need the pack again. Recordings and transcripts stay. The system removes the pack when unused." : {
-
-    },
-    "1 download needed" : {
-
-    },
-    "%lld downloads needed" : {
-
-    },
-    "Which languages do you speak?" : {
-
-    },
-    "Transcription runs on this %@." : {
-
-    },
-    "Next recording language" : {
-
-    },
-    "Language · %@" : {
-
-    },
-    "All models" : {
-
-    },
-    "Tap a language for its model. Swipe right to delete." : {
-
-    },
-    "Tap a language for its model. Swipe left to delete." : {
-
-    },
-    "Delete %@" : {
-
-    },
-    "Smaller than Gemma" : {
-
-    },
-    "No download needed" : {
-
-    },
-    "Best in our tests, up to 8 speakers" : {
-
-    },
-    "Small, no speaker limit" : {
-
-    },
-    "No set limit on speakers. In our tests with real meetings of 5 to 7 people, Nemotron 3 counted them correctly more often." : {
-
-    },
-    "Tells up to 8 speakers apart. With more, it merges some without warning." : {
-
-    },
-    "In our tests it did about as well as Gemma in English. Its Persian often read unnaturally." : {
-
-    },
-    "In our tests its Persian was clearly better than Bonsai’s. It needs more memory." : {
-
-    },
-    "In use" : {
-
-    },
-    "Selected" : {
-
-    },
-    "On device" : {
-
-    },
-    "Not downloaded" : {
-
-    },
-    "Download needed" : {
-
-    },
-    "Installed on this %@" : {
-
-    },
-    "Recordings are saved and wait." : {
-
-    },
-    "%@ isn’t available for %@ on this %@, so %@ is used." : {
-
-    },
     "Your usual language" : {
-
-    },
-    "Set as usual language" : {
-
-    },
-    "%@ will use %@ once it’s downloaded." : {
-
-    },
-    "Other models" : {
-
-    },
-    "Use for %@" : {
-
-    },
-    "Use for %@ once downloaded" : {
-
-    },
-    "Download and use for %@" : {
-
-    },
-    "Apple doesn’t report the download size." : {
-
-    },
-    "Replaces the current transcript once saved." : {
-
-    },
-    "The system keeps these language packs up to date. Apple doesn’t report their size." : {
-
-    },
-    "Small models, each made for a few languages." : {
-
-    },
-    "Covers %lld languages" : {
-
-    },
-    "Updated by the system" : {
-
-    },
-    "Small, for a few languages" : {
-
-    },
-    "Installed on this %@, not in use" : {
-
-    },
-    "Remove the %@ language pack too?" : {
-
-    },
-    "Remove %@ too?" : {
-
-    },
-    "No other language needs this language pack. Apple doesn’t report its size. The system removes it once no other app needs it. Recordings and transcripts stay." : {
-
-    },
-    "No other language needs this model. Recordings and transcripts stay." : {
-
-    },
-    "Delete language, remove model (%@)" : {
-
-    },
-    "Delete language, remove pack" : {
-
-    },
-    "Delete language, remove model" : {
-
-    },
-    "Delete language, keep pack" : {
-
-    },
-    "Delete language, keep model" : {
-
-    },
-    "%@ is needed again. The language was kept." : {
-
-    },
-    "The model couldn’t be removed." : {
-
-    },
-    "The language was kept." : {
-
-    },
-    "The language pack couldn’t be removed." : {
-
-    },
-    "Downloading %@" : {
-
-    },
-    "Waiting for Wi-Fi" : {
-
-    },
-    "Waiting for a connection" : {
-
-    },
-    "Verifying download" : {
-
-    },
-    "Removing model" : {
-
-    },
-    "Download %@" : {
-
-    },
-    "Choose a model" : {
-
-    },
-    "Search models or languages" : {
-
-    },
-    "No model is on this %@." : {
-
-    },
-    "No models found." : {
-
-    },
-    "All" : {
-
-    },
-    "Used for %@. If you remove it, download it again before transcribing." : {
-
-    },
-    "Selected for this recording once it’s downloaded." : {
-
-    },
-    "Make a new summary in %@ format?" : {
-
-    },
-    "Replaces the %@ summary made in this app once the new one is saved." : {
-
-    },
-    "Uses this model for this summary only, in %@ format." : {
-
-    },
-    "Uses the model you pick for this summary only, in %@ format." : {
-
-    },
-    "Summarise as…" : {
-
-    },
-    "Choose a format for this summary only. The recording tag stays the same." : {
-
-    },
-    "Make again in %@ format" : {
-
-    },
-    "Make again, %@" : {
-
-    },
-    "General" : {
-
-    },
-    "%@ format" : {
-
-    },
-    "Default" : {
-
-    },
-    "%@, default" : {
-
-    },
-    "%@, recording tag" : {
-
-    },
-    "%lld downloads failed" : {
-      "localizations" : {
-        "en" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld download failed"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld downloads failed"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "%lld downloads ready" : {
-      "localizations" : {
-        "en" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld download ready"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld downloads ready"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "%lld finished · %lld failed" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "%1$lld finished · %2$lld failed"
-          }
-        }
-      }
-    },
-    "%lld tasks failed" : {
-      "localizations" : {
-        "en" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld task failed"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld tasks failed"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "%lld tasks finished" : {
-      "localizations" : {
-        "en" : {
-          "variations" : {
-            "plural" : {
-              "one" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld task finished"
-                }
-              },
-              "other" : {
-                "stringUnit" : {
-                  "state" : "translated",
-                  "value" : "%lld tasks finished"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "Topics" : {
-
-    },
-    "Decisions" : {
-
-    },
-    "Action items" : {
-
-    },
-    "Risks" : {
-
-    },
-    "Key findings" : {
-
-    },
-    "Advice and guidance" : {
-
-    },
-    "Prep and instructions" : {
-
-    },
-    "Questions to follow up" : {
-
-    },
-    "Call details" : {
-
-    },
-    "Outcomes and commitments" : {
-
-    },
-    "Unresolved issues" : {
-
-    },
-    "Background and themes" : {
-
-    },
-    "Notable quotes" : {
-
-    },
-    "Signals and highlights" : {
-
-    },
-    "Follow-up questions" : {
-
-    },
-    "Core concepts" : {
-
-    },
-    "Examples and cases" : {
-
-    },
-    "Key takeaways" : {
-
-    },
-    "Study questions" : {
-
-    },
-    "Chapters and segments" : {
-
-    },
-    "Key insights" : {
-
-    },
-    "References mentioned" : {
-
-    },
-    "Sections" : {
-
-    },
-    "Demos and steps" : {
-
-    },
-    "Download ready" : {
-
-    },
-    "Key thoughts" : {
-
-    },
-    "Ideas" : {
-
-    },
-    "Reminders and to-dos" : {
-
-    },
-    "Problem or goal" : {
-
-    },
-    "Ideas explored" : {
-
-    },
-    "Standout concepts" : {
-
-    },
-    "Trade-offs and concerns" : {
-
-    },
-    "Next experiments" : {
-
-    },
-    "Musical ideas" : {
-
-    },
-    "Lyrics and themes" : {
-
-    },
-    "Mix and arrangement" : {
-
-    },
-    "Next takes" : {
-
-    },
-    "May pause until you open AvaNevis" : {
-
-    },
-    "Open AvaNevis to continue." : {
-
-    },
-    "Speakers found" : {
-
-    },
-    "Task %lld of %lld · May pause" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Task %1$lld of %2$lld · May pause"
-          }
-        }
-      }
-    },
-    "Task %lld of %lld · Waiting" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Task %1$lld of %2$lld · Waiting"
-          }
-        }
-      }
-    },
-    "This %@ is too hot. Open AvaNevis when it cools down." : {
-
-    },
-    "Work paused" : {
-
-    },
-    "Its audio may not be recoverable." : {
-
-    },
-    "It can’t be deleted until the library is readable." : {
-
-    },
-    "It may already be saved, so it can’t be deleted yet." : {
-
-    },
-    "Nothing is removed" : {
-
-    },
-    "Recordings are hidden until it can be read." : {
-
-    },
-    "A copy of the damaged file was kept. Nothing more can be done in the app." : {
-
-    },
-    "Copy: %@" : {
-
-    },
-    "New recordings might not save. Unsaved ones stay here to recover." : {
-
-    },
-    "The damaged file has no copy yet." : {
-
-    },
-    "Its transcript is still in the library." : {
-
-    },
-    "It has no transcript." : {
-
-    },
-    "They couldn’t be added to the library. Nothing can be done in the app." : {
-
-    },
-    "No longer needed. Nothing to do." : {
-
-    },
-    "Retries on next launch." : {
-
-    },
-    "Uses storage until you remove it." : {
-
-    },
-    "Private storage, not in Files: %@" : {
-
-    },
-    "Saving audio. This can take minutes. Keep AvaNevis open." : {
-
-    },
-    "Nothing was changed. Choose whether to keep or replace your edited transcript." : {
-
-    },
-    "Your edits were kept. No new transcript was saved. Try again to keep or replace them." : {
-
-    },
-    "Not enough storage. Needs about %@, %@ free." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Not enough storage. Needs about %1$@, %2$@ free."
-          }
-        }
-      }
-    },
-    "This file only links to sound stored elsewhere." : {
-
-    },
-    "Not enough storage. Needs about %@." : {
-
-    },
-    "Can’t import yet. AvaNevis can’t check whether these files are already in the library." : {
-
-    },
-    "Storage is too slow. Some audio may be lost. Any gap is marked." : {
-
-    },
-    "Writing to storage failed. Audio on the timer is stored. Stop soon to save it." : {
-
-    },
-    "Nothing was recorded. Allow access in Settings, unless it is restricted." : {
-
-    },
-    "Not recording. Resumes when the microphone is free. If not, open AvaNevis." : {
-
-    },
-    "Choice saved. Unfinished recordings and temporary files may still be in backups. Retries on next launch." : {
-
-    },
-    "The installed files can garble words and are no longer used. Update to transcribe." : {
-
-    },
-    "Transcription, speakers and Apple Intelligence summaries may continue when you leave AvaNevis, if the system allows. Downloaded summary models pause." : {
-
-    },
-    "Not enough storage. Needs about %@. Free some space, then try again." : {
-
-    },
-    "Appearance" : {
-
-    },
-    "Dark" : {
-
-    },
-    "Light" : {
 
     }
   },
