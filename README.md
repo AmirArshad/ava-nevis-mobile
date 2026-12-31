@@ -1,6 +1,6 @@
 # AvaNevis for iPhone
 
-The home of AvaNevis on iPhone: the app, and the research behind it.
+The home of AvaNevis on iPhone.
 
 Version 1.0 is being prepared for the App Store and is not released yet. It is for iPhone only and has no sync. The iPad layout stays in the code (`TARGETED_DEVICE_FAMILY` in `App/Config/Shared.xcconfig`); until it is released, an iPad runs the iPhone app in a window. AvaNevis is a native SwiftUI app for iOS 26 or later that records with the microphone or imports an audio or video file, keeps the recording safe on the device, transcribes it on the device, shows it back, can find out who speaks when, and can summarise it with the system's on-device model or a downloaded one. The desktop app, `AmirArshad/ava-nevis`, is the reference product.
 
@@ -28,7 +28,6 @@ The same as the desktop app's.
 | `Packages/LlamaKit/` | Runs the summary models you can download, with llama.cpp |
 | `Packages/TinyASRKit/` | Speech recognition for about 50 languages, with TinyASR |
 | `scripts/` | The build and test commands |
-| `docs/ios-ipados-research.md` | The research note: what carries over from desktop and what Apple's rules change |
 
 The package is split into modules:
 

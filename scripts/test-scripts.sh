@@ -587,7 +587,7 @@ if [ "$part" = changed ]; then
 # test.sh changed, in a small repository with a copy of the scripts and stand-ins
 # that only write down what was run.
 small="$tmp/changed/template"
-mkdir -p "$small/scripts" "$small/App" "$small/docs" "$small/.agents" "$small/other" \
+mkdir -p "$small/scripts" "$small/App" "$small/docs" "$small/other" \
     "$small/Packages/AvaNevisKit/Sources" "$small/Packages/AvaNevisKit/Tests/AVCoreTests" "$tmp/changed/bin"
 cp "$scripts/test.sh" "$scripts/common.sh" "$scripts/with-limit.py" "$scripts/with-test-disk.py" "$small/scripts"
 printf '#!/bin/sh\necho scripts >>"$RAN"\n' >"$small/scripts/test-scripts.sh"
@@ -600,7 +600,7 @@ cat >"$tmp/changed/bin/xcodebuild" <<'EOF'
 case "$*" in *AvaNevisKit-Package*) echo package >>"$RAN" ;; *) echo app >>"$RAN" ;; esac
 EOF
 chmod +x "$small/scripts/test-scripts.sh" "$tmp/changed/bin/swift" "$tmp/changed/bin/xcodebuild"
-for file in App/View.swift App/Other.swift docs/note.md .agents/skill README.md other/file \
+for file in App/View.swift App/Other.swift docs/note.md README.md other/file \
     Packages/AvaNevisKit/Sources/Code.swift Packages/AvaNevisKit/Tests/AVCoreTests/CodeTests.swift scripts/device.sh; do
     echo "$file" >"$small/$file"
 done
@@ -641,7 +641,7 @@ changed "another script" "scripts" 'echo "#" >>scripts/device.sh'
 for name in test.sh common.sh llama.sh tinyasr.sh with-limit.py with-test-disk.py; do
     changed "$name" "$everything" "echo '#' >>scripts/$name"
 done
-changed "documentation" "" 'echo x >>docs/note.md && echo x >>README.md && echo x >>.agents/skill && echo x >NEW.md'
+changed "documentation" "" 'echo x >>docs/note.md && echo x >>README.md && echo x >NEW.md'
 changed "nothing" "" true
 expect "test.sh changed: nothing, as after a push, names the way out" 0 "test.sh changed <commit>" \
     env PATH="$tmp/changed/bin:$PATH" "$tmp/changed/repo/scripts/test.sh" changed base

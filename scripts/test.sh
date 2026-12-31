@@ -162,7 +162,7 @@ what_runs_for() { # file
         Packages/*) need_tests "$1" ;;
         scripts/test.sh|scripts/common.sh|scripts/llama.sh|scripts/tinyasr.sh|scripts/with-limit.py|scripts/with-test-disk.py) need_everything "$1" ;;
         scripts/*) need scripts "$1" ;;
-        docs/*|.agents/*) ;;
+        docs/*) ;;
         */*) need_everything "$1, a path this script does not know" ;;
         *.md) ;;
         # Also a name that git puts in quotes.
