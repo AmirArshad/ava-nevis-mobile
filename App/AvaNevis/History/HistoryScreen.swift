@@ -126,7 +126,8 @@ private struct HistoryListContent: View {
     var body: some View {
         List(selection: listSelection) {
             if model.tagFilter != .all { clearFilter }
-            if asksAboutBackup { backupNotice }
+            // A section of its own: the first recording keeps the round corners of the list.
+            if asksAboutBackup { Section { backupNotice } }
             if model.search == .idle {
                 if let line = queue.row { queueRow(line) }
                 if !attention.isEmpty {
@@ -219,7 +220,7 @@ private struct HistoryListContent: View {
         .frame(maxWidth: .infinity)
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
-        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: AvaTheme.groupGap, trailing: 0))
+        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
     }
 
     /// The list too: it cannot know by itself that the library can be read again.
