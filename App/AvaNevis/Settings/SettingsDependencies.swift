@@ -309,5 +309,7 @@ final class SettingsDependencies {
     }
 
     /// `iPhone` or `iPad`, for sentences that say where something happens.
-    static var deviceName: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone" }
+    ///
+    /// By the model, not the idiom: an app made for iPhone has the idiom of a phone on an iPad too.
+    static var deviceName: String { UIDevice.current.model.hasPrefix("iPad") ? "iPad" : "iPhone" }
 }

@@ -52,7 +52,7 @@ struct DesignGallery: View {
 }
 
 @MainActor enum DesignSamples {
-    static var device: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone" }
+    static var device: String { SettingsDependencies.deviceName }
     static let levels: WaveformBuffer = {
         var buffer = WaveformBuffer()
         for i in 0..<200 {

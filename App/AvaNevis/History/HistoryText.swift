@@ -6,7 +6,7 @@ import UIKit
 /// The words History uses for errors and stored facts.
 enum HistoryText {
     /// For sentences that name where something happens.
-    @MainActor static var device: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone" }
+    @MainActor static var device: String { SettingsDependencies.deviceName }
 
     static func message(for error: any Error) -> String {
         switch error {

@@ -7,9 +7,7 @@ import UIKit
 /// The rule behind them: never soften a state in which audio is not recorded or
 /// not saved, and never claim more than the recorder has reported.
 enum RecordWording {
-    @MainActor static var device: String {
-        UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
-    }
+    @MainActor static var device: String { SettingsDependencies.deviceName }
 
     // MARK: Time
 
