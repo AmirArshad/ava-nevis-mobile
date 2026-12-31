@@ -1,4 +1,5 @@
 import AVCore
+import CryptoKit
 import Foundation
 
 /// A capture that holds something but cannot be offered for recovery. It is
@@ -162,7 +163,7 @@ extension CaptureFolder {
             let mayBeSaved = manifest.state != .recording
             let committed = committedFrames(manifest)
             let corrected = correct(manifest, committed: committed, framesOnDisk: framesOnDisk)
-            let finding: CaptureFinding = if let file = completeEncodedFile(of: manifest) {
+            let finding: CaptureFinding = if let file = completeEncodedFile(of: manifest, hasRawAudio: corrected.frames > 0) {
                 .recoverable(manifest, encodedFile: file, mayBeSaved: mayBeSaved)
             } else if corrected.frames > 0 {
                 .recoverable(corrected, encodedFile: nil, mayBeSaved: mayBeSaved)
@@ -228,17 +229,33 @@ extension CaptureFolder {
     /// The encoded file, when the manifest vouches for it and it is unchanged. Only a plain
     /// file in the folder itself: a damaged manifest must not name a folder, and a link
     /// is not followed.
-    private func completeEncodedFile(of manifest: CaptureManifest) -> EncodedAudioFile? {
+    ///
+    /// The raw audio is removed after this file is saved, so while there is any, the bytes must be
+    /// the ones that were written. Without raw audio the file is the only copy, whatever it holds.
+    private func completeEncodedFile(of manifest: CaptureManifest, hasRawAudio: Bool) -> EncodedAudioFile? {
         guard manifest.state == .encoded, let encoded = manifest.encoded, encoded.bytes > 0,
               !["", ".", ".."].contains(encoded.fileName), !encoded.fileName.contains("/"),
               (try? size(ofPlainFile: encoded.fileName)) == encoded.bytes
         else { return nil }
+        if hasRawAudio, let digest = encoded.sha256, (try? Self.digest(of: url.appendingPathComponent(encoded.fileName))) != digest { return nil }
         return EncodedAudioFile(
             url: url.appendingPathComponent(encoded.fileName),
             frameCount: encoded.frames,
             duration: manifest.format.duration(ofFrames: encoded.frames),
             byteCount: encoded.bytes
         )
+    }
+
+    static func digest(of file: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while try autoreleasepool(invoking: {
+            guard let data = try handle.read(upToCount: 1 << 20), !data.isEmpty else { return false }
+            hasher.update(data: data)
+            return true
+        }) {}
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
     /// What each piece held for certain, by number: the manifest's counts, and for the piece

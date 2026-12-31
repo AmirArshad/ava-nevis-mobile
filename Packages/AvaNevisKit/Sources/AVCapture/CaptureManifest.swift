@@ -64,6 +64,8 @@ struct CaptureManifest: Codable, Hashable, Sendable {
         var fileName: String
         var frames: Int64
         var bytes: Int64
+        /// SHA-256 of the file. `nil` in a capture from before it was noted.
+        var sha256: String?
     }
 
     var schemaVersion = currentSchemaVersion
@@ -149,6 +151,16 @@ enum ManifestReading {
     /// By itself, so that no other field stands in its way.
     private struct Asked: Decodable { var transcription: TranscriptionRequest? }
 
+    private static func canAdd(_ counts: [Int64]) -> Bool {
+        var total: Int64 = 0
+        for count in counts {
+            let (sum, isTooMuch) = total.addingReportingOverflow(count)
+            if isTooMuch { return false }
+            total = sum
+        }
+        return true
+    }
+
     init(_ data: Data) {
         let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
         if let version = object?["schemaVersion"] as? Int, version > CaptureManifest.currentSchemaVersion {
@@ -160,7 +172,9 @@ enum ManifestReading {
         if let manifest = try? decoder.decode(CaptureManifest.self, from: data),
            manifest.format == .capture,
            manifest.pieces.allSatisfy({ $0.index > 0 && $0.frames >= 0 }),
-           Set(manifest.pieces.map(\.index)).count == manifest.pieces.count {
+           Set(manifest.pieces.map(\.index)).count == manifest.pieces.count,
+           // Counts that no file can have. `frames` would trap on them, at every launch.
+           Self.canAdd(manifest.pieces.map(\.frames)) {
             self = .valid(manifest)
             return
         }

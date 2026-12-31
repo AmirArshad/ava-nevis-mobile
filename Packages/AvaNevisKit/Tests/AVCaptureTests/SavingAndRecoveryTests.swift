@@ -286,7 +286,8 @@ import Testing
         #expect(!bench.exists(id))
     }
 
-    @Test func aDamagedEncodedFileIsReplacedFromTheRawAudio() async throws {
+    /// Also when its size is still right.
+    @Test(arguments: [true, false]) func aDamagedEncodedFileIsReplacedFromTheRawAudio(sameSize: Bool) async throws {
         let bench = Bench()
         let crash = CrashPoint(.markedEncoded)
         let recorder = bench.recorder(hook: crash.hook)
@@ -294,10 +295,32 @@ import Testing
         await bench.record(recorder, seconds: 2)
         Task { _ = try? await recorder.stop() }
         await crash.wait()
-        try Data([1, 2, 3]).write(to: bench.folder(id).appendingPathComponent("recording.raw"))
+        let file = bench.folder(id).appendingPathComponent("recording.raw")
+        try (sameSize ? Data(count: try Data(contentsOf: file).count) : Data([1, 2, 3])).write(to: file)
 
         // The recording had been stopped; only its file is made again.
         #expect(try await bench.recorder().recover(id).endReason == .stopped)
+        #expect(isPattern(bench.library.saved.first?.samples, seconds: 2))
+    }
+
+    /// Damage can leave a manifest that reads well and whose counts no number can hold. Adding them
+    /// up ended the app at every launch.
+    @Test func countsThatCannotBeAddedUpAreDamage() async throws {
+        let bench = Bench()
+        let crash = CrashPoint(.markedEncoded)
+        let recorder = bench.recorder(hook: crash.hook)
+        let id = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 2)
+        Task { _ = try? await recorder.stop() }
+        await crash.wait()
+        var manifest = try bench.manifest(id)
+        manifest.pieces = [.init(index: 1, frames: .max, state: .closed), .init(index: 2, frames: 1, state: .closed)]
+        try manifest.data().write(to: bench.folder(id).appendingPathComponent(CaptureFolder.manifestName))
+
+        let next = bench.recorder()
+        await next.housekeeping()
+        #expect(await next.keptCaptures().captures.map(\.canRecover) == [true])
+        _ = try await next.recover(id)
         #expect(isPattern(bench.library.saved.first?.samples, seconds: 2))
     }
 

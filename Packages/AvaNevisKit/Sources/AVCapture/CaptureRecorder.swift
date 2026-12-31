@@ -681,7 +681,10 @@ public actor CaptureRecorder: Recorder {
         var manifest = manifest
         manifest.state = .encoded
         manifest.endReason = reason
-        manifest.encoded = .init(fileName: file.url.lastPathComponent, frames: file.frameCount, bytes: file.byteCount)
+        manifest.encoded = .init(
+            fileName: file.url.lastPathComponent, frames: file.frameCount, bytes: file.byteCount,
+            sha256: try CaptureFolder.digest(of: file.url)
+        )
         try folder.write(manifest)
         await hook?(.markedEncoded)
 
