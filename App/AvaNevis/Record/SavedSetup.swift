@@ -7,6 +7,10 @@ enum SavedSetup: Equatable {
     case language(RecordingID)
     case download(RecordingID, asset: SpeechAsset, language: String?)
 
+    var id: RecordingID {
+        switch self { case .language(let id), .download(let id, _, _): id }
+    }
+
     /// `nil`: nothing is to be set up.
     static func after(tapping text: TextState?, of id: RecordingID, asset: SpeechAsset?, language: String?) -> SavedSetup? {
         guard let text, text.needsPerson else { return nil }
@@ -17,18 +21,27 @@ enum SavedSetup: Equatable {
 
 extension View {
     /// Shows `setup`. Agreeing to the download opens the saved recording.
-    /// - Parameter choose: gives the recording a language and says what it asks for then.
-    func savedSetup(_ setup: Binding<SavedSetup?>, choose: @escaping (String, RecordingID) async -> TranscriptionRequest?) -> some View {
-        modifier(SavedSetupSheets(setup: setup, choose: choose))
+    /// - Parameters:
+    ///   - isCurrent: whether the page still shows this recording's notice and has room for a
+    ///     sheet. Once it does not, the sheet goes.
+    ///   - choose: gives the recording a language and says what it asks for then.
+    func savedSetup(
+        _ setup: Binding<SavedSetup?>, isCurrent: @escaping (RecordingID) -> Bool,
+        choose: @escaping (String, RecordingID) async -> TranscriptionRequest?
+    ) -> some View {
+        modifier(SavedSetupSheets(setup: setup, isCurrent: isCurrent, choose: choose))
     }
 }
 
 private struct SavedSetupSheets: ViewModifier {
     @Binding var setup: SavedSetup?
+    let isCurrent: (RecordingID) -> Bool
     let choose: (String, RecordingID) async -> TranscriptionRequest?
 
     @Environment(AppServices.self) private var services
     @Environment(AppPreferences.self) private var preferences
+    /// Absent in previews.
+    @Environment(SettingsDependencies.self) private var dependencies: SettingsDependencies?
     @Environment(\.openRecording) private var openRecording
     /// Opened once the sheet is gone.
     @State private var toOpen: RecordingID?
@@ -43,6 +56,7 @@ private struct SavedSetupSheets: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .onChange(of: setup.map { isCurrent($0.id) }) { _, isCurrent in if isCurrent == false { setup = nil } }
             .sheet(isPresented: Binding(
                 get: { if case .language = setup { true } else { false } },
                 set: { if !$0, case .language = setup { setup = nil } }
@@ -71,7 +85,8 @@ private struct SavedSetupSheets: ViewModifier {
         Task {
             guard let request = await choose(code, id).map(preferences.withEngine), let asset = request.asset else { return }
             // Installed already: nothing to agree to.
-            if let model = AssetStates.model(of: asset), await services.models.state(of: model).isUsable { return }
+            if await AssetStates.isUsable(asset, services: services, speech: dependencies?.speech) { return }
+            guard isCurrent(id) else { return }
             setup = .download(id, asset: asset, language: request.language)
         }
     }
@@ -80,7 +95,7 @@ private struct SavedSetupSheets: ViewModifier {
         NavigationStack {
             SpeechAssetScreen(asset: download.asset, languages: download.language.map { [$0] } ?? []) {
                 // Agreeing can take effect after the sheet was closed, and then nothing moves.
-                guard setup != nil else { return }
+                guard case .download(download.id, _, _)? = setup else { return }
                 toOpen = download.id
                 setup = nil
             }

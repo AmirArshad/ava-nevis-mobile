@@ -39,6 +39,48 @@ import Testing
         #expect(page.phase == .idle)
     }
 
+    /// Both windows are idle, and the other one's start comes first.
+    @Test func aStartThatAnotherWindowWonClaimsNothing() async {
+        let bench = RecordBench(engine: .parakeetV3)
+        let page = page(bench, isFirstSetup: false)
+        await bench.model.activate()
+        await bench.recorder.isTaken(by: CaptureSessionID())
+        await page.start()
+        #expect(bench.model.display.controls == .session && page.phase == .elsewhere)
+        #expect(bench.preferences.tryOutSession == nil)
+    }
+
+    @Test func aRecoveredTryOutTakesItsWarningAlong() async {
+        let bench = RecordBench(engine: .parakeetV3)
+        await bench.recorder.answer(stop: .failure(.saveFailed(FailureReason("Full."))))
+        let page = page(bench)
+        await bench.model.activate()
+        await page.start()
+        let session = bench.model.startedSession
+        await bench.model.stop()
+        #expect(session != nil && bench.problem?.remedy == .recovery)
+        await bench.model.recoveryClosed(unsaved: [session].compactMap(\.self))
+        #expect(bench.problem != nil, "it is still not saved")
+        await bench.model.recoveryClosed(unsaved: [])
+        #expect(bench.problem == nil)
+    }
+
+    @Test func aLanguageIsTakenOnceAlsoWithoutANotice() async {
+        let bench = RecordBench()
+        // The page would ask again otherwise.
+        #expect(await bench.model.chooseSavedLanguage("en", of: saved)?.language == "en")
+        #expect(bench.model.notice == nil)
+    }
+
+    @Test func aTryOutThatWaitsForAnotherDownloadKeepsItsRow() {
+        let state = TextState.downloading(language: "en", fraction: 0.3)
+        let items = [TransferItem.speech(.parakeet, language: "en")]
+        #expect(SetupTransfers.saysAll(about: state, of: .parakeet, in: items))
+        #expect(!SetupTransfers.saysAll(about: state, of: .appleSpeech("ja"), in: items))
+        #expect(!SetupTransfers.saysAll(about: state, of: .parakeet, in: []))
+        #expect(!SetupTransfers.saysAll(about: .ready, of: .parakeet, in: items))
+    }
+
     @Test func theFirstSetupShowsAnyOpenRecording() async {
         let bench = RecordBench(engine: .parakeetV3)
         let page = page(bench)

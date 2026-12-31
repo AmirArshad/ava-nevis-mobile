@@ -35,6 +35,9 @@ actor ScriptedRecorder: Recorder {
     private var held: CheckedContinuation<Void, Never>?
 
     func fail(start error: RecorderError) { startError = error }
+    /// Another window's recording is open, and a start of this one is refused.
+    func isTaken(by session: CaptureSessionID) { taken = session }
+    private var taken: CaptureSessionID?
     func fail(commands error: RecorderError?) { commandError = error }
     func answer(stop result: Result<StoppedRecording, RecorderError>) { stopResult = result }
     func answer(recover result: Result<StoppedRecording, RecorderError>) { recoverResult = result }
@@ -108,6 +111,10 @@ actor ScriptedRecorder: Recorder {
         if holdsStart {
             set(RecorderStatus(phase: .starting))
             await withCheckedContinuation { held = $0 }
+        }
+        if let taken {
+            set(RecorderStatus(phase: .recording, sessionID: taken, audioArriving: true))
+            throw .invalidState(.recording)
         }
         if let startError {
             set(.idle)

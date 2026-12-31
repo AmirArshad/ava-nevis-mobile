@@ -448,7 +448,7 @@ final class ImportModel {
         if isShowing(id) { jobWatch = watch } else { watch?.cancel() }
     }
 
-    private func isShowing(_ id: RecordingID) -> Bool {
+    func isShowing(_ id: RecordingID) -> Bool {
         if case .saved(let saved) = latest { saved.recording.recordingID == id } else { false }
     }
 

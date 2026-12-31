@@ -77,8 +77,7 @@ struct ConsentCard<Facts: View>: View {
     var block: DownloadBlock?
     var checkAgain: () -> Void = {}
     let download: @MainActor () -> Void
-    /// A step of the setup, which has the button at its lower edge.
-    @Environment(SetupDownload.self) private var footer: SetupDownload?
+    @Environment(\.consentFooter) private var footer
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var id = UUID()
     @ViewBuilder let facts: () -> Facts
@@ -116,7 +115,8 @@ struct ConsentCard<Facts: View>: View {
                     Button("Check again", action: checkAgain).contentButton(.secondary, maxWidth: .infinity)
                 }
             } else if model.downloadSize != nil || model.kind == .systemAsset {
-                if let footer, !typeSize.isAccessibilitySize {
+                // Without a size, the line that says so stays directly above the button.
+                if let footer, model.kind != .systemAsset, !typeSize.isAccessibilitySize {
                     Color.clear.frame(height: 0).accessibilityHidden(true)
                         .onChange(of: Offer(title: buttonTitle, isEnabled: isEnabled), initial: true) { _, offer in
                             footer.offer(SetupAction(title: offer.title, isEnabled: offer.isEnabled, run: download), by: id)
@@ -241,6 +241,8 @@ struct MeteredReader<Content: View>: View {
             .task {
                 for await path in NWPathMonitor() {
                     isMetered = path.isExpensive || path.isConstrained || path.usesInterfaceType(.cellular)
+                        // Mobile data is switched off for the app, and nothing else is there.
+                        || path.status != .satisfied && path.unsatisfiedReason == .cellularDenied
                 }
             }
     }
@@ -325,10 +327,12 @@ struct ModelStatus: View {
             switch state {
             case .notInstalled: MarkLine.notDownloaded
             case .waiting(let reason):
-                StatusLine(text: reason == .waitingForWiFi ? "Waiting for Wi-Fi" : "Waiting for a connection", symbol: "clock")
-            case .downloading(_, _, let fraction): FractionProgress(title: "Downloading", fraction: fraction)
-            case .verifying: StatusLine(text: "Checking download…", symbol: "checkmark.shield")
-            case .preparing: StatusLine(text: "Preparing model", symbol: "hourglass")
+                StatusLine(text: reason == .waitingForWiFi ? String(localized: "Waiting for Wi-Fi") : String(localized: "Waiting for a connection"), symbol: "clock")
+            // Nothing is measured yet.
+            case .downloading(_, nil, let fraction) where fraction <= 0: StatusLine(text: QueueWording.downloading, symbol: "arrow.down.circle")
+            case .downloading(_, _, let fraction): FractionProgress(title: String(localized: "Downloading"), fraction: fraction)
+            case .verifying: StatusLine(text: String(localized: "Checking download…"), symbol: "checkmark.shield")
+            case .preparing: StatusLine(text: String(localized: "Preparing model"), symbol: "hourglass")
             case .ready:
                 if justFinished {
                     StatusLine(text: String(localized: "Ready"), tone: .success)
@@ -336,7 +340,7 @@ struct ModelStatus: View {
                     MarkLine.onDevice(spoken: String(localized: "Installed on this \(SettingsDependencies.deviceName)"))
                 }
             case .updateRequired: StatusLine(text: String(localized: "Update required"), tone: .warning)
-            case .removing: StatusLine(text: "Removing model", symbol: "trash")
+            case .removing: StatusLine(text: String(localized: "Removing model"), symbol: "trash")
             case .failed(_, let message): StatusLine(text: message, tone: .error)
             }
         }

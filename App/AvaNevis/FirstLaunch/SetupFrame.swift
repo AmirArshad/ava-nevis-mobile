@@ -198,6 +198,22 @@ final class SetupDownload {
     func withdraw(by card: UUID) { if owner == card { (action, owner) = (nil, nil) } }
 }
 
+extension EnvironmentValues {
+    /// Where a step of the setup has the button of its own consent. `nil`: in the card.
+    @Entry var consentFooter: SetupDownload?
+}
+
+/// Only for the consent on the step itself. A sheet opened from the step takes the surroundings
+/// along, and its button would stand on the page behind it.
+private struct ConsentInFooter: ViewModifier {
+    @Environment(SetupDownload.self) private var download: SetupDownload?
+    func body(content: Content) -> some View { content.environment(\.consentFooter, download) }
+}
+
+extension View {
+    func consentInFooter() -> some View { modifier(ConsentInFooter()) }
+}
+
 /// Asks the page to bring the start of a `SetupConsent` into view.
 @MainActor
 @Observable
@@ -224,6 +240,7 @@ struct SetupConsent: View {
                 model: ModelSetupModel(model: model, services: services, dependencies: dependencies, preferences: preferences),
                 showsHeading: false, showsPurpose: false, onConsent: { reveal?.show(model) }, onAgree: onAgree
             )
+            .consentInFooter()
         }
         // Clear of the bar when the page goes there.
         .padding(.top, typeSize.isAccessibilitySize ? AvaTheme.inset : 0)

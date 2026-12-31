@@ -4,6 +4,12 @@ import AVCore
 /// what they are doing, and nothing about those that nobody agreed to.
 @MainActor
 enum SetupTransfers {
+    /// Whether the row of `items` says where the text of a recording stands. It follows the usual
+    /// language, and the recording can wait for another one's download.
+    static func saysAll(about state: TextState, of asset: SpeechAsset?, in items: [TransferItem]) -> Bool {
+        state.isDownload && items.contains { if case .speech(let shown, _) = $0 { shown == asset } else { false } }
+    }
+
     /// Without what the page itself shows.
     static func items(_ preferences: AppPreferences, on step: SetupStep) -> [TransferItem] {
         var items: [TransferItem] = []

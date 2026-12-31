@@ -122,12 +122,16 @@ private struct ImportContent: View {
             video = nil
             model.choose(VideoTransfer(chosen))
         }
-        .savedSetup($setup) { await model.chooseSavedLanguage($0, of: $1) }
+        .savedSetup($setup, isCurrent: { model.isShowing($0) && model.display.showsSources }) { await model.chooseSavedLanguage($0, of: $1) }
         // Its download is followed also in a language that is not among the chosen ones.
         .task(id: savedRequest) {
             if let savedRequest { textSetup?.need([savedRequest]) }
         }
-        .onAppear { model.isOnScreen = true }
+        .onAppear {
+            model.isOnScreen = true
+            // Another tab can have asked meanwhile.
+            Task { canAskForNotifications = await RecordEnvironment.live.canAskForNotifications() }
+        }
         .onDisappear { model.isOnScreen = false }
         .task(id: model.choice.request) { await model.replan() }
         // Again when the person is back: they may have been asked elsewhere.

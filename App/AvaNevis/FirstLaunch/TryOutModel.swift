@@ -66,13 +66,17 @@ final class TryOutModel {
         var session: CaptureSessionID?
         var controls: RecordDisplay.Controls
         var isDeciding: Bool
+        /// This window's recorder is asked to start, and what it started last.
+        var isStarting: Bool
+        var started: CaptureSessionID?
         var fresh: RecordingID?
     }
 
     var moment: Moment {
         Moment(
             session: record.shownStatus.sessionID, controls: record.display.controls,
-            isDeciding: record.startStep != nil || record.isAskingForMicrophone, fresh: fresh?.id
+            isDeciding: record.startStep != nil || record.isAskingForMicrophone,
+            isStarting: record.isStarting, started: record.startedSession, fresh: fresh?.id
         )
     }
 
@@ -90,14 +94,15 @@ final class TryOutModel {
         switch now.controls {
         case .session:
             guard let open = now.session else { return }
-            // One that began while the reminder was still being read is somebody else's.
-            if isAsked, !now.isDeciding {
+            // Not one that another window began first, or while the reminder was being read.
+            if isAsked, now.started == open {
                 session = open
                 link.started(open)
             } else if open.rawValue == preferences.tryOutSession {
                 session = open
             }
-            isAsked = false
+            // The status can come before the answer to this window's own start.
+            if !now.isStarting || now.started == open { isAsked = false }
         case .start:
             if !now.isDeciding { isAsked = false }
             guard let id = now.fresh else { return }

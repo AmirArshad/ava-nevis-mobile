@@ -228,6 +228,17 @@ import os
         #expect(bench.saved?.request == request)
     }
 
+    /// Siri, a widget or another window: the page's own sheets give way at once.
+    @Test func aStartFromOutsideIsBeginningWithItsFirstQuestion() async {
+        let bench = RecordBench(reminderSeen: false)
+        await bench.model.activate()
+        #expect(!bench.model.isBeginning)
+        #expect(await bench.model.startFromOutside(audioOnly: nil))
+        #expect(bench.model.startStep == .reminder && bench.model.isBeginning)
+        await bench.model.acceptReminder()
+        #expect(bench.model.display.controls == .session && bench.model.isBeginning)
+    }
+
     @Test func withoutAnEngineNothingIsQueued() async {
         let bench = await RecordBench.recording()
         await bench.model.stop()

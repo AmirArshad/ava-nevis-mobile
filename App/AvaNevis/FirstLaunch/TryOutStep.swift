@@ -86,7 +86,9 @@ private struct TryOutPage: View {
             SetupLanguages.save($0, in: preferences)
         }
         .sheet(item: $setUp) { SpeechAssetSetupSheet(asset: $0.asset, language: $0.language) }
-        .sheet(isPresented: $isShowingRecovery, onDismiss: { Task { await record.recoveryClosed() } }) {
+        // An earlier try-out that was cut off. Before another one takes its place.
+        .recoveryOffer(when: flow != nil && phase == .idle && !isShowingRecovery)
+        .sheet(isPresented: $isShowingRecovery, onDismiss: { Task { await record.recoveryClosed(unsaved: attention?.unsaved.map(\.id) ?? []) } }) {
             if let attention { RecoverySheet(model: RecoveryModel(attention: attention)) }
         }
     }
@@ -255,6 +257,10 @@ private struct TryOutResultContent: View {
             if case .failed(let message) = result.phase {
                 StatusLine(text: message, tone: .error)
                 Button("Try again") { Task { await result.load() } }.contentButton(.secondary, maxWidth: .infinity)
+            } else if state == .ready, let problem = result.transcriptProblem {
+                StatusLine(text: String(localized: "Transcript could not be read"), tone: .error)
+                note(problem)
+                button(String(localized: "Try again")) { Task { await result.load() } }
             } else if let state, let content {
                 status(state, content)
             }
@@ -331,10 +337,7 @@ private struct TryOutResultContent: View {
     }
 
     @ViewBuilder private var transcript: some View {
-        if let problem = result.transcriptProblem {
-            StatusLine(text: String(localized: "Transcript could not be read"), tone: .error)
-            note(problem)
-        } else if let first = result.transcript?.segments.first {
+        if result.transcriptProblem == nil, let first = result.transcript?.segments.first {
             VStack(alignment: .leading, spacing: AvaTheme.gap) {
                 if let run = result.recording?.engineRun { EngineBadge(name: String(localized: "\(run.engineLabel) on this \(device)")) }
                 TranscriptLine(segment: first, isRightToLeft: first.text.isRightToLeft, state: .upcoming) {
@@ -351,6 +354,8 @@ private struct TryOutResultContent: View {
         SetupLanguages.save(language, in: preferences)
         guard let request = preferences.request(for: .language(language)) else { return }
         isPicked = true
+        // The queue takes a language for a recording without a transcript, and leaves it so.
+        if recording.audioOnly { return start(recording, request) }
         Task {
             // Record's notice about it is there after the setup, and knows it then.
             if await model.record.chooseSavedLanguage(language, of: recording.id) != nil { return }
@@ -383,6 +388,10 @@ private struct TryOutResultContent: View {
         guard let recording = result.recording else { return }
         let request = recording.transcriptionRequest.map(preferences.withEngine) ?? preferences.request(for: nil)
         guard let request, request.engine != .unassigned else { return isChoosing = true }
+        start(recording, request)
+    }
+
+    private func start(_ recording: Recording, _ request: TranscriptionRequest) {
         Task {
             await actions.transcribe(recording, request)
             await model.record.followSaved(recording.id)
@@ -468,11 +477,13 @@ struct TryOutLinkRow: View {
 private struct TryOutLinkContent: View {
     let result: RecordingDetailModel
     @Environment(TextSetup.self) private var texts: TextSetup?
+    @Environment(AppPreferences.self) private var preferences
     @State private var opened: TryOutOpening?
 
     var body: some View {
         if let recording = result.recording, let state = result.textState(texts) {
-            if !state.isDownload {
+            let asset = texts?.asset(for: recording.transcriptionRequest)
+            if !SetupTransfers.saysAll(about: state, of: asset, in: SetupTransfers.items(preferences, on: .summaries)) {
                 Button { opened = TryOutOpening(id: result.id) } label: {
                     HStack(spacing: AvaTheme.gap) {
                         Text(verbatim: QueueWording.joined([recording.title, state.line(device: SettingsDependencies.deviceName)]))

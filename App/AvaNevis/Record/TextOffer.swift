@@ -33,6 +33,8 @@ struct TextOfferSlot: View {
     @Environment(TextSetup.self) private var textSetup: TextSetup?
     @Environment(AppServices.self) private var services
     @Environment(AppPreferences.self) private var preferences
+    /// Absent in previews.
+    @Environment(SettingsDependencies.self) private var dependencies: SettingsDependencies?
     @State private var download: Download?
     @State private var isChoosingLanguage = false
     @State private var chosen: String?
@@ -85,7 +87,8 @@ struct TextOfferSlot: View {
         guard let request = preferences.request(for: .language(code)), let asset = textSetup?.asset(for: request) else { return }
         Task {
             // Installed already: nothing to agree to.
-            if let model = AssetStates.model(of: asset), await services.models.state(of: model).isUsable { return }
+            if await AssetStates.isUsable(asset, services: services, speech: dependencies?.speech) { return }
+            guard !isInTheWay else { return }
             download = Download(asset: asset, language: code)
         }
     }

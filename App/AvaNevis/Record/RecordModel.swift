@@ -51,6 +51,11 @@ final class RecordModel {
     private(set) var waveform = WaveformBuffer()
     private(set) var startStep: StartStep?
     private(set) var isAskingForMicrophone = false
+    /// The last session this model started itself. The one shown can be another window's.
+    private(set) var startedSession: CaptureSessionID?
+    var isStarting: Bool { request == .starting }
+    /// A start is decided or a recording is open: other sheets give way.
+    var isBeginning: Bool { startStep != nil || display.controls != .start }
     private(set) var notice: RecordNotice?
     /// Position of the moment just marked, for a few seconds.
     private(set) var markedPosition: TimeInterval?
@@ -574,7 +579,7 @@ final class RecordModel {
             audioOnly: audioOnly, transcription: preferences.request(for: chosenPick), tag: chosenTag
         )
         do {
-            _ = try await recorder.start(options)
+            startedSession = try await recorder.start(options)
             self.options = options
             receive(await recorder.status())
             request = nil
@@ -720,13 +725,20 @@ final class RecordModel {
         canAskForNotifications = await system.canAskForNotifications()
     }
 
-    func recoveryClosed() async { await refreshIdle() }
+    /// The sheet that offers recovery is gone.
+    /// - Parameter unsaved: the captures that still wait for an answer. A warning about one that
+    ///   was recovered or discarded is over.
+    func recoveryClosed(unsaved: [CaptureSessionID]) async {
+        if case .problem(let problem) = notice, problem.remedy == .recovery,
+           let session = lastSession.sessionID, !unsaved.contains(session) { dismissNotice() }
+        await refreshIdle()
+    }
 
     private var handoff: TranscriptionHandoff {
         TranscriptionHandoff(library: services.library, transcription: services.transcription)
     }
 
-    private func isShowing(_ id: RecordingID) -> Bool {
+    func isShowing(_ id: RecordingID) -> Bool {
         if case .saved(let saved) = notice { saved.id == id } else { false }
     }
 
@@ -761,7 +773,6 @@ final class RecordModel {
             tell(.init(title: String(localized: "The language was not changed"), detail: HistoryText.message(for: error)))
             return nil
         }
-        guard isShowing(id) else { return nil }
         setRequest(request, for: id)
         await followSaved(id)
         return request

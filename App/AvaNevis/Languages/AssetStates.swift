@@ -36,6 +36,13 @@ final class AssetStates {
         return await speech.stateStream(for: language)
     }
 
+    /// Whether it is here now: there is nothing to agree to.
+    static func isUsable(_ asset: SpeechAsset, services: AppServices, speech: (any SpeechLanguageSetup)?) async -> Bool {
+        guard let states = await stream(of: asset, services: services, speech: speech) else { return false }
+        for await state in states { return state.isUsable }
+        return false
+    }
+
     /// Follows each asset until the task is cancelled.
     /// - Parameter details: asked about a model that is not installed, to tell whether a part
     ///   of it is here.

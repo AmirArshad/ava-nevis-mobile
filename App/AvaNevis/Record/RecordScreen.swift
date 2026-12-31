@@ -128,10 +128,11 @@ private struct RecordContent: View {
         }
         .background(AvaTheme.background)
         .recordSession(model)
-        .savedSetup($setup) { await model.chooseSavedLanguage($0, of: $1) }
-        // A recording started from outside must not begin behind the sheet.
-        .onChange(of: display.controls) { _, controls in
-            if controls != .start { setup = nil }
+        .savedSetup($setup, isCurrent: { !model.isBeginning && model.isShowing($0) }) { await model.chooseSavedLanguage($0, of: $1) }
+        // A recording started from outside must not begin behind a sheet, and its own sheet
+        // has to find the place free.
+        .onChange(of: model.isBeginning) { _, isBeginning in
+            if isBeginning { (setup, isChoosingLanguage, isShowingRecovery) = (nil, false, false) }
         }
         // Its download is followed also in a language that is not among the chosen ones.
         .task(id: savedRequest) {
@@ -154,7 +155,7 @@ private struct RecordContent: View {
             let session = languageSession
             Task { await model.chooseLanguage(.language(code), for: session) }
         }
-        .sheet(isPresented: $isShowingRecovery, onDismiss: { Task { await model.recoveryClosed() } }) {
+        .sheet(isPresented: $isShowingRecovery, onDismiss: { Task { await model.recoveryClosed(unsaved: attention.unsaved.map(\.id)) } }) {
             RecoverySheet(model: RecoveryModel(attention: attention))
         }
     }
@@ -317,7 +318,7 @@ private struct RecordContent: View {
             audioOnly: preferences.recordAudioOnly,
             // By the notice of the recording that was just saved.
             isSaidElsewhere: savedText.map { $0.needsPerson || $0.isDownload } == true,
-            isInTheWay: model.startStep != nil
+            isInTheWay: model.isBeginning
         )
     }
 

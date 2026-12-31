@@ -60,7 +60,15 @@ struct SpeechStep: View {
     @State private var assets = AssetStates()
     @State private var isChoosing = false
     /// Another model for the language, with a size, in place of Apple's pack.
-    @State private var alternative: LanguageModels.Choice?
+    @State private var alternative: Alternative?
+
+    /// With the language it was offered for: the usual one can be changed in another window
+    /// before the download is agreed to.
+    private struct Alternative: Identifiable {
+        let choice: LanguageModels.Choice
+        let language: String
+        var id: String { language }
+    }
 
     private var device: String { SettingsDependencies.deviceName }
     private var advance: SetupAdvance { SetupAdvance(flow: flow, dismiss: dismiss) }
@@ -86,8 +94,8 @@ struct SpeechStep: View {
             case .download(let asset, let isArriving):
                 Text("You can record while this downloads.").foregroundStyle(AvaTheme.secondary)
                 if let language = speech.language { LanguageLimits(language: language) }
-                consent(asset, speech).id(asset)
-                if !isArriving { ForEach(alternatives) { offer($0) } }
+                consent(asset, speech).consentInFooter().id(asset)
+                if !isArriving, let language = speech.language { ForEach(alternatives) { offer($0, for: language) } }
             case .ready(let isApple):
                 VStack(alignment: .leading, spacing: AvaTheme.gap) {
                     StatusLine(text: speech.readyLine, tone: .success)
@@ -102,8 +110,10 @@ struct SpeechStep: View {
             }
         }
         .languageSheet(isPresented: $isChoosing, selection: speech.language) { SetupLanguages.save($0, in: preferences) }
-        .sheet(item: $alternative) { choice in
-            SpeechAssetSetupSheet(asset: choice.asset, language: speech.language) { use(choice, isAgreed: true) }
+        .sheet(item: $alternative) { offered in
+            SpeechAssetSetupSheet(asset: offered.choice.asset, language: offered.language) {
+                use(offered.choice, for: offered.language, isAgreed: true)
+            }
         }
         .task { await preferences.readSystemLanguages(services.transcription) }
         .task(id: [speech.asset].compactMap(\.self) + alternatives.map(\.asset)) {
@@ -144,9 +154,9 @@ struct SpeechStep: View {
     }
 
     /// Never taken by itself: the person sees both and chooses.
-    private func offer(_ choice: LanguageModels.Choice) -> some View {
+    private func offer(_ choice: LanguageModels.Choice, for language: String) -> some View {
         let state = assets.states[choice.asset]
-        let name = speech.language.map(LanguageNames.name) ?? ""
+        let name = LanguageNames.name(language)
         return SetupCard {
             ModelRow(
                 name: LanguageNames.engine(choice.engine), detail: AllModels.detail(choice.engine, bytes: assets.bytes(of: choice.asset)),
@@ -155,9 +165,9 @@ struct SpeechStep: View {
                 ChoiceStatusLine(status: ChoiceStatus(state: state, isPartly: false, isChosen: false))
             }
             if state?.isUsable == true {
-                Button("Use for \(name)") { use(choice, isAgreed: false) }.contentButton(.secondary, maxWidth: .infinity)
+                Button("Use for \(name)") { use(choice, for: language, isAgreed: false) }.contentButton(.secondary, maxWidth: .infinity)
             } else {
-                Button(LanguageRows.downloadButton(name, bytes: assets.bytes(of: choice.asset))) { alternative = choice }
+                Button(LanguageRows.downloadButton(name, bytes: assets.bytes(of: choice.asset))) { alternative = Alternative(choice: choice, language: language) }
                     .contentButton(.secondary, maxWidth: .infinity)
                     .disabled(state == nil)
             }
@@ -166,9 +176,8 @@ struct SpeechStep: View {
 
     /// Taken at once, not when it has arrived: Apple's pack is not here either, and the choice
     /// holds when the app is closed meanwhile.
-    private func use(_ choice: LanguageModels.Choice, isAgreed: Bool) {
+    private func use(_ choice: LanguageModels.Choice, for language: String, isAgreed: Bool) {
         alternative = nil
-        guard let language = speech.language else { return }
         LanguageSwitches.shared.end(language)
         preferences.languages.choose(choice.engine, for: language, table: preferences.table)
         if isAgreed { agreed() }

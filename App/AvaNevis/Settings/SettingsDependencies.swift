@@ -29,6 +29,8 @@ struct ModelProgressDetails: Hashable, Sendable {
     var totalBytes: Int64
     /// Free space the install asks for right now.
     var neededBytes: Int64
+    /// The part of it that is kept for other downloads under way.
+    var reservedBytes: Int64 = 0
     var installedRevision: String?
 }
 
@@ -122,6 +124,7 @@ extension PinnedModelStore: ModelSetupDetailsProviding {
         guard let details = await details(of: model) else { return nil }
         return ModelProgressDetails(
             stagedBytes: details.stagedBytes, totalBytes: details.totalBytes, neededBytes: details.neededBytes,
+            reservedBytes: details.reservedBytes,
             installedRevision: details.installedRevision
         )
     }

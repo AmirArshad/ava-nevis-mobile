@@ -140,14 +140,15 @@ struct RecoverySheet: View {
 
 private struct RecoveryOffer: ViewModifier {
     let isAllowed: Bool
-    @Environment(NeedsAttentionModel.self) private var attention
+    /// Absent in previews that keep no audio.
+    @Environment(NeedsAttentionModel.self) private var attention: NeedsAttentionModel?
     @State private var hasLooked = false
     @State private var offered: RecoveryModel?
 
     func body(content: Content) -> some View {
         content
             .task(id: isAllowed) {
-                guard isAllowed, !hasLooked else { return }
+                guard isAllowed, !hasLooked, let attention else { return }
                 hasLooked = true
                 let model = RecoveryModel(attention: attention)
                 await model.load()
