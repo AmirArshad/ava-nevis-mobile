@@ -9,26 +9,27 @@ enum LanguageRows {
         return usual + settings.languages.filter { $0 != settings.usual }
     }
 
-    /// Below the name: the model, and what its files are doing. `nil` without a model.
-    static func line(_ engine: EngineID?, state: ModelSetupState?, bytes: Int64?) -> String? {
+    /// Below the language: what its download is doing, in the words used everywhere, and
+    /// the model's name on a line of its own. `nil` without a model.
+    @MainActor static func line(_ engine: EngineID?, state: ModelSetupState?, bytes: Int64?) -> String? {
         guard let engine else { return nil }
         let name = LanguageNames.engine(engine)
         let what: String? = switch state {
-        case nil, .ready?, .preparing?: nil
-        case .notInstalled?:
-            bytes.map { String(localized: "Download \(ImportWording.size($0))") } ?? String(localized: "Download")
-        case .downloading(_, _, let fraction)?:
-            fraction > 0
-                ? String(localized: "Downloading \(fraction.formatted(.percent.precision(.fractionLength(0))))")
-                : String(localized: "Downloading")
-        case .waiting(let reason)?:
-            reason == .waitingForWiFi ? String(localized: "Waiting for Wi-Fi") : String(localized: "Waiting for a connection")
-        case .verifying?: String(localized: "Verifying download")
-        case .removing?: String(localized: "Removing model")
-        case .updateRequired?: String(localized: "Update required")
-        case .failed?: String(localized: "Setup did not finish")
+        case .removing?: String(localized: "Removing")
+        case .failed(code: ModelSetupPresentation.removeFailedCode, _)?: String(localized: "Couldn’t remove")
+        // Nothing measured yet, so no number.
+        case .downloading(_, _, 0)?: QueueWording.downloading
+        case let state?:
+            TextState(asset: state, language: nil, bytes: bytes)?.line(device: SettingsDependencies.deviceName)
+        case nil: nil
         }
-        return what.map { name + " · " + $0 } ?? name
+        return what.map { $0 + "\n" + name } ?? name
+    }
+
+    /// The button that leads to the download of another model for a language.
+    static func downloadButton(_ language: String, bytes: Int64?) -> String {
+        let words = String(localized: "Download and use for \(language)")
+        return bytes.map { words + " · " + ImportWording.size($0) } ?? words
     }
 }
 

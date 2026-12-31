@@ -21,7 +21,7 @@ import Testing
         #expect(LanguageRows.ordered(LanguageSettings()).isEmpty)
     }
 
-    @Test func aRowSaysItsModelAndWhatTheFilesAreDoing() {
+    @Test func aRowSaysWhatTheFilesAreDoingAndTheModelOnALineBelow() {
         let size = ImportWording.size(37_800_000)
         func line(_ state: ModelSetupState?, bytes: Int64? = 37_800_000) -> String? {
             LanguageRows.line(.tinyASR, state: state, bytes: bytes)
@@ -29,15 +29,22 @@ import Testing
         #expect(line(nil) == "TinyASR")
         #expect(line(.ready) == "TinyASR")
         #expect(line(.preparing) == "TinyASR")
-        #expect(line(.notInstalled) == "TinyASR · Download \(size)")
-        #expect(line(.notInstalled, bytes: nil) == "TinyASR · Download")
-        #expect(line(.downloading(receivedBytes: 1, totalBytes: 2, fraction: 0.42)) == "TinyASR · Downloading \(0.42.formatted(.percent.precision(.fractionLength(0))))")
-        #expect(line(.downloading(receivedBytes: 0, totalBytes: nil, fraction: 0)) == "TinyASR · Downloading")
-        #expect(line(.waiting(.waitingForWiFi)) == "TinyASR · Waiting for Wi-Fi")
-        #expect(line(.verifying) == "TinyASR · Verifying download")
-        #expect(line(.updateRequired) == "TinyASR · Update required")
-        #expect(line(.failed(code: "X", message: "Long.")) == "TinyASR · Setup did not finish")
+        #expect(line(.notInstalled) == "Set up transcription · \(size)\nTinyASR")
+        #expect(line(.notInstalled, bytes: nil) == "Set up transcription\nTinyASR")
+        #expect(line(.downloading(receivedBytes: 1, totalBytes: 2, fraction: 0.42)) == "Downloading · \(QueueWording.percent(0.42))\nTinyASR")
+        #expect(line(.downloading(receivedBytes: 0, totalBytes: nil, fraction: 0)) == "Downloading\nTinyASR")
+        #expect(line(.waiting(.waitingForWiFi)) == "Waiting for Wi-Fi · \(size)\nTinyASR")
+        #expect(line(.verifying) == "Checking download…\nTinyASR")
+        #expect(line(.updateRequired) == "Update transcription · \(size)\nTinyASR")
+        #expect(line(.failed(code: "X", message: "Long.")) == "Download failed · Try again\nTinyASR")
+        #expect(line(.failed(code: ModelSetupPresentation.removeFailedCode, message: "Long.")) == "Couldn’t remove\nTinyASR")
         #expect(LanguageRows.line(nil, state: nil, bytes: nil) == nil)
+    }
+
+    @Test func aDownloadForALanguageSaysItsSizeWhenItIsKnown() {
+        #expect(LanguageRows.downloadButton("Persian", bytes: 37_800_000)
+            == "Download and use for Persian · \(ImportWording.size(37_800_000))")
+        #expect(LanguageRows.downloadButton("Persian", bytes: nil) == "Download and use for Persian")
     }
 
     @Test func thePageNamesTheModelInUseAndTheOthersThatKnowTheLanguage() {

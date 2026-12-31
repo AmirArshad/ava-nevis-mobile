@@ -148,7 +148,8 @@ struct LanguagePage: View {
                         }
                         .contentButton(.secondary, maxWidth: .infinity)
                     } else {
-                        Button("Download and use for \(name)") { setUp = choice }.contentButton(.secondary, maxWidth: .infinity)
+                        Button(LanguageRows.downloadButton(name, bytes: assets.bytes(of: choice.asset))) { setUp = choice }
+                            .contentButton(.secondary, maxWidth: .infinity)
                     }
                 }
             }
