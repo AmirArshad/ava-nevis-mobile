@@ -6,6 +6,8 @@ import Observation
 @MainActor
 @Observable
 final class AssetStates {
+    /// To the whole percent: no page that reads them shows bytes, and every write draws each row
+    /// of a recording that waits for text again.
     private(set) var states: [SpeechAsset: ModelSetupState] = [:]
     /// Models of which a part has arrived and nothing downloads it.
     private(set) var partly: Set<SpeechAsset> = []
@@ -76,7 +78,10 @@ final class AssetStates {
     }
 
     private func set(_ state: ModelSetupState, isPartly: Bool, of asset: SpeechAsset) {
-        states[asset] = state
-        if isPartly { partly.insert(asset) } else { partly.remove(asset) }
+        if states[asset]?.looksLike(state) != true { states[asset] = state }
+        // Also a change that changes nothing would be heard.
+        if isPartly != partly.contains(asset) {
+            if isPartly { partly.insert(asset) } else { partly.remove(asset) }
+        }
     }
 }

@@ -821,6 +821,15 @@ extension ModelSetupState {
         }
     }
 
+    /// Whether a page that shows no bytes would draw both alike: the same words and number.
+    /// The first measure differs from none, although both can read 0%.
+    func looksLike(_ other: ModelSetupState) -> Bool {
+        guard case .downloading(_, let total, let fraction) = self,
+              case .downloading(_, let otherTotal, let otherFraction) = other else { return self == other }
+        return total == otherTotal && (fraction > 0) == (otherFraction > 0)
+            && QueueWording.percent(fraction) == QueueWording.percent(otherFraction)
+    }
+
     /// Agreed to, and not here yet.
     var isArriving: Bool {
         switch self {
