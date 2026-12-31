@@ -41,7 +41,7 @@ enum QueueWording {
         case .needs(.speakers): String(localized: "Waiting for speaker labels")
         case .needs(.summary), .turn: isNext ? String(localized: "Waiting · Next") : String(localized: "Waiting")
         case .checkingModel: String(localized: "Checking model files")
-        case .needsModel: String(localized: "Waiting for model setup")
+        case .needsModel: String(localized: "Set up model")
         case .lowPower: lowPowerPaused
         case .leftApp: String(localized: "Paused because you left AvaNevis")
         case .endedBySystem: String(localized: "Paused by the system")
@@ -59,8 +59,8 @@ enum QueueWording {
 
     // MARK: - Counts in the row
 
-    static func waitingCount(_ count: Int) -> String { String(localized: "\(count) waiting") }
-    static func pausedCount(_ count: Int) -> String { String(localized: "\(count) paused") }
+    /// Recordings whose jobs stand in different places.
+    static func recordingCount(_ count: Int) -> String { String(localized: "\(count) recordings") }
     static func failedCount(_ count: Int) -> String { String(localized: "\(count) failed") }
     static func remainingCount(_ count: Int) -> String { String(localized: "\(count) remaining") }
     static func downloadCount(_ count: Int) -> String { String(localized: "\(count) downloads") }

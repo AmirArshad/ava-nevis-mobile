@@ -6,9 +6,12 @@ struct QueueJobRow: View {
     let model: QueueModel
     let item: QueueItem
     @Environment(HistoryHost.self) private var host: HistoryHost?
+    @Environment(AppPreferences.self) private var preferences: AppPreferences?
+    @State private var sheet: RecordingStatus.Tap?
 
     var body: some View {
-        let actions = model.actions(for: item)
+        // The status line is the way to the download, so no second button says it.
+        let actions = model.actions(for: item).filter { $0 != .setUpModel || lineStatus?.tap == nil }
         VStack(alignment: .leading, spacing: AvaTheme.groupGap) {
             information(leavesRoomForMenu: actions.contains(.cancel))
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -24,6 +27,12 @@ struct QueueJobRow: View {
                 }
             if let technical { TechnicalDetails(text: technical) }
             buttons(actions.filter { $0 != .cancel })
+        }
+        .sheet(item: $sheet) { tap in
+            switch tap {
+            case .setUp(let asset, let language): SpeechAssetSetupSheet(asset: asset, language: language)
+            case .download(let asset, let language): SpeechDownloadSheet(item: .speech(asset, language: language))
+            }
         }
         .padding(.vertical, AvaTheme.small)
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -55,6 +64,8 @@ struct QueueJobRow: View {
                 FractionProgress(title: model.status(of: job), fraction: fraction)
             } else if case .failed = job.state {
                 StatusLine(text: model.status(of: job), tone: .error)
+            } else if let lineStatus, lineStatus.tap != nil {
+                RecordingStatusLine(status: lineStatus) { sheet = $0 }
             } else {
                 StatusLine(text: model.status(of: job), symbol: symbol(of: job))
             }
@@ -73,6 +84,16 @@ struct QueueJobRow: View {
             case .verifying: StatusLine(text: QueueWording.progress(download.state), symbol: "checkmark.shield")
             }
         }
+    }
+
+    /// Set for a transcription that waits for its files or for a person.
+    private var lineStatus: RecordingStatus? {
+        guard case .job(let job) = item, case .waiting = job.state, let state = model.textState(of: job),
+              let request = model.requests[job.recordingID], let preferences else { return nil }
+        return RecordingStatus(
+            state, asset: preferences.withEngine(request).asset,
+            language: request.language ?? preferences.languages.usual, device: model.device
+        )
     }
 
     private func symbol(of job: WorkJob) -> String {

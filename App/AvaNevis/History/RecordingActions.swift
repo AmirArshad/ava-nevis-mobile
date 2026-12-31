@@ -22,6 +22,8 @@ final class RecordingActions {
         case transcribeAgain(Recording)
         /// The setup of what a waiting recording needs.
         case setUp(SpeechAsset, language: String?)
+        /// How the download that a waiting recording needs goes.
+        case download(SpeechAsset, language: String?)
         case olderTranscripts(Recording)
         var id: Self { self }
     }
@@ -47,6 +49,14 @@ final class RecordingActions {
         self.library = library
         self.transcription = transcription
         self.work = work
+    }
+
+    /// A tap on a recording's status line.
+    func open(_ tap: RecordingStatus.Tap) {
+        sheet = switch tap {
+        case .setUp(let asset, let language): .setUp(asset, language: language)
+        case .download(let asset, let language): .download(asset, language: language)
+        }
     }
 
     func askRename(_ recording: Recording) {
@@ -231,6 +241,7 @@ private struct RecordingActionsPresenter: ViewModifier {
                 case .engine(let run, let speakers, let language): EngineInfoSheet(run: run, speakers: speakers, language: language)
                 case .transcribeAgain(let recording): TranscribeAgainSheet(recording: recording, actions: actions)
                 case .setUp(let asset, let language): SpeechAssetSetupSheet(asset: asset, language: language)
+                case .download(let asset, let language): SpeechDownloadSheet(item: .speech(asset, language: language))
                 case .olderTranscripts(let recording): OlderTranscriptsSheet(recording: recording)
                 }
             }
@@ -288,5 +299,18 @@ private struct RecordingActionsPresenter: ViewModifier {
         case .replace(_, _, let handwork): Text(verbatim: HistoryText.replacementMessage(handwork))
         case .problem(_, let message): Text(verbatim: message)
         }
+    }
+}
+
+/// The sheet of one download for speech to text, followed while it is open.
+struct SpeechDownloadSheet: View {
+    let item: TransferItem
+    @State private var transfers = Transfers()
+    @Environment(AppServices.self) private var services
+    @Environment(SettingsDependencies.self) private var dependencies
+
+    var body: some View {
+        TransferSheet(transfers: transfers)
+            .task { await transfers.follow([item], services: services, speech: dependencies.speech) }
     }
 }

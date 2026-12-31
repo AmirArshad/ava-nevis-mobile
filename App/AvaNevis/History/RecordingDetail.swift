@@ -561,10 +561,8 @@ private struct TranscriptStatus: View {
     @Environment(HistoryHost.self) private var host: HistoryHost?
     @Environment(AppPreferences.self) private var preferences
     @Environment(AppServices.self) private var services
-    @Environment(SettingsDependencies.self) private var dependencies: SettingsDependencies?
+    @Environment(TextSetup.self) private var textSetup: TextSetup?
     @Environment(\.mayGoOnAway) private var mayGoOnAway
-    /// What the waiting recording needs, as found out.
-    @State private var need = AssetStates()
 
     private var recording: Recording { row.recording }
     private var request: TranscriptionRequest? { recording.transcriptionRequest }
@@ -572,13 +570,15 @@ private struct TranscriptStatus: View {
     var body: some View {
         let state = TranscriptState(row: row, transcript: transcript, problem: problem, table: preferences.table)
         if state != .complete {
+            let status = RecordingStatus.of(recording, job: row.job, setup: textSetup, preferences: preferences, device: HistoryText.device)
             VStack(alignment: .leading, spacing: AvaTheme.inset) {
-                line(state)
-                if let note = note(state) {
+                line(state, status: status)
+                if let note = state.note(
+                    hasTranscript: transcript != nil, mayGoOnAway: mayGoOnAway.contains(.transcription), shown: status.state
+                ) {
                     Text(verbatim: note).foregroundStyle(AvaTheme.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 if state.canChangeLanguage(recording) { language }
-                if state == .needsSetup { setUp }
                 if case .unsupported = state {} else {
                     TranscriptionButton(row: row, actions: actions).contentButton(.secondary, maxWidth: .infinity)
                 }
@@ -589,11 +589,7 @@ private struct TranscriptStatus: View {
             .background(AvaTheme.surface, in: .rect(cornerRadius: AvaTheme.contentRadius))
             .padding(.horizontal, AvaTheme.gap)
             .task { await preferences.readSystemLanguages(services.transcription) }
-            .task(id: state == .needsSetup ? request?.asset : nil) {
-                if state == .needsSetup, let asset = request?.asset {
-                    await need.follow([asset], services: services, speech: dependencies?.speech)
-                }
-            }
+            .task(id: request) { textSetup?.need([request].compactMap(\.self)) }
         }
     }
 
@@ -610,47 +606,19 @@ private struct TranscriptStatus: View {
         }
     }
 
-    @ViewBuilder private var setUp: some View {
-        if let request, let asset = request.asset {
-            if let fraction = need.progress(of: asset) {
-                FractionProgress(title: String(localized: "Downloading"), fraction: fraction)
-            }
-            let name = LanguageNames.asset(asset, languages: request.language.map { [$0] } ?? [])
-            SetUpButton(name: name) { actions.sheet = .setUp(asset, language: request.language) }
-        }
-    }
-
-    private func note(_ state: TranscriptState) -> String? {
-        let device = HistoryText.device
-        if case .unsupported(let language) = state {
-            return String(localized: "Recording saved. \(LanguageNames.waits(language, device: device))")
-        }
-        guard state == .needsSetup, let request, let asset = request.asset else { return state.note(hasTranscript: transcript != nil, mayGoOnAway: mayGoOnAway.contains(.transcription)) }
-        let name = LanguageNames.asset(asset, languages: [])
-        let size = need.bytes(of: asset).map { ImportWording.size($0) } ?? String(localized: "Size unavailable")
-        guard let language = request.language else {
-            return String(localized: "Recording saved. Transcription needs \(name) (\(size)).")
-        }
-        return String(localized: "Recording saved. \(LanguageNames.name(language)) needs \(name) (\(size)).")
-    }
-
-    @ViewBuilder private func line(_ state: TranscriptState) -> some View {
+    @ViewBuilder private func line(_ state: TranscriptState, status: RecordingStatus) -> some View {
         switch state {
         case .complete: EmptyView()
-        case .noSpeech: StatusLine(text: String(localized: "No speech transcribed"), symbol: "text.bubble")
-        case .notStarted: StatusLine(text: String(localized: "Not transcribed yet"), symbol: "text.bubble")
-        case .audioOnly: StatusLine(text: String(localized: "Audio only"), symbol: "waveform")
-        case .queued: StatusLine(text: String(localized: "Waiting to transcribe"), symbol: "clock")
-        case .paused: StatusLine(text: String(localized: "Transcription paused"), symbol: "pause.circle")
-        case .needsSetup: StatusLine(text: String(localized: "Waiting for a download"), symbol: "arrow.down.circle")
-        case .unsupported: StatusLine(text: String(localized: "Language not supported"), symbol: "globe")
-        case .deviceBusy: StatusLine(text: String(localized: "Waiting for device"), symbol: "clock")
-        case .preparing: StatusLine(text: String(localized: "Preparing to transcribe"), symbol: "hourglass")
-        case .running(let fraction): FractionProgress(title: String(localized: "Transcribing"), fraction: fraction)
-        case .failed: StatusLine(text: String(localized: "Transcription failed"), tone: .error)
+        case .noSpeech: StatusLine(text: TextState.noSpeech.line(device: HistoryText.device), symbol: "text.bubble")
+        case .unsupported(let language):
+            StatusLine(text: TextState.unsupported(language: language).line(device: HistoryText.device), symbol: "globe")
+        // The reason stands below.
+        case .failed: StatusLine(text: TextState.failed.line(device: HistoryText.device), tone: .error)
         case .needsAnswer:
             StatusLine(text: HistoryText.failure(code: HistoryText.replacementNotConfirmedCode, message: nil), tone: .warning)
         case .unreadable: StatusLine(text: String(localized: "Transcript could not be read"), tone: .error)
+        case .notStarted, .audioOnly, .queued, .paused, .needsSetup, .deviceBusy, .preparing, .running:
+            RecordingStatusLine(status: status) { actions.open($0) }
         }
     }
 }
@@ -726,14 +694,22 @@ enum TranscriptState: Hashable {
     ]
 
     /// A sentence under the state. An earlier transcript stays readable below a new attempt.
-    @MainActor func note(hasTranscript: Bool, mayGoOnAway: Bool = false) -> String? {
+    /// - Parameter shown: what the line above says, where it says more than the job does.
+    @MainActor func note(hasTranscript: Bool, mayGoOnAway: Bool = false, shown: TextState? = nil) -> String? {
         let earlier = hasTranscript ? String(localized: "The earlier transcript is shown below.") : nil
+        // The line gives its own reason: nothing about a turn or about leaving goes with it.
+        switch (self, shown) {
+        case (.queued, let shown?) where shown != .waiting(.turn): return earlier
+        case (.paused, let shown?) where shown != .waiting(.leftApp): return earlier
+        default: break
+        }
         return switch self {
         case .complete, .noSpeech, .notStarted, .deviceBusy: earlier.flatMap { self == .complete || self == .noSpeech ? nil : $0 }
         case .audioOnly: String(localized: "You can transcribe it now on this \(HistoryText.device).")
         case .queued: earlier ?? String(localized: "Queued behind another recording, or starting shortly.")
         case .paused: String(localized: "Continues when AvaNevis is open.")
-        case .needsSetup, .unsupported: nil
+        case .needsSetup: earlier
+        case .unsupported: nil
         case .preparing: String(localized: "Loading model. First time can take over a minute.")
         case .running:
             earlier ?? (mayGoOnAway

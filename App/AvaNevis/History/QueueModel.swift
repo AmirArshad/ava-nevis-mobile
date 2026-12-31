@@ -41,6 +41,10 @@ final class QueueModel {
     private(set) var isLoaded = false
 
     private var states: [ModelID: ModelSetupState] = [:] { didSet { refreshRow() } }
+    /// Of the recordings that have a job: what their text is to be made with.
+    private(set) var requests: [RecordingID: TranscriptionRequest] = [:] { didSet { if requests != oldValue { askForDownloads(); refreshRow() } } }
+    /// Says where a transcription stands, in the words used everywhere. Without it the job says.
+    @ObservationIgnored var textSetup: TextSetup? { didSet { askForDownloads(); refreshRow() } }
     private var descriptors: [ModelDescriptor] = []
     var question: QueueQuestion?
     /// A change could not be written, so nothing changed.
@@ -88,6 +92,7 @@ final class QueueModel {
         await readAllNames()
         isLoaded = true
         await withTaskGroup(of: Void.self) { group in
+            group.addTask { await self.followDownloads() }
             group.addTask {
                 for await next in snapshots {
                     await self.apply(next)
@@ -101,6 +106,11 @@ final class QueueModel {
                 }
             }
         }
+    }
+
+    /// The downloads are known beside the queue, not by it.
+    private func followDownloads() async {
+        for await _ in Observations({ self.unfinished.map(self.textState) }) { refreshRow() }
     }
 
     func apply(_ next: WorkSnapshot) {
@@ -131,7 +141,12 @@ final class QueueModel {
         switch change {
         case .added(let id), .updated(let id):
             // Without a job the old name is only forgotten, and read when a job comes.
-            if snapshot.jobs.contains(where: { $0.recordingID == id }) { await readName(id) } else { names[id] = nil }
+            if snapshot.jobs.contains(where: { $0.recordingID == id }) {
+                await readName(id)
+            } else {
+                names[id] = nil
+                requests[id] = nil
+            }
         case .reloaded: await readAllNames()
         // A job whose recording has gone keeps its name, and goes with it.
         case .deleted, .recentlyDeletedChanged: break
@@ -142,6 +157,7 @@ final class QueueModel {
     private func readAllNames() async {
         let withJobs = Set(snapshot.jobs.map(\.recordingID))
         names = names.filter { withJobs.contains($0.key) }
+        requests = requests.filter { withJobs.contains($0.key) }
         for id in withJobs { await readName(id) }
     }
 
@@ -150,8 +166,12 @@ final class QueueModel {
     }
 
     private func readName(_ id: RecordingID) async {
-        if let recording = try? await library.recording(id) { names[id] = recording.title }
+        guard let recording = try? await library.recording(id) else { return }
+        requests[id] = recording.transcriptionRequest
+        names[id] = recording.title
     }
+
+    private func askForDownloads() { textSetup?.need(requests.values) }
 
     // MARK: - What there is
 
@@ -204,24 +224,6 @@ final class QueueModel {
                 QueueWording.failedCount(failed), QueueWording.remainingCount(jobs.count + active.count),
             ]), hasFailure: true)
         }
-        let downloadCount = active.isEmpty ? [] : [QueueWording.downloadCount(active.count)]
-
-        if let running = jobs.first(where: \.isUnderWay) {
-            let others = jobs.count - 1
-            var parts = [stage(of: running)]
-            var bar: QueueRowLine.Bar?
-            if others > 0 { parts.append(QueueWording.waitingCount(others)) }
-            parts += downloadCount
-            if others == 0, active.isEmpty {
-                var fraction: Double?
-                if case .running(let measured) = running.state { fraction = measured }
-                if let fraction { parts.append(QueueWording.percent(fraction)) }
-                // To the percent the words say, so that the row changes only with them.
-                bar = QueueRowLine.Bar(fraction: fraction.map { ($0 * 100).rounded() / 100 })
-            }
-            return QueueRowLine(text: QueueWording.joined(parts), bar: bar)
-        }
-
         guard !jobs.isEmpty else {
             guard active.count == 1, let only = active.first else {
                 return QueueRowLine(text: QueueWording.downloadCount(active.count))
@@ -229,17 +231,43 @@ final class QueueModel {
             return QueueRowLine(text: line(of: only))
         }
 
-        let held = jobs.first { $0.state != .waiting(.paused) }
-        guard let held else {
-            return QueueRowLine(text: QueueWording.joined([QueueWording.pausedCount(jobs.count)] + downloadCount))
+        // The row says what the first job says, unless the recordings stand in different places.
+        let first = jobs.first(where: \.isUnderWay) ?? jobs.first { $0.state != .waiting(.paused) } ?? jobs[0]
+        var text = words(of: first)
+        let recordings = Set(jobs.map(\.recordingID)).count
+        if recordings > 1, jobs.contains(where: { words(of: $0) != text }) {
+            return QueueRowLine(text: QueueWording.recordingCount(recordings))
         }
-        // While any job only waits for its turn, the queue as a whole is not held.
-        if case .waiting(let wait) = held.state, !jobs.contains(where: { $0.state == .waiting(.turn) }) {
-            return QueueRowLine(text: QueueWording.joined([
-                QueueWording.waiting(wait, isNext: false, device: device),
-            ] + downloadCount))
+        var bar: QueueRowLine.Bar?
+        if jobs.count == 1, active.isEmpty, first.isUnderWay {
+            var fraction: Double?
+            if case .running(let measured) = first.state, !first.isPausing { fraction = measured }
+            // A transcription's words have the number already.
+            if let fraction, first.kind != .transcription { text = QueueWording.joined([text, QueueWording.percent(fraction)]) }
+            // To the percent the words say, so that the row changes only with them.
+            bar = QueueRowLine.Bar(fraction: fraction.map { ($0 * 100).rounded() / 100 })
         }
-        return QueueRowLine(text: QueueWording.joined([QueueWording.waitingCount(jobs.count)] + downloadCount))
+        return QueueRowLine(text: text, bar: bar)
+    }
+
+    /// Where one job stands, as the row says it.
+    private func words(of job: WorkJob) -> String {
+        if let state = textState(of: job) { return state.line(device: device) }
+        if case .waiting(let wait) = job.state { return QueueWording.waiting(wait, isNext: false, device: device) }
+        return stage(of: job)
+    }
+
+    /// Of a transcription, the same as under its recording. `nil`: the queue's own words.
+    func textState(of job: WorkJob) -> TextState? {
+        guard job.kind == .transcription else { return nil }
+        switch job.state {
+        case .waiting(let wait):
+            let download = textSetup?.download(for: requests[job.recordingID])
+            return TextState(job: .waiting(.queued), wait: wait, download: download)
+        case .preparing: return job.isPausing ? nil : .preparing
+        case .running(let fraction): return job.isPausing ? nil : .transcribing(fraction)
+        case .saving, .failed: return nil
+        }
     }
 
     /// The stage of a job under way.

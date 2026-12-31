@@ -89,6 +89,8 @@ struct HistoryDebugHost: View {
     private let speakers = UserDefaults.standard.string(forKey: "HistoryPreview").flatMap(SpeakerFixture.State.init)
     private let queue = UserDefaults.standard.string(forKey: "HistoryPreview").flatMap(QueuePreview.init)
     @State private var work = ScriptedWorkQueue()
+    /// The words under a recording, from the scripted downloads.
+    @State private var textSetup: TextSetup?
     /// The setup of the speaker models, opened from a transcript.
     @State private var script = HistoryDebugHost.makeScript()
 
@@ -104,7 +106,7 @@ struct HistoryDebugHost: View {
 
     var body: some View {
         Group {
-            if let fixture {
+            if let fixture, let textSetup {
                 TabView(selection: .constant(1)) {
                     Tab("Record", systemImage: "mic", value: 0) { Color.clear }
                     Tab("Import", systemImage: "tray.and.arrow.down", value: 3) { Color.clear }
@@ -119,6 +121,8 @@ struct HistoryDebugHost: View {
                 .environment(host)
                 .environment(script.dependencies)
                 .environment(script.preferences)
+                .environment(textSetup)
+                .task { await textSetup.follow() }
             } else if let problem {
                 Text(verbatim: problem)
             } else {
@@ -137,6 +141,7 @@ struct HistoryDebugHost: View {
                     tags: page == .tagged || page == .taggeddetail,
                     summary: summary, speakers: speakers, models: script.models, waiting: page.waiting, work: work
                 )
+                textSetup = fixture.map { TextSetup(services: $0.services, preferences: script.preferences, speech: script.dependencies.speech) }
                 if let queue, let library = fixture?.services.library { await queue.show(on: work, of: library) }
             } catch { problem = "\(error)" }
             await Self.scroll(by: UserDefaults.standard.double(forKey: "HistoryScroll"))

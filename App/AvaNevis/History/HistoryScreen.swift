@@ -91,6 +91,8 @@ private struct HistoryListContent: View {
     private let attention: NeedsAttentionModel
     private let isColumn: Bool
     @State private var query = ""
+    @Environment(TextSetup.self) private var textSetup: TextSetup?
+    @Environment(AppPreferences.self) private var preferences: AppPreferences?
 
     init(services: AppServices, attention: NeedsAttentionModel, page: Binding<HistoryPage?>, isColumn: Bool) {
         _page = page
@@ -106,6 +108,13 @@ private struct HistoryListContent: View {
     private struct SearchKey: Hashable {
         var query: String
         var revision: Int
+    }
+
+    /// When the downloads that the rows speak of can have changed. Not with every step of a job.
+    private struct NeedKey: Hashable {
+        var revision: Int
+        var languages: LanguageSettings?
+        var system: [String]?
     }
 
     var body: some View {
@@ -144,7 +153,13 @@ private struct HistoryListContent: View {
         .searchable(text: $query, prompt: "Titles and transcripts")
         .toolbar { ToolbarItem(placement: .primaryAction) { filterMenu } }
         .task { await model.run() }
-        .task { await queue.run() }
+        .task {
+            queue.textSetup = textSetup
+            await queue.run()
+        }
+        .task(id: NeedKey(revision: model.revision, languages: preferences?.languages, system: preferences?.systemLanguages)) {
+            textSetup?.need(model.rows.compactMap(\.recording.transcriptionRequest))
+        }
         .task { await attention.load() }
         #if DEBUG
         .onAppear {
@@ -296,7 +311,7 @@ private struct HistoryListContent: View {
 
     private func row(_ row: HistoryRow) -> some View {
         NavigationLink(value: HistoryPage.recording(HistorySelection(row.id))) {
-            RecordingRow(recording: row.recording, job: row.job)
+            RecordingRow(recording: row.recording, job: row.job) { actions.open($0) }
         }
         .listRowBackground(HistoryRowBackground(isSelected: selection?.id == row.id))
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {

@@ -4,8 +4,13 @@ import SwiftUI
 /// Everything that waits for a model or a download, in the order in which it runs.
 struct QueuePage: View {
     @Environment(AppServices.self) private var services
+    @Environment(TextSetup.self) private var textSetup: TextSetup?
 
-    var body: some View { QueuePageContent(model: QueueModel(services: services)) }
+    var body: some View {
+        let model = QueueModel(services: services)
+        model.textSetup = textSetup
+        return QueuePageContent(model: model)
+    }
 }
 
 private struct QueuePageContent: View {

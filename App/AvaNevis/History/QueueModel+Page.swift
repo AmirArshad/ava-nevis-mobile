@@ -201,7 +201,7 @@ extension QueueModel {
         // The card above the page says it once for all.
         case .waiting(.tooHot) where condition == .tooHot, .waiting(.lowPower) where condition == .pausedInLowPower:
             QueueWording.waiting(.turn, isNext: false, device: device)
-        case .waiting(let wait): QueueWording.waiting(wait, isNext: job.isNext, device: device)
+        case .waiting(let wait): textState(of: job)?.line(device: device) ?? QueueWording.waiting(wait, isNext: job.isNext, device: device)
         case .preparing, .running, .saving: stage(of: job)
         case .failed(let failure): failure.message ?? QueueWording.unexpected
         }

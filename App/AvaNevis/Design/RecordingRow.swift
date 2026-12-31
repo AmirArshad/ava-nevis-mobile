@@ -6,6 +6,10 @@ import SwiftUI
 struct RecordingRow: View {
     let recording: Recording
     var job: TranscriptionJobState? = nil
+    /// A tap on the status line, where it leads on. `nil`: the line is only words.
+    var act: ((RecordingStatus.Tap) -> Void)? = nil
+    @Environment(TextSetup.self) private var textSetup: TextSetup?
+    @Environment(AppPreferences.self) private var preferences: AppPreferences?
 
     var body: some View {
         VStack(alignment: .leading, spacing: AvaTheme.gap) {
@@ -30,37 +34,11 @@ struct RecordingRow: View {
         .accessibilityElement(children: .combine)
     }
 
-    @ViewBuilder private var status: some View {
-        if recording.audioOnly || recording.transcription.isAudioOnly {
-            StatusLine(text: String(localized: "Audio only"), symbol: "waveform")
-        } else {
-            switch job ?? savedState {
-            // Pending in the library, and no job in the queue.
-            case nil: StatusLine(text: String(localized: "Not transcribed yet"), symbol: "text.bubble")
-            case .waiting(let reason):
-                switch reason {
-                case .appNotActive: StatusLine(text: String(localized: "Transcription paused"), symbol: "pause.circle")
-                case .needsModelSetup: StatusLine(text: String(localized: "Waiting for model setup"), symbol: "arrow.down.circle")
-                case .queued: StatusLine(text: String(localized: "Waiting to transcribe"), symbol: "clock")
-                case .deviceBusy: StatusLine(text: String(localized: "Waiting for device"), symbol: "clock")
-                }
-            case .preparing: StatusLine(text: String(localized: "Preparing to transcribe"), symbol: "hourglass")
-            case .running(let fraction): FractionProgress(title: String(localized: "Transcribing"), fraction: fraction)
-            case .completed:
-                if recording.engineRun == nil { StatusLine(text: String(localized: "Transcript engine unknown"), tone: .warning) }
-            case .failed(let code, let message):
-                StatusLine(text: HistoryText.failure(code: code, message: message),
-                           tone: code == HistoryText.replacementNotConfirmedCode ? .warning : .error)
-            }
-        }
-    }
-
-    private var savedState: TranscriptionJobState? {
-        switch recording.transcription {
-        case .pending: nil
-        case .completed: .completed
-        case .failed(let code, let message): .failed(code: code, message: message)
-        }
+    private var status: some View {
+        RecordingStatusLine(
+            status: .of(recording, job: job, setup: textSetup, preferences: preferences, device: HistoryText.device),
+            act: act
+        )
     }
 }
 
@@ -96,12 +74,5 @@ extension CaptureEndReason {
         case .storageFull: String(localized: "Ended early · Storage full")
         case .recoveredAfterInterruption: String(localized: "Ended early · Recovered after the app closed")
         }
-    }
-}
-
-private extension TranscriptionStatus {
-    var isAudioOnly: Bool {
-        if case .failed(let code, _) = self { return code == Self.audioOnlyCode }
-        return false
     }
 }

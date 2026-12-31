@@ -51,13 +51,13 @@ private let halfway = ModelSetupState.downloading(receivedBytes: 84_000_000, tot
         #expect(queueModelDouble(WorkSnapshot(jobs: [job])).row?.text == "Saving")
     }
 
-    @Test func severalJobsCountTheOthersAndNeverAverage() {
-        #expect(line(.several) == QueueRowLine(text: "Transcribing · 3 waiting"))
-        #expect(line(.pausing)?.text == "Pausing · 3 waiting")
+    @Test func recordingsInDifferentPlacesAreOnlyCounted() {
+        #expect(line(.several) == QueueRowLine(text: "4 recordings"))
+        #expect(line(.pausing)?.text == "4 recordings")
     }
 
     @Test func downloadsStandBesideTheJobsOrAlone() {
-        #expect(line(.several, downloads: [halfway]) == QueueRowLine(text: "Transcribing · 3 waiting · " + String(localized: "\(1) downloads")))
+        #expect(line(.several, downloads: [halfway]) == QueueRowLine(text: "4 recordings"))
         #expect(line(.empty, downloads: [halfway]) == QueueRowLine(text: "Downloading · 42%"))
         #expect(line(.empty, downloads: [.waiting(.waitingForWiFi)])?.text == "Waiting for Wi-Fi")
         #expect(line(.empty, downloads: [.verifying])?.text == "Verifying download")
@@ -65,8 +65,8 @@ private let halfway = ModelSetupState.downloading(receivedBytes: 84_000_000, tot
         #expect(line(.one, downloads: [halfway])?.bar == nil, "one bar is for one job alone")
     }
 
-    @Test func everythingPausedByHandIsCounted() {
-        #expect(line(.allPaused)?.text == "3 paused")
+    @Test func everythingPausedByHandSaysSoOnce() {
+        #expect(line(.allPaused)?.text == "Paused")
     }
 
     @Test func aWaitThatHoldsTheNextJobIsNamed() {
@@ -74,13 +74,15 @@ private let halfway = ModelSetupState.downloading(receivedBytes: 84_000_000, tot
             queueModelDouble(WorkSnapshot(jobs: [ScriptedWorkQueue.Scene.job(1, .summary, .waiting(wait))])).row?.text
         }
         #expect(held(.recording) == "Waiting for the recording to finish")
-        #expect(held(.needsModel(nil)) == "Waiting for model setup")
-        #expect(held(.turn) == "1 waiting")
+        #expect(held(.needsModel(nil)) == "Set up model")
+        #expect(held(.turn) == "Waiting")
         let mixed = WorkSnapshot(jobs: [
             ScriptedWorkQueue.Scene.job(1, .summary, .waiting(.needsModel(nil))),
             ScriptedWorkQueue.Scene.job(2, .summary, .waiting(.turn)),
         ])
-        #expect(queueModelDouble(mixed).row?.text == "2 waiting")
+        #expect(queueModelDouble(mixed).row?.text == "2 recordings")
+        let waiting = WorkSnapshot(jobs: [Scene.job(1, .transcription, .waiting(.turn))])
+        #expect(queueModelDouble(waiting).row?.text == "Waiting for other work", "the words under the recording")
         #expect(line(.hot)?.text == "Paused until this iPhone cools down")
         #expect(line(.lowPowerPaused)?.text == "Paused in Low Power Mode")
     }
