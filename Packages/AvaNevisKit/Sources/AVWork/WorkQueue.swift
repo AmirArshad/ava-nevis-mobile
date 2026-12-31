@@ -71,6 +71,8 @@ public actor WorkQueue: WorkDesk {
     private var readiness: [WorkJobID: WorkReadiness] = [:]
     /// The latest question about each job. An answer to an earlier one is out of date.
     private var questions: [WorkJobID: Int] = [:]
+    /// Those with a question on its way. What `readiness` says of them may be out of date.
+    private var unanswered: Set<WorkJobID> = []
     private var fractions: [WorkJobID: Double] = [:]
     private var transcripts: [RecordingID: Bool] = [:]
     private var engines: [WorkJobID: WorkEngine] = [:]
@@ -757,6 +759,7 @@ public actor WorkQueue: WorkDesk {
         if entries.removeValue(forKey: id) != nil, !locked.contains(id) { try? store.remove(id) }
         readiness[id] = nil
         questions[id] = nil
+        unanswered.remove(id)
         fractions[id] = nil
         locked.remove(id)
         engines[id] = nil
@@ -786,6 +789,7 @@ public actor WorkQueue: WorkDesk {
         guard let entry = entries[id], let performer = performers[entry.kind] else { return }
         let question = questions[id, default: 0] + 1
         questions[id] = question
+        unanswered.insert(id)
         Task { [weak self] in
             let answer = await performer.readiness(of: entry.ticket)
             // After it: that waits until a choice is settled.
@@ -822,7 +826,7 @@ public actor WorkQueue: WorkDesk {
     /// in a moment.
     private var mayPrepare: Bool {
         hasModelToPrepare && isRead && isActive && !isLowPower && commonHolds.isEmpty && stuck.isEmpty && runnable.isEmpty
-            && !inOrder.contains { readiness[$0.id] == nil && !$0.isPaused }
+            && !inOrder.contains { unanswered.contains($0.id) && !$0.isPaused }
     }
 
     private func follows(_ answer: WorkFollowing, to question: Int) async {
@@ -833,6 +837,7 @@ public actor WorkQueue: WorkDesk {
 
     private func answered(_ answer: WorkReadiness, _ engine: WorkEngine?, to question: Int, about id: WorkJobID) async {
         guard questions[id] == question, entries[id] != nil else { return }
+        unanswered.remove(id)
         readiness[id] = answer
         // The running one keeps the engine that it loaded.
         if running?.id != id { engines[id] = engine }

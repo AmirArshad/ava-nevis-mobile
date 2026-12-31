@@ -296,6 +296,27 @@ import Testing
         #expect(world.meter.events.dropFirst(before).first == "load speakers")
     }
 
+    /// The model of a job came while the app was left. The old answer is no reason to go ahead of it.
+    @Test func noModelIsPreparedAheadOfAJobThatIsAskedAboutAgain() async throws {
+        let launch = await Launch(world)
+        await launch.transcribe(a)
+        try await launch.isDone()
+        await launch.speakers.set { $0.answer = .missing(nil) }
+        try await launch.waits(await add(.speakers, a, launch), .needsModel(nil))
+        await launch.queue.setAppActive(false)
+        await launch.speakers.set { ($0.answer, $0.holdsAnswer) = (.ready, true) }
+        await launch.transcription.set { $0.isUnprepared = true }
+        let before = world.meter.events.count
+        await launch.queue.setAppActive(true)
+        await launch.queue.readinessChanged(.transcription)
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(world.meter.events.count == before)
+        await launch.speakers.set { $0.holdsAnswer = false }
+        try await eventually("it is prepared after it") { await !launch.transcription.isUnprepared }
+        try await launch.isDone()
+        #expect(world.meter.events.dropFirst(before).first == "load speakers")
+    }
+
     // MARK: What holds back all of them
 
     @Test(arguments: WorkKind.allCases) func aRecordingGoesFirst(_ kind: WorkKind) async throws {
