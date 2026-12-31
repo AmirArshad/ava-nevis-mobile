@@ -50,6 +50,17 @@ import Testing
         #expect(SavedSetup.after(tapping: .transcribing(nil), of: id, asset: .parakeet, language: "en") == nil)
     }
 
+    @Test func transcriptionIsOfferedOnlyWhereThePersonCanDoSomething() {
+        let setUp = TextState.setUp(language: "en", bytes: 1, isUpdate: false)
+        for state in [setUp, .chooseLanguage, .downloadFailed, .checkingDownload, .downloading(language: "en", fraction: 0.3)] {
+            #expect(TextOffer(audioOnly: false, before: state)?.state == state)
+            #expect(TextOffer(audioOnly: true, before: state) == nil, "no transcript is wanted")
+        }
+        for state in [nil, TextState.checkingLanguage, .unsupported(language: "zu")] {
+            #expect(TextOffer(audioOnly: false, before: state) == nil)
+        }
+    }
+
     @Test func aJobSaysWhyItWaits() {
         #expect(TextState(job: .waiting(.deviceBusy), wait: .lowPower, download: nil) == .waiting(.lowPower))
         #expect(TextState(job: .waiting(.queued), wait: nil, download: nil) == .waiting(.turn))

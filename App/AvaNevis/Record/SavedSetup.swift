@@ -32,6 +32,8 @@ private struct SavedSetupSheets: ViewModifier {
     @Environment(\.openRecording) private var openRecording
     /// Opened once the sheet is gone.
     @State private var toOpen: RecordingID?
+    /// The recording and the language chosen for it, until the list is gone.
+    @State private var chosen: (id: RecordingID, code: String)?
 
     private struct Download: Identifiable {
         let id: RecordingID
@@ -41,16 +43,14 @@ private struct SavedSetupSheets: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .languageSheet(isPresented: Binding(
+            .sheet(isPresented: Binding(
                 get: { if case .language = setup { true } else { false } },
                 set: { if !$0, case .language = setup { setup = nil } }
-            ), selection: nil) { code in
-                guard case .language(let id) = setup else { return }
-                Task {
-                    guard let request = await choose(code, id).map(preferences.withEngine), let asset = request.asset else { return }
-                    // Installed already: nothing to agree to.
-                    if let model = AssetStates.model(of: asset), await services.models.state(of: model).isUsable { return }
-                    setup = .download(id, asset: asset, language: request.language)
+            ), onDismiss: languageIsChosen) {
+                NavigationStack {
+                    LanguageList { code in
+                        if case .language(let id) = setup { chosen = (id, code) }
+                    }
                 }
             }
             .sheet(item: Binding<Download?>(
@@ -62,6 +62,18 @@ private struct SavedSetupSheets: ViewModifier {
             }) { download in
                 sheet(download)
             }
+    }
+
+    /// A language leads straight to its consent.
+    private func languageIsChosen() {
+        guard let (id, code) = chosen else { return }
+        chosen = nil
+        Task {
+            guard let request = await choose(code, id).map(preferences.withEngine), let asset = request.asset else { return }
+            // Installed already: nothing to agree to.
+            if let model = AssetStates.model(of: asset), await services.models.state(of: model).isUsable { return }
+            setup = .download(id, asset: asset, language: request.language)
+        }
     }
 
     private func sheet(_ download: Download) -> some View {

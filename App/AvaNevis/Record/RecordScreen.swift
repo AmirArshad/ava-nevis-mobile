@@ -86,6 +86,7 @@ private struct RecordContent: View {
                 }
                 RecordTrace(model: model).frame(height: waveformHeight)
                 RecordFacts(model: model, showsLanguage: isLanguageCrowded)
+                if display.controls == .start { textOffer }
                 // In the free room, where they move nothing. The largest text has the way to go
                 // on above the timer.
                 if display.waveform == .interrupted, !isLarge { retry }
@@ -194,7 +195,7 @@ private struct RecordContent: View {
     /// however many lines it has.
     @ScaledMetric private var noticeRoom: CGFloat = 112
     /// What the page and its controls take on a phone without the trace.
-    @ScaledMetric private var heightWithoutTrace: CGFloat = 488
+    @ScaledMetric private var heightWithoutTrace: CGFloat = 532
 
     private static let tallestTrace: CGFloat = 168
 
@@ -306,6 +307,16 @@ private struct RecordContent: View {
         return Menu("Recording options", systemImage: "ellipsis") {
             Toggle("Record audio only", systemImage: "waveform", isOn: $preferences.recordAudioOnly)
         }
+    }
+
+    private var textOffer: some View {
+        TextOfferSlot(
+            request: preferences.request(for: model.languagePick),
+            audioOnly: preferences.recordAudioOnly,
+            // By the notice of the recording that was just saved.
+            isSaidElsewhere: savedText.map { $0.needsPerson || $0.isDownload } == true,
+            isInTheWay: model.startStep != nil
+        )
     }
 
     /// Of centred lines, which are hard to read when long.
