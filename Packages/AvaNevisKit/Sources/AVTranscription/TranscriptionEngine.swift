@@ -103,6 +103,10 @@ protocol TranscriptionEngine: Sendable {
     /// Two languages with the same key share one loaded model.
     func loadKey(language: String?) async -> String
 
+    /// Names the model as it lies on this device, if the system prepares it before its first use and
+    /// keeps that. `nil`: nothing is gained by loading it early, or it is not there.
+    func preparationKey() async -> String?
+
     /// Loads the model. Called before `transcribe`, and again after `unload`.
     func prepare(language: String?) async throws -> EngineCompute
 
@@ -115,4 +119,5 @@ protocol TranscriptionEngine: Sendable {
 
 extension TranscriptionEngine {
     func requiredModel(language: String?) async -> ModelID? { await descriptor().requiredModel }
+    func preparationKey() async -> String? { nil }
 }

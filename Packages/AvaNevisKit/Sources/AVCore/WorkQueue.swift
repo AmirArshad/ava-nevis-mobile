@@ -139,6 +139,8 @@ public struct WorkSnapshot: Hashable, Sendable {
     public var isUnreadable: Bool
     /// A damaged task was set aside, and nobody can say what it was. `setAsideWasSeen` ends it.
     public var hasSetAside: Bool
+    /// The transcription model is loaded with no job, so that the first one does not wait for it.
+    public var isPreparingModel = false
 
     public init(
         jobs: [WorkJob] = [], isLowPower: Bool = false, allowsLowPower: Bool = false, isUnreadable: Bool = false, hasSetAside: Bool = false

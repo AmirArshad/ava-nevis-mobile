@@ -164,6 +164,14 @@ public protocol WorkPerformer: Sendable {
     /// Of transcription only: the jobs in its own files. `nil`: they cannot be read now.
     func savedJobs() async -> [SavedTranscription]?
 
+    /// Of transcription only: whether a model is there that the system has not prepared for this device
+    /// yet. That takes up to a minute or more, once, and the first job would wait for it.
+    func hasModelToPrepare() async -> Bool
+
+    /// Of transcription only: loads that model with no job, as part of a turn. Done once, whatever
+    /// becomes of it. A job that comes meanwhile goes on with the model.
+    func prepareModel(_ lease: HeavyWorkGate.Lease) async -> WorkTurn
+
     /// Of transcription only: asks for a failed job again. The new job comes back through
     /// `WorkDesk.transcriptionJoined`. `false`: nothing was queued.
     func askAgain(_ job: WorkTicket) async -> Bool
@@ -175,6 +183,8 @@ public extension WorkPerformer {
     func isWantedUnasked(for id: RecordingID) async -> Bool { false }
     func followsUnasked() async -> WorkFollowing { .nothing }
     func savedJobs() async -> [SavedTranscription]? { [] }
+    func hasModelToPrepare() async -> Bool { false }
+    func prepareModel(_ lease: HeavyWorkGate.Lease) async -> WorkTurn { WorkTurn(.done) }
     func askAgain(_ job: WorkTicket) async -> Bool { false }
 }
 

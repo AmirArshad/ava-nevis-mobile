@@ -58,6 +58,9 @@ import Testing
             world.rest.pass()
         case ..<78: await queue.memoryWarning()
         case ..<82: await queue.setLowPower(isOn)
+        case ..<83:
+            await launch.transcription.set { $0.isUnprepared = true }
+            await queue.readinessChanged(.transcription)
         case ..<86: await launch.performers.randomElement(using: &dice)!.become(isOn ? .ready : .missing(nil))
         case ..<89:
             let performer = launch.performers.randomElement(using: &dice)!

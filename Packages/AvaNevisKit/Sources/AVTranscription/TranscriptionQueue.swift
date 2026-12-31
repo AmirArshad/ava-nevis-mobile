@@ -110,6 +110,9 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
     /// In this turn a call into an engine did not come back.
     private var isStuck = false
     private var setupObservers: [String: Task<Void, Never>] = [:]
+    /// `nil`: nothing is prepared ahead.
+    private let prepared: PreparedModel?
+    private var preparing: Task<Void, Never>?
 
     private var ledgerBusy = false
     private var ledgerWaiters: [CheckedContinuation<Void, Never>] = []
@@ -142,7 +145,8 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
                 Registration(id: .parakeetV3) { ParakeetEngine(setup: modelSetup, encoder: parakeetEncoder) },
                 Registration(id: .tinyASR) { TinyASREngine(setup: modelSetup) },
             ],
-            outstanding: outstanding
+            outstanding: outstanding,
+            prepared: PreparedModel()
         )
     }
 
@@ -155,6 +159,7 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
         registrations: [Registration],
         tuning: Tuning = Tuning(),
         outstanding: (any OutstandingRequests)? = nil,
+        prepared: PreparedModel? = nil,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
@@ -165,6 +170,7 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
         self.registrations = registrations
         self.outstanding = outstanding
         self.tuning = tuning
+        self.prepared = prepared
         self.sleep = sleep
         self.now = now
         store = JobStore(root: directories.transcriptionJobs)
@@ -173,6 +179,7 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
     deinit {
         for observer in setupObservers.values { observer.cancel() }
         following?.cancel()
+        preparing?.cancel()
         updates.finish()
     }
 
@@ -182,6 +189,10 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
         let snapshots = await desk.snapshots()
         following?.cancel()
         following = Task { [weak self] in for await snapshot in snapshots { await self?.show(snapshot) } }
+        guard prepared != nil, let engine = engine(.parakeetV3) else { return }
+        // Also when it has just been downloaded.
+        preparing?.cancel()
+        preparing = Task { [weak self] in for await _ in await engine.readySignals(language: nil) { await self?.readinessChanged() } }
     }
 
     // MARK: - TranscriptionService
@@ -610,6 +621,35 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
         return WorkTurn(end, model: isStuck ? .stuck : loaded == nil ? .closed : .loaded)
     }
 
+    public func hasModelToPrepare() async -> Bool { await toPrepare() != nil }
+
+    private func toPrepare() async -> (engine: any TranscriptionEngine, note: String)? {
+        guard let prepared, prepared.isCool(), let engine = engine(.parakeetV3), let key = await engine.preparationKey() else { return nil }
+        // Apple does not say whether the system keeps it over an update of the app.
+        let note = [key, environment.appVersion, environment.osVersion].joined(separator: "|")
+        return prepared.read() == note ? nil : (engine, note)
+    }
+
+    public func prepareModel(_ lease: HeavyWorkGate.Lease) async -> WorkTurn {
+        (self.lease, isStuck) = (lease, false)
+        guard loaded == nil, let (engine, note) = await toPrepare() else { return WorkTurn(.done, model: loaded == nil ? .closed : .loaded) }
+        let key = "\(engine.id.rawValue)|\(await engine.loadKey(language: nil))"
+        // Nothing may come between this check and the call, as in `load`.
+        guard await gate.mayGoOn(lease) else { return WorkTurn(.gaveWay(losesProgress: false)) }
+        // Before it: should the app end during it, no launch tries that again by itself.
+        prepared?.write(note)
+        do {
+            let compute = try await bounded(seconds: tuning.loadLimitSeconds, engine: engine, job: nil, counted: false) {
+                try await engine.prepare(language: nil)
+            }
+            loaded = LoadedEngine(engine: engine, key: key, compute: compute)
+        } catch {
+            // The first job tries again and says what is wrong.
+            if !(error is TimeLimitExceeded) { await free(engine) }
+        }
+        return WorkTurn(.done, model: isStuck ? .stuck : loaded == nil ? .closed : .loaded)
+    }
+
     /// Every reason to stop lets a window end first, and the gate says so after it.
     public func interrupt(_ id: WorkJobID, for reason: WorkInterruption) async {}
 
@@ -649,6 +689,9 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
         }
         let runs = snapshot.jobs.first { if case .waiting = $0.state { false } else if case .failed = $0.state { false } else { true } }
         for shown in snapshot.jobs where shown.kind == .transcription && shown.id.rawValue != runningJob {
+            if shown.state == .preparing, let job = jobs.first(where: { $0.id == shown.id.rawValue }), states[job.recordingID]?.state != .completed {
+                setState(.preparing, for: job)
+            }
             // One that is saved, and stays only until the speakers' job is written, waits for nothing.
             guard case .waiting(let wait) = shown.state, let job = jobs.first(where: { $0.id == shown.id.rawValue }),
                   states[job.recordingID]?.state != .completed else { continue }
@@ -946,6 +989,7 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
                 try await engine.prepare(language: language)
             }
             loaded = LoadedEngine(engine: engine, key: key, compute: compute)
+            if engine.id == .parakeetV3, let (_, note) = await toPrepare() { prepared?.write(note) }
         } catch {
             let hung = error is TimeLimitExceeded
             if !hung { await free(engine) }
@@ -990,13 +1034,13 @@ public actor TranscriptionQueue: TranscriptionService, WorkPerformer {
     private static let hungAdvice = "If other recordings keep waiting for the device, close AvaNevis and open it again."
 
     private func bounded<T: Sendable>(
-        seconds: Int, engine: any TranscriptionEngine, job: JobRecord, counted: Bool = true, _ work: @escaping @Sendable () async throws -> T
+        seconds: Int, engine: any TranscriptionEngine, job: JobRecord?, counted: Bool = true, _ work: @escaping @Sendable () async throws -> T
     ) async throws -> T {
         let call = BoundedCall(limit: seconds)
         currentCall = call
         defer {
             currentCall = nil
-            if counted, isLive(job) { secondsSpent[job.id, default: 0] += call.secondsUsed }
+            if counted, let job, isLive(job) { secondsSpent[job.id, default: 0] += call.secondsUsed }
         }
         do { return try await call.run(sleep: sleep, work) } catch {
             if error is TimeLimitExceeded { abandon(engine, call) }

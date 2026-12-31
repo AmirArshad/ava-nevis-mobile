@@ -197,6 +197,7 @@ actor ScriptedPerformer: WorkPerformer {
     var answer = WorkReadiness.ready
     /// The question about a job has no answer until let go.
     var holdsAnswer = false
+    var isUnprepared = false
     var isWanted = false
     var cannotRead = false
     var refusesDiscard = false
@@ -241,6 +242,19 @@ actor ScriptedPerformer: WorkPerformer {
     func interrupt(_ id: WorkJobID, for reason: WorkInterruption) {
         if !isDeaf { interrupted.insert(id) }
         interruptions.append(reason)
+    }
+
+    func hasModelToPrepare() -> Bool { isUnprepared }
+
+    func prepareModel(_ lease: HeavyWorkGate.Lease) async -> WorkTurn {
+        guard await world.gate.mayGoOn(lease) else { return gaveWay() }
+        isUnprepared = false
+        hasModel = true
+        world.meter.open(kind)
+        for _ in 0..<20 { await Task.yield() }
+        guard hangs else { return WorkTurn(.done, model: .loaded) }
+        (stuckLease, hasModel) = (lease, false)
+        return WorkTurn(.done, model: .stuck)
     }
 
     func letGo(_ lease: HeavyWorkGate.Lease) -> Bool {

@@ -77,6 +77,10 @@ public actor WorkQueue: WorkDesk {
     /// Of the speakers that would follow a transcription, and the latest question about them.
     private var following = WorkFollowing.unknown
     private var followingQuestion = 0
+    /// The transcription model can be prepared while nothing else is to do. It has the gate under this
+    /// name, which is on no list.
+    private var hasModelToPrepare = false
+    private let preparation = WorkJobID()
 
     private var isRead = false
     /// The last try to read the files failed. Nothing runs, and nothing is thrown away.
@@ -269,6 +273,7 @@ public actor WorkQueue: WorkDesk {
         for job in saved.sorted(by: { $0.sequence < $1.sequence }) { join(job) }
         for entry in entries.values where entry.failure == nil { ask(entry.id) }
         askWhatFollows()
+        askWhatToPrepare()
         return true
     }
 
@@ -285,6 +290,7 @@ public actor WorkQueue: WorkDesk {
         if active { stopped = [:] } else if run == nil { candidates = [:] }
         // A model of the system can have come or gone while the person was in Settings.
         if active { for entry in entries.values where entry.failure == nil && readiness[entry.id] != .ready { ask(entry.id) } }
+        if active { askWhatToPrepare() }
         await changed()
         if active, couldNotBeRead { await start() }
     }
@@ -512,6 +518,7 @@ public actor WorkQueue: WorkDesk {
     public func readinessChanged(_ kind: WorkKind) async {
         if running?.kind == kind { running?.readinessIsOld = true }
         if kind == .speakers { askWhatFollows() }
+        if kind == .transcription { askWhatToPrepare() }
         for entry in entries.values where entry.kind == kind && entry.failure == nil { ask(entry.id) }
     }
 
@@ -796,6 +803,26 @@ public actor WorkQueue: WorkDesk {
         }
     }
 
+    private func askWhatToPrepare() {
+        guard let transcription = performers[.transcription] else { return }
+        Task { [weak self] in
+            let answer = await transcription.hasModelToPrepare()
+            await self?.canPrepare(answer)
+        }
+    }
+
+    private func canPrepare(_ answer: Bool) async {
+        guard answer != hasModelToPrepare else { return }
+        hasModelToPrepare = answer
+        await changed()
+    }
+
+    /// Only on screen, and only while no job could run. Everything that holds back a job holds it back,
+    /// and Low Power Mode does too: nobody asked for it.
+    private var mayPrepare: Bool {
+        hasModelToPrepare && isRead && isActive && !isLowPower && commonHolds.isEmpty && stuck.isEmpty && runnable.isEmpty
+    }
+
     private func follows(_ answer: WorkFollowing, to question: Int) async {
         guard question == followingQuestion, answer != following else { return }
         following = answer
@@ -932,7 +959,7 @@ public actor WorkQueue: WorkDesk {
         isPublishing = true
         while publishedList != wantedList {
             let number = wantedList
-            await gate.arrange(runnable.map(\.id))
+            await gate.arrange(mayPrepare ? [preparation] : runnable.map(\.id))
             publishedList = number
         }
         isPublishing = false
@@ -980,6 +1007,11 @@ public actor WorkQueue: WorkDesk {
             }
             guard let first, let performer = performers[first.kind] else {
                 if hasChanged { continue }
+                if mayPrepare, kept == nil, let lease = await gate.tryAcquire(owner: "\(WorkKind.transcription)", for: preparation) {
+                    await prepareModel(lease)
+                    continue
+                }
+                if hasChanged { continue }
                 pump = nil
                 return
             }
@@ -995,6 +1027,17 @@ public actor WorkQueue: WorkDesk {
             let turn = await performer.perform(ticket, lease)
             await settle(turn, of: first.id)
         }
+    }
+
+    /// A turn with no job. The model is let go at once after it, unless a transcription waits by then.
+    private func prepareModel(_ lease: HeavyWorkGate.Lease) async {
+        guard let transcription = performers[.transcription] else { return await gate.release(lease) }
+        running = Running(id: preparation, kind: .transcription, lease: lease, hasModel: true, wasOffScreen: !isActive)
+        await changed()
+        let turn = await transcription.prepareModel(lease)
+        // It gave way before it began.
+        if case .gaveWay = turn.end {} else { hasModelToPrepare = false }
+        await settle(turn, of: preparation)
     }
 
     /// The kept model's lease for this job, or a new one. `nil`: something changed meanwhile.
@@ -1294,6 +1337,8 @@ public actor WorkQueue: WorkDesk {
         if let failure = entry.failure { return .failed(failure) }
         if let running, running.id == entry.id { return running.state }
         if readiness[entry.id] == .saved { return .saving }
+        // It is the model of this job that is being loaded.
+        if running?.id == preparation, engines[entry.id] == .parakeet, runnable.first?.id == entry.id { return .preparing }
         return .waiting(holds(on: entry).min { Self.rank($0) < Self.rank($1) } ?? .turn)
     }
 
@@ -1331,9 +1376,11 @@ public actor WorkQueue: WorkDesk {
         let next = nextID
         let jobs = order.filter { $0.id == running?.id } + order.filter { $0.id != running?.id }
             + entries.values.filter { $0.failure != nil }.sorted(by: WorkEntry.inOrder)
-        return WorkSnapshot(
+        var snapshot = WorkSnapshot(
             jobs: jobs.map { shown($0, state: state(of: $0), isNext: $0.id == next) }, isLowPower: isLowPower, allowsLowPower: allowsLowPower,
             isUnreadable: couldNotBeRead || transcriptionsAreUnreadable, hasSetAside: hasSetAside
         )
+        snapshot.isPreparingModel = running?.id == preparation
+        return snapshot
     }
 }

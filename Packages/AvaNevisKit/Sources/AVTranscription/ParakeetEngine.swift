@@ -251,6 +251,16 @@ actor ParakeetEngine: TranscriptionEngine {
     /// another model.
     func loadKey(language: String?) -> String { encoder.fileName }
 
+    /// Core ML keeps what it made of a model for this device by the model's place and drops it when the
+    /// model is written again or removed (WWDC23, session 10049). So the place and the file say whether
+    /// it can have it. A removed model that is downloaded again is another file.
+    func preparationKey() async -> String? {
+        guard await availability(language: nil) == .ready, let folder = await setup.installedLocation(of: Self.model) else { return nil }
+        var info = stat()
+        guard lstat(folder.appending(path: encoder.fileName + "/coremldata.bin").path, &info) == 0 else { return nil }
+        return "\(folder.path)|\(encoder.fileName)|\(info.st_ino)|\(info.st_mtimespec.tv_sec)"
+    }
+
     /// The files are reserved until `unload`, or until a load that fails has really
     /// ended, also one the queue has given up on.
     func prepare(language: String?) async throws -> EngineCompute {

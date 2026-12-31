@@ -19,24 +19,33 @@ import Testing
         /// What is said in each window.
         var said = "w"
         var beforeLoad: (@Sendable () async -> Void)?
+        var holdsLoad = false
+        /// What there is to prepare. Set, it is as if a download had ended.
+        var preparation: String? { didSet { ready.yield() } }
+        private let signals: AsyncStream<Void>, ready: AsyncStream<Void>.Continuation
         private var hung: CheckedContinuation<Void, Never>?
 
         var key = "one"
-        init(_ meter: ModelMeter) { self.meter = meter }
+        init(_ meter: ModelMeter) {
+            self.meter = meter
+            (signals, ready) = AsyncStream.makeStream()
+        }
         func set(_ change: @Sendable (isolated Engine) -> Void) { change(self) }
         func descriptor() -> EngineDescriptor { EngineDescriptor(id: id, name: label, summary: "", languages: [], requiredModel: nil) }
         func availability(language: String?) -> EngineAvailability { .ready }
-        func readySignals(language: String?) -> AsyncStream<Void> { AsyncStream { $0.finish() } }
+        func readySignals(language: String?) -> AsyncStream<Void> { signals }
+        func preparationKey() -> String? { preparation }
         func identity(language: String?) -> EngineModelIdentity { EngineModelIdentity(model: "m", revision: "1") }
         func loadKey(language: String?) async -> String {
             await beforeLoad?()
             return key
         }
-        func prepare(language: String?) throws -> EngineCompute {
+        func prepare(language: String?) async throws -> EngineCompute {
             loads += 1
             if let loadError { throw loadError }
             isLoaded = true
             meter.open(.transcription)
+            while holdsLoad { try? await Task.sleep(for: .microseconds(300)) }
             return EngineCompute(requested: "cpu", actual: nil)
         }
         func transcribe(_ window: AudioWindow) async throws -> EngineOutput {
@@ -110,7 +119,7 @@ import Testing
             await transcription.setAppActive(isActive)
         }
 
-        init(_ root: URL, isActive: Bool = true, onWrite: (@Sendable () -> Void)? = nil) async throws {
+        init(_ root: URL, isActive: Bool = true, prepared: PreparedModel? = nil, onWrite: (@Sendable () -> Void)? = nil) async throws {
             gate = HeavyWorkGate { [rest] in try await rest.sleep($0) }
             directories = AppDirectories(root: root, exports: root.appendingPathComponent("Exports"))
             for folder in [directories.captures, directories.recordings] {
@@ -131,7 +140,7 @@ import Testing
             transcription = TranscriptionQueue(
                 library: library, decoder: Sound(), gate: gate, directories: directories,
                 environment: RunEnvironment(deviceModel: "", deviceName: "", osVersion: "", appVersion: ""),
-                registrations: [.init(id: .parakeetV3) { engine }]
+                registrations: [.init(id: .parakeetV3) { engine }], prepared: prepared
             )
             queue = WorkQueue(
                 gate: gate,
@@ -684,6 +693,139 @@ import Testing
             #expect(await next.jobs(.speakers).count == 1, "\(moment)")
             #expect(try await next.library.transcriptVersions(for: id).isEmpty, "\(moment)")
         }
+    }
+
+    // MARK: - The model with no job
+
+    private final class Note: @unchecked Sendable {
+        private let lock = NSLock()
+        private var text: String?
+        var prepared: PreparedModel {
+            PreparedModel(read: { self.lock.withLock { self.text } }, write: { note in self.lock.withLock { self.text = note } }, isCool: { true })
+        }
+    }
+
+    /// After the download, once, and it leaves memory at once.
+    @Test func aModelIsPreparedOnce() async throws {
+        let root = folder(), note = Note()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = try await App(root, prepared: note.prepared)
+        #expect(await app.engine.loads == 0)
+        await app.engine.set { $0.preparation = "first" }
+        try await eventually("it is prepared") { await app.engine.loads == 1 }
+        try await app.isIdle()
+        await app.setActive(false)
+        await app.setActive(true)
+        let next = try await App(root, prepared: note.prepared)
+        await next.engine.set { $0.preparation = "first" }
+        let id = try await next.record("a")
+        await next.transcription.resumePending()
+        try await next.isTranscribed(id)
+        #expect(await app.engine.loads == 1)
+        #expect(await next.engine.loads == 1)
+
+        // Downloaded again.
+        await next.engine.set { $0.preparation = "second" }
+        try await eventually("the new one is prepared") { await next.engine.loads == 2 }
+        try await next.isIdle()
+    }
+
+    /// The first recording is stopped while the model loads: it takes over that load.
+    @Test func aJobGoesOnWithTheModelThatLoads() async throws {
+        let root = folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = try await App(root, prepared: Note().prepared)
+        await app.engine.set { ($0.holdsLoad, $0.preparation) = (true, "p") }
+        try await eventually("it loads") { await app.engine.loads == 1 }
+        #expect(await app.queue.snapshot().isPreparingModel)
+        #expect(await app.queue.snapshot().jobs.isEmpty)
+        let id = try await app.record("a")
+        await app.transcription.resumePending()
+        try await eventually("its row says so") { await app.jobs(.transcription).first?.state == .preparing }
+        try await eventually("the recording says so") { await app.transcription.jobState(for: id) == .preparing }
+        await app.engine.set { $0.holdsLoad = false }
+        try await app.isTranscribed(id)
+        #expect(await app.engine.loads == 1)
+        #expect(await !app.queue.snapshot().isPreparingModel)
+    }
+
+    /// A load cannot be stopped, but the model goes as soon as it is there.
+    @Test func aRecordingSendsAwayTheModelThatWasPrepared() async throws {
+        let root = folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = try await App(root, prepared: Note().prepared)
+        await app.engine.set { ($0.holdsLoad, $0.preparation) = (true, "p") }
+        try await eventually("it loads") { await app.engine.loads == 1 }
+        app.gate.recording.set(true)
+        await app.queue.setRecording(true)
+        await app.engine.set { $0.holdsLoad = false }
+        try await app.isIdle()
+        #expect(await app.engine.loads == 1)
+    }
+
+    enum Hold: CaseIterable { case recording, justRecording, left, lowPower, heat }
+
+    @Test(arguments: Hold.allCases) func nothingIsPreparedWhile(_ hold: Hold) async throws {
+        let root = folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = try await App(root, prepared: Note().prepared)
+        func put(_ isOn: Bool) async {
+            switch hold {
+            case .recording: await app.queue.setRecording(isOn)
+            case .justRecording: app.gate.recording.set(isOn)
+            case .left: await app.setActive(!isOn)
+            case .lowPower: await app.queue.setLowPower(isOn)
+            case .heat: app.isHot = isOn
+            }
+        }
+        await put(true)
+        await app.engine.set { $0.preparation = "p" }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(await app.engine.loads == 0)
+        #expect(await app.gate.holder == nil)
+        await put(false)
+        // Nobody watches the heat while there is no job.
+        if hold == .heat { await app.setActive(false); await app.setActive(true) }
+        try await eventually("it is prepared") { await app.engine.loads == 1 }
+        try await app.isIdle()
+    }
+
+    /// Nobody asked for it, so nobody hears of it, and it is not tried at every opening.
+    @Test func aModelThatDoesNotLoadIsLeftToTheFirstJob() async throws {
+        let root = folder(), note = Note()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = try await App(root, prepared: note.prepared)
+        await app.engine.set { ($0.loadError, $0.preparation) = (EngineFailure.loadFailed("no"), "p") }
+        try await eventually("it was tried") { await app.engine.loads == 1 }
+        try await app.isIdle()
+        await app.setActive(false)
+        await app.setActive(true)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(await app.engine.loads == 1)
+        #expect(await app.queue.snapshot().jobs.isEmpty)
+        await app.engine.set { $0.loadError = nil }
+        let id = try await app.record("a")
+        await app.transcription.resumePending()
+        try await app.isTranscribed(id)
+        #expect(await app.engine.loads == 2)
+    }
+
+    /// The gate rests as after every model that a warning sent away.
+    @Test func aMemoryWarningSendsAwayTheModelThatWasPrepared() async throws {
+        let root = folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = try await App(root, prepared: Note().prepared)
+        await app.engine.set { ($0.holdsLoad, $0.preparation) = (true, "p") }
+        try await eventually("it loads") { await app.engine.loads == 1 }
+        await app.queue.memoryWarning()
+        let id = try await app.record("a")
+        await app.transcription.resumePending()
+        await app.engine.set { $0.holdsLoad = false }
+        try await eventually("the gate rests") { !app.rest.sleepers.isEmpty }
+        #expect(app.meter.isEmpty)
+        app.rest.pass()
+        try await app.isTranscribed(id)
+        #expect(app.meter.highest == 1)
     }
 
     private final class Counter: @unchecked Sendable {
