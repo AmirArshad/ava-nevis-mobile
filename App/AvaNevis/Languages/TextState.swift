@@ -119,7 +119,7 @@ enum TextState: Hashable {
             QueueWording.joined([QueueWording.running(.transcription)] + (fraction.map { [QueueWording.percent($0)] } ?? []))
         case .failed: String(localized: "Couldn’t transcribe")
         case .ready: String(localized: "Transcript ready")
-        case .noSpeech: String(localized: "No speech found.")
+        case .noSpeech: String(localized: "No speech found")
         }
     }
 

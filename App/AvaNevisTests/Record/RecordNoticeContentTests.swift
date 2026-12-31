@@ -37,7 +37,7 @@ import Testing
         .init(outcome: job(.waiting(.queued)), text: .waiting(.turn), line: "Waiting for other work", spoken: " Waiting for other work."),
         .init(outcome: job(.running(fraction: 0.4)), text: .transcribing(0.4), line: "Transcribing · 40%", spoken: " Transcribing · 40%."),
         .init(outcome: job(.completed), text: .ready, line: "Transcript ready", spoken: " Transcript ready."),
-        .init(outcome: .noSpeech, text: .noSpeech, line: "No speech found.", spoken: " No speech found."),
+        .init(outcome: .noSpeech, text: .noSpeech, line: "No speech found", spoken: " No speech found."),
         .init(outcome: .audioOnly, text: .audioOnly, line: "Audio only", spoken: " Audio only."),
         .init(outcome: .noEngine, text: .notStarted, line: "Not transcribed yet", spoken: " Not transcribed yet."),
         .init(outcome: job(.failed(code: "E", message: "No room.")), text: .failed, line: "Couldn’t transcribe",

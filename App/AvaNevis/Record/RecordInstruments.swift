@@ -191,7 +191,7 @@ struct RecordMoreMenu: View {
         }
         .disabled(model.isChangingPause)
         .confirmationDialog(
-            "Discard this recording?",
+            "Discard this recording permanently?",
             // The recording can end by itself while the question is open.
             isPresented: Binding(
                 get: { isConfirmingDiscard && model.display.controls == .session },
@@ -202,7 +202,7 @@ struct RecordMoreMenu: View {
             Button("Discard recording", role: .destructive) { Task { await model.discard() } }
             Button("Keep recording", role: .cancel) {}
         } message: {
-            Text("The audio will be deleted. It cannot be recovered.")
+            Text("It can’t be recovered.")
         }
     }
 }

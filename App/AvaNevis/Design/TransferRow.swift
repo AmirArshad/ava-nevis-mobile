@@ -50,7 +50,7 @@ struct TransferContent: Hashable, Identifiable {
             purpose = nil
             language = code.map { LanguageNames.name(LanguageNames.base($0)) }
         case .model(let model):
-            purpose = SpeakerModels.all.contains(model) ? String(localized: "Speakers") : String(localized: "Summaries")
+            purpose = SpeakerModels.all.contains(model) ? String(localized: "Speaker model") : String(localized: "Summary model")
             language = nil
         }
         /// A model that is not speech is named by its purpose first.
@@ -60,8 +60,12 @@ struct TransferContent: Hashable, Identifiable {
             line = said(TextState.waitingForDownload(reason, bytes: bytes).line(device: device))
             announcement = line
         case .downloading(let received, let total, let fraction):
-            let name = purpose ?? language
-            let plain = name.map { String(localized: "Downloading \($0)") } ?? QueueWording.downloading
+            let plain: String = switch item {
+            case .speech: language.map { String(localized: "Downloading \($0)") } ?? QueueWording.downloading
+            case .model(let model):
+                SpeakerModels.all.contains(model)
+                    ? String(localized: "Downloading speaker model") : String(localized: "Downloading summary model")
+            }
             announcement = plain
             guard fraction > 0 else { line = plain; break }
             self.fraction = fraction
@@ -261,7 +265,7 @@ struct TransferSheet: View {
             Button("Cancel download", role: .destructive) { cancel(item) }
             Button("Keep downloading", role: .cancel) {}
         } message: { _ in
-            Text("Downloaded files so far are kept.")
+            Text("Files downloaded so far are kept.")
         }
     }
 
