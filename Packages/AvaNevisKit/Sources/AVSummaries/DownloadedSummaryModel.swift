@@ -90,7 +90,13 @@ actor DownloadedSummaryModel: SummaryModel {
         let states = await files.stateStream(of: profile.id)
         let (changes, sender) = AsyncStream.makeStream(of: WorkReadiness.self)
         let task = Task {
-            for await _ in states { sender.yield(await readiness()) }
+            var wasDownloading = false
+            for await state in states {
+                // Progress comes ten times a second and makes nothing ready.
+                let isDownloading = if case .downloading = state { true } else { false }
+                if !(isDownloading && wasDownloading) { sender.yield(await readiness()) }
+                wasDownloading = isDownloading
+            }
             sender.finish()
         }
         sender.onTermination = { _ in task.cancel() }

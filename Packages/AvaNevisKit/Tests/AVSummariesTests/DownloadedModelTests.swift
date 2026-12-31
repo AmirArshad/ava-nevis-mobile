@@ -9,11 +9,26 @@ import Testing
 private actor StandInFiles: ModelSetupService {
     var isSetUp: Bool
     private(set) var events: [String] = []
-    init(isSetUp: Bool = true) { self.isSetUp = isSetUp }
+    /// What `stateStream` tells before it ends.
+    private let states: [ModelSetupState]
+    /// How often somebody asked for the state.
+    private(set) var questions = 0
+    init(isSetUp: Bool = true, states: [ModelSetupState] = []) {
+        self.isSetUp = isSetUp
+        self.states = states
+    }
 
     func models() -> [ModelDescriptor] { [] }
-    func state(of model: ModelID) -> ModelSetupState { isSetUp ? .ready : .notInstalled }
-    func stateStream(of model: ModelID) -> AsyncStream<ModelSetupState> { AsyncStream { $0.finish() } }
+    func state(of model: ModelID) -> ModelSetupState {
+        questions += 1
+        return isSetUp ? .ready : .notInstalled
+    }
+    func stateStream(of model: ModelID) -> AsyncStream<ModelSetupState> {
+        AsyncStream { stream in
+            for state in states { stream.yield(state) }
+            stream.finish()
+        }
+    }
     func install(_ model: ModelID) throws(ModelSetupError) {}
     func cancel(_ model: ModelID) {}
     func remove(_ model: ModelID) throws(ModelSetupError) {}
@@ -79,6 +94,18 @@ private actor StandInEngine: LanguageEngine {
         let missing = StandInFiles(isSetUp: false)
         #expect(await DownloadedSummaryModel(.gemma, files: missing, fit: .fits, engine: engine).availability() == .needsSetup)
         #expect(await DownloadedSummaryModel(.gemma, files: missing, fit: .unknown, engine: engine).availability() == .tooLittleMemory)
+    }
+
+    /// A download tells ten times a second how far it is, which changes nothing for a job that waits.
+    @Test func aRunningDownloadIsAskedAboutOnce() async {
+        let ticks = (1...50).map { ModelSetupState.downloading(receivedBytes: $0, totalBytes: 50, fraction: Double($0) / 50) }
+        let states = [.notInstalled] + ticks + [.waiting(.waitingForConnection)] + ticks + [.verifying, .ready]
+        let files = StandInFiles(isSetUp: false, states: states)
+        var answers: [WorkReadiness] = []
+        for await answer in await DownloadedSummaryModel(.gemma, files: files, fit: .fits, engine: engine).changes() { answers.append(answer) }
+        // One for each other state, and one for each time that the download began or went on.
+        #expect(answers == Array(repeating: .missing(DownloadedModelProfile.gemma.id), count: 6))
+        #expect(await files.questions == 6)
     }
 
     @Test func theFilesAreHeldWhileItIsInMemory() async throws {
