@@ -22,7 +22,7 @@ struct ImportDebugHost: View {
         // Files shared from other apps.
         case waitingone, waitingmany, waitingrecording, waitingunreadable, waitingremovefailed, waitingsaved, waitingnolibrary, confirmwaiting
         // Share sheet states.
-        case sharecopying, sharecopyingunknown, sharewaiting, sharefailed
+        case sharecopying, sharecopyingunknown, sharewaiting, sharewaitingquiet, sharefailed
         case live
     }
 
@@ -69,6 +69,7 @@ struct ImportDebugHost: View {
         case .sharecopying: .copying(fraction: 0.42)
         case .sharecopyingunknown: .copying(fraction: nil)
         case .sharewaiting: .waiting(title: "Planning call.m4a", hasBanner: true)
+        case .sharewaitingquiet: .waiting(title: "Planning call.m4a", hasBanner: false)
         case .sharefailed: .failed(.notEnoughSpace(needed: 1_260_000_000))
         default: nil
         }
@@ -214,7 +215,7 @@ struct ImportDebugStage {
         switch state {
         case .idle, .needssetup, .noengine, .recording, .unfinished, .live,
              .waitingone, .waitingmany, .waitingrecording, .waitingsaved, .waitingnolibrary,
-             .sharecopying, .sharecopyingunknown, .sharewaiting, .sharefailed:
+             .sharecopying, .sharecopyingunknown, .sharewaiting, .sharewaitingquiet, .sharefailed:
             return
         case .waitingunreadable:
             await shelf.set(isReadable: false)
