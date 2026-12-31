@@ -182,7 +182,11 @@ extension RecognizedFile {
             // Far more than any program writes. What comes after them would go unchecked.
             guard chunks <= 100_000 else { return true }
             let header = try file.read(12, at: offset)
-            guard header.count == 12 else { return true }
+            guard header.count == 12 else {
+                // Behind the audio a few bytes that hold no chunk take nothing away.
+                if audio == nil { return true }
+                break
+            }
             let name = String(decoding: header[0..<4], as: UTF8.self)
             var size = Int64(bitPattern: bigEndian(header[4..<12]))
             let body = offset + 12
@@ -197,9 +201,16 @@ extension RecognizedFile {
             default: break
             }
             offset = body + size
+            // The specification knows no padding, but some programs fill up an odd size with a
+            // zero, also in sounds of macOS. No name begins with one.
+            if !size.isMultiple(of: 2), try file.read(1, at: offset) == [0] { offset += 1 }
         }
-        guard description.count == 32, let table, let audio, bigEndian(description[16..<20]) == 0 else { return false }
-        return try isPacketCutShort(file, table, hasFrames: bigEndian(description[20..<24]) == 0, audio: audio)
+        guard description.count == 32 else { return false }
+        let (hasSizes, hasFrames) = (bigEndian(description[16..<20]) == 0, bigEndian(description[20..<24]) == 0)
+        // Packets that differ need a table, and it can stand after the audio.
+        guard let table else { return hasSizes || hasFrames }
+        guard hasSizes, let audio else { return false }
+        return try isPacketCutShort(file, table, hasFrames: hasFrames, audio: audio)
     }
 
     /// One packet begins in the audio and ends after it: the system's reader waits for the rest

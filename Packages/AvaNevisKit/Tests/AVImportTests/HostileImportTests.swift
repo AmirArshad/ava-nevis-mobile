@@ -208,6 +208,33 @@ private final class Listener: @unchecked Sendable {
         #expect(try isCutShort([UInt8](repeating: 0xFF, count: 30) + [0x7F], count: 1) == true)
     }
 
+    /// Some programs write a zero after a chunk of an odd size, which the specification does not
+    /// know. The system reads such a file.
+    @Test func aCAFWithAZeroAfterAnOddChunkIsNotCutShort() async throws {
+        func chunk(_ name: String, _ body: Data) -> Data { Data(name.utf8) + Int64(body.count).big + body }
+        let file = app.picked("a.caf")
+        try Made.write([Made.tone(seconds: 1)], as: kAudioFormatLinearPCM, to: file)
+        let whole = try Data(contentsOf: file), information = chunk("info", UInt32(1).big + Data("a\0bc\0".utf8)) + [0]
+        // Also with a few bytes at the end that hold no chunk.
+        for end in [Data(), chunk("ID3 ", Data(count: 32)), Data("abcd".utf8)] {
+            let duration = try await app.run(app.pick(whole + information + end, as: "padded.caf")).duration
+            #expect(abs(duration - 1) < 0.1)
+        }
+        let cut = try app.pick(whole + information + chunk("ID3 ", Data(count: 32)).dropLast(), as: "cut.caf")
+        await #expect(throws: ImportError.damaged) { try await app.importer().inspect(cut) }
+
+        // A table of packets after such a zero is found, and one that is missing or cut short too.
+        let start = Data("caff".utf8) + UInt16(1).big + UInt16(0).big
+            + chunk("desc", Data(count: 16) + UInt32(0).big + UInt32(1_024).big + Data(count: 8)) + chunk("data", Data(count: 104)) + information
+        func isCutShort(_ end: Data) throws -> Bool? { try RecognizedFile(FileBytes(app.pick(start + end, as: "b.caf")))?.isCutShort }
+        func table(_ sizes: [UInt8]) -> Data { chunk("pakt", Int64(sizes.count).big + Data(count: 16) + Data(sizes)) }
+        #expect(try isCutShort(table([50, 50])) == false)
+        #expect(try isCutShort(table([50, 51])) == true)
+        #expect(try isCutShort(table([50, 50]).dropLast()) == true)
+        #expect(try isCutShort(Data()) == true)
+        #expect(try isCutShort(Data("pakt".utf8)) == true)
+    }
+
     @Test(arguments: ["xing.mp3", "vorbis.ogg", "video.mp4"]) func aCommittedFileCutShortIsNeverSaved(_ fixture: String) async throws {
         let data = try Data(contentsOf: app.pick(fixture: fixture))
         #expect(await app.failure(try app.pick(data.prefix(data.count * 3 / 5), as: "cut")) == .damaged)
