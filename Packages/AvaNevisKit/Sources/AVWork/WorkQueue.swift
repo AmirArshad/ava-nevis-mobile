@@ -258,7 +258,11 @@ public actor WorkQueue: WorkDesk {
         // The app ended between a job's file and its pieces.
         let known = Set(contents.entries.map(\.id) + contents.newer + contents.damaged)
         for id in contents.pieces where !known.contains(id) { try? store.removePieces(of: id) }
-        for id in contents.pieces where entries[id] != nil { fractions[id] = store.savedFraction(of: id) }
+        for id in contents.pieces {
+            guard let entry = entries[id] else { continue }
+            // The app ended between that failure and the end of its pieces.
+            if Self.isOfAnOlderText(entry) { try? store.removePieces(of: id) } else { fractions[id] = store.savedFraction(of: id) }
+        }
         for name in contents.halfWritten { try? store.removeHalfWritten(name) }
         hasSetAside = store.hasSetAside
         isRead = true
@@ -711,6 +715,12 @@ public actor WorkQueue: WorkDesk {
         // Not written: the next saved piece or stop tries again.
     }
 
+    /// Its finished pieces are of a text that is not there any more, so a new try begins anew. After
+    /// every other failure it can go on with them.
+    private static func isOfAnOlderText(_ entry: WorkEntry) -> Bool {
+        entry.kind == .summary && entry.failure.flatMap(SummaryFailure.init) == .transcriptChanged
+    }
+
     private func fail(_ id: WorkJobID, _ failure: WorkFailure, isWritten: Bool = true) {
         guard var entry = entries[id], entry.failure == nil else { return }
         let job = shown(entry, state: .failed(failure))
@@ -719,9 +729,7 @@ public actor WorkQueue: WorkDesk {
         if isWritten, !locked.contains(id) { try? store.write(entry) }
         // Also when it could not be written: this launch does not run it again.
         entries[id] = entry
-        // They are of a text that is not there any more, so a new try begins anew. After every other
-        // failure it can go on with them.
-        if entry.kind == .summary, SummaryFailure(failure) == .transcriptChanged {
+        if Self.isOfAnOlderText(entry) {
             try? store.removePieces(of: id)
             fractions[id] = nil
         }

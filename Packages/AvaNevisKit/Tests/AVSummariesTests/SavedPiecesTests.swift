@@ -244,12 +244,20 @@ import Testing
         await eventually("The third piece of the second text does not run") { await start.model.pieces.count == 6 }
         #expect(start.order.files.count == 2)
         #expect(await start.order.queue.snapshot().jobs.first?.savedFraction != nil)
+        let old = try #require(start.order.files.first { $0.hasSuffix(".pieces.json") })
+        let oldPieces = try Data(contentsOf: folder("changed").appending(path: old))
         await start.library.set(source: speech(500, hash: "sha256:3"))
         await start.model.hold(false)
         await eventually("It does not fail") { await start.service.jobState(for: id) == .failed(.transcriptChanged) }
         #expect(start.order.files.count == 1)
         let job = try #require(await start.order.queue.snapshot().jobs.first)
         #expect(job.savedFraction == nil)
+
+        // The app ended after the failure was written and before the pieces were gone.
+        try oldPieces.write(to: folder("changed").appending(path: old))
+        let next = await Start(folder("changed"))
+        #expect(await next.order.queue.snapshot().jobs.first?.savedFraction == nil)
+        #expect(next.order.files.count == 1)
 
         try await start.order.queue.retry(job.id)
         // Right after it the service still knows the failure.
