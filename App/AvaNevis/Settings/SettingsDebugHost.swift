@@ -63,6 +63,7 @@ struct SettingsDebugHost: View {
             .environment(script.services)
             .environment(script.dependencies)
             .environment(attention)
+            .environment(\.summaryProbe, SummaryProbe(fit: .fits, apple: { .ready }))
             .tint(AvaTheme.accent)
     }
 

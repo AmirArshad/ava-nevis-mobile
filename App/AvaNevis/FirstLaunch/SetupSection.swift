@@ -50,6 +50,13 @@ enum SetupValue {
         }
     }
 
+    /// The chosen model in Settings. Apple's is not named as if it worked where it does not: the
+    /// steps of the setup say the same.
+    static func summaryModel(_ writer: SummaryWriter, apple: SummaryAvailability?) -> String {
+        guard writer.downloadedModel == nil, let apple, apple != .ready else { return SummaryModels.name(writer) }
+        return summaries(writer, wanted: nil, apple: apple, state: nil)
+    }
+
     /// - Parameter hasRecordings: who has recorded needs no try-out, and the row in Settings counts it so.
     static func tryOut(_ state: TextState?, hasRecordings: Bool = false, device: String) -> String {
         state?.line(device: device) ?? (hasRecordings ? String(localized: "Done") : String(localized: "Not tried yet"))
@@ -118,7 +125,7 @@ struct SetupSection: View {
     let assets: AssetStates
     /// Those Settings follows anyway.
     let models: [ModelSetupModel]
-    @State private var facts = SetupFacts()
+    let facts: SetupFacts
     @Environment(AppPreferences.self) private var preferences
     @Environment(\.summaryProbe) private var probe
 

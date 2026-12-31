@@ -222,6 +222,17 @@ import Testing
     }
 }
 
+@Suite @MainActor struct SummaryModelValueTests {
+    @Test func settingsNamesApplesModelOnlyWhereItWorks() {
+        #expect(SetupValue.summaryModel(.apple, apple: .ready) == "Apple Intelligence")
+        #expect(SetupValue.summaryModel(.apple, apple: nil) == "Apple Intelligence", "before the system has answered")
+        for problem in [SummaryAvailability.deviceNotEligible, .turnedOff, .unsupportedLanguage("fa"), .notReady] {
+            let steps = SetupValue.summaries(.apple, wanted: nil, apple: problem, state: nil)
+            #expect(SetupValue.summaryModel(.apple, apple: problem) == steps && steps != "Apple Intelligence")
+        }
+    }
+}
+
 @Suite @MainActor struct SetupProgressTests {
     private func progress(
         language: String? = "en", speech: SetupSpeech.Content = .ready(isApple: false), speakers: ModelID? = ModelCatalogue.speakers,

@@ -108,6 +108,7 @@ private struct SettingsForm: View {
     @State var backup: BackupChoiceModel
     @State var exports: ExportsModel
     @State private var assets = AssetStates()
+    @State private var setupFacts = SetupFacts()
     @State private var measured = StorageUsageModel()
     private var usage: StorageUsage? { measured.usage }
     @State private var exportsProblem = false
@@ -123,7 +124,7 @@ private struct SettingsForm: View {
     var body: some View {
         Form {
             Group {
-                SetupSection(assets: assets, models: shown)
+                SetupSection(assets: assets, models: shown, facts: setupFacts)
                 transcription
                 models
                 if dependencies.canWorkInBackground { backgroundWork }
@@ -246,7 +247,7 @@ private struct SettingsForm: View {
             chosenRow(String(localized: "Summary model"), chosen, name: SummaryModels.name(writer), isChosen: true)
         } else {
             ModelRow(name: String(localized: "Summary model")) {
-                Text(verbatim: SummaryModels.name(writer)).foregroundStyle(AvaTheme.secondary)
+                Text(verbatim: SetupValue.summaryModel(writer, apple: setupFacts.apple)).foregroundStyle(AvaTheme.secondary)
             }
         }
     }
