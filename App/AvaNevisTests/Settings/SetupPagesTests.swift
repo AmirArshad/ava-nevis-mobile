@@ -190,6 +190,7 @@ import Testing
 
     @Test func theTryOutSaysWhereItsTextStands() {
         #expect(SetupValue.tryOut(nil, device: "iPhone") == "Not tried yet")
+        #expect(SetupValue.tryOut(nil, hasRecordings: true, device: "iPhone") == "Done", "as the row in Settings counts it")
         #expect(SetupValue.tryOut(.ready, device: "iPhone") == "Transcript ready")
         var recording = Recording(id: RecordingID("r1"), title: "Try-out", date: .now, duration: 4)
         recording.transcription = .pending

@@ -50,8 +50,9 @@ enum SetupValue {
         }
     }
 
-    static func tryOut(_ state: TextState?, device: String) -> String {
-        state?.line(device: device) ?? String(localized: "Not tried yet")
+    /// - Parameter hasRecordings: who has recorded needs no try-out, and the row in Settings counts it so.
+    static func tryOut(_ state: TextState?, hasRecordings: Bool = false, device: String) -> String {
+        state?.line(device: device) ?? (hasRecordings ? String(localized: "Done") : String(localized: "Not tried yet"))
     }
 }
 
@@ -165,7 +166,7 @@ struct SetupOverview: View {
                     if let id = preferences.tryOutRecording {
                         TryOutValue(result: RecordingDetailModel(id: id, library: services.library, transcription: services.transcription)).id(id)
                     } else {
-                        value(SetupValue.tryOut(nil, device: SettingsDependencies.deviceName))
+                        value(SetupValue.tryOut(nil, hasRecordings: facts.hasRecordings == true, device: SettingsDependencies.deviceName))
                     }
                 }
                 row(.summaries, String(localized: "Summaries")) { value(summaries) }
