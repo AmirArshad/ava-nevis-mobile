@@ -64,6 +64,37 @@ final class BackgroundTrial {
         }
     }
 
+    /// How long the first load takes, and which way of downloading is faster. The phone stays open.
+    func startSpeed() {
+        guard work == nil else { return }
+        UIApplication.shared.isIdleTimerDisabled = true
+        work = Task {
+            summary = []
+            log.begin()
+            log.add("speed", ["model": live.trialDevice, "system": ProcessInfo.processInfo.operatingSystemVersionString])
+            @Sendable func number(_ value: Double) -> String { value.formatted(.number.precision(.fractionLength(2))) }
+            stage = .preparing("Loading the English model")
+            do {
+                try await TranscriptionTrial.loads(models: live.models, encoder: live.trialEncoder) { name, seconds in await self.note(name, number(seconds) + " s") }
+            } catch { note("Load", "\(error)") }
+            stage = .preparing("Downloading \(DownloadTrial.megabytes) MB over Wi-Fi, in four rounds")
+            do {
+                try await DownloadTrial.rounds { round in
+                    await self.note("Download, \(round.name)", round.error ?? "\(number(round.seconds)) s, \(number(round.megabytesPerSecond)) MB/s, first bytes after \(number(round.firstBytes)) s")
+                }
+            } catch { note("Download", "\(error)") }
+            log.add("finished")
+            log.end()
+            stage = .finished("Take a picture of this page.")
+            UIApplication.shared.isIdleTimerDisabled = false
+        }
+    }
+
+    private func note(_ name: String, _ text: String) {
+        summary.append("\(name): \(text)")
+        log.add(name, ["result": text])
+    }
+
     private func run() async {
         summary = []
         let resources = BGTaskScheduler.supportedResources
@@ -368,6 +399,7 @@ struct BackgroundTrialGate<Content: View>: View {
                 trial = BackgroundTrial(live: live)
                 #if targetEnvironment(simulator)
                 if ProcessInfo.processInfo.arguments.contains("-TrialStart") { trial?.start() }
+                if ProcessInfo.processInfo.arguments.contains("-TrialSpeed") { trial?.startSpeed() }
                 #endif
             }
         }
@@ -382,6 +414,8 @@ struct BackgroundTrialGate<Content: View>: View {
             Text(verbatim: "Tap Start and keep this page open until it says “Lock now”.")
             Button { trial.start() } label: { Text(verbatim: "Start").frame(maxWidth: .infinity) }
                 .buttonStyle(.borderedProminent).controlSize(.large)
+            Button { trial.startSpeed() } label: { Text(verbatim: "Speed: loads and \(DownloadTrial.megabytes) MB of downloads").frame(maxWidth: .infinity) }
+                .buttonStyle(.bordered).controlSize(.large)
             Button { isOver = true } label: { Text(verbatim: "Open AvaNevis instead") }.padding(.top, 24)
         case .preparing(let what):
             ProgressView()
