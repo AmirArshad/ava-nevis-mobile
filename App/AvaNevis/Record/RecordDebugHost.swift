@@ -107,10 +107,13 @@ struct RecordDebugStage {
     /// For the consent sheet.
     let dependencies = SettingsScript().dependencies
 
+    /// As an iPhone names its own, so that the pages look as they do there.
+    nonisolated static let input = AudioInputDescriptor(name: "iPhone Microphone")
+
     static let system = RecordEnvironment(
         microphonePermission: { .granted },
         requestMicrophone: { true },
-        expectedInput: { SyntheticAudioSource.defaultInput },
+        expectedInput: { input },
         storage: { await RecordEnvironment.estimateStorage($0) },
         canAskForNotifications: { false },
         requestNotifications: { false }
@@ -135,7 +138,7 @@ struct RecordDebugStage {
             directories: directories,
             encoders: state == .notsaved ? NoEncoder() : OpusFileEncoderFactory(),
             library: library,
-            makeSource: { SyntheticAudioSource(script: script) },
+            makeSource: { SyntheticAudioSource(script: script, input: Self.input) },
             storage: state == .storage ? NearlyFullStorage() : VolumeFreeStorage(),
             configuration: configuration
         )
