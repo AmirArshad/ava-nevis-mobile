@@ -50,7 +50,7 @@ final class FileBytes {
 /// |---|---|
 /// | MP4, MOV | the system, with an error |
 /// | AIFF, AU | the system, with an error or by the length it reads |
-/// | CAF | the sizes of its chunks. The system must not get such a file: see `isCAFCutShort` |
+/// | CAF | the sizes of its chunks and packets. The system must not get such a file: see `isCAFCutShort` |
 /// | WAV | the size its header gives the audio |
 /// | MP3 with a Xing, Info or VBRI header | the size or the number of frames in it |
 /// | FLAC | the number of samples in its header |
@@ -166,22 +166,71 @@ extension RecognizedFile {
 
     // MARK: CAF
 
-    /// A chunk goes on after the end of the file (Apple's Core Audio Format Specification: a
-    /// name of 4 bytes and a size of 8, after a file header of 8).
+    /// A chunk goes on after the end of the file, or a packet after the end of the audio (Apple's
+    /// Core Audio Format Specification: a name of 4 bytes and a size of 8, after a file header of 8).
     ///
-    /// The system's reader ends a compressed one that lost its last seconds without an error,
-    /// and now and then it never returned from the same file (macOS 26).
+    /// The system's reader ends a compressed file that lost its last seconds without an error, or
+    /// never returns from it (macOS 26).
     private static func isCAFCutShort(_ file: FileBytes) throws -> Bool {
         var offset: Int64 = 8
-        // Far more chunks than any program writes.
-        for _ in 0..<1_000 where offset < file.size {
+        var description: [UInt8] = []
+        var table: Range<Int64>?
+        var audio: Int64?
+        var chunks = 0
+        while offset < file.size {
+            chunks += 1
+            // Far more than any program writes. What comes after them would go unchecked.
+            guard chunks <= 100_000 else { return true }
             let header = try file.read(12, at: offset)
             guard header.count == 12 else { return true }
-            let size = Int64(bitPattern: bigEndian(header[4..<12]))
+            let name = String(decoding: header[0..<4], as: UTF8.self)
+            var size = Int64(bitPattern: bigEndian(header[4..<12]))
+            let body = offset + 12
             // Up to the end of the file, whatever that is: allowed for the audio alone.
-            if size == -1, header[0..<4].elementsEqual(Array("data".utf8)) { return false }
-            guard size >= 0, size <= file.size - offset - 12 else { return true }
-            offset += 12 + size
+            if size == -1, name == "data" { size = file.size - body }
+            guard size >= 0, size <= file.size - body else { return true }
+            switch name {
+            case "desc" where description.isEmpty: description = try file.read(Int(min(size, 32)), at: body)
+            case "pakt" where table == nil: table = body..<body + size
+            // A count of edits comes before the audio.
+            case "data" where audio == nil: audio = size - 4
+            default: break
+            }
+            offset = body + size
+        }
+        guard description.count == 32, let table, let audio, bigEndian(description[16..<20]) == 0 else { return false }
+        return try isPacketCutShort(file, table, hasFrames: bigEndian(description[20..<24]) == 0, audio: audio)
+    }
+
+    /// One packet begins in the audio and ends after it: the system's reader waits for the rest
+    /// for ever. It leaves out packets that begin after the audio, and bytes that no packet
+    /// uses, so neither counts here.
+    ///
+    /// - Parameter hasFrames: each size in the table is followed by a number of frames.
+    private static func isPacketCutShort(_ file: FileBytes, _ table: Range<Int64>, hasFrames: Bool, audio: Int64) throws -> Bool {
+        var left = Int64(bitPattern: bigEndian(try file.read(8, at: table.lowerBound)))
+        var end: Int64 = 0
+        var number: Int64 = 0
+        var isSize = true
+        var offset = table.lowerBound + 24
+        while offset < table.upperBound {
+            let bytes = try file.read(Int(min(65_536, table.upperBound - offset)), at: offset)
+            guard !bytes.isEmpty else { return false }
+            offset += Int64(bytes.count)
+            for byte in bytes {
+                guard left > 0, end < audio else { return false }
+                // Seven bits in each byte, and the highest bit in all but the last. No more than
+                // the size of any file, so that it cannot overflow.
+                number = min(number, .max >> 9) << 7 | Int64(byte & 0x7F)
+                guard byte < 0x80 else { continue }
+                if isSize {
+                    guard number <= audio - end else { return true }
+                    end += number
+                }
+                if hasFrames { isSize.toggle() }
+                if isSize { left -= 1 }
+                number = 0
+            }
         }
         return false
     }

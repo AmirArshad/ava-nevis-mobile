@@ -152,6 +152,62 @@ private final class Listener: @unchecked Sendable {
         for size in [-2, .min, .max] as [Int64] { #expect(try isCutShort("data", size) == true) }
     }
 
+    /// One wrong byte in the table of packets, and the last one ends after the audio. The
+    /// system's reader never returned from such a file.
+    @Test(arguments: [kAudioFormatMPEG4AAC, kAudioFormatAppleLossless, kAudioFormatOpus])
+    func aCAFWithAPacketThatEndsAfterItsAudioIsNeverRead(as type: AudioFormatID) async throws {
+        let file = app.picked("a.caf")
+        try Made.write([Made.tone(seconds: 1)], as: type, to: file)
+        #expect(try RecognizedFile(FileBytes(file))?.isCutShort == false)
+        var data = try Data(contentsOf: file)
+        let name = try #require(data.range(of: Data("pakt".utf8)))
+        let size = data[name.upperBound..<name.upperBound + 8].reduce(0) { $0 << 8 | Int($1) }
+        let last = name.upperBound + 8 + size - 1
+        try #require(data[last] < 0x7F)
+        data[last] += 1
+        let damaged = try app.pick(data, as: "damaged.caf")
+        await #expect(throws: ImportError.damaged) { try await app.importer().inspect(damaged) }
+    }
+
+    /// What the system reads although the table and the audio differ is not refused.
+    @Test func onlyAPacketAcrossTheEndOfTheAudioIsCutShort() throws {
+        func isCutShort(
+            _ entries: [UInt8], count: Int64, frames: UInt32 = 1_024, bytes: UInt32 = 0, audio: Int = 300, size: Int64? = nil, tableIsLast: Bool = false,
+            others: Int = 0
+        ) throws -> Bool? {
+            func chunk(_ name: String, _ body: Data, size: Int64? = nil) -> Data { Data(name.utf8) + (size ?? Int64(body.count)).big + body }
+            let description = Data(count: 16) + bytes.big + frames.big + Data(count: 8)
+            let others = (0..<others).reduce(into: Data()) { data, _ in data += chunk("uuid", Data(count: 16)) }
+            let table = chunk("pakt", count.big + Data(count: 16) + Data(entries)), sound = chunk("data", Data(count: 4 + audio), size: size)
+            let file = Data("caff".utf8) + UInt16(1).big + UInt16(0).big + chunk("desc", description) + (tableIsLast ? sound + table : table + others + sound)
+            return try RecognizedFile(FileBytes(app.pick(file, as: "a.caf")))?.isCutShort
+        }
+        // 200 is 0x81 0x48.
+        #expect(try isCutShort([100, 0x81, 0x48], count: 2) == false)
+        #expect(try isCutShort([101, 0x81, 0x48], count: 2) == true)
+        #expect(try isCutShort([101, 0x81, 0x48], count: 2, size: -1) == true)
+        #expect(try isCutShort([101, 0x81, 0x48], count: 2, tableIsLast: true) == true)
+        #expect(try isCutShort([100, 0x81, 0x48], count: 2, size: -1) == false)
+        // More audio than packets, an entry that no packet has, one that is not counted, spare room.
+        #expect(try isCutShort([100, 100], count: 2) == false)
+        #expect(try isCutShort([100, 0x81, 0x48, 5], count: 3) == false)
+        #expect(try isCutShort([100, 100, 0x7F], count: 2) == false)
+        #expect(try isCutShort([100, 0x81, 0x48] + [UInt8](repeating: 0, count: 70_000), count: 2) == false)
+        #expect(try isCutShort([], count: 0) == false)
+        // A size whose two bytes are read in two parts of a long table.
+        let long = [UInt8](repeating: 1, count: 65_535) + [0x81, 0x48]
+        #expect(try isCutShort(long, count: 65_536, audio: 65_735) == false)
+        #expect(try isCutShort(long, count: 65_536, audio: 65_734) == true)
+        // The audio is found behind thousands of other chunks.
+        #expect(try isCutShort([101, 0x81, 0x48], count: 2, others: 5_000) == true)
+        #expect(try isCutShort([100, 0x81, 0x48], count: 2, others: 5_000) == false)
+        // Frames after each size, frames alone, and a size that no number holds.
+        #expect(try isCutShort([100, 0xFF, 0x7F, 0x81, 0x48, 0x7F], count: 2, frames: 0) == false)
+        #expect(try isCutShort([101, 1, 0x81, 0x48, 1], count: 2, frames: 0) == true)
+        #expect(try isCutShort([0xFF, 0x7F], count: 1, frames: 0, bytes: 100) == false)
+        #expect(try isCutShort([UInt8](repeating: 0xFF, count: 30) + [0x7F], count: 1) == true)
+    }
+
     @Test(arguments: ["xing.mp3", "vorbis.ogg", "video.mp4"]) func aCommittedFileCutShortIsNeverSaved(_ fixture: String) async throws {
         let data = try Data(contentsOf: app.pick(fixture: fixture))
         #expect(await app.failure(try app.pick(data.prefix(data.count * 3 / 5), as: "cut")) == .damaged)
