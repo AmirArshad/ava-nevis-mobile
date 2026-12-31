@@ -433,27 +433,32 @@ private struct RecordingHeader: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: AvaTheme.small) {
-            HStack(spacing: 0) {
+            // Beside the largest text the buttons leave no room for a word of the name.
+            let layout = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+            layout {
                 name
                     .frame(minHeight: AvaTheme.target)
-                if let run = recording.engineRun {
-                    Button { actions.sheet = .engine(run, speakers, language: transcriptLanguage) } label: {
-                        Image(systemName: "info.circle")
+                HStack(spacing: 0) {
+                    if let run = recording.engineRun {
+                        Button { actions.sheet = .engine(run, speakers, language: transcriptLanguage) } label: {
+                            Image(systemName: "info.circle")
+                                .frame(minWidth: AvaTheme.target, minHeight: AvaTheme.target)
+                                .contentShape(.rect)
+                        }
+                        .accessibilityLabel("Transcript details")
+                        .accessibilityHint("Shows what made this transcript")
+                    }
+                    Button {
+                        withAnimation(reduceMotion ? nil : .snappy) { choice = !expanded }
+                    } label: {
+                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                            .font(.subheadline.weight(.semibold))
                             .frame(minWidth: AvaTheme.target, minHeight: AvaTheme.target)
                             .contentShape(.rect)
                     }
-                    .accessibilityLabel("Transcript details")
-                    .accessibilityHint("Shows what made this transcript")
+                    .accessibilityLabel(expanded ? Text("Hide recording details") : Text("Show recording details"))
                 }
-                Button {
-                    withAnimation(reduceMotion ? nil : .snappy) { choice = !expanded }
-                } label: {
-                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                        .font(.subheadline.weight(.semibold))
-                        .frame(minWidth: AvaTheme.target, minHeight: AvaTheme.target)
-                        .contentShape(.rect)
-                }
-                .accessibilityLabel(expanded ? Text("Hide recording details") : Text("Show recording details"))
             }
             .buttonStyle(.plain)
             .foregroundStyle(AvaTheme.accent)
