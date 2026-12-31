@@ -145,6 +145,15 @@ enum AfterStopPlan: Equatable, Sendable {
     case unsupportedLanguage(String)
     case unsupportedDevice(reason: String)
 
+    /// The offer above it, or nothing being missing, says as much. Then the line makes room for
+    /// one that is there only before the first recording.
+    var canMakeRoom: Bool {
+        switch self {
+        case .transcribe, .needsDownload, .noLanguage, .checkingLanguage: true
+        case .audioOnly, .unsupportedLanguage, .unsupportedDevice: false
+        }
+    }
+
     func text(device: String) -> String {
         switch self {
         case .audioOnly:
@@ -154,7 +163,7 @@ enum AfterStopPlan: Equatable, Sendable {
         case .transcribe:
             String(localized: "Transcribes on this \(device).")
         case .needsDownload:
-            String(localized: "Saves now. Transcription waits for a download.")
+            String(localized: "Saves now. Text needs a download.")
         case .checkingLanguage:
             String(localized: "Saves now. Checking your language.")
         case .unsupportedLanguage(let language):

@@ -329,11 +329,13 @@ private struct RecordContent: View {
     @ViewBuilder private var idleChoices: some View {
         // Below the facts, where it moves nothing above it when it goes.
         if model.showsBackupNote { BackupNote().frame(maxWidth: textWidth) }
-        Text(model.plan.text(device: model.device))
-            .font(.footnote)
-            .foregroundStyle(AvaTheme.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: textWidth)
+        if !model.showsBackupNote || !model.plan.canMakeRoom {
+            Text(model.plan.text(device: model.device))
+                .font(.footnote)
+                .foregroundStyle(AvaTheme.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: textWidth)
+        }
         if case .language(let code)? = model.languagePick, preferences.table.isWeak(code), !preferences.recordAudioOnly {
             Text(verbatim: LanguageNames.weak)
                 .font(.footnote)

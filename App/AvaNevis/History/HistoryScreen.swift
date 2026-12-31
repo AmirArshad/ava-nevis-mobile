@@ -219,7 +219,7 @@ private struct HistoryListContent: View {
         .frame(maxWidth: .infinity)
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
-        .listRowInsets(EdgeInsets())
+        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: AvaTheme.groupGap, trailing: 0))
     }
 
     /// The list too: it cannot know by itself that the library can be read again.

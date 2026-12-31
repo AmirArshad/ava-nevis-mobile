@@ -13,6 +13,11 @@ struct TextOffer: Equatable {
     }
 }
 
+extension TextState {
+    /// Before the words of a button that leads to a download or to the choice of a language.
+    var offerSymbol: String { self == .chooseLanguage ? "globe" : "arrow.down.circle" }
+}
+
 /// The offer's button, in room that is kept without it, so that nothing moves. What it opens
 /// comes back to the page as it was. Nothing here holds up a recording or an import.
 struct TextOfferSlot: View {
@@ -45,7 +50,7 @@ struct TextOfferSlot: View {
     var body: some View {
         VStack(spacing: 0) {
             if let offer {
-                Button(offer.state.line(device: RecordWording.device), systemImage: "arrow.down.circle") { open(offer.state) }
+                Button(offer.state.line(device: RecordWording.device), systemImage: offer.state.offerSymbol) { open(offer.state) }
                     .contentButton(.quiet)
                     .font(.subheadline)
             }

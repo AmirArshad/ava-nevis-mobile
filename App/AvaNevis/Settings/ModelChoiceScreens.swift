@@ -102,7 +102,7 @@ struct ChoiceRow<Page: View>: View {
         NavigationLink {
             page()
         } label: {
-            ModelRow(name: name, detail: detail, isTall: model.state?.needsWidth == true) {
+            ModelRow(name: name, detail: detail, isTall: true) {
                 ChoiceStatusLine(status: status)
             }
         }
