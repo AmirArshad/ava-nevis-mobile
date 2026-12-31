@@ -46,7 +46,7 @@ struct ImportDebugHost: View {
         } else {
             TabView(selection: $tab) {
                 Tab("Record", systemImage: "mic", value: 0) { Text(verbatim: "Debug host") }
-                Tab("Import", systemImage: "tray.and.arrow.down", value: 1) { ImportScreen(openSettings: { tab = 3 }) }
+                Tab("Import", systemImage: "tray.and.arrow.down", value: 1) { ImportScreen() }
                     .badge(stage.waitingBadgeCount)
                 Tab("Library", systemImage: AppTab.librarySymbol, value: 2) { Text(verbatim: "Debug host") }
                 Tab("Settings", systemImage: "gearshape", value: 3) { SettingsScreen() }

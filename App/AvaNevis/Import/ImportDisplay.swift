@@ -46,7 +46,6 @@ struct ImportDisplay: Equatable {
         var text: String
         var tone: StatusLine.Tone
         var symbol: String?
-        var leadsToSettings = false
     }
 
     struct Start: Equatable {

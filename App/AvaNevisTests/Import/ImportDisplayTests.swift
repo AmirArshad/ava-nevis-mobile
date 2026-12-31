@@ -28,21 +28,19 @@ import UniformTypeIdentifiers
     }
 
     @Test func whatStandsBelowTheLanguageSaysWhatBecomesOfTheFile() {
-        #expect(display(.confirming, .needsDownload).languageNote?.text == "Transcription waits for a download.")
-        // A way to Settings would leave the chosen file. The download is offered on the recording's page.
-        #expect(display(.confirming, .needsDownload).languageNote?.leadsToSettings == false)
+        // What can be set up has its own button, and needs no sentence beside it.
+        #expect(display(.confirming, .needsDownload).languageNote == nil)
+        #expect(display(.confirming, .noLanguage).languageNote == nil)
         #expect(display(.confirming, .needsDownload).start?.isEnabled == true)
-        #expect(display(.confirming, .noLanguage).languageNote != nil)
         #expect(display(.confirming, .unsupportedDevice(reason: "Too old.")).languageNote?.text == "Too old. There will be no transcript.")
         #expect(display(.confirming, .unsupportedLanguage("zu")).languageNote?.text
             == "This iPhone can’t transcribe \(LanguageNames.name("zu")).")
         #expect(display(.confirming).languageNote == nil)
-        // Nothing about a download that will not be used.
-        #expect(display(.confirming, .needsDownload, audioOnly: true).languageNote == nil)
+        #expect(display(.confirming, .unsupportedLanguage("zu"), audioOnly: true).languageNote == nil)
     }
 
     @Test func aRecordingComesBeforeTheAdviceAboutSetup() {
-        #expect(display(.idle, .noLanguage).idleNote?.leadsToSettings == true)
+        #expect(display(.idle, .noLanguage).idleNote == nil)
         #expect(display(.idle, .noLanguage).canChoose)
         #expect(display(.idle).idleNote == nil)
         let recording = display(.idle, .noLanguage) { $0.recorderIsBusy = true }
