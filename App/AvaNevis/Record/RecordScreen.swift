@@ -182,11 +182,7 @@ private struct RecordContent: View {
             showRecovery: { isShowingRecovery = true },
             setUp: {
                 guard let id else { return }
-                setup = .after(
-                    tapping: savedText, of: id, asset: textSetup?.asset(for: savedRequest),
-                    // Parakeet is asked without one, and the notice has named it.
-                    language: preferences.namedLanguage(of: savedRequest)
-                )
+                setup = textSetup?.setup(tapping: savedText, of: id, request: savedRequest)
             }
         )
     }

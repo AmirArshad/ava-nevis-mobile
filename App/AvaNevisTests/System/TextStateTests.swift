@@ -50,6 +50,25 @@ import Testing
         #expect(SavedSetup.after(tapping: .transcribing(nil), of: id, asset: .parakeet, language: "en") == nil)
     }
 
+    /// Parakeet is asked without a language. "Recording saved" and "Import saved" ask here.
+    @Test @MainActor func theConsentNamesTheLanguageAlsoForARequestWithoutOne() {
+        let id = RecordingID("r")
+        let setUp = TextState.setUp(language: "en-GB", bytes: 1, isUpdate: false)
+        let bench = RecordBench()
+        var languages = LanguageSettings()
+        languages.add("en-GB")
+        bench.preferences.languages = languages
+        let texts = TextSetup(services: bench.services, preferences: bench.preferences, speech: nil)
+        let request = bench.preferences.request(for: nil)
+        #expect(request?.engine == .parakeetV3 && request?.language == nil)
+        #expect(texts.setup(tapping: setUp, of: id, request: request) == .download(id, asset: .parakeet, language: "en-GB"))
+        // A language of its own is named, not the usual one.
+        let own = TranscriptionRequest(engine: .parakeetV3, language: "de")
+        #expect(texts.setup(tapping: setUp, of: id, request: own) == .download(id, asset: .parakeet, language: "de"))
+        #expect(texts.setup(tapping: .chooseLanguage, of: id, request: nil) == .language(id))
+        #expect(texts.setup(tapping: .ready, of: id, request: request) == nil)
+    }
+
     @Test func transcriptionIsOfferedOnlyWhereThePersonCanDoSomething() {
         let setUp = TextState.setUp(language: "en", bytes: 1, isUpdate: false)
         for state in [setUp, .chooseLanguage, .downloadFailed, .checkingDownload, .downloading(language: "en", fraction: 0.3)] {

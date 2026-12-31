@@ -29,7 +29,7 @@ struct LanguageStep: View {
                 VStack(alignment: .leading, spacing: AvaTheme.gap) {
                     Text("AvaNevis records speech and turns it into text.").foregroundStyle(AvaTheme.ink)
                     Text("Recordings and text stay on this \(device). Device backups can include them.")
-                    Text("It records the microphone, not calls or other apps.")
+                    Text("It records from the microphone, not calls or other apps.")
                 }
                 .foregroundStyle(AvaTheme.secondary)
             }

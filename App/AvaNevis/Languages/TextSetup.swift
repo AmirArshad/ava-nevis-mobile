@@ -66,6 +66,12 @@ final class TextSetup {
         request.map(preferences.withEngine)?.asset
     }
 
+    /// What a tap on a saved notice opens, while it says `text`. `nil`: nothing is to be set up.
+    /// The consent names the language the notice has named: Parakeet is asked without one.
+    func setup(tapping text: TextState?, of id: RecordingID, request: TranscriptionRequest?) -> SavedSetup? {
+        .after(tapping: text, of: id, asset: asset(for: request), language: preferences.namedLanguage(of: request))
+    }
+
     /// What stands in the way of a transcript with this request. `nil`: nothing.
     func before(_ request: TranscriptionRequest?) -> TextState? {
         guard let request = request.map(preferences.withEngine) else { return .chooseLanguage }

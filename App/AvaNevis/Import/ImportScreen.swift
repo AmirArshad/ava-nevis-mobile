@@ -264,9 +264,7 @@ private struct ImportContent: View {
         // As wide as the two buttons below it, the row and the card alike.
         return NoticeView(content: content, recordingID: id, dismiss: { model.dismissResult() }, setUp: {
             guard let id else { return }
-            setup = .after(
-                tapping: savedText, of: id, asset: textSetup?.asset(for: savedRequest), language: preferences.namedLanguage(of: savedRequest)
-            )
+            setup = textSetup?.setup(tapping: savedText, of: id, request: savedRequest)
         })
             .frame(maxWidth: content.place == .card && !isLarge ? Self.buttonWidth : nil)
             .frame(maxWidth: .infinity)
