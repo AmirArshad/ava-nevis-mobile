@@ -373,7 +373,7 @@ private struct TryOutResultContent: View {
             isConsentDue = false
             openConsent()
         // Not said yet.
-        case .chooseLanguage, .checkingLanguage, .notStarted, .unsupported: break
+        case .audioOnly, .chooseLanguage, .checkingLanguage, .notStarted, .unsupported: break
         default: isConsentDue = false
         }
     }

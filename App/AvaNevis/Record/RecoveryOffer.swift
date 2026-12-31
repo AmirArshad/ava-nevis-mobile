@@ -152,8 +152,11 @@ private struct RecoveryOffer: ViewModifier {
                 hasLooked = true
                 let model = RecoveryModel(attention: attention)
                 await model.load()
+                // A recording began meanwhile: nothing covers it, and the offer comes after it.
+                guard !Task.isCancelled else { return hasLooked = false }
                 if !model.items.isEmpty { offered = model }
             }
+            .onChange(of: isAllowed) { if !isAllowed { offered = nil } }
             .sheet(item: $offered) { RecoverySheet(model: $0) }
     }
 }
