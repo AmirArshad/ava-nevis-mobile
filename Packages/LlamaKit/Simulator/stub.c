@@ -31,6 +31,7 @@ struct llama_context * llama_init_from_model(struct llama_model * model, struct 
 void llama_memory_clear(llama_memory_t mem, bool data) { abort(); }
 void llama_model_free(struct llama_model * model) { abort(); }
 const struct llama_vocab * llama_model_get_vocab(const struct llama_model * model) { abort(); }
+int32_t llama_model_n_swa(const struct llama_model * model) { abort(); }
 int32_t llama_process(struct llama_context * ctx, enum llama_process_type type, struct llama_batch_ext * batch) { abort(); }
 void llama_sampler_accept(struct llama_sampler * smpl, llama_token token) { abort(); }
 void llama_sampler_apply (struct llama_sampler * smpl, llama_token_data_array * cur_p) { abort(); }
@@ -42,6 +43,9 @@ struct llama_sampler * llama_sampler_init_grammar(const struct llama_vocab * voc
 struct llama_sampler * llama_sampler_init_temp(float t) { abort(); }
 struct llama_sampler * llama_sampler_init_top_k(int32_t k) { abort(); }
 struct llama_sampler * llama_sampler_init_top_p(float p, size_t min_keep) { abort(); }
+size_t llama_state_seq_get_data(struct llama_context * ctx, uint8_t * dst, size_t size, llama_seq_id seq_id) { abort(); }
+size_t llama_state_seq_get_size(struct llama_context * ctx, llama_seq_id seq_id) { abort(); }
+size_t llama_state_seq_set_data(struct llama_context * ctx, const uint8_t * src, size_t size, llama_seq_id dest_seq_id) { abort(); }
 void llama_synchronize(struct llama_context * ctx) { abort(); }
 int32_t llama_token_to_piece(const struct llama_vocab * vocab, llama_token token, char * buf, int32_t length, int32_t lstrip, bool special) { abort(); }
 int32_t llama_tokenize(const struct llama_vocab * vocab, const char * text, int32_t text_len, llama_token * tokens, int32_t n_tokens_max, bool add_special, bool parse_special) { abort(); }

@@ -60,6 +60,9 @@ public actor Llama {
 
     public var isLoaded: Bool { loaded != nil }
 
+    /// How many tokens the model has read since it was loaded, without those that it wrote itself.
+    public var tokensRead: Int { loaded?.tokensRead ?? 0 }
+
     public func load(_ file: URL, contextTokens: Int) throws {
         try Task.checkCancellation()
         loaded = nil
@@ -80,15 +83,23 @@ public actor Llama {
         }
     }
 
-    /// `grammar` is in llama.cpp's own form (GBNF) and begins at `root`.
-    public func answer(to parts: [LlamaPart], grammar: String, sampling: LlamaSampling, limit: Int) throws -> LlamaAnswer {
+    /// - Parameters:
+    ///   - instructions: What comes before `parts`. The next call with the same ones does not read them
+    ///     again, and its answer is the same as if it had. They are kept until others come or the model
+    ///     is unloaded, so nothing of a recording belongs here.
+    ///   - grammar: In llama.cpp's own form (GBNF). It begins at `root`.
+    public func answer(
+        after instructions: [LlamaPart] = [], to parts: [LlamaPart], grammar: String, sampling: LlamaSampling, limit: Int
+    ) throws -> LlamaAnswer {
         try Task.checkCancellation()
         guard let loaded else { throw LlamaError.notLoaded }
-        let prompt = try parts.flatMap { part in
-            try Task.checkCancellation()
-            return loaded.tokens([part])
+        func tokens(_ parts: [LlamaPart]) throws -> [llama_token] {
+            try parts.flatMap { part in
+                try Task.checkCancellation()
+                return loaded.tokens([part])
+            }
         }
-        return try loaded.answer(to: prompt, grammar: grammar, sampling: sampling, limit: limit)
+        return try loaded.answer(after: tokens(instructions), to: tokens(parts), grammar: grammar, sampling: sampling, limit: limit)
     }
 }
 
@@ -125,6 +136,14 @@ private final class Loaded {
     /// device: a phone reads some hundred tokens a second, a Mac thousands.
     private var batchTokens = 32
     private static let longestBatch = Duration.milliseconds(400)
+    /// The memory as it was right after the last instructions. Not all models can go back to that by
+    /// themselves: some keep a running state, and some have forgotten the beginning of a longer text.
+    private var kept: (beginning: ArraySlice<llama_token>, memory: [UInt8])?
+    /// How many tokens of the instructions. Of a model that looks back through a window, the library
+    /// gives only what the window still shows. After longer ones the copy would lack the beginning, the
+    /// text would stand elsewhere in the memory, and the numbers would come out a little different.
+    private let mostKept: Int
+    private(set) var tokensRead = 0
 
     init(_ file: URL, contextTokens: Int) throws {
         Reports.listen()
@@ -164,6 +183,8 @@ private final class Loaded {
         self.vocabulary = vocabulary
         self.batch = batch
         self.contextTokens = contextTokens
+        let window = Int(llama_model_n_swa(model))
+        mostKept = window > 0 ? window : contextTokens
     }
 
     deinit {
@@ -223,11 +244,61 @@ private final class Loaded {
         guard Reports.errors.total == errorsBefore else { throw LlamaError.stopped }
     }
 
+    /// Each token has the place that its index says.
+    private func read(_ tokens: ArraySlice<llama_token>, needsChoice: Bool) throws {
+        var position = tokens.startIndex
+        while position < tokens.endIndex {
+            try Task.checkCancellation()
+            let end = min(position + batchTokens, tokens.endIndex)
+            let began = ContinuousClock.now
+            try process(tokens[position..<end], at: position, needsChoice: needsChoice && end == tokens.endIndex)
+            let took = ContinuousClock.now - began
+            if end - position == batchTokens {
+                if took * 2 < Self.longestBatch { batchTokens = min(batchTokens * 2, Self.largestBatch) }
+                if took > Self.longestBatch { batchTokens = max(batchTokens / 2, 16) }
+            }
+            tokensRead += end - position
+            position = end
+        }
+    }
+
+    /// Afterwards the memory holds this beginning and nothing of the last text.
+    private func begin(with beginning: ArraySlice<llama_token>) throws {
+        llama_memory_clear(llama_get_memory(context), true)
+        if let kept, kept.beginning == beginning {
+            if putBack(kept.memory) { return }
+            // It may hold a part of them.
+            llama_memory_clear(llama_get_memory(context), true)
+        }
+        // Never two of them in memory: one takes some ten megabytes.
+        kept = nil
+        guard !beginning.isEmpty else { return }
+        try read(beginning, needsChoice: false)
+        // By itself, so that the text is not kept with it.
+        kept = copyOfMemory().map { (ArraySlice(Array(beginning)), $0) }
+    }
+
+    /// `nil` when the library cannot give it. The instructions are then read each time.
+    private func copyOfMemory() -> [UInt8]? {
+        let errorsBefore = Reports.errors.total
+        let size = llama_state_seq_get_size(context, 0)
+        guard size > 0 else { return nil }
+        let copy = [UInt8](unsafeUninitializedCapacity: size) { $1 = llama_state_seq_get_data(context, $0.baseAddress, size, 0) }
+        return copy.count == size && Reports.errors.total == errorsBefore ? copy : nil
+    }
+
+    private func putBack(_ copy: [UInt8]) -> Bool {
+        let errorsBefore = Reports.errors.total
+        return llama_state_seq_set_data(context, copy, copy.count, 0) == copy.count && Reports.errors.total == errorsBefore
+    }
+
     // MARK: Answering
 
-    func answer(to prompt: [llama_token], grammar text: String, sampling: LlamaSampling, limit: Int) throws -> LlamaAnswer {
+    func answer(
+        after instructions: [llama_token], to prompt: [llama_token], grammar text: String, sampling: LlamaSampling, limit: Int
+    ) throws -> LlamaAnswer {
         try Task.checkCancellation()
-        guard !prompt.isEmpty, limit > 0, prompt.count + limit <= contextTokens else { throw LlamaError.tooLong }
+        guard !prompt.isEmpty, limit > 0, instructions.count + prompt.count + limit <= contextTokens else { throw LlamaError.tooLong }
 
         guard let chain = llama_sampler_chain_init(llama_sampler_chain_default_params()) else { throw LlamaError.stopped }
         defer { llama_sampler_free(chain) }
@@ -238,21 +309,11 @@ private final class Loaded {
         guard let grammar = llama_sampler_init_grammar(vocabulary, text, "root") else { throw LlamaError.badGrammar }
         defer { llama_sampler_free(grammar) }
 
-        // Nothing of the last text is left.
-        llama_memory_clear(llama_get_memory(context), true)
-        var position = 0
-        while position < prompt.count {
-            try Task.checkCancellation()
-            let end = min(position + batchTokens, prompt.count)
-            let began = ContinuousClock.now
-            try process(prompt[position..<end], at: position, needsChoice: end == prompt.count)
-            let took = ContinuousClock.now - began
-            if end - position == batchTokens {
-                if took * 2 < Self.longestBatch { batchTokens = min(batchTokens * 2, Self.largestBatch) }
-                if took > Self.longestBatch { batchTokens = max(batchTokens / 2, 16) }
-            }
-            position = end
-        }
+        let whole = instructions + prompt
+        let beginning = whole[..<min(instructions.count, mostKept)]
+        try begin(with: beginning)
+        try read(whole[beginning.endIndex...], needsChoice: true)
+        var position = whole.count
 
         var bytes: [UInt8] = []
         var piece = [CChar](repeating: 0, count: 256)

@@ -45,7 +45,7 @@ private actor StandInEngine: LanguageEngine {
     var isLoaded = false
     private(set) var file: URL?
     private(set) var context = 0
-    private(set) var asked: [(parts: [LlamaPart], sampling: LlamaSampling, limit: Int)] = []
+    private(set) var asked: [(instructions: [LlamaPart], parts: [LlamaPart], sampling: LlamaSampling, limit: Int)] = []
     private var loadError: LlamaError?
     private var answer: Result<LlamaAnswer, LlamaError> = .failure(.stopped)
 
@@ -64,8 +64,8 @@ private actor StandInEngine: LanguageEngine {
         guard isLoaded else { throw LlamaError.notLoaded }
         return texts.map(\.count)
     }
-    func answer(to parts: [LlamaPart], grammar: String, sampling: LlamaSampling, limit: Int) throws -> LlamaAnswer {
-        asked.append((parts, sampling, limit))
+    func answer(after instructions: [LlamaPart], to parts: [LlamaPart], grammar: String, sampling: LlamaSampling, limit: Int) throws -> LlamaAnswer {
+        asked.append((instructions, parts, sampling, limit))
         return try answer.get()
     }
 }
@@ -145,8 +145,10 @@ private actor StandInEngine: LanguageEngine {
             try await model.open()
             #expect(try await model.overview(of: [said], language: "en", as: .other, answerTokens: 300) == "All.")
             let asked = try #require(await engine.asked.last)
-            #expect(asked.parts.compactMap { if case .mark(let mark) = $0 { mark } else { nil } } == marks)
-            #expect(asked.parts.contains { if case .text(let text) = $0 { text.contains(said) } else { false } })
+            #expect((asked.instructions + asked.parts).compactMap { if case .mark(let mark) = $0 { mark } else { nil } } == marks)
+            func holdsWhatWasSaid(_ parts: [LlamaPart]) -> Bool { parts.contains { if case .text(let text) = $0 { text.contains(said) } else { false } } }
+            // The engine keeps the instructions, so what was said never stands there.
+            #expect(holdsWhatWasSaid(asked.parts) && !holdsWhatWasSaid(asked.instructions))
             #expect(asked.sampling == profile.sampling && asked.limit == 300)
         }
     }
@@ -160,6 +162,18 @@ private actor StandInEngine: LanguageEngine {
             overview: "Two \"words\".", keyPoints: [.init(quote: "q", title: "t", text: "s")], outcomes: [.init(quote: "a", text: "b")],
             nextSteps: [.init(quote: "c", text: "d", owner: "Marta", due: "none")]
         ))
+    }
+
+    /// So they are read once for all pieces. Another format or language has others.
+    @Test func everyPieceHasTheSameInstructions() async throws {
+        let model = model()
+        try await model.open()
+        for (piece, language, format) in [("One.", "en", SummaryFormat.meeting), ("Two.", "en", .meeting), ("Two.", "de", .meeting), ("Two.", "en", .call)] {
+            _ = try? await model.summarize(piece: piece, language: language, as: format, answerTokens: 10)
+        }
+        let asked = await engine.asked.map(\.instructions)
+        #expect(asked.count == 4 && asked[0] == asked[1])
+        #expect(Set(asked).count == 3)
     }
 
     @Test func whatGoesWrong() async throws {

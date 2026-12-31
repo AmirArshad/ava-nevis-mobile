@@ -12,6 +12,7 @@ import Testing
 /// The texts are as in `RealModelTrial`: made-up ones only. Beside each go the summary and what the model
 /// wrote before anything was checked (`.raw`). With AVANEVIS_SUMMARY_STOPS=1 the first text is also used to
 /// stop the model in several ways, with times and memory in `stops.txt`.
+/// `scripts/test.sh host keptInstructionsChangeNoWord` runs that one test alone, some minutes with each model.
 @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["AVANEVIS_SUMMARY_MODEL"] != nil && !RealModelTrial.files.isEmpty))
 struct RealSummaryModelTrial {
     private struct Files: ModelSetupService {
@@ -42,12 +43,12 @@ struct RealSummaryModelTrial {
         }
         func unload() async { await engine.unload() }
         func tokens(in texts: [String]) async throws -> [Int] { try await engine.tokens(in: texts) }
-        func answer(to parts: [LlamaPart], grammar: String, sampling: LlamaSampling, limit: Int) async throws -> LlamaAnswer {
+        func answer(after instructions: [LlamaPart], to parts: [LlamaPart], grammar: String, sampling: LlamaSampling, limit: Int) async throws -> LlamaAnswer {
             isAnswering = true
             defer { isAnswering = false }
             let began = ContinuousClock.now
             do {
-                let answer = try await engine.answer(to: parts, grammar: grammar, sampling: sampling, limit: limit)
+                let answer = try await engine.answer(after: instructions, to: parts, grammar: grammar, sampling: sampling, limit: limit)
                 notes.append("[\(answer.isWhole ? "end" : "cut off"), \(ContinuousClock.now - began)]\n\(answer.text)")
                 return answer
             } catch {
@@ -76,6 +77,56 @@ struct RealSummaryModelTrial {
         }
         guard result == KERN_SUCCESS else { return "unknown" }
         return "footprint \(info.phys_footprint / 1_000_000) MB, resident \(info.resident_size / 1_000_000) MB"
+    }
+
+    /// The instructions are read once for all pieces, and that changes no word: each answer is the one that
+    /// comes when they are read anew. With the first three texts, whole and in parts, one format after the other.
+    /// Interview has the longest instructions, longer than Gemma's window.
+    @Test func keptInstructionsChangeNoWord() async throws {
+        let modelFile = URL(filePath: try #require(ProcessInfo.processInfo.environment["AVANEVIS_SUMMARY_MODEL"]))
+        let profile = try #require(DownloadedModelProfile.all.first { $0.file == modelFile.lastPathComponent })
+        let llama = Llama()
+        try await llama.load(modelFile, contextTokens: DownloadedSummaryModel.context)
+        let pieces = try RealModelTrial.files.prefix(3).enumerated().map { index, file in
+            let passages = Passage.all(of: try Self.source(file).segments)
+            return Piece(passages: Array(passages.prefix(max(1, passages.count / (index + 1))))).text(paragraph: 30)
+        }
+        func ask(_ piece: String, _ format: SummaryFormat, _ language: String) async throws -> LlamaAnswer {
+            let form = PieceForm(format)
+            return try await llama.answer(
+                after: profile.instructions(AppleSummaryModel.pieceInstructions(language, as: format) + DownloadedSummaryModel.words(form)),
+                to: profile.prompt(AppleSummaryModel.piecePrompt(piece, language: language)),
+                grammar: DownloadedSummaryModel.grammar(form), sampling: profile.sampling, limit: 2000
+            )
+        }
+        func forget() async throws {
+            _ = try await llama.answer(to: [.text("a")], grammar: #"root ::= "a""#, sampling: profile.sampling, limit: 4)
+        }
+        for (format, language) in [(SummaryFormat.meeting, "en"), (.interview, "en"), (.meeting, "de")] {
+            // As the app asks, with a read that is stopped and a call that fails between the pieces.
+            var kept: [LlamaAnswer] = [], reads: [Int] = []
+            for (index, piece) in pieces.enumerated() {
+                let before = await llama.tokensRead
+                kept.append(try await ask(piece, format, language))
+                reads.append(await llama.tokensRead - before)
+                if index == 0 {
+                    let stopped = Task { try await ask(pieces[0], format, language) }
+                    try await Task.sleep(for: .milliseconds(300))
+                    stopped.cancel()
+                    await #expect(throws: CancellationError.self) { try await stopped.value }
+                } else {
+                    await #expect(throws: LlamaError.tooLong) { try await ask(String(repeating: "word ", count: 9000), format, language) }
+                }
+            }
+            for (index, piece) in pieces.enumerated() {
+                try await forget()
+                let before = await llama.tokensRead
+                #expect(try await ask(piece, format, language) == kept[index], "\(format), \(language), piece \(index)")
+                let anew = await llama.tokensRead - before
+                #expect(index == 0 ? reads[0] == anew : reads[index] < anew - 300, "Piece \(index) read \(reads[index]) of \(anew) tokens")
+            }
+        }
+        await llama.unload()
     }
 
     @Test(arguments: RealModelTrial.files) func summarize(_ file: URL) async throws {

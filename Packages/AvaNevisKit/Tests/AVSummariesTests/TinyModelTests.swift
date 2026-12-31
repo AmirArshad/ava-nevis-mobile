@@ -138,6 +138,76 @@ private enum TinyModel {
         }
     }
 
+    /// Instructions are read once, and each answer is the one of a model that has read nothing before.
+    @Test func instructionsAreKeptAndNothingElse() async throws {
+        let grammar = "root ::= [ab]{40}"
+        func instructions(_ count: Int) -> [LlamaPart] { [.mark(TinyModel.mark), .text(String(repeating: "ab a", count: count))] }
+        func text(_ word: String, _ count: Int) -> [LlamaPart] { [.text(String(repeating: word, count: count))] }
+        func ask(_ llama: Llama, _ instructions: [LlamaPart], _ text: [LlamaPart]) async throws -> LlamaAnswer {
+            try await llama.answer(after: instructions, to: text, grammar: grammar, sampling: sampling, limit: 60)
+        }
+        func afresh(_ instructions: [LlamaPart], _ text: [LlamaPart]) async throws -> LlamaAnswer {
+            var answer: LlamaAnswer?
+            try await withModel { answer = try await ask($0, instructions, text) }
+            return try #require(answer)
+        }
+        try await withModel { llama in
+            // Each is 3 tokens and a mark.
+            let (one, other) = (instructions(30), instructions(31))
+            let texts = [text("b", 3), text("ab", 700), text("a", 1), text("b b", 90)]
+            var whole: [LlamaAnswer] = []
+            for piece in texts { whole.append(try await afresh(one, piece)) }
+            #expect(Set(whole).count > 2)
+
+            var read = 0
+            func expectRead(_ tokens: Int, _ comment: Comment) async {
+                let now = await llama.tokensRead
+                #expect(now - read == tokens, comment)
+                read = now
+            }
+            // Longer and shorter ones after each other, and the first again.
+            #expect(try await ask(llama, one, texts[0]) == whole[0])
+            await expectRead(91 + 3, "The first reads the instructions")
+            for (index, count) in [(1, 700), (2, 1), (3, 270), (0, 3)] {
+                #expect(try await ask(llama, one, texts[index]) == whole[index])
+                await expectRead(count, "Text \(index) reads itself only")
+            }
+
+            // Calls that fail before and while they read.
+            await #expect(throws: LlamaError.tooLong) { try await ask(llama, one, text("ab", 1000)) }
+            await #expect(throws: LlamaError.badGrammar) { try await llama.answer(after: one, to: texts[1], grammar: "root ::= (", sampling: sampling, limit: 4) }
+            #expect(try await ask(llama, one, texts[3]) == whole[3])
+            await expectRead(270, "A failed call takes nothing away")
+
+            // Others take their place, also when there are none.
+            #expect(try await ask(llama, other, texts[1]) == afresh(other, texts[1]))
+            await expectRead(94 + 700, "Others are read")
+            #expect(try await ask(llama, [], texts[1]) == afresh([], texts[1]))
+            await expectRead(700, "Without any")
+            #expect(try await ask(llama, one, texts[1]) == whole[1])
+            await expectRead(91 + 700, "The first ones again")
+        }
+    }
+
+    /// Wherever a cancel comes, in the instructions or in the text, the next answer does not know of it.
+    @Test(.timeLimit(.minutes(1))) func aCancelledReadLeavesNothing() async throws {
+        let grammar = "root ::= [ab]{40}"
+        let instructions: [LlamaPart] = [.mark(TinyModel.mark), .text(String(repeating: "ab a", count: 150))]
+        let (long, short): ([LlamaPart], [LlamaPart]) = ([.text(String(repeating: "ab", count: 400))], [.text("ba")])
+        var expected: LlamaAnswer?
+        try await withModel { expected = try await $0.answer(after: instructions, to: short, grammar: grammar, sampling: sampling, limit: 60) }
+        try await withModel { llama in
+            for turns in 0..<30 {
+                let cancelled = Task { try await llama.answer(after: instructions, to: long, grammar: grammar, sampling: sampling, limit: 60) }
+                for _ in 0..<turns * 20 { await Task.yield() }
+                cancelled.cancel()
+                _ = try? await cancelled.value
+                let next = try await llama.answer(after: instructions, to: short, grammar: grammar, sampling: sampling, limit: 60)
+                #expect(next == expected)
+            }
+        }
+    }
+
     /// The library takes the grammar that is made for each format.
     @Test func theGrammarOfEveryFormat() async throws {
         try await withModel { llama in

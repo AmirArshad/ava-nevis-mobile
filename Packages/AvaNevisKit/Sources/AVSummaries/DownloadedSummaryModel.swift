@@ -9,7 +9,10 @@ protocol LanguageEngine: Sendable {
     /// The memory is free when this returns, also after a call that was given up.
     func unload() async
     func tokens(in texts: [String]) async throws -> [Int]
-    func answer(to parts: [LlamaPart], grammar: String, sampling: LlamaSampling, limit: Int) async throws -> LlamaAnswer
+    /// The instructions are kept for the next call, so nothing of a recording belongs there.
+    func answer(
+        after instructions: [LlamaPart], to parts: [LlamaPart], grammar: String, sampling: LlamaSampling, limit: Int
+    ) async throws -> LlamaAnswer
 }
 
 extension Llama: LanguageEngine {}
@@ -43,11 +46,13 @@ struct DownloadedModelProfile: Hashable, Sendable {
     static let all = [bonsai, gemma]
 
     /// The model's own form of a talk. What was said is never read as one of its marks.
-    func prompt(system: String, user: String) -> [LlamaPart] {
-        func turn(_ role: String, _ text: String) -> [LlamaPart] {
-            [.mark("\(turnStart)\(role)\n"), .text(text.trimmingCharacters(in: .whitespacesAndNewlines)), .mark(turnEnd)]
-        }
-        return (start.isEmpty ? [] : [.mark(start)]) + turn("system", system) + turn("user", user) + [.mark(answerStart)]
+    func instructions(_ system: String) -> [LlamaPart] { (start.isEmpty ? [] : [.mark(start)]) + turn("system", system) }
+
+    /// What comes after them.
+    func prompt(_ user: String) -> [LlamaPart] { turn("user", user) + [.mark(answerStart)] }
+
+    private func turn(_ role: String, _ text: String) -> [LlamaPart] {
+        [.mark("\(turnStart)\(role)\n"), .text(text.trimmingCharacters(in: .whitespacesAndNewlines)), .mark(turnEnd)]
     }
 }
 
@@ -233,7 +238,7 @@ actor DownloadedSummaryModel: SummaryModel {
         let answer: LlamaAnswer
         do {
             answer = try await engine.answer(
-                to: profile.prompt(system: system, user: user), grammar: grammar, sampling: profile.sampling, limit: answerTokens
+                after: profile.instructions(system), to: profile.prompt(user), grammar: grammar, sampling: profile.sampling, limit: answerTokens
             )
         } catch LlamaError.tooLong {
             throw .tooLong
