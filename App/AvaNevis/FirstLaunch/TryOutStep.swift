@@ -281,7 +281,7 @@ private struct TryOutResultContent: View {
     /// The recording's own language first: it can be another one than the usual.
     private var transfers: [TransferItem] {
         let own = result.recording?.transcriptionRequest.flatMap { request in
-            preferences.withEngine(request).asset.map { TransferItem.speech($0, language: request.language) }
+            preferences.withEngine(request).asset.map { TransferItem.speech($0, language: preferences.namedLanguage(of: request)) }
         }
         let others = SetupTransfers.items(preferences, on: .tryOut)
         guard let own else { return others }
@@ -299,7 +299,7 @@ private struct TryOutResultContent: View {
             }
         }
         if state == .failed { failure }
-        if content.waitsForDownload, let language = result.recording?.transcriptionRequest?.language {
+        if content.waitsForDownload, let language = preferences.namedLanguage(of: result.recording?.transcriptionRequest) {
             note(String(localized: "Your text will appear in Library when \(LanguageNames.name(LanguageNames.base(language))) is ready."))
         }
         if content.needsSetup { note(String(localized: "Audio saved. Set up transcription for text.")) }
@@ -375,7 +375,7 @@ private struct TryOutResultContent: View {
 
     private func openConsent() {
         guard let request = result.recording?.transcriptionRequest.map(preferences.withEngine), let asset = request.asset else { return }
-        actions.sheet = .setUp(asset, language: request.language)
+        actions.sheet = .setUp(asset, language: preferences.namedLanguage(of: request))
     }
 
     /// The same audio, in the language it has.

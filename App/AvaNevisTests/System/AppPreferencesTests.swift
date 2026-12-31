@@ -222,6 +222,20 @@ import Testing
         #expect(await eventually { await queue.resumes == 3 })
     }
 
+    @Test func aRequestIsNamedAfterItsLanguageOrTheUsualOne() {
+        withDefaults { defaults, _ in
+            let preferences = AppPreferences(defaults: defaults)
+            #expect(preferences.namedLanguage(of: nil) == nil)
+            var languages = LanguageSettings()
+            languages.add("en-GB")
+            preferences.languages = languages
+            let request = preferences.request(for: nil)
+            #expect(request?.engine == .parakeetV3 && request?.language == nil, "Parakeet hears it by itself")
+            #expect(preferences.namedLanguage(of: request) == "en-GB")
+            #expect(preferences.namedLanguage(of: TranscriptionRequest(engine: .unassigned, language: "ja")) == "ja")
+        }
+    }
+
     /// Another key after an update would turn the lock off without a word.
     @Test func theStoredNamesStayTheSame() {
         withDefaults { defaults, suite in

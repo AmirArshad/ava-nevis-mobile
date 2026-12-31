@@ -42,7 +42,7 @@ final class TextSetup {
         guard let request, let asset = preferences.withEngine(request).asset else { return nil }
         // Nothing is said before it is known: "Set up" would flash at each launch.
         guard let state = assets.states[asset] else { return nil }
-        return TextState(asset: state, language: request.language ?? preferences.languages.usual, bytes: assets.bytes(of: asset))
+        return TextState(asset: state, language: preferences.namedLanguage(of: request), bytes: assets.bytes(of: asset))
     }
 
     /// For a saved recording. `job` is the latest state of its job, when it has one.

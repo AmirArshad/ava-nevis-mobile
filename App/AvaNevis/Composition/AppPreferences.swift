@@ -238,6 +238,9 @@ final class AppPreferences {
         return self.request(for: .language(language)) ?? request
     }
 
+    /// The language to name for a request. Parakeet hears it by itself and is asked without one.
+    func namedLanguage(of request: TranscriptionRequest?) -> String? { request.flatMap { $0.language ?? languages.usual } }
+
     /// What a new recording asks for, when a transcript is wanted.
     var transcriptionRequest: TranscriptionRequest? { recordAudioOnly ? nil : request(for: nil) }
 }
