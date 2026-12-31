@@ -763,6 +763,19 @@ import Testing
         #expect(await app.engine.loads == 1)
     }
 
+    /// The pause that keeps a model for a quick return is for the next job, and there is none.
+    @Test func aPreparedModelIsNotKeptWhenTheAppIsLeft() async throws {
+        let root = folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = try await App(root, prepared: Note().prepared)
+        await app.engine.set { ($0.holdsLoad, $0.preparation) = (true, "p") }
+        try await eventually("it loads") { await app.engine.loads == 1 }
+        await app.setActive(false)
+        await app.engine.set { $0.holdsLoad = false }
+        try await app.isIdle()
+        #expect(app.clock.sleepers.isEmpty && app.meter.isEmpty)
+    }
+
     enum Hold: CaseIterable { case recording, justRecording, left, lowPower, heat }
 
     @Test(arguments: Hold.allCases) func nothingIsPreparedWhile(_ hold: Hold) async throws {

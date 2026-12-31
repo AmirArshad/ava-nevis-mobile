@@ -818,9 +818,11 @@ public actor WorkQueue: WorkDesk {
     }
 
     /// Only on screen, and only while no job could run. Everything that holds back a job holds it back,
-    /// and Low Power Mode does too: nobody asked for it.
+    /// and Low Power Mode does too: nobody asked for it. A job whose answer is still on its way may run
+    /// in a moment.
     private var mayPrepare: Bool {
         hasModelToPrepare && isRead && isActive && !isLowPower && commonHolds.isEmpty && stuck.isEmpty && runnable.isEmpty
+            && !inOrder.contains { readiness[$0.id] == nil && !$0.isPaused }
     }
 
     private func follows(_ answer: WorkFollowing, to question: Int) async {
@@ -1086,7 +1088,9 @@ public actor WorkQueue: WorkDesk {
         case .loaded: kept = Kept(kind: job.kind, lease: job.lease)
         case .stuck: await leave(job.lease)
         }
-        if isShortOfMemory, let holder = kept { await free(holder) }
+        // A prepared model is kept for a transcription that came meanwhile, and for nothing else.
+        let isWanted = id != preparation || inOrder.contains { $0.kind == .transcription }
+        if isShortOfMemory || !isWanted, let holder = kept { await free(holder) }
         await changed()
     }
 

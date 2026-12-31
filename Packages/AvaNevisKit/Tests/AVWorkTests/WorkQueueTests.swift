@@ -273,6 +273,29 @@ import Testing
         #expect(world.state.results(.transcription, of: a).count == 1 && world.state.transcriptions[job] == nil)
     }
 
+    /// The app opens with a saved job, and what it needs is still looked up.
+    @Test func noModelIsPreparedAheadOfAJobThatIsStillAskedAbout() async throws {
+        let first = await Launch(world)
+        await first.transcribe(a)
+        try await first.isDone()
+        await first.speakers.set { $0.answer = .checking }
+        let job = await add(.speakers, a, first)
+        try await first.waits(job, .checkingModel)
+
+        let second = await Launch(world, starts: false)
+        await second.speakers.set { $0.holdsAnswer = true }
+        await second.transcription.set { $0.isUnprepared = true }
+        let before = world.meter.events.count
+        await second.queue.start()
+        await second.queue.readinessChanged(.transcription)
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(world.meter.events.count == before)
+        await second.speakers.set { $0.holdsAnswer = false }
+        try await eventually("it is prepared after it") { await !second.transcription.isUnprepared }
+        try await second.isDone()
+        #expect(world.meter.events.dropFirst(before).first == "load speakers")
+    }
+
     // MARK: What holds back all of them
 
     @Test(arguments: WorkKind.allCases) func aRecordingGoesFirst(_ kind: WorkKind) async throws {
