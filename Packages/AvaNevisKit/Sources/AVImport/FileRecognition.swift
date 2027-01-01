@@ -5,8 +5,10 @@ import Foundation
 final class FileBytes {
     let size: Int64
     private let descriptor: Int32
+    private let reading: (_ offset: Int64) -> Void
 
-    init(_ url: URL) throws {
+    /// - Parameter reading: told before each read. For tests.
+    init(_ url: URL, reading: @escaping (_ offset: Int64) -> Void = { _ in }) throws {
         // Without O_NONBLOCK the open of a pipe would wait for a writer.
         let descriptor = url.withUnsafeFileSystemRepresentation { $0.map { open($0, O_RDONLY | O_CLOEXEC | O_NONBLOCK) } ?? -1 }
         guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
@@ -16,6 +18,7 @@ final class FileBytes {
             throw ImportError.unsupported
         }
         self.descriptor = descriptor
+        self.reading = reading
         size = Int64(info.st_size)
     }
 
@@ -24,6 +27,7 @@ final class FileBytes {
     /// Fewer bytes than asked for only at the end of the file.
     func read(_ count: Int, at offset: Int64) throws -> [UInt8] {
         guard offset >= 0, offset < size else { return [] }
+        reading(offset)
         var bytes = [UInt8](repeating: 0, count: count)
         var done = 0
         while done < count {
@@ -178,6 +182,8 @@ extension RecognizedFile {
         var audio: Int64?
         var chunks = 0
         while offset < file.size {
+            // Nobody waits for the answer any more, and a damaged file can have very many of them.
+            try Task.checkCancellation()
             chunks += 1
             // Far more than any program writes. What comes after them would go unchecked.
             guard chunks <= 100_000 else { return true }
@@ -228,6 +234,8 @@ extension RecognizedFile {
         var isSize = true
         var offset = table.lowerBound + 24
         while offset < table.upperBound {
+            // The table can be nearly as long as the file.
+            try Task.checkCancellation()
             let bytes = try file.read(Int(min(65_536, table.upperBound - offset)), at: offset)
             guard !bytes.isEmpty else { return false }
             offset += Int64(bytes.count)

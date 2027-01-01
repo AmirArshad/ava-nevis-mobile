@@ -521,6 +521,72 @@ private func offTheTasks(_ work: @escaping @Sendable () -> Void) async {
         #expect(!isBack.value)
     }
 
+    /// Nobody waits for the look at the file any more, and it is told so.
+    @Test func theWorkHearsOfTheCancel() async throws {
+        let hasBegun = Locked(false), hasHeard = Locked(false)
+        let importer = importer {
+            $0.open = { _ in
+                hasBegun.change { $0 = true }
+                try? await Task.sleep(for: .seconds(3_600))
+                hasHeard.change { $0 = Task.isCancelled }
+                throw Nothing()
+            }
+        }
+        let file = try file()
+        let looking = Task { try await importer.inspect(file) }
+        try await until { hasBegun.value }
+        looking.cancel()
+        await #expect(throws: ImportError.cancelled) { try await looking.value }
+        try await until { hasHeard.value }
+    }
+
+    /// Cancelled in the middle of the look at a CAF file with very many chunks, or with a long table of
+    /// packets. The answer comes at once, and the look at the file ends too: with the next chunk or
+    /// the next part of the table it would go on to the end of any file.
+    @Test(arguments: [true, false]) func cancelledInTheMiddleOfACAF(isInTable: Bool) async throws {
+        func chunk(_ name: String, _ body: Data) -> Data { Data(name.utf8) + Int64(body.count).big + body }
+        let start = Data("caff".utf8) + UInt16(1).big + UInt16(0).big
+            + chunk("desc", Data(count: 16) + UInt32(0).big + UInt32(1_024).big + Data(count: 8))
+        let parts = 5, table = chunk("pakt", Int64.max.big + Data(count: 16 + 65_536 * parts))
+        let others = (0..<100).reduce(into: Data()) { data, _ in data += chunk("free", Data(count: 16)) }
+        let file = try app.pick(start + others + table + chunk("data", Data(count: 104)), as: "a.caf")
+        // The first part of the table, after its header and three numbers, or the tenth of the chunks.
+        let middle = Int64(start.count) + (isInTable ? Int64(others.count + 12 + 24) : 28 * 9)
+
+        let importing = Locked<Task<ImportError?, Never>?>(nil)
+        let looks = Locked(0), readsAfter = Locked(0), ending = Locked<Result<Bool?, any Error>?>(nil)
+        let importer = importer {
+            $0.open = { url in
+                looks.change { $0 += 1 }
+                // The import itself, after the look for the screen.
+                guard looks.value == 2 else { return .made(pieces: 3) }
+                let isCancelled = Locked(false)
+                let result = Result {
+                    try RecognizedFile(FileBytes(url) { offset in
+                        if isCancelled.value { readsAfter.change { $0 += 1 } }
+                        guard offset == middle, !isCancelled.value else { return }
+                        importing.value?.cancel()
+                        // The word comes to this task a moment later (`theWorkHearsOfTheCancel`), and
+                        // waiting for it here would hold a thread that the word may need.
+                        withUnsafeCurrentTask { $0?.cancel() }
+                        isCancelled.change { $0 = true }
+                    })?.isCutShort
+                }
+                ending.change { $0 = result }
+                _ = try result.get()
+                return .made(pieces: 3)
+            }
+        }
+        let gate = Gate()
+        importing.change { $0 = Task { await gate.pass(); return await app.failure(file, with: importer) } }
+        await gate.open()
+        #expect(await importing.value?.value == .cancelled)
+        try await until { ending.value != nil }
+        #expect(throws: CancellationError.self) { try ending.value?.get() }
+        #expect(readsAfter.value == 0)
+        #expect(app.staged == [])
+    }
+
     // MARK: The app stops
 
     /// The disk as it is at each step, opened by a new start of the app.
