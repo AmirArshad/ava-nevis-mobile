@@ -207,6 +207,98 @@ import Testing
         #expect(bench.preferences.tryOutRecording == RecordingID("r1") && bench.preferences.tryOutSession != nil)
     }
 
+    /// The link follows the library during `steps`, as it does for the life of the app.
+    private func following(_ bench: Bench, _ steps: () async throws -> Void) async rethrows {
+        let link = bench.link
+        let task = Task { await link.follow() }
+        defer { task.cancel() }
+        try await steps()
+    }
+
+    @Test func aSettledTryOutIsNotLookedUpAtUnrelatedChanges() async {
+        let bench = Bench([recording("r1"), recording("r2")])
+        defer { bench.directories.remove() }
+        let id = RecordingID("r1"), other = RecordingID("r2")
+        bench.preferences.tryOutRecording = id
+        await following(bench) {
+            #expect(await becomesTrue { await bench.library.readOne == [id] })
+            for change in [LibraryChange.added(other), .updated(other), .updated(id), .deleted(other), .recentlyDeletedChanged] {
+                await bench.library.send(change)
+            }
+            // The list can have been replaced: this one is a reason to look, and comes last.
+            await bench.library.send(.reloaded)
+            #expect(await becomesTrue { await bench.library.readOne.count >= 2 })
+            // Time for a look too many to show.
+            try? await Task.sleep(for: .milliseconds(50))
+            #expect(await bench.library.readOne == [id, id])
+        }
+    }
+
+    @Test func aTryOutThatIsSavedAndDeletedWhileTheAppRunsIsFollowed() async throws {
+        let bench = Bench()
+        defer { bench.directories.remove() }
+        let id = RecordingID("r1")
+        try await following(bench) {
+            await bench.library.send(.recentlyDeletedChanged)
+            try bench.leaveCapture()
+            bench.link.started(bench.session)
+            await bench.library.set(items: [recording("r1")])
+            await bench.library.set(savedFrom: bench.session, id)
+            await bench.library.send(.added(id))
+            #expect(await becomesTrue { bench.preferences.tryOutRecording == id && bench.preferences.tryOutSession == nil })
+            try await bench.library.delete(id)
+            #expect(await becomesTrue { bench.preferences.tryOutRecording == nil })
+        }
+    }
+
+    /// Restored before anybody looked: it is there again, and stays the try-out.
+    @Test func aTryOutThatIsRestoredAtOnceIsKept() async throws {
+        let bench = Bench([recording("r1")])
+        defer { bench.directories.remove() }
+        let id = RecordingID("r1")
+        bench.preferences.tryOutRecording = id
+        try await following(bench) {
+            #expect(await becomesTrue { await bench.library.readOne == [id] })
+            await bench.library.send(.deleted(id))
+            await bench.library.send(.added(id))
+            #expect(await becomesTrue { await bench.library.readOne.count == 2 })
+            #expect(bench.preferences.tryOutRecording == id)
+            try await bench.library.delete(id)
+            #expect(await becomesTrue { bench.preferences.tryOutRecording == nil })
+        }
+    }
+
+    @Test func aReloadWithoutTheTryOutForgetsIt() async {
+        let bench = Bench([recording("r1")])
+        defer { bench.directories.remove() }
+        bench.preferences.tryOutRecording = RecordingID("r1")
+        await following(bench) {
+            #expect(await becomesTrue { await bench.library.readOne.count == 1 })
+            await bench.library.set(items: [])
+            await bench.library.send(.reloaded)
+            #expect(await becomesTrue { bench.preferences.tryOutRecording == nil })
+        }
+    }
+
+    /// The one change that said it was deleted could not be acted on. Any later one is good enough.
+    @Test func aLookThatFailedIsDoneAgainAtTheNextChange() async {
+        let bench = Bench([recording("r1")])
+        defer { bench.directories.remove() }
+        let id = RecordingID("r1")
+        bench.preferences.tryOutRecording = id
+        await following(bench) {
+            #expect(await becomesTrue { await bench.library.readOne.count == 1 })
+            await bench.library.set(items: [])
+            await bench.library.set(failure: .writeFailed("No access"))
+            await bench.library.send(.deleted(id))
+            #expect(await becomesTrue { await bench.library.readOne.count == 2 })
+            #expect(bench.preferences.tryOutRecording == id)
+            await bench.library.set(failure: nil)
+            await bench.library.send(.updated(RecordingID("r2")))
+            #expect(await becomesTrue { bench.preferences.tryOutRecording == nil })
+        }
+    }
+
     @Test func bothSurviveARelaunch() {
         let suite = "TryOut-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
