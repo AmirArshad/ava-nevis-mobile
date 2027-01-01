@@ -289,15 +289,13 @@ extension CaptureFolder {
 
     /// Whether what is left of the raw audio holds more than an encoded file that is not what was
     /// written. Reads the whole file, so it takes a while.
-    func isBetterThanFile(_ raw: CaptureExamination.RawAudio, _ encoded: EncodedAudioFile, noted: String?, encoders: any AudioEncoderFactory) -> Bool {
+    ///
+    /// Throws when the file cannot be read: nobody knows then what it holds, and whichever of the
+    /// two is saved, the other one goes.
+    func isBetterThanFile(_ raw: CaptureExamination.RawAudio, _ encoded: EncodedAudioFile, noted: String?, encoders: any AudioEncoderFactory) throws -> Bool {
         guard let noted, canRead(raw) else { return false }
-        do {
-            guard try files.digest(encoded.url) != noted, let readable = try encoders.readableFrames(in: encoded.url) else { return false }
-            return readable < raw.manifest.frames
-        } catch {
-            // Defective storage. Anything else may pass, and then the file counts.
-            return underlyingErrno(error) == EIO
-        }
+        guard try files.digest(encoded.url) != noted, let readable = try encoders.readableFrames(in: encoded.url) else { return false }
+        return readable < raw.manifest.frames
     }
 
     /// What each piece held for certain, by number: the manifest's counts, and for the piece

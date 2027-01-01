@@ -714,8 +714,10 @@ public actor CaptureRecorder: Recorder {
             ))
         } catch {
             // It can fail after the new list is in place. Only the library knows, and
-            // `saved` promises that everything is on disk.
-            guard case .saved(let id)? = try? await library.recordingID(forCapture: folder.id) else { throw error }
+            // `saved` promises that everything is on disk. The digest goes along: a repair that
+            // did not happen leaves damaged audio of the right size.
+            let note = FinishedAudioNote(sha256: manifest.encoded?.sha256, byteCount: manifest.encoded?.bytes)
+            guard case .saved(let id)? = try? await library.recordingID(forCapture: folder.id, noted: note) else { throw error }
             log.error("The commit failed after it had saved: \(error)")
             recordingID = id
         }
@@ -753,11 +755,11 @@ public actor CaptureRecorder: Recorder {
 
     private func isBetterThanFile(
         _ folder: CaptureFolder, _ raw: CaptureExamination.RawAudio, _ file: EncodedAudioFile, noted: String?
-    ) async -> Bool {
+    ) async throws -> Bool {
         let encoders = encoders
-        return await withCheckedContinuation { continuation in
+        return try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
-                continuation.resume(returning: folder.isBetterThanFile(raw, file, noted: noted, encoders: encoders))
+                continuation.resume(with: Result { try folder.isBetterThanFile(raw, file, noted: noted, encoders: encoders) })
             }
         }
     }
@@ -1109,7 +1111,7 @@ public actor CaptureRecorder: Recorder {
             // encoded file has to be made again.
             let reason = manifest.endReason ?? .recoveredAfterInterruption
             if let damaged = file, let raw = seen.raw, raw.manifest.frames > 0, !raw.incomplete.isEmpty || raw.manifest.frames < manifest.frames,
-               await isBetterThanFile(folder, raw, damaged, noted: manifest.encoded?.sha256) {
+               try await isBetterThanFile(folder, raw, damaged, noted: manifest.encoded?.sha256) {
                 (file, manifest) = (nil, raw.manifest)
             }
             if file == nil {

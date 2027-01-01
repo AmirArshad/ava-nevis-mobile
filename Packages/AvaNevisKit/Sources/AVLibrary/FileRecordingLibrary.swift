@@ -657,7 +657,11 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
             return .saved(id)
         }
         if try isDeletedCapture(session) { return .deleted }
-        if let id = noted.recordingID, storedEntries().contains(where: { RecordMapping.id($0.row) == id.rawValue && RecordMapping.commitSource($0.row) == nil }) {
+        // Found again after a lost list, then deleted. Damaged audio is not what this capture holds:
+        // that was offered beside it, and deleting the one does not decide on the other.
+        if let id = noted.recordingID, storedEntries().contains(where: {
+            RecordMapping.id($0.row) == id.rawValue && RecordMapping.commitSource($0.row) == nil && holds(noted.sha256, $0)
+        }) {
             return .deleted
         }
         return try adoptFoundAgain(noted, by: session).map { .saved($0) } ?? .notSaved

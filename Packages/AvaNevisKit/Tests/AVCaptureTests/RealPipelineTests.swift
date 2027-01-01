@@ -1328,4 +1328,51 @@ private final class LateFailures: FinishedCaptureSink, @unchecked Sendable {
         _ = try await second.start(RecordingOptions())
         try await second.discard()
     }
+
+    /// The repair of a record from before digests could not be written. Its audio has the right
+    /// size and is damaged, so the capture stays.
+    @Test(arguments: ["copy", "list"]) func aFailedRepairIsNotTakenForASave(_ what: String) async throws {
+        let (bench, session, _) = try await crashed(at: .markedSaved)
+        try forgetDigest(bench)
+        try damage(audio(bench))
+        let recorder = bench.recorder(bench.library(LibraryHooks(willWrite: { name in
+            if what == "list" ? name == "meetings.json" : name.hasSuffix(".copying") { throw POSIXError(.ENOSPC) }
+        })))
+        #expect(await recorder.recoverableCaptures().map(\.id) == [session])
+        #expect(await failure({ () async throws(RecorderError) in try await recorder.recover(session) }) != nil)
+        #expect(bench.exists(session))
+    }
+
+    /// Nobody knows what an encoded file holds that cannot be read, and only a part of the raw
+    /// audio is left. Neither may replace the other.
+    @Test func anEncodedFileThatCannotBeReadIsKept() async throws {
+        let (bench, session, _) = try await crashed(at: .markedEncoded)
+        let encoded = bench.folder(session).appendingPathComponent("recording.opus")
+        let original = try Data(contentsOf: encoded)
+        for piece in try pieces(bench, session).dropFirst() { try FileManager.default.removeItem(at: piece) }
+        var files = CaptureFileOperations.live
+        files.digest = { url in
+            if url.lastPathComponent == "recording.opus", try Data(contentsOf: url) == original { throw POSIXError(.EIO) }
+            return try DurableFile.sha256(of: url)
+        }
+        let recorder = bench.recorder(bench.library(), files: files)
+        #expect(await recorder.recoverableCaptures().map(\.id) == [session])
+        #expect(await failure({ () async throws(RecorderError) in try await recorder.recover(session) }) != nil)
+        #expect(try Data(contentsOf: encoded) == original)
+        #expect(try pieces(bench, session).count == 1)
+    }
+
+    /// The list was lost and the audio found again is damaged, so the capture is offered beside
+    /// it. Deleting the damaged one leaves the capture.
+    @Test func deletingDamagedAudioLeavesItsCapture() async throws {
+        let (bench, session, _) = try await crashed(at: .markedSaved)
+        try damage(audio(bench))
+        try FileManager.default.removeItem(at: bench.libraryFile)
+        let library = bench.library()
+        let recorder = bench.recorder(library)
+        #expect(await recorder.recoverableCaptures().map(\.id) == [session])
+        try await library.delete(#require(await library.recordings().first).id)
+        #expect(await recorder.recoverableCaptures().map(\.id) == [session])
+        #expect(bench.exists(session))
+    }
 }

@@ -265,6 +265,13 @@ extension FileRecordingLibrary {
         }
     }
 
+    /// Whether the audio in the entry is what was noted. Without a digest the ID decides.
+    func holds(_ sha256: String?, _ entry: DeletedEntry) -> Bool {
+        guard let sha256 else { return true }
+        guard let audio = RecordMapping.fileName(entry.row, "audioPath") else { return false }
+        return (try? DurableFile.sha256(of: entryFolder(entry.token)[audio])) == sha256
+    }
+
     private func write(_ entry: DeletedEntry) throws {
         try entryFolder(entry.token).write(entry.serialized(naming), to: DeletedEntry.recordName)
     }
