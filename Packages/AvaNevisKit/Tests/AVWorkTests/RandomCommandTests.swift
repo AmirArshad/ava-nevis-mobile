@@ -5,7 +5,7 @@ import Testing
 
 /// Any commands in any order, with interruptions, calls that hang and a full disk: never two
 /// models, nothing twice, nothing lost, and an end once the interruptions stop.
-@Suite(.timeLimit(.minutes(2))) struct RandomCommandTests {
+@Suite(.timeLimit(.minutes(3))) struct RandomCommandTests {
     struct Dice: RandomNumberGenerator {
         var state: UInt64
         mutating func next() -> UInt64 {

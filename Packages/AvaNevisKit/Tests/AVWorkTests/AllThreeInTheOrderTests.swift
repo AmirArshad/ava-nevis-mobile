@@ -10,7 +10,7 @@ import Testing
 
 /// The real order, all three real services and the real library together. Only the models and the
 /// sound are made up.
-@Suite(.timeLimit(.minutes(1))) struct AllThreeInTheOrderTests {
+@Suite(.timeLimit(.minutes(3))) struct AllThreeInTheOrderTests {
     /// Finds two speakers.
     private actor Finder: SpeakerEngine {
         nonisolated let model = SpeakerEngineName.model, requestedCompute = "none"

@@ -4,7 +4,7 @@ import Testing
 @testable import AVWork
 
 /// The rules of the order, one after the other, with services that do nothing but keep to them.
-@Suite(.timeLimit(.minutes(1))) struct WorkQueueTests {
+@Suite(.timeLimit(.minutes(3))) struct WorkQueueTests {
     private let world: Installation
     private let a = RecordingID("a"), b = RecordingID("b"), c = RecordingID("c")
 
@@ -63,14 +63,9 @@ import Testing
         await launch.queue.start()
         try await eventually("it is prepared") { await launch.queue.snapshot().isPreparingModel }
 
-        func timesSorted() async -> Int {
-            let before = await launch.queue.timesSorted
-            _ = await launch.queue.snapshot()
-            return await launch.queue.timesSorted - before
-        }
         let first = await launch.transcribe(a)
         try await eventually("its row says so") { await launch.state(first) == .preparing }
-        let short = await timesSorted()
+        let short = await launch.queue.timesSortedForASnapshot()
 
         var others: [WorkJobID] = []
         for number in 0..<20 {
@@ -82,7 +77,7 @@ import Testing
             await launch.queue.snapshot().jobs.allSatisfy { $0.state == ($0.id == first ? .preparing : .waiting(.turn)) }
         }
         #expect(await order(launch) == [first] + others)
-        #expect(await timesSorted() == short)
+        #expect(await launch.queue.timesSortedForASnapshot() == short)
 
         await launch.transcription.set { $0.holdsLoading = false }
         try await launch.isDone()
@@ -916,5 +911,14 @@ private extension HeavyWorkGate {
     func stand(_ begun: DispatchSemaphore, _ over: DispatchSemaphore) {
         begun.signal()
         over.wait()
+    }
+}
+
+private extension WorkQueue {
+    /// In one step of the actor, so that nothing else the queue does is counted.
+    func timesSortedForASnapshot() -> Int {
+        let before = timesSorted
+        _ = snapshot()
+        return timesSorted - before
     }
 }

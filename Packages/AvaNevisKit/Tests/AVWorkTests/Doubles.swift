@@ -473,10 +473,14 @@ struct TimedOut: Error { var what: String }
 
 func eventually(_ what: String, _ left: () async -> String = { "" }, _ condition: () async throws -> Bool) async throws {
     // Long, for a Mac that is busy, and shorter than the limit of a suite, so that this says what is missing.
-    let deadline = ContinuousClock.now + .seconds(30)
+    let deadline = ContinuousClock.now + .seconds(90)
+    // Hundreds of tests wait at the same time. Each look costs the queue a list of all its jobs, and
+    // looks without a pause took so much of a busy Mac that the work itself ran out of time.
+    var pause = Duration.microseconds(500)
     while ContinuousClock.now < deadline {
         if try await condition() { return }
-        try await Task.sleep(for: .microseconds(500))
+        try await Task.sleep(for: pause)
+        pause = min(pause * 2, .milliseconds(16))
     }
     Issue.record("Never happened: \(what) \(await left())")
     throw TimedOut(what: what)

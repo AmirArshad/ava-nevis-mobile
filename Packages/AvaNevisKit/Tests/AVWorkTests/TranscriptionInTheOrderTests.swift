@@ -7,7 +7,7 @@ import Testing
 
 /// The real order, the real transcription and the real library together. Only the engine, the
 /// sound and the speakers are made up.
-@Suite(.timeLimit(.minutes(1))) struct TranscriptionInTheOrderTests {
+@Suite(.timeLimit(.minutes(3))) struct TranscriptionInTheOrderTests {
     actor Engine: TranscriptionEngine {
         nonisolated let id = EngineID.parakeetV3, label = "Parakeet", hasWordTimings = true, hearsEvenedSound = false
         private let meter: ModelMeter

@@ -91,7 +91,7 @@ extension OffScreenRules {
 }
 
 /// Work after the app is left, with a system that does what a test says.
-@Suite(.timeLimit(.minutes(1))) struct LeavingTests {
+@Suite(.timeLimit(.minutes(3))) struct LeavingTests {
     private let world: Installation
     private let system: FakeScheduler
     private let a = RecordingID("a"), b = RecordingID("b"), c = RecordingID("c")

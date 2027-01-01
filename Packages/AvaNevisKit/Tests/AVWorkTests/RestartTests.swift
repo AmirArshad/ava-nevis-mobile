@@ -5,7 +5,7 @@ import Testing
 
 /// What is on disk, read again: after a kill at any moment, damaged, from a later version, or
 /// without access.
-@Suite(.timeLimit(.minutes(1))) struct RestartTests {
+@Suite(.timeLimit(.minutes(3))) struct RestartTests {
     private let world: Installation
     private let a = RecordingID("a"), b = RecordingID("b"), c = RecordingID("c")
 
