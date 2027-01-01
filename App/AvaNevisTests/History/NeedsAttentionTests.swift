@@ -41,6 +41,20 @@ private struct AttentionBench {
     }
 }
 
+@MainActor @Suite struct IncompleteListTests {
+    /// "No longer needs attention" is not said about what could not be looked at.
+    @Test func aRowStaysWhileNotEverythingCouldBeLookedAt() async {
+        let bench = await AttentionBench([kept()])
+        await bench.recorder.leave([KeptCapture]())
+        await bench.recorder.set(canList: false)
+        await bench.model.load()
+        #expect(bench.model.captures.map(\.id.rawValue) == ["a"] && bench.model.notices.isEmpty)
+        await bench.recorder.set(canList: true)
+        await bench.model.load()
+        #expect(bench.model.captures.isEmpty && bench.model.notices.count == 1)
+    }
+}
+
 @MainActor @Suite struct AttentionWordingTests {
     /// The library lists it, so "Not in the library" beside Delete would cost the whole copy.
     @Test(arguments: [KeptCapture.Condition.cutOff, .saveFailed]) func aListedRecordingIsOfferedAsARepair(_ condition: KeptCapture.Condition) {

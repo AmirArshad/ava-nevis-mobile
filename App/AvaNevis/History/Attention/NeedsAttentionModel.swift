@@ -295,8 +295,10 @@ final class NeedsAttentionModel {
             return item
         }
         for item in shown where !present.contains(item.id) {
-            // The recorder does not list a capture it is working on.
-            if item.state.isBusy { items.append(item) } else { add(.capture(item.capture), outcomes["capture-\(item.id.rawValue)"] ?? .unexplained) }
+            let outcome = outcomes["capture-\(item.id.rawValue)"] ?? .unexplained
+            // The recorder does not list a capture it is working on. And when it could not look at
+            // everything, one that nobody accounts for may still be there.
+            if item.state.isBusy || (outcome == .unexplained && !kept.isComplete) { items.append(item) } else { add(.capture(item.capture), outcome) }
         }
         captures = items.sorted {
             ($0.capture.startedAt ?? .distantFuture, $0.id.rawValue) < ($1.capture.startedAt ?? .distantFuture, $1.id.rawValue)
