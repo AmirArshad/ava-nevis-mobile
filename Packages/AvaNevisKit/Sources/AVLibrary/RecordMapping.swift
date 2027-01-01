@@ -101,6 +101,15 @@ struct RecordMapping {
         row[key] = .object(origin)
     }
 
+    /// Takes over from `fresh`, a row made for other audio of the same recording, what is said
+    /// about its length and the places in it.
+    static func setTimes(from fresh: JSONObject, in row: inout JSONObject) {
+        for key in ["duration", "durationSeconds"] { row[key] = fresh[key] }
+        guard let times = fresh[Key.capture]?.objectValue, var origin = row[Key.capture]?.objectValue else { return }
+        for key in ["gaps", "markers"] { origin[key] = times[key] }
+        row[Key.capture] = .object(origin)
+    }
+
     static func fileName(_ row: JSONObject, _ key: String) -> String? {
         row[key]?.stringValue.flatMap(DesktopNaming.fileName(inPath:))
     }

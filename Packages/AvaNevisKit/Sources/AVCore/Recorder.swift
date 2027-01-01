@@ -408,8 +408,10 @@ public protocol Recorder: Sendable {
 // | Capture folder | Library | Meaning, and who acts |
 // |---|---|---|
 // | there, in any state, locked or not | intent, not listed | The capture belongs to the recorder. The library never imports or removes the copy, not even to look at the state or the lock. |
-// | `encoded` | listed | Saved. The recorder removes the folder and never offers it. |
-// | `encoded` | deleted by the user | The recorder removes the folder and never offers it. |
+// | `encoded` or `saved` | listed, its audio whole | Saved. The recorder removes the folder and never offers it. |
+// | `encoded` or `saved` | listed, its audio gone or damaged | The capture stays and is offered as a repair. |
+// | `saved` | not listed, not deleted | The list was lost. Saved when the recording was found again with its audio, else offered. |
+// | `encoded` or `saved` | deleted by the user | The recorder removes the folder and never offers it. |
 // | `discarded` | intent, not listed | The recorder calls `forgetUnfinishedCommit`, which removes copy and intent, and only then removes the folder. |
 // | gone | intent, not listed | Discarded where even the marker could not be written. The library never imports the copy, and removes it once its list is sound. |
 //
@@ -423,6 +425,9 @@ public struct FinishedCapture: Hashable, Codable, Sendable {
     public var audioFile: URL
     /// SHA-256 of the file as the encoder wrote it. `nil`: the library takes the file as it is.
     public var audioSHA256: String?
+    /// `false` for a file that is known to be damaged and is all there is. It is saved, but
+    /// takes the place of no other audio of the recording.
+    public var isIntact: Bool
     public var startedAt: Date
     public var duration: TimeInterval
     public var audioOnly: Bool
@@ -437,6 +442,7 @@ public struct FinishedCapture: Hashable, Codable, Sendable {
         sessionID: CaptureSessionID,
         audioFile: URL,
         audioSHA256: String? = nil,
+        isIntact: Bool = true,
         startedAt: Date,
         duration: TimeInterval,
         audioOnly: Bool,
@@ -450,6 +456,7 @@ public struct FinishedCapture: Hashable, Codable, Sendable {
         self.sessionID = sessionID
         self.audioFile = audioFile
         self.audioSHA256 = audioSHA256
+        self.isIntact = isIntact
         self.startedAt = startedAt
         self.duration = duration
         self.audioOnly = audioOnly
@@ -495,10 +502,21 @@ public protocol FinishedCaptureSink: Sendable {
     /// metadata are forced to disk, and that the audio was read again and is what was saved. Throws when the library cannot tell.
     func recordingID(forCapture sessionID: CaptureSessionID) async throws -> CaptureSaveState
 
+    /// The same for a capture that is marked saved. A list that was lost since has the
+    /// recording again under its ID, and no longer says which capture it came from: with
+    /// the audio that was saved it is `saved` all the same.
+    func recordingID(forCapture sessionID: CaptureSessionID, savedAs id: RecordingID, audioSHA256: String?) async throws -> CaptureSaveState
+
     /// Removes what an unfinished commit of this capture left behind (a copied audio
     /// file that no recording lists). Does nothing to a saved recording.
     ///
     /// Returns only after the removal is forced to disk. Called for every discarded
     /// capture, so usually there is nothing to do.
     func forgetUnfinishedCommit(of sessionID: CaptureSessionID) async throws
+}
+
+extension FinishedCaptureSink {
+    public func recordingID(forCapture sessionID: CaptureSessionID, savedAs id: RecordingID, audioSHA256: String?) async throws -> CaptureSaveState {
+        try await recordingID(forCapture: sessionID)
+    }
 }

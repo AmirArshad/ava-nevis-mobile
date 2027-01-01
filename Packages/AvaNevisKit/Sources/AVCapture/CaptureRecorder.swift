@@ -681,11 +681,14 @@ public actor CaptureRecorder: Recorder {
         _ folder: CaptureFolder, _ manifest: CaptureManifest, file: EncodedAudioFile, reason: CaptureEndReason
     ) async throws -> StoppedRecording {
         var manifest = manifest
+        let digest = try folder.files.digest(file.url)
+        // An encoded file from an earlier run, damaged since. What was noted about it stays, so
+        // that the next attempt knows too.
+        let noted = manifest.encoded?.sha256
         manifest.state = .encoded
         manifest.endReason = reason
         manifest.encoded = .init(
-            fileName: file.url.lastPathComponent, frames: file.frameCount, bytes: file.byteCount,
-            sha256: try DurableFile.sha256(of: file.url)
+            fileName: file.url.lastPathComponent, frames: file.frameCount, bytes: file.byteCount, sha256: noted ?? digest
         )
         try folder.write(manifest)
         await hook?(.markedEncoded)
@@ -697,7 +700,8 @@ public actor CaptureRecorder: Recorder {
             recordingID = try await library.commit(FinishedCapture(
                 sessionID: folder.id,
                 audioFile: file.url,
-                audioSHA256: manifest.encoded?.sha256,
+                audioSHA256: digest,
+                isIntact: noted == nil || noted == digest,
                 startedAt: manifest.startedAt,
                 duration: manifest.duration,
                 audioOnly: manifest.audioOnly,
@@ -769,9 +773,10 @@ public actor CaptureRecorder: Recorder {
         guard ownsCaptures else { return }
         removeSavedAndEmpty()
         for folder in idleFolders() {
-            switch look(folder)?.finding {
+            let seen = look(folder)
+            switch seen?.finding {
             case .discarded: await finishDiscard(folder)
-            case .recoverable(_, _, mayBeSaved: true), .damaged(_, mayBeSaved: true): await askLibrary(folder)
+            case .recoverable(_, _, mayBeSaved: true), .damaged(_, mayBeSaved: true): await askLibrary(folder, seen?.mark)
             default: break
             }
         }
@@ -780,7 +785,7 @@ public actor CaptureRecorder: Recorder {
     private func removeSavedAndEmpty() {
         for folder in idleFolders() {
             holding(folder) {
-                switch examine(folder).finding {
+                switch folder.inspect() {
                 case .saved(let recordingID):
                     if let recordingID { settleIfShown(folder.id, .saved(recordingID)) }
                     do { try folder.delete() } catch { log.error("Capture folder not deleted: \(error)") }
@@ -828,10 +833,14 @@ public actor CaptureRecorder: Recorder {
     }
 
     /// Finds out whether a capture is already a recording, and removes it if so.
-    private func askLibrary(_ folder: CaptureFolder) async {
+    private func askLibrary(_ folder: CaptureFolder, _ mark: SavedMark?) async {
         let answer: CaptureSaveState
         do {
-            answer = try await library.recordingID(forCapture: folder.id)
+            if let mark {
+                answer = try await library.recordingID(forCapture: folder.id, savedAs: mark.recordingID, audioSHA256: mark.audioSHA256)
+            } else {
+                answer = try await library.recordingID(forCapture: folder.id)
+            }
         } catch {
             unsavedCaptures.remove(folder.id)
             return log.error("The library could not be asked about a capture: \(error)")
@@ -863,7 +872,7 @@ public actor CaptureRecorder: Recorder {
         holding(folder) {
             var manifest: CaptureManifest
             var isOurs = true
-            switch examine(folder).finding {
+            switch folder.inspect() {
             case .recoverable(let found, _, mayBeSaved: true): manifest = found
             case .damaged(.newerVersion, _):
                 manifest = CaptureManifest(sessionID: folder.id, startedAt: clock.date(), audioOnly: false)
@@ -892,7 +901,7 @@ public actor CaptureRecorder: Recorder {
     /// Never contains a capture that the library has.
     public func recoverableCaptures() async -> [RecoverableCapture] {
         await housekeeping()
-        return lookAtAll().compactMap { found in
+        return lookAtAll().found.compactMap { found in
             guard found.capture.condition == .cutOff || found.capture.condition == .saveFailed, let manifest = found.manifest else { return nil }
             shown[found.capture.id] = found.capture.condition
             return RecoverableCapture(
@@ -907,7 +916,7 @@ public actor CaptureRecorder: Recorder {
     /// library cannot be asked about it (`libraryUnavailable`).
     public func damagedCaptures() async -> [DamagedCapture] {
         await housekeeping()
-        return lookAtAll().compactMap { found in
+        return lookAtAll().found.compactMap { found in
             let reason: DamagedCapture.Reason
             switch found.capture.condition {
             case .cutOff, .saveFailed: return nil
@@ -926,7 +935,8 @@ public actor CaptureRecorder: Recorder {
     /// that is being recovered or discarded is in neither list until that has ended.
     public func keptCaptures() async -> KeptCaptures {
         await housekeeping()
-        let captures = lookAtAll().map(\.capture).sorted {
+        let look = lookAtAll()
+        let captures = look.found.map(\.capture).sorted {
             ($0.startedAt ?? .distantFuture, $0.id.rawValue) < ($1.startedAt ?? .distantFuture, $1.id.rawValue)
         }
         for capture in captures {
@@ -935,7 +945,7 @@ public actor CaptureRecorder: Recorder {
         }
         // One that was settled and is kept again, because the library lost its audio.
         settled.removeAll { old in captures.contains { $0.id == old.id } }
-        return KeptCaptures(captures: captures, settled: settled, isComplete: ownsCaptures && CaptureFolder.canList(self.captures))
+        return KeptCaptures(captures: captures, settled: settled, isComplete: look.isComplete)
     }
 
     private struct Found {
@@ -945,16 +955,23 @@ public actor CaptureRecorder: Recorder {
     }
 
     /// The one look at the disk behind all lists. Does not wait, so nothing changes
-    /// between two captures.
-    private func lookAtAll() -> [Found] {
-        guard ownsCaptures else { return [] }
-        return CaptureFolder.all(in: captures, files: files).compactMap { folder in
+    /// between two captures. Not complete when a capture that is not found may still exist:
+    /// it could not be looked at, or somebody has it open. The one being recorded is known.
+    private func lookAtAll() -> (found: [Found], isComplete: Bool) {
+        guard ownsCaptures else { return ([], false) }
+        let listing = CaptureFolder.list(captures, files: files)
+        var isComplete = listing.isComplete
+        let all: [Found] = listing.folders.compactMap { folder in
             let id = folder.id
-            guard savedCaptures[id] == nil, !deletedRecordings.contains(id) else { return nil }
+            guard id != current?.id, savedCaptures[id] == nil, !deletedRecordings.contains(id) else { return nil }
             // This recorder holds the lock while it exports, and nothing else can change.
-            let seen = exporting.contains(id) ? examine(folder) : isIdle(id) ? look(folder) : nil
-            return seen.flatMap { found(folder, $0) }
+            guard let seen = exporting.contains(id) ? folder.examine() : isIdle(id) ? look(folder) : nil else {
+                if folder.exists { isComplete = false }
+                return nil
+            }
+            return found(folder, seen)
         }
+        return (all, isComplete)
     }
 
     private func found(_ folder: CaptureFolder, _ seen: CaptureExamination) -> Found? {
@@ -997,7 +1014,7 @@ public actor CaptureRecorder: Recorder {
 
     /// Folders that no recording, recovery or discard of this recorder is using.
     private func idleFolders() -> [CaptureFolder] {
-        CaptureFolder.all(in: captures, files: files).filter { isIdle($0.id) }
+        CaptureFolder.list(captures, files: files).folders.filter { isIdle($0.id) }
     }
 
     private func isIdle(_ id: CaptureSessionID) -> Bool { id != current?.id && !busy.contains(id) }
@@ -1021,17 +1038,10 @@ public actor CaptureRecorder: Recorder {
         switch locks.take(folder) {
         case .held:
             defer { locks.release(folder.id) }
-            return examine(folder)
+            return folder.examine()
         case .inUse, .gone: return nil
         case .failed: return CaptureExamination(finding: .damaged(.unreadable, mayBeSaved: true))
         }
-    }
-
-    /// A capture that was listed and turns out to be marked saved, without saying as which
-    /// recording, must not leave the list without a word. The library is asked about it, and
-    /// what it does not have stays.
-    private func examine(_ folder: CaptureFolder) -> CaptureExamination {
-        folder.examine(trustsBareSavedMark: !listed.contains(folder.id))
     }
 
     /// Opens a capture from an earlier run. The caller ends it with `letGo`.
@@ -1074,7 +1084,7 @@ public actor CaptureRecorder: Recorder {
         defer { letGo(id) }
         var manifest: CaptureManifest
         var file: EncodedAudioFile?
-        switch examine(folder).finding {
+        switch folder.examine(checksEncodedFile: true).finding {
         case .recoverable(_, _, mayBeSaved: true) where !unsavedCaptures.contains(id),
              .damaged(_, mayBeSaved: true) where !unsavedCaptures.contains(id):
             throw Self.libraryDidNotAnswer
@@ -1108,7 +1118,7 @@ public actor CaptureRecorder: Recorder {
         guard let folder = try open(id) else { return }
         defer { letGo(id) }
         let manifest: CaptureManifest
-        switch examine(folder).finding {
+        switch folder.inspect() {
         case .recoverable(_, _, mayBeSaved: true) where !unsavedCaptures.contains(id),
              .damaged(_, mayBeSaved: true) where !unsavedCaptures.contains(id):
             throw Self.libraryDidNotAnswer
@@ -1154,7 +1164,7 @@ public actor CaptureRecorder: Recorder {
             exporting.remove(id)
             letGo(id)
         }
-        let seen = examine(folder)
+        let seen = folder.examine()
         switch seen.finding {
         case .saved, .discarded: throw .notFound
         default: break

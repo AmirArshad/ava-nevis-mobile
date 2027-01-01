@@ -213,8 +213,9 @@ import Testing
         #expect(try Data(contentsOf: files["meeting_\(id).opus"]) == TestLibrary.audio)
     }
 
-    /// What a removal that was cut short left of the capture is not worth damaged audio of the
-    /// full length. When that is cut off too, it is.
+    /// What a removal that was cut short left of the capture does not take the place of damaged
+    /// audio of the full length. Saying "saved" would cost what is left. When the audio is cut off
+    /// too, it does.
     @Test(arguments: [true, false]) func aShorterRestDoesNotReplaceTheWholeLength(_ hasFullLength: Bool) async throws {
         let files = try TestLibrary()
         var capture = try files.capture()
@@ -226,7 +227,12 @@ import Testing
         let rest = Data(TestLibrary.audio.prefix(200))
         try rest.write(to: capture.audioFile)
         capture.duration /= 3
-        #expect(try await library.commit(capture) == id)
+        if hasFullLength {
+            await #expect(throws: LibraryError.self) { try await library.commit(capture) }
+            #expect(try await library.recordingID(forCapture: capture.sessionID) == .audioLost(id))
+        } else {
+            #expect(try await library.commit(capture) == id)
+        }
         #expect(try Data(contentsOf: audio) == (hasFullLength ? before : rest))
     }
 

@@ -95,10 +95,13 @@ final class CaptureLocks: @unchecked Sendable {
     }
 
     private static func claim(_ key: String, at url: URL, by owner: CaptureLocks) -> Answer {
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue else {
-            return .gone
+        var info = stat()
+        guard stat(url.path, &info) == 0 else {
+            // "Cannot be looked at" is not "not there".
+            let error = CaptureFileOperations.posixError()
+            return [.ENOENT, .ENOTDIR].contains(error.code) ? .gone : .failed(error)
         }
+        guard info.st_mode & S_IFMT == S_IFDIR else { return .gone }
         return registryLock.withLock {
             guard registry[key] == nil else { return .inUse }
             registry[key] = ObjectIdentifier(owner)

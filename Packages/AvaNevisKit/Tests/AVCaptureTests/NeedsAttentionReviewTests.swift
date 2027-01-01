@@ -1,5 +1,6 @@
 import AVCore
 import Foundation
+import Synchronization
 import Testing
 @testable import AVCapture
 
@@ -310,6 +311,57 @@ private struct Dice: RandomNumberGenerator {
         try await recorder.discardRecoverable(CaptureSessionID(rawValue: "linked"))
         try await recorder.discardRecoverable(id)
         #expect(!bench.exists(id) && FileManager.default.fileExists(atPath: audio.path))
+    }
+
+    /// The names can be read and the folders behind them cannot: "nothing there" would be untrue.
+    @Test func aListThatCouldNotLookAtEverythingSaysSo() async throws {
+        let bench = Bench()
+        let id = try await bench.cutOff()
+        let recorder = bench.recorder()
+        #expect(await recorder.keptCaptures().isComplete)
+        let folder = bench.directories.captures.path
+        chmod(folder, 0o400)
+        let blocked = await recorder.keptCaptures()
+        chmod(folder, 0o700)
+        #expect(!blocked.isComplete && blocked.captures.isEmpty)
+        let after = await recorder.keptCaptures()
+        #expect(after.isComplete && after.captures.map(\.id) == [id])
+    }
+
+    /// One folder among several cannot be looked at. The others are listed, and the list does
+    /// not claim to be all there is.
+    @Test func oneFolderThatCannotBeLookedAtMakesTheListIncomplete() async throws {
+        let bench = Bench()
+        let hidden = try await bench.cutOff(), seen = try await bench.saveFailed()
+        let code = Mutex<Int32>(0)
+        let name = bench.folder(hidden).lastPathComponent
+        var files = bench.disk.operations
+        files.mode = { url in
+            if url.lastPathComponent == name, case let code = code.withLock({ $0 }), code != 0 { throw CaptureFileOperations.posixError(code) }
+            return try CaptureFileOperations.live.mode(url)
+        }
+        let recorder = bench.recorder(files: files)
+        #expect(await recorder.keptCaptures().isComplete)
+        for (error, isComplete) in [(EIO, false), (ENOENT, true)] {
+            code.withLock { $0 = error }
+            let kept = await recorder.keptCaptures()
+            #expect(kept.captures.map(\.id) == [seen] && kept.isComplete == isComplete)
+        }
+    }
+
+    /// Somebody has it open, so it is in no list. That does not mean that it is gone.
+    @Test func aCaptureBeingRecoveredMakesTheListIncomplete() async throws {
+        let bench = Bench()
+        let id = try await bench.cutOff()
+        let gate = Gate()
+        let recorder = bench.recorder(hook: { if $0 == .encoded { await gate.pass() } })
+        let recovery = Task { try await recorder.recover(id) }
+        try await until("the recovery") { gate.isReached }
+        let during = await recorder.keptCaptures()
+        #expect(during.captures.isEmpty && !during.isComplete)
+        gate.open()
+        _ = try await recovery.value
+        #expect(await recorder.keptCaptures().isComplete)
     }
 
     @Test func aSecondRecorderTouchesNothing() async throws {

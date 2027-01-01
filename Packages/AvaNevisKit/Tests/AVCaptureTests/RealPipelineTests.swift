@@ -1,6 +1,7 @@
 import AVCore
 import AVEncoding
 import Foundation
+import Synchronization
 import Testing
 @testable import AVCapture
 @testable import AVLibrary
@@ -861,6 +862,164 @@ private final class LateFailures: FinishedCaptureSink, @unchecked Sendable {
         #expect(crashed.captures().isEmpty)
         #expect(try await library.recordingID(forCapture: session) == .saved(id))
         #expect(try decode(await library.audioURL(for: id)).count == Int(PCMFormat.capture.frames(in: recovered.duration)))
+    }
+
+    /// A capture as a crash at `step` leaves it, after four seconds with a mark in the first and
+    /// in the last one.
+    private func crashed(at step: CaptureStep) async throws -> (RealBench, CaptureSessionID, RecordingID) {
+        let bench = try RealBench()
+        let snapshots = Snapshots(of: bench.root)
+        let first = bench.recorder(bench.library(), hook: { if $0 == step { snapshots.take("crash") } })
+        let session = try await first.start(RecordingOptions())
+        await bench.record(first, seconds: 0.5)
+        await first.addMarker()
+        await bench.record(first, seconds: 3)
+        await first.addMarker()
+        await bench.record(first, seconds: 0.5)
+        let id = try await first.stop().recordingID
+        return (try #require(snapshots.all.first).bench, session, id)
+    }
+
+    private func audio(_ bench: RealBench) throws -> URL {
+        bench.directories.recordings.appendingPathComponent(try #require(bench.audioCopies.first))
+    }
+
+    private func damage(_ file: URL) throws {
+        var data = try Data(contentsOf: file)
+        for index in data.count / 2 ..< data.count / 2 + 500 { data[index] ^= 0xFF }
+        try data.write(to: file)
+    }
+
+    /// Marked saved, and the app died before the folder was gone. The mark says what was true
+    /// then: the library is asked before the last other copy goes.
+    @Test(arguments: ["whole", "damaged", "cut off", "gone"]) func theSavedMarkIsNotTakenAtItsWord(_ state: String) async throws {
+        let (bench, session, id) = try await crashed(at: .markedSaved)
+        #expect(try String(contentsOf: bench.manifestURL(session), encoding: .utf8).contains("\"state\" : \"saved\""))
+        switch state {
+        case "damaged": try damage(audio(bench))
+        case "cut off": #expect(truncate(try audio(bench).path, 5_000) == 0)
+        case "gone": try FileManager.default.removeItem(at: audio(bench))
+        default: break
+        }
+        let library = bench.library()
+        let recorder = bench.recorder(library)
+        let kept = await recorder.keptCaptures().captures
+        if state == "whole" {
+            #expect(kept.isEmpty)
+        } else {
+            #expect(kept.map(\.id) == [session] && kept.map(\.repairs) == [id] && kept.map(\.canRecover) == [true])
+            #expect(try await recorder.recover(session).recordingID == id)
+        }
+        #expect(bench.captures().isEmpty)
+        #expect(try await library.recordings().count == 1)
+        try await expectAudio(library, id, seconds: 4)
+    }
+
+    /// The clean-up had removed all audio already. What is left is no copy of anything.
+    @Test func aMarkedCaptureWithoutAudioGoes() async throws {
+        let (bench, session, _) = try await crashed(at: .markedSaved)
+        for name in try FileManager.default.contentsOfDirectory(atPath: bench.folder(session).path) where name.hasSuffix(".pcm") || name.hasSuffix(".opus") {
+            try FileManager.default.removeItem(at: bench.folder(session).appendingPathComponent(name))
+        }
+        try FileManager.default.removeItem(at: audio(bench))
+        #expect(await bench.recorder(bench.library()).keptCaptures().captures.isEmpty)
+        #expect(bench.captures().isEmpty)
+    }
+
+    @Test func aMarkedCaptureOfADeletedRecordingStaysDeleted() async throws {
+        let (bench, _, id) = try await crashed(at: .markedSaved)
+        let library = bench.library()
+        try await library.delete(id)
+        try await library.deletePermanently(library.recentlyDeleted().map(\.id))
+        #expect(await bench.recorder(bench.library()).keptCaptures().captures.isEmpty)
+        #expect(bench.captures().isEmpty && bench.soundFiles().isEmpty)
+    }
+
+    /// The new list has the audio again and does not know which capture it came from. That is no
+    /// reason for a second recording of it, unless the audio is gone too.
+    @Test(arguments: [true, false]) func aMarkedCaptureAfterTheListWasLost(hasAudio: Bool) async throws {
+        let (bench, session, _) = try await crashed(at: .markedSaved)
+        try FileManager.default.removeItem(at: bench.libraryFile)
+        if !hasAudio { try FileManager.default.removeItem(at: audio(bench)) }
+        let library = bench.library()
+        let recorder = bench.recorder(library)
+        #expect(await recorder.keptCaptures().captures.map(\.id) == (hasAudio ? [] : [session]))
+        if !hasAudio { _ = try await recorder.recover(session) }
+        #expect(bench.captures().isEmpty)
+        let recordings = try await library.recordings()
+        #expect(recordings.count == 1)
+        try await expectAudio(library, try #require(recordings.first).id, seconds: 4)
+    }
+
+    /// The library's audio is damaged, and the capture has less or is damaged too. Neither is
+    /// whole, so both stay and nobody is told that anything was repaired.
+    @Test(arguments: ["less", "damaged"]) func neitherCopyIsWholeSoBothStay(_ rest: String) async throws {
+        let (bench, session, _) = try await crashed(at: .libraryCommitted)
+        let copy = try audio(bench)
+        try damage(copy)
+        let encoded = bench.folder(session).appendingPathComponent("recording.opus")
+        if rest == "less" { #expect(truncate(encoded.path, 5_000) == 0) } else { try damage(encoded) }
+        for piece in ["piece-000002.pcm", "piece-000003.pcm"] {
+            try FileManager.default.removeItem(at: bench.folder(session).appendingPathComponent(piece))
+        }
+        let before = try Data(contentsOf: copy)
+        for _ in 0..<2 {
+            let recorder = bench.recorder(bench.library())
+            #expect(await recorder.recoverableCaptures().map(\.id) == [session])
+            guard case .saveFailed(let reason) = await failure({ () async throws(RecorderError) in try await recorder.recover(session) }) else { Issue.record("repaired?"); return }
+            #expect(reason.text.contains("Both are kept."))
+            #expect(try Data(contentsOf: copy) == before)
+            #expect(Set(["piece-000001.pcm", "piece-000004.pcm"]).isSubset(of: try FileManager.default.contentsOfDirectory(atPath: bench.folder(session).path)))
+            let out = bench.root.appendingPathComponent("out")
+            do { #expect(near(try await recorder.exportRawAudio(of: session, to: out).duration, 2)) } catch { Issue.record(error) }
+        }
+    }
+
+    /// Shorter audio takes the place of audio that was cut off. The marks and gaps move with it.
+    @Test func aShorterRepairChangesTheTimesOfTheRecording() async throws {
+        let (bench, session, id) = try await crashed(at: .markedSaved)
+        #expect(truncate(try audio(bench).path, 5_000) == 0)
+        // Where the second piece begins.
+        let first = try Data(contentsOf: bench.folder(session).appendingPathComponent("piece-000001.pcm")).count
+        let lost = PCMFormat.capture.duration(ofFrames: Int64(first / PCMFormat.capture.bytesPerFrame))
+        for name in ["recording.opus", "piece-000002.pcm"] {
+            try FileManager.default.removeItem(at: bench.folder(session).appendingPathComponent(name))
+        }
+        let library = bench.library()
+        let recorder = bench.recorder(library)
+        try await library.rename(id, to: "Kept title")
+        var changes = await library.changes().makeAsyncIterator()
+        _ = await changes.next()
+        let recovered = try await recorder.recover(session)
+        #expect(recovered.recordingID == id && near(recovered.duration, 3))
+        #expect(await changes.next() == .updated(id))
+        let recording = try #require(await bench.library().recording(id))
+        #expect(near(recording.duration, 3) && recording.title == "Kept title")
+        #expect(recording.markers.count == 2 && near(recording.markers.first, 0.5) && near(recording.markers.last, 2.5), "\(recording.markers)")
+        #expect(recording.gaps.count == 1 && near(recording.gaps.first?.position, lost) && near(recording.gaps.first?.duration, 1), "\(recording.gaps)")
+        #expect(try decode(await library.audioURL(for: id)).count == Int(PCMFormat.capture.frames(in: recovered.duration)))
+        #expect(bench.captures().isEmpty)
+    }
+
+    /// Hours of audio are read when they are about to be saved, not for every list.
+    @Test func aListReadsNoEncodedFile() async throws {
+        let (bench, session, _) = try await crashed(at: .markedEncoded)
+        let read = Mutex<[String]>([])
+        var files = CaptureFileOperations.live
+        files.digest = { url in
+            read.withLock { $0.append(url.lastPathComponent) }
+            return try DurableFile.sha256(of: url)
+        }
+        // The bytes changed and the size did not: only reading tells.
+        try damage(bench.folder(session).appendingPathComponent("recording.opus"))
+        let library = bench.library()
+        let recorder = bench.recorder(library, files: files)
+        #expect(await recorder.recoverableCaptures().map(\.id) == [session])
+        #expect(await recorder.keptCaptures().captures.map(\.audioDuration).allSatisfy { near($0, 4) })
+        #expect(read.withLock { $0 } == [])
+        let id = try await recorder.recover(session).recordingID
+        #expect(read.withLock { $0 } == ["recording.opus", "recording.opus"])
+        try await expectAudio(library, id, seconds: 4)
     }
 
     /// In one process: saved, the folder could not be removed, then the copy is lost.

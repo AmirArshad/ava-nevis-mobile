@@ -14,6 +14,14 @@ struct CaptureFileOperations: Sendable {
     var overwrite: @Sendable (_ fd: Int32, _ bytes: UnsafeRawBufferPointer) throws -> Void
     var read: @Sendable (_ fd: Int32, _ bytes: UnsafeMutableRawBufferPointer) throws -> Int
     var remove: @Sendable (_ url: URL) throws -> Void
+    /// What is at this place, like the `st_mode` of `lstat(2)`.
+    var mode: @Sendable (_ url: URL) throws -> mode_t = { url in
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else { throw posixError() }
+        return info.st_mode
+    }
+    /// SHA-256 of a whole file. For hours of audio that takes a while.
+    var digest: @Sendable (_ url: URL) throws -> String = { try DurableFile.sha256(of: $0) }
 
     static let live = CaptureFileOperations(
         write: { fd, bytes in

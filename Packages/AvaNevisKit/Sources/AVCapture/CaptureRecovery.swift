@@ -34,7 +34,8 @@ public struct DamagedCapture: Hashable, Identifiable, Sendable {
 /// says `recording`: state `encoded` is on disk before any commit begins. A manifest
 /// that cannot be read or understood does not say so.
 enum CaptureFinding {
-    /// Marked saved: only to be deleted.
+    /// Marked saved, and no audio is left in it: only to be deleted. While there is some, the
+    /// library is asked first whether its own is still whole, as for any other capture.
     case saved(RecordingID?)
     /// Marked discarded: the library forgets its unfinished copy, then it is deleted.
     case discarded
@@ -64,30 +65,46 @@ struct CaptureExamination {
     var audioOnly: Bool?
     /// `nil` when there is none that this version can read.
     var raw: RawAudio?
+    /// What the mark "saved" says. `nil` without one, or when it does not name the recording.
+    var mark: SavedMark?
+}
+
+/// The recording a capture was saved as, and what its audio was then.
+struct SavedMark {
+    var recordingID: RecordingID
+    var audioSHA256: String?
 }
 
 extension CaptureFolder {
     static let temporaryManifestPrefix = ".\(manifestName).tmp-"
 
-    /// All capture folders, whatever state they are in.
-    static func all(in captures: URL, files: CaptureFileOperations) -> [CaptureFolder] {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: captures.path)) ?? []
-        return names.sorted().compactMap { name in
-            let url = captures.appendingPathComponent(name, isDirectory: true)
-            // A link is not followed: cleaning up would empty the folder it points to.
-            var info = stat()
-            guard url.pathExtension == pathExtension,
-                  lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR
-            else { return nil }
-            return CaptureFolder(url: url, files: files)
-        }
+    /// What one look at the captures folder found.
+    struct Listing {
+        var folders: [CaptureFolder] = []
+        /// `false` when the folder or something in it could not be looked at: then a capture
+        /// that is not in `folders` may still exist.
+        var isComplete = true
     }
 
-    /// Whether `all` can say what there is. A folder that does not exist holds nothing.
-    static func canList(_ captures: URL) -> Bool {
+    /// All capture folders, whatever state they are in.
+    static func list(_ captures: URL, files: CaptureFileOperations) -> Listing {
         var info = stat()
-        if lstat(captures.path, &info) != 0 { return errno == ENOENT }
-        return (try? FileManager.default.contentsOfDirectory(atPath: captures.path)) != nil
+        // A folder that does not exist holds nothing.
+        if lstat(captures.path, &info) != 0, errno == ENOENT { return Listing() }
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: captures.path) else { return Listing(isComplete: false) }
+        var listing = Listing()
+        for name in names.sorted() {
+            let url = captures.appendingPathComponent(name, isDirectory: true)
+            guard url.pathExtension == pathExtension else { continue }
+            do {
+                // A link is not followed: cleaning up would empty the folder it points to.
+                if try files.mode(url) & S_IFMT == S_IFDIR { listing.folders.append(CaptureFolder(url: url, files: files)) }
+            } catch {
+                // Removed since the names were read, or not to be looked at now.
+                if underlyingErrno(error) != ENOENT { listing.isComplete = false }
+            }
+        }
+        return listing
     }
 
     func removeTemporaryFiles() {
@@ -102,9 +119,10 @@ extension CaptureFolder {
 
     /// The same look, with everything the capture says.
     ///
-    /// - Parameter trustsBareSavedMark: a mark "saved" that does not name the recording is
-    ///   enough. Otherwise such a capture is one that the library has to be asked about.
-    func examine(trustsBareSavedMark: Bool = true) -> CaptureExamination {
+    /// - Parameter checksEncodedFile: reads the whole encoded file beside complete raw audio,
+    ///   to know that it can be saved as it is. To be asked when it is about to be. Otherwise
+    ///   `encodedFile` is `nil` there, and nothing else in the answer is different.
+    func examine(checksEncodedFile: Bool = false) -> CaptureExamination {
         let names: [String]
         var framesOnDisk: [Int: Int64] = [:]
         // Something else under the name of a piece, a link for example. It counts as a missing
@@ -156,20 +174,28 @@ extension CaptureFolder {
             return .init(finding: .damaged(.newerVersion, mayBeSaved: true))
         case .damaged(let remains):
             if remains.state == .discarded { return .init(finding: .discarded) }
-            if remains.state == .saved, trustsBareSavedMark || remains.recordingID != nil { return .init(finding: .saved(remains.recordingID)) }
+            let mark = remains.state == .saved ? remains.recordingID.map { SavedMark(recordingID: $0) } : nil
             let mayBeSaved = remains.state != .recording
-            if hasAudio { return rebuilt(remains, mayBeSaved: mayBeSaved) }
+            if hasAudio {
+                var seen = rebuilt(remains, mayBeSaved: mayBeSaved)
+                seen.mark = mark
+                return seen
+            }
+            if remains.state == .saved, holdsNothingElse(names), !hasFalsePiece { return .init(finding: .saved(remains.recordingID)) }
             return .init(
                 finding: .damaged(.noAudioFound, mayBeSaved: mayBeSaved),
-                startedAt: remains.startedAt.flatMap(CaptureManifest.stated), audioOnly: remains.audioOnly
+                startedAt: remains.startedAt.flatMap(CaptureManifest.stated), audioOnly: remains.audioOnly, mark: mark
             )
         case .valid(let manifest):
             if manifest.state == .discarded { return .init(finding: .discarded) }
-            if manifest.state == .saved, trustsBareSavedMark || manifest.recordingID != nil { return .init(finding: .saved(manifest.recordingID)) }
+            if manifest.state == .saved, !hasAudio, !hasFalsePiece, holdsNothingElse(names) { return .init(finding: .saved(manifest.recordingID)) }
             let mayBeSaved = manifest.state != .recording
             let committed = committedFrames(manifest)
             let corrected = correct(manifest, committed: committed, framesOnDisk: framesOnDisk)
-            let finding: CaptureFinding = if let file = completeEncodedFile(of: manifest, hasWholeRawAudio: corrected.frames > 0 && corrected.frames >= manifest.frames) {
+            let hasWholeRawAudio = corrected.frames > 0 && corrected.frames >= manifest.frames
+            // With exactly the audio that was encoded, the file decides only about the work to do.
+            let needsNoFile = !checksEncodedFile && hasWholeRawAudio && corrected.frames == manifest.frames
+            let finding: CaptureFinding = if !needsNoFile, let file = completeEncodedFile(of: manifest, hasWholeRawAudio: hasWholeRawAudio) {
                 .recoverable(manifest, encodedFile: file, mayBeSaved: mayBeSaved)
             } else if corrected.frames > 0 {
                 .recoverable(corrected, encodedFile: nil, mayBeSaved: mayBeSaved)
@@ -182,8 +208,18 @@ extension CaptureFolder {
                 raw: corrected.frames == 0 ? nil : .init(
                     manifest: corrected,
                     incomplete: Set(committed.filter { $0.value > found[$0.key, default: 0] }.keys)
-                )
+                ),
+                mark: manifest.state == .saved ? manifest.recordingID.map { SavedMark(recordingID: $0, audioSHA256: manifest.encoded?.sha256) } : nil
             )
+        }
+    }
+
+    /// Besides pieces there are only the capture's own small files.
+    private func holdsNothingElse(_ names: [String]) -> Bool {
+        names.allSatisfy {
+            $0 == Self.manifestName || $0.hasPrefix(Self.temporaryManifestPrefix) || $0 == CaptureLocks.captureFileName
+                || $0 == CommittedCount.fileName || CaptureManifest.Piece.index(ofFile: $0) != nil
+                || CaptureManifest.Piece.counted(byNote: $0) != nil
         }
     }
 
@@ -240,12 +276,12 @@ extension CaptureFolder {
     /// must be the ones that were written. Without it, or with only a part, the file holds the
     /// most, whatever its bytes are.
     private func completeEncodedFile(of manifest: CaptureManifest, hasWholeRawAudio: Bool) -> EncodedAudioFile? {
-        guard manifest.state == .encoded, let encoded = manifest.encoded, encoded.bytes > 0,
+        guard manifest.state == .encoded || manifest.state == .saved, let encoded = manifest.encoded, encoded.bytes > 0,
               !["", ".", ".."].contains(encoded.fileName), !encoded.fileName.contains("/"),
               (try? size(ofPlainFile: encoded.fileName)) == encoded.bytes
         else { return nil }
         if hasWholeRawAudio {
-            guard let digest = encoded.sha256, (try? DurableFile.sha256(of: url.appendingPathComponent(encoded.fileName))) == digest else { return nil }
+            guard let digest = encoded.sha256, (try? files.digest(url.appendingPathComponent(encoded.fileName))) == digest else { return nil }
         }
         return EncodedAudioFile(
             url: url.appendingPathComponent(encoded.fileName),
