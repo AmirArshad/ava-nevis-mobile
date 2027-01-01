@@ -268,6 +268,13 @@ private struct CannotOpen: Error {}
         #expect(try await RecordingCommands(app).pause() == .busy(.stopping))
     }
 
+    /// The user tapped Resume in the app while the microphone closed.
+    @Test func aRecordingThatGoesOnIsNotCalledPaused() async throws {
+        let app = ActionsDouble(.recording)
+        await app.set(meanwhile: { $0.set(phase: .recording) })
+        #expect(try await RecordingCommands(app).pause() == .alreadyOpen(.recording))
+    }
+
     /// A start asks for no recording in particular: what it says is true of either one.
     @Test func aStartThatFoundARecordingSaysThatOneIsOpen() async throws {
         let app = ActionsDouble(.recording)

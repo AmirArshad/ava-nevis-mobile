@@ -72,7 +72,7 @@ public struct RecordingCommands: Sendable {
             try await actions.pause()
             // The recorder waits for the microphone to close. The recording can have ended by then.
             let now = await actions.status()
-            return now.sessionID == asked.sessionID && !now.phase.isBusy ? .paused : await whatIsOpen()
+            return now.sessionID == asked.sessionID && now.phase == .paused ? .paused : await whatIsOpen()
         } catch {
             switch error {
             case .invalidState(.idle): return .nothingRecording
