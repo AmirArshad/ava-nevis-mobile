@@ -703,7 +703,13 @@ public actor WorkQueue: WorkDesk {
 
     private var end: Int { WorkPlace.end(of: entries.values.map(\.place)) }
 
-    private var inOrder: [WorkEntry] { entries.values.filter { $0.failure == nil }.sorted(by: WorkEntry.inOrder) }
+    private var inOrder: [WorkEntry] {
+        timesSorted += 1
+        return entries.values.filter { $0.failure == nil }.sorted(by: WorkEntry.inOrder)
+    }
+
+    /// For the tests: what is shown must not sort the list again for each job.
+    private(set) var timesSorted = 0
 
     /// The first that nothing of its own holds back, beside the running one.
     private var nextID: WorkJobID? { inOrder.first { $0.id != running?.id && ownHolds(on: $0).isEmpty }?.id }
@@ -750,7 +756,7 @@ public actor WorkQueue: WorkDesk {
     /// Off the list, with the news of it.
     private func end(_ id: WorkJobID, _ result: WorkEnding.Result) {
         guard let entry = entries[id] else { return }
-        ended.send(WorkEnding(job: shown(entry, state: state(of: entry)), result: result))
+        ended.send(WorkEnding(job: shown(entry, state: state(of: entry, first: runnable.first?.id)), result: result))
         run?.ended(id, isDone: result == .done)
         forget(id)
     }
@@ -1345,12 +1351,14 @@ public actor WorkQueue: WorkDesk {
 
     // MARK: - What is shown
 
-    private func state(of entry: WorkEntry) -> WorkState {
+    /// - Parameter first: the first that may run. It takes a look at the whole list, so whoever asks for
+    ///   many jobs finds it once.
+    private func state(of entry: WorkEntry, first: @autoclosure () -> WorkJobID?) -> WorkState {
         if let failure = entry.failure { return .failed(failure) }
         if let running, running.id == entry.id { return running.state }
         if readiness[entry.id] == .saved { return .saving }
         // It is the model of this job that is being loaded.
-        if running?.id == preparation, engines[entry.id] == .parakeet, runnable.first?.id == entry.id { return .preparing }
+        if running?.id == preparation, engines[entry.id] == .parakeet, first() == entry.id { return .preparing }
         return .waiting(holds(on: entry).min { Self.rank($0) < Self.rank($1) } ?? .turn)
     }
 
@@ -1386,10 +1394,11 @@ public actor WorkQueue: WorkDesk {
     private func makeSnapshot() -> WorkSnapshot {
         let order = inOrder
         let next = nextID
+        let first = running?.id == preparation ? runnable.first?.id : nil
         let jobs = order.filter { $0.id == running?.id } + order.filter { $0.id != running?.id }
             + entries.values.filter { $0.failure != nil }.sorted(by: WorkEntry.inOrder)
         var snapshot = WorkSnapshot(
-            jobs: jobs.map { shown($0, state: state(of: $0), isNext: $0.id == next) }, isLowPower: isLowPower, allowsLowPower: allowsLowPower,
+            jobs: jobs.map { shown($0, state: state(of: $0, first: first), isNext: $0.id == next) }, isLowPower: isLowPower, allowsLowPower: allowsLowPower,
             isUnreadable: couldNotBeRead || transcriptionsAreUnreadable, hasSetAside: hasSetAside
         )
         snapshot.isPreparingModel = running?.id == preparation

@@ -259,6 +259,7 @@ actor ScriptedPerformer: WorkPerformer {
         hasModel = true
         world.meter.open(kind)
         for _ in 0..<20 { await Task.yield() }
+        while holdsLoading { try? await Task.sleep(for: .microseconds(300)) }
         guard hangs else { return WorkTurn(.done, model: .loaded) }
         (stuckLease, hasModel) = (lease, false)
         return WorkTurn(.done, model: .stuck)

@@ -55,6 +55,39 @@ import Testing
         ])
     }
 
+    /// The first that waits for the model that is being prepared says so, and a long list is not put
+    /// in order once more for each of its jobs.
+    @Test func aLongListIsPutInOrderAsOftenAsAShortOneWhileAModelIsPrepared() async throws {
+        let launch = await Launch(world, starts: false)
+        await launch.transcription.set { $0.isUnprepared = true; $0.holdsLoading = true }
+        await launch.queue.start()
+        try await eventually("it is prepared") { await launch.queue.snapshot().isPreparingModel }
+
+        func timesSorted() async -> Int {
+            let before = await launch.queue.timesSorted
+            _ = await launch.queue.snapshot()
+            return await launch.queue.timesSorted - before
+        }
+        let first = await launch.transcribe(a)
+        try await eventually("its row says so") { await launch.state(first) == .preparing }
+        let short = await timesSorted()
+
+        var others: [WorkJobID] = []
+        for number in 0..<20 {
+            let id = RecordingID("other \(number)")
+            world.add(id)
+            others.append(await launch.transcribe(id))
+        }
+        try await eventually("all have an answer") {
+            await launch.queue.snapshot().jobs.allSatisfy { $0.state == ($0.id == first ? .preparing : .waiting(.turn)) }
+        }
+        #expect(await order(launch) == [first] + others)
+        #expect(await timesSorted() == short)
+
+        await launch.transcription.set { $0.holdsLoading = false }
+        try await launch.isDone()
+    }
+
     @Test func doNextLetsTheRunningPieceEnd() async throws {
         let launch = await Launch(world)
         await launch.transcription.set { $0.isHeld = true }
