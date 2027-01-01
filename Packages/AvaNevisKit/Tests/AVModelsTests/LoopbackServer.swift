@@ -63,10 +63,25 @@ final class LoopbackServer: @unchecked Sendable {
     func requests(for path: String) -> [Request] { requests.filter { $0.path == path } }
 
     /// Starts, on the port used before if there was one.
+    ///
+    /// The system gives the ports from 49152 on to any connection that is opened. While the server was
+    /// stopped, one of those could take its port, and it did not start again. So it picks a lower one.
     func start() async throws {
+        let isFirst = port == 0
+        let deadline = ContinuousClock.now + .seconds(20)
+        while true {
+            do {
+                return try await listen(on: isFirst ? .random(in: 20_000..<49_000) : port)
+            } catch NWError.posix(.EADDRINUSE) where ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+        }
+    }
+
+    private func listen(on wanted: UInt16) async throws {
         let parameters = NWParameters.tcp
         parameters.allowLocalEndpointReuse = true
-        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port) ?? .any)
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: wanted)!)
         let listener = try NWListener(using: parameters)
         listener.newConnectionHandler = { [weak self] in self?.accept($0) }
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
@@ -77,6 +92,7 @@ final class LoopbackServer: @unchecked Sendable {
                     continuation.resume()
                 case .failed(let error):
                     listener.stateUpdateHandler = nil
+                    listener.cancel()
                     continuation.resume(throwing: error)
                 default: break
                 }
