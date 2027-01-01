@@ -61,7 +61,8 @@ public struct RecordingCommands: Sendable {
     }
 
     public func pause() async throws -> RecordingReply {
-        switch await actions.status().phase {
+        let asked = await actions.status()
+        switch asked.phase {
         case .idle: return .nothingRecording
         case .paused: return .alreadyPaused
         case let phase where phase.isBusy: return .busy(phase)
@@ -69,7 +70,9 @@ public struct RecordingCommands: Sendable {
         }
         do throws(RecorderError) {
             try await actions.pause()
-            return .paused
+            // The recorder waits for the microphone to close. The recording can have ended by then.
+            let now = await actions.status()
+            return now.sessionID == asked.sessionID && !now.phase.isBusy ? .paused : await whatIsOpen()
         } catch {
             switch error {
             case .invalidState(.idle): return .nothingRecording
@@ -85,27 +88,45 @@ public struct RecordingCommands: Sendable {
     ///
     /// - Parameter openApp: brings the app to the foreground, or throws.
     public func resume(openApp: @Sendable () async throws -> Void) async throws -> RecordingReply {
-        switch await actions.status().phase {
+        let asked = await actions.status()
+        switch asked.phase {
         case .idle: return .nothingRecording
         case .recording: return await onceAudioArrives(.alreadyOpen(.recording))
         case let phase where phase.isBusy: return .busy(phase)
         default: break
         }
-        if let reply = try await resumeOnce(retrying: true) { return await onceAudioArrives(reply) }
+        let session = asked.sessionID
+        if let reply = try await resumeOnce(session, retrying: true) { return await onceAudioArrives(reply, in: session) }
         try await openApp()
+        // That can take as long as the user takes. Another recording is not the one to resume.
+        let now = await actions.status()
+        guard now.sessionID == session else { return await whatIsOpen() }
         // Coming to the foreground may have resumed an interrupted recording already.
-        if await actions.status().phase == .recording { return await onceAudioArrives(.resumed) }
-        return await onceAudioArrives(try await resumeOnce(retrying: false) ?? .resumed)
+        if now.phase == .recording { return await onceAudioArrives(.resumed, in: session) }
+        return await onceAudioArrives(try await resumeOnce(session, retrying: false) ?? .resumed, in: session)
+    }
+
+    /// The answer when the recording that a command was for has ended meanwhile. It confirms
+    /// nothing: another recording may be open by now.
+    private func whatIsOpen() async -> RecordingReply {
+        let phase = await actions.status().phase
+        if phase == .idle { return .nothingRecording }
+        return phase.isBusy ? .busy(phase) : await onceAudioArrives(.alreadyOpen(phase))
     }
 
     /// An open microphone is not a recording yet. `reply` is given only when audio backs it up;
     /// one that does not say that something is being recorded is given as it is.
-    private func onceAudioArrives(_ reply: RecordingReply) async -> RecordingReply {
+    ///
+    /// - Parameter session: the recording that `.resumed` is about. Audio of another one does
+    ///   not back it up.
+    private func onceAudioArrives(_ reply: RecordingReply, in session: CaptureSessionID? = nil) async -> RecordingReply {
         guard reply == .resumed || reply == .alreadyOpen(.recording) else { return reply }
+        var reply = reply
         let clock = ContinuousClock()
         let deadline = clock.now + audioLimit
         while true {
             let status = await actions.status()
+            if reply == .resumed, status.sessionID != session { reply = .alreadyOpen(.recording) }
             switch status.phase {
             case .recording where status.audioArriving: return reply
             case .recording: break
@@ -118,7 +139,7 @@ public struct RecordingCommands: Sendable {
     }
 
     /// `nil`: the microphone did not open and it is worth trying in the foreground.
-    private func resumeOnce(retrying: Bool) async throws -> RecordingReply? {
+    private func resumeOnce(_ session: CaptureSessionID?, retrying: Bool) async throws -> RecordingReply? {
         do throws(RecorderError) {
             try await actions.resume()
             return .resumed
@@ -127,7 +148,9 @@ public struct RecordingCommands: Sendable {
             case .invalidState(.idle): return .nothingRecording
             case .invalidState(.recording): return .resumed
             case .invalidState(let phase): return .busy(phase)
-            case .superseded: return .busy(await actions.status().phase)
+            case .superseded:
+                let now = await actions.status()
+                return now.sessionID == session ? .busy(now.phase) : await whatIsOpen()
             case .startFailed where retrying: return nil
             case .microphoneDenied: throw RecordingIntentError.microphoneOff
             default: throw RecordingIntentError.notResumed

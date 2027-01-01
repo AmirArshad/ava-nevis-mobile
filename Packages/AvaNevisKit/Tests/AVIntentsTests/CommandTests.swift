@@ -199,6 +199,87 @@ private struct CannotOpen: Error {}
     }
 }
 
+/// The recording a command was for ends while the command waits, and another one may be open then.
+/// Each answer says what is open, and none confirms the command for the other recording.
+@Suite struct AnotherRecordingTests {
+    static let answers: [(RecorderPhase, RecordingReply)] = [
+        (.idle, .nothingRecording),
+        (.starting, .busy(.starting)),
+        (.recording, .alreadyOpen(.recording)),
+        (.paused, .alreadyOpen(.paused)),
+        (.interrupted, .alreadyOpen(.interrupted)),
+        (.stopping, .busy(.stopping)),
+    ]
+
+    @Test(arguments: answers)
+    func afterTheAppWasOpenedItIsNotResumed(_ phase: RecorderPhase, _ reply: RecordingReply) async throws {
+        let app = ActionsDouble(.paused)
+        await app.set(resume: [.startFailed("background")])
+        #expect(try await RecordingCommands(app).resume { await app.replace(with: phase) } == reply)
+        #expect(await app.calls == ["resume"])
+    }
+
+    @Test(arguments: answers)
+    func itsAudioDoesNotConfirmAResume(_ phase: RecorderPhase, _ reply: RecordingReply) async throws {
+        let app = ActionsDouble(.paused)
+        await app.set(meanwhile: { $0.replace(with: phase) })
+        #expect(try await RecordingCommands(app).resume {} == reply)
+    }
+
+    @Test func itsAudioDoesNotConfirmAResumeThatWaitsForAudio() async throws {
+        let app = ActionsDouble(.paused)
+        await app.set(hasAudio: false)
+        async let reply = RecordingCommands(app, audioLimit: .seconds(20)).resume {}
+        try await Task.sleep(for: .milliseconds(150))
+        await app.replace(with: .recording)
+        await app.set(hasAudio: true)
+        #expect(try await reply == .alreadyOpen(.recording))
+    }
+
+    /// Without audio it is not called recording either.
+    @Test func itHasToHaveAudioToo() async throws {
+        let app = ActionsDouble(.paused)
+        await app.set(hasAudio: false)
+        await app.set(meanwhile: { $0.replace(with: .recording) })
+        #expect(try await RecordingCommands(app, audioLimit: .milliseconds(20)).resume {} == .startedWithoutAudio)
+    }
+
+    /// Stop or Discard ended the recording while the microphone was opening.
+    @Test(arguments: answers)
+    func aResumeThatLostAgainstAStopSaysWhatIsOpen(_ phase: RecorderPhase, _ reply: RecordingReply) async throws {
+        let app = ActionsDouble(.paused)
+        await app.set(resume: [.superseded])
+        await app.set(meanwhile: { $0.replace(with: phase) })
+        #expect(try await RecordingCommands(app).resume {} == reply)
+    }
+
+    @Test(arguments: answers)
+    func itIsNotCalledPaused(_ phase: RecorderPhase, _ reply: RecordingReply) async throws {
+        let app = ActionsDouble(.recording)
+        await app.set(meanwhile: { $0.replace(with: phase) })
+        #expect(try await RecordingCommands(app).pause() == reply)
+        #expect(await app.calls == ["pause"])
+    }
+
+    /// Writing the last audio of a pause can end the recording.
+    @Test func aRecordingThatEndsWhileItIsPausedIsNotCalledPaused() async throws {
+        let app = ActionsDouble(.recording)
+        await app.set(meanwhile: { $0.set(phase: .stopping) })
+        #expect(try await RecordingCommands(app).pause() == .busy(.stopping))
+    }
+
+    /// A start asks for no recording in particular: what it says is true of either one.
+    @Test func aStartThatFoundARecordingSaysThatOneIsOpen() async throws {
+        let app = ActionsDouble(.recording)
+        await app.set(hasAudio: false)
+        async let reply = RecordingCommands(app, audioLimit: .seconds(20)).start(audioOnly: nil)
+        try await Task.sleep(for: .milliseconds(150))
+        await app.replace(with: .recording)
+        await app.set(hasAudio: true)
+        #expect(await reply == .alreadyOpen(.recording))
+    }
+}
+
 @Suite struct ToggleTests {
     @Test func idleOpensTheAppBeforeItAsksForAStart() async throws {
         let app = ActionsDouble(.idle)
