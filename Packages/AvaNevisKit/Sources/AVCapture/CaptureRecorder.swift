@@ -751,6 +751,17 @@ public actor CaptureRecorder: Recorder {
         }
     }
 
+    private func isBetterThanFile(
+        _ folder: CaptureFolder, _ raw: CaptureExamination.RawAudio, _ file: EncodedAudioFile, noted: String?
+    ) async -> Bool {
+        let encoders = encoders
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(returning: folder.isBetterThanFile(raw, file, noted: noted, encoders: encoders))
+            }
+        }
+    }
+
     // MARK: - Recovery
 
     /// Settles what earlier runs left: removes captures that the library has, that the
@@ -776,7 +787,7 @@ public actor CaptureRecorder: Recorder {
             let seen = look(folder)
             switch seen?.finding {
             case .discarded: await finishDiscard(folder)
-            case .recoverable(_, _, mayBeSaved: true), .damaged(_, mayBeSaved: true): await askLibrary(folder, seen?.mark)
+            case .recoverable(_, _, mayBeSaved: true), .damaged(_, mayBeSaved: true): await askLibrary(folder, seen?.note)
             default: break
             }
         }
@@ -833,11 +844,11 @@ public actor CaptureRecorder: Recorder {
     }
 
     /// Finds out whether a capture is already a recording, and removes it if so.
-    private func askLibrary(_ folder: CaptureFolder, _ mark: SavedMark?) async {
+    private func askLibrary(_ folder: CaptureFolder, _ note: FinishedAudioNote?) async {
         let answer: CaptureSaveState
         do {
-            if let mark {
-                answer = try await library.recordingID(forCapture: folder.id, savedAs: mark.recordingID, audioSHA256: mark.audioSHA256)
+            if let note {
+                answer = try await library.recordingID(forCapture: folder.id, noted: note)
             } else {
                 answer = try await library.recordingID(forCapture: folder.id)
             }
@@ -1084,7 +1095,8 @@ public actor CaptureRecorder: Recorder {
         defer { letGo(id) }
         var manifest: CaptureManifest
         var file: EncodedAudioFile?
-        switch folder.examine(checksEncodedFile: true).finding {
+        let seen = folder.examine(checksEncodedFile: true)
+        switch seen.finding {
         case .recoverable(_, _, mayBeSaved: true) where !unsavedCaptures.contains(id),
              .damaged(_, mayBeSaved: true) where !unsavedCaptures.contains(id):
             throw Self.libraryDidNotAnswer
@@ -1096,6 +1108,10 @@ public actor CaptureRecorder: Recorder {
             // save is missing, so it keeps the reason it ended with, also when its
             // encoded file has to be made again.
             let reason = manifest.endReason ?? .recoveredAfterInterruption
+            if let damaged = file, let raw = seen.raw, raw.manifest.frames > 0, !raw.incomplete.isEmpty || raw.manifest.frames < manifest.frames,
+               await isBetterThanFile(folder, raw, damaged, noted: manifest.encoded?.sha256) {
+                (file, manifest) = (nil, raw.manifest)
+            }
             if file == nil {
                 (file, manifest) = try await encodeAgain(folder, manifest)
                 await hook?(.encoded)

@@ -486,7 +486,7 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
             let id = RecordingID(RecordMapping.id(known))
             guard let audio = RecordMapping.fileName(known, "audioPath") else { throw LibraryError.audioMissing(id) }
             do {
-                if try !(hasWholeAudio(known) || hasAudioAfterSettling(known)) || !hasSavedAudio(known) {
+                if try !(hasWholeAudio(known) || hasAudioAfterSettling(known)) || !hasSavedAudio(known, noted: capture.isIntact ? capture.audioSHA256 : nil) {
                     // Listed, but its audio is gone, cut off or damaged. The capture still has it.
                     guard sourceSize > 0 else { throw LibraryError.audioMissing(id) }
                     let left = lengthLeft(known, audio: audio)
@@ -495,10 +495,11 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
                         // it, damaged as it is. Neither can take the place of the other.
                         throw LibraryError.writeFailed("The saved recording is damaged, and this copy is not whole either. Both are kept.")
                     }
-                    let digest = try copyAudio(from: capture.audioFile, size: sourceSize, sha256: capture.audioSHA256, to: audio)
-                    if RecordMapping.audioBytes(known) != sourceSize || RecordMapping.audioSHA256(known) != digest {
-                        // Encoded again. Until this is saved the record does not fit the file, and
-                        // the capture stays.
+                    try copyAudio(from: capture.audioFile, size: sourceSize, sha256: capture.audioSHA256, to: audio) { digest in
+                        guard RecordMapping.audioBytes(known) != sourceSize || RecordMapping.audioSHA256(known) != digest else { return }
+                        // Encoded again. Saved before the file gets its place: a failure then leaves the
+                        // old one there, and the next attempt compares with that and not with its own
+                        // copy. Until both are there they do not fit, and the capture stays.
                         var changed = rows
                         RecordMapping.setAudio(bytes: sourceSize, sha256: digest, in: &changed[index])
                         RecordMapping.setTimes(from: capture.row(id.rawValue, folder[audio].path, ""), in: &changed[index])
@@ -595,9 +596,10 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
     /// Reads the audio again: its size alone does not say that the bytes are the saved ones. To
     /// be asked before the only other copy of it goes. An older record has no digest; then the
     /// size decides. Throws while the file cannot be read for a reason that may pass.
-    private func hasSavedAudio(_ row: JSONObject) throws -> Bool {
+    /// - Parameter noted: what the capture says about the digest, for a record that does not.
+    private func hasSavedAudio(_ row: JSONObject, noted: String? = nil) throws -> Bool {
         guard hasWholeAudio(row), let name = RecordMapping.fileName(row, "audioPath") else { return false }
-        guard let digest = RecordMapping.audioSHA256(row) else { return true }
+        guard let digest = RecordMapping.audioSHA256(row) ?? noted else { return true }
         return try self.digest(ofSaved: name) == digest
     }
 
@@ -640,29 +642,44 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
     }
 
     public func recordingID(forCapture sessionID: CaptureSessionID) throws -> CaptureSaveState {
+        try recordingID(forCapture: sessionID, noted: FinishedAudioNote())
+    }
+
+    public func recordingID(forCapture sessionID: CaptureSessionID, noted: FinishedAudioNote) throws -> CaptureSaveState {
         try start()
         let session = sessionID.rawValue
         if let row = try load().first(where: { RecordMapping.sessionID($0) == session }) {
             if !hasWholeAudio(row) { _ = try settleRecentlyDeleted(for: row) }
             // Listed, but its audio is gone, cut off or damaged: the capture has the only whole copy.
             let id = RecordingID(RecordMapping.id(row))
-            guard let audio = RecordMapping.fileName(row, "audioPath"), try hasSavedAudio(row) else { return .audioLost(id) }
+            guard let audio = RecordMapping.fileName(row, "audioPath"), try hasSavedAudio(row, noted: noted.sha256) else { return .audioLost(id) }
             try completeCommit(of: session, audioName: audio)
             return .saved(id)
         }
-        return try isDeletedCapture(session) ? .deleted : .notSaved
+        if try isDeletedCapture(session) { return .deleted }
+        if let id = noted.recordingID, storedEntries().contains(where: { RecordMapping.id($0.row) == id.rawValue && RecordMapping.commitSource($0.row) == nil }) {
+            return .deleted
+        }
+        return try adoptFoundAgain(noted, by: session).map { .saved($0) } ?? .notSaved
     }
 
-    public func recordingID(forCapture sessionID: CaptureSessionID, savedAs id: RecordingID, audioSHA256: String?) throws -> CaptureSaveState {
-        let answer = try recordingID(forCapture: sessionID)
-        guard answer == .notSaved, let row = try load().first(where: { RecordMapping.id($0) == id.rawValue }),
-              RecordMapping.commitSource(row) == nil, let audio = RecordMapping.fileName(row, "audioPath"), hasWholeAudio(row)
-        else { return answer }
-        // Found again by its file. Without a digest, a file that has its end.
-        let isSame = try audioSHA256.map { try self.digest(ofSaved: audio) == $0 } ?? (AudioProbe.duration(of: folder[audio]) != nil)
-        guard isSame else { return answer }
-        try completeCommit(of: sessionID.rawValue, audioName: audio)
-        return .saved(id)
+    /// After a list was lost, its audio is listed again and nothing says which capture it came
+    /// from. The one with the noted audio gets that back, so that a later deletion counts too.
+    private func adoptFoundAgain(_ noted: FinishedAudioNote, by session: String) throws -> RecordingID? {
+        var rows = try load()
+        for (index, row) in rows.enumerated() where RecordMapping.commitSource(row) == nil {
+            guard let audio = RecordMapping.fileName(row, "audioPath"), let size = folder.info(audio)?.size, size > 0 else { continue }
+            let isNamed = RecordMapping.id(row) == noted.recordingID?.rawValue
+            guard isNamed || (noted.sha256 != nil && size == noted.byteCount), let digest = try digest(ofSaved: audio) else { continue }
+            // Without a noted digest, a file that has its end.
+            guard noted.sha256.map({ $0 == digest }) ?? (AudioProbe.duration(of: folder[audio]) != nil) else { continue }
+            RecordMapping.setCapture(session, in: &rows[index])
+            RecordMapping.setAudio(bytes: size, sha256: digest, in: &rows[index])
+            try saveReporting(rows)
+            try completeCommit(of: session, audioName: audio)
+            return RecordingID(RecordMapping.id(row))
+        }
+        return nil
     }
 
     public func forgetUnfinishedCommit(of sessionID: CaptureSessionID) throws { try forgetUnfinished(sessionID.rawValue) }
@@ -720,8 +737,12 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
     /// Copies under a temporary name, forces the copy to disk, checks it, and
     /// only then gives it its name.
     /// - Parameter sha256: what the bytes must be. `nil`: those of the source as it is now.
+    /// - Parameter beforeItCounts: runs when the copy is whole and has not got its name yet.
     /// - Returns: the digest of the copy.
-    private func copyAudio(from source: URL, size: Int64, sha256: String?, to name: String) throws -> String {
+    @discardableResult
+    private func copyAudio(
+        from source: URL, size: Int64, sha256: String?, to name: String, beforeItCounts: (_ digest: String) throws -> Void = { _ in }
+    ) throws -> String {
         let temporary = Self.temporaryCopyName(name)
         let digest = try sha256 ?? DurableFile.sha256(of: source)
         try folder.remove(temporary)
@@ -736,6 +757,7 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
             guard try DurableFile.sha256(of: folder[temporary]) == digest else {
                 throw LibraryError.writeFailed("The copy of the audio is not the same as the recording.")
             }
+            try beforeItCounts(digest)
         } catch {
             // A large half copy must not keep a full disk full.
             try? folder.remove(temporary)

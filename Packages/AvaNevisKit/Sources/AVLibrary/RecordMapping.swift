@@ -101,6 +101,11 @@ struct RecordMapping {
         row[key] = .object(origin)
     }
 
+    /// For a row that was made from its file alone.
+    static func setCapture(_ session: String, in row: inout JSONObject) {
+        row[Key.capture] = .object(JSONObject([("sessionId", .string(session))]))
+    }
+
     /// Takes over from `fresh`, a row made for other audio of the same recording, what is said
     /// about its length and the places in it.
     static func setTimes(from fresh: JSONObject, in row: inout JSONObject) {

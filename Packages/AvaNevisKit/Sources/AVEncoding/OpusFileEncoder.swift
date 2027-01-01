@@ -33,6 +33,21 @@ public struct OpusFileEncoderFactory: AudioEncoderFactory {
 
     public var fileExtension: String { "opus" }
 
+    public func readableFrames(in url: URL) throws -> Int64? {
+        do {
+            let reader = try OpusFileReader(url: url)
+            defer { reader.close() }
+            var frames: Int64 = 0
+            while case let block = try reader.read(maxFrames: 48_000), !block.isEmpty {
+                frames += Int64(block.count / reader.format.channels)
+            }
+            return frames - reader.allMissingFrames
+        } catch AudioFileError.damaged, AudioFileError.unsupportedFormat {
+            // The app cannot play it either.
+            return 0
+        }
+    }
+
     public func makeEncoder(at url: URL, format: PCMFormat) throws -> any IncrementalAudioEncoder {
         try OpusFileEncoder(
             url: url,

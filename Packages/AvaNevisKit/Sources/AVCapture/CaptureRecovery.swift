@@ -65,14 +65,8 @@ struct CaptureExamination {
     var audioOnly: Bool?
     /// `nil` when there is none that this version can read.
     var raw: RawAudio?
-    /// What the mark "saved" says. `nil` without one, or when it does not name the recording.
-    var mark: SavedMark?
-}
-
-/// The recording a capture was saved as, and what its audio was then.
-struct SavedMark {
-    var recordingID: RecordingID
-    var audioSHA256: String?
+    /// What is noted about the finished audio. `nil` when nothing is.
+    var note: FinishedAudioNote?
 }
 
 extension CaptureFolder {
@@ -174,17 +168,17 @@ extension CaptureFolder {
             return .init(finding: .damaged(.newerVersion, mayBeSaved: true))
         case .damaged(let remains):
             if remains.state == .discarded { return .init(finding: .discarded) }
-            let mark = remains.state == .saved ? remains.recordingID.map { SavedMark(recordingID: $0) } : nil
+            let note = remains.state == .saved ? remains.recordingID.map { FinishedAudioNote(recordingID: $0) } : nil
             let mayBeSaved = remains.state != .recording
             if hasAudio {
                 var seen = rebuilt(remains, mayBeSaved: mayBeSaved)
-                seen.mark = mark
+                seen.note = note
                 return seen
             }
             if remains.state == .saved, holdsNothingElse(names), !hasFalsePiece { return .init(finding: .saved(remains.recordingID)) }
             return .init(
                 finding: .damaged(.noAudioFound, mayBeSaved: mayBeSaved),
-                startedAt: remains.startedAt.flatMap(CaptureManifest.stated), audioOnly: remains.audioOnly, mark: mark
+                startedAt: remains.startedAt.flatMap(CaptureManifest.stated), audioOnly: remains.audioOnly, note: note
             )
         case .valid(let manifest):
             if manifest.state == .discarded { return .init(finding: .discarded) }
@@ -197,6 +191,8 @@ extension CaptureFolder {
             let needsNoFile = !checksEncodedFile && hasWholeRawAudio && corrected.frames == manifest.frames
             let finding: CaptureFinding = if !needsNoFile, let file = completeEncodedFile(of: manifest, hasWholeRawAudio: hasWholeRawAudio) {
                 .recoverable(manifest, encodedFile: file, mayBeSaved: mayBeSaved)
+            } else if needsNoFile {
+                .recoverable(manifest, encodedFile: nil, mayBeSaved: mayBeSaved)
             } else if corrected.frames > 0 {
                 .recoverable(corrected, encodedFile: nil, mayBeSaved: mayBeSaved)
             } else {
@@ -209,7 +205,7 @@ extension CaptureFolder {
                     manifest: corrected,
                     incomplete: Set(committed.filter { $0.value > found[$0.key, default: 0] }.keys)
                 ),
-                mark: manifest.state == .saved ? manifest.recordingID.map { SavedMark(recordingID: $0, audioSHA256: manifest.encoded?.sha256) } : nil
+                note: mayBeSaved ? .init(recordingID: manifest.recordingID, sha256: manifest.encoded?.sha256, byteCount: manifest.encoded?.bytes) : nil
             )
         }
     }
@@ -273,8 +269,8 @@ extension CaptureFolder {
     /// is not followed.
     ///
     /// The raw audio is removed after this file is saved, so while all of it is there, the bytes
-    /// must be the ones that were written. Without it, or with only a part, the file holds the
-    /// most, whatever its bytes are.
+    /// must be the ones that were written. Without it, or with only a part, the file usually
+    /// holds the most, also when it is damaged: see `isBetterThanFile`.
     private func completeEncodedFile(of manifest: CaptureManifest, hasWholeRawAudio: Bool) -> EncodedAudioFile? {
         guard manifest.state == .encoded || manifest.state == .saved, let encoded = manifest.encoded, encoded.bytes > 0,
               !["", ".", ".."].contains(encoded.fileName), !encoded.fileName.contains("/"),
@@ -289,6 +285,19 @@ extension CaptureFolder {
             duration: manifest.format.duration(ofFrames: encoded.frames),
             byteCount: encoded.bytes
         )
+    }
+
+    /// Whether what is left of the raw audio holds more than an encoded file that is not what was
+    /// written. Reads the whole file, so it takes a while.
+    func isBetterThanFile(_ raw: CaptureExamination.RawAudio, _ encoded: EncodedAudioFile, noted: String?, encoders: any AudioEncoderFactory) -> Bool {
+        guard let noted, canRead(raw) else { return false }
+        do {
+            guard try files.digest(encoded.url) != noted, let readable = try encoders.readableFrames(in: encoded.url) else { return false }
+            return readable < raw.manifest.frames
+        } catch {
+            // Defective storage. Anything else may pass, and then the file counts.
+            return underlyingErrno(error) == EIO
+        }
     }
 
     /// What each piece held for certain, by number: the manifest's counts, and for the piece

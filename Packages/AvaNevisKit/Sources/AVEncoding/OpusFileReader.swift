@@ -17,6 +17,8 @@ final class OpusFileReader: AudioFileReader {
     private var scratchEnd = 0
     /// Frames missing from a damaged file before the ones in `scratch`.
     private var missingFrames: Int64 = 0
+    /// All of them so far, when the file is read through.
+    private(set) var allMissingFrames: Int64 = 0
     /// Set when the decoder's position does not match `position`.
     private var needsSeek = false
 
@@ -156,6 +158,7 @@ final class OpusFileReader: AudioFileReader {
             scratchEnd = Int(frames)
             // A gap reads as silence, so that positions stay true.
             missingFrames = max(0, op_pcm_tell(file) - Int64(frames) - expected)
+            allMissingFrames += missingFrames
             return true
         }
     }

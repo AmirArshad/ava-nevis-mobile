@@ -64,6 +64,14 @@ public protocol AudioEncoderFactory: Sendable {
 
     /// Starts a new file at `url`. Fails if a file is already there.
     func makeEncoder(at url: URL, format: PCMFormat) throws -> any IncrementalAudioEncoder
+
+    /// How much audio can still be heard in a file it wrote that was damaged since, not counting
+    /// what a reader makes up with silence. Reads all of it. `nil` when it cannot tell.
+    func readableFrames(in url: URL) throws -> Int64?
+}
+
+extension AudioEncoderFactory {
+    public func readableFrames(in url: URL) throws -> Int64? { nil }
 }
 
 public struct EncodedAudioFile: Hashable, Sendable {
