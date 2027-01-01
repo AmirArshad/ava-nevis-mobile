@@ -153,11 +153,17 @@ private func offTheTasks(_ work: @escaping @Sendable () -> Void) async {
     }
 
     @Test func readingThatNeverComesBack() async throws {
+        let ticker = Ticker(), release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
         let importer = importer {
-            impatient(&$0)
+            ticker.use(in: &$0, limit: 5)
             $0.open = { _ in .made(pieces: 9) { piece in
-                if piece == 2 { Thread.sleep(forTimeInterval: 1.5) }
-                return [Int16](repeating: 100, count: 48_000)
+                if piece == 2 {
+                    ticker.ticks(5)
+                    ticker.tick(isLast: true)
+                    _ = release.wait(timeout: .now() + 60)
+                }
+                return piece > 9 ? nil : [Int16](repeating: 100, count: 48_000)
             } }
         }
         #expect(await app.failure(try file(), with: importer) == .stalled)
