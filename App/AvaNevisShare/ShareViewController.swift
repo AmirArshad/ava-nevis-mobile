@@ -55,6 +55,8 @@ final class ShareReceiveModel {
                     body: String(localized: "Tap to import the shared file."),
                     for: sharedFile.id
                 )
+                // Cancelled meanwhile: nothing more is shown or said.
+                guard !Task.isCancelled else { return }
                 self.status = .waiting(title: sharedFile.title, hasBanner: hasBanner)
             case .failure(let failure):
                 self.status = .failed(failure)
