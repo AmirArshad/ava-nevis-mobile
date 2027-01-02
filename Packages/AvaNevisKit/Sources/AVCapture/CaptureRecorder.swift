@@ -398,12 +398,12 @@ public actor CaptureRecorder: Recorder {
 
     /// The app is on screen again. The system does not promise to say when an
     /// interruption is over, and it may refuse the microphone to an app in the
-    /// background, so an interrupted recording tries again now. The app calls this
-    /// each time it becomes active.
+    /// background, so an interrupted recording tries again now, once. Looking at the
+    /// app during a call must not start a series of tries: those wait for the system's
+    /// word or the user's Resume. The app calls this each time it becomes active.
     public func applicationDidBecomeActive() {
         drain()
         guard let s = current, s.phase == .interrupted else { return }
-        s.outage?.mayReopen = true
         checkOutage(s)
         if s.phase == .interrupted { requestOpen(s) }
     }

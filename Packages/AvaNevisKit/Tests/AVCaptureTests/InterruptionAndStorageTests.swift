@@ -367,6 +367,53 @@ import Testing
         #expect(await recorder.status().phase == .recording)
     }
 
+    /// The user looks at the app during a long call: one try, and no series of them. Looking
+    /// again when the call is over brings the recording back, also when the system never
+    /// says that it is over.
+    @Test func openingTheAppTriesTheMicrophoneOnce() async throws {
+        let bench = Bench()
+        let recorder = bench.recorder()
+        _ = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        bench.source.send(.interruptionBegan)
+        await recorder.settle()
+        bench.source.failNextOpens([.unavailable("a call")])
+        await recorder.applicationDidBecomeActive()
+        await recorder.settle()
+        #expect(await recorder.status().phase == .interrupted)
+        // The microphone would open now, so another try would show.
+        for _ in 0..<12 { await bench.pass(recorder, seconds: 5) }
+        #expect(bench.source.openCount == 1)
+        #expect(await recorder.status().phase == .interrupted)
+
+        await recorder.applicationDidBecomeActive()
+        await recorder.settle()
+        #expect(await recorder.status().phase == .recording)
+        await bench.record(recorder, seconds: 1)
+        _ = try await recorder.stop()
+        #expect(isPattern(bench.library.saved.first?.samples, seconds: 2))
+        #expect(bench.library.saved.first?.capture.gaps.map(\.reason) == [.interruption])
+    }
+
+    /// What the system has allowed stays allowed when the app comes to the screen.
+    @Test(arguments: [true, false]) func openingTheAppKeepsTheRepeatedTries(reset: Bool) async throws {
+        let bench = Bench()
+        let recorder = bench.recorder()
+        _ = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        bench.source.send(.interruptionBegan)
+        await recorder.settle()
+        bench.source.failNextOpens(Array(repeating: .unavailable("not yet"), count: 3))
+        bench.source.send(reset ? .mediaServicesReset : .interruptionEnded(shouldResume: true))
+        await bench.pass(recorder, seconds: 0)
+        await recorder.applicationDidBecomeActive()
+        await recorder.settle()
+        await bench.pass(recorder, seconds: 5)
+        #expect(await recorder.status().phase == .interrupted)
+        await bench.pass(recorder, seconds: 5)
+        #expect(await recorder.status().phase == .recording)
+    }
+
     @Test(arguments: [true, false]) func anInterruptionThatNeverEndsSavesAndEndsEarly(saveWorks: Bool) async throws {
         let bench = Bench()
         if !saveWorks { bench.library.failNext() }
