@@ -127,7 +127,7 @@ private struct SummaryStatus: View {
             line(job)
             if job == .waiting(.needsSetup) {
                 if model.asked != .apple {
-                    Button("Set up") { model.isSettingUp = true }.contentButton(.secondary, maxWidth: .infinity)
+                    Button("Set up") { model.setUp() }.contentButton(.secondary, maxWidth: .infinity)
                 } else if model.unavailableInSettings != nil, let notice = AppleModelNotice(.turnedOff) {
                     Text(verbatim: [notice.reason, notice.directions].compactMap(\.self).joined(separator: " "))
                         .font(.subheadline).foregroundStyle(AvaTheme.secondary)
@@ -243,7 +243,7 @@ private struct SummaryOffer: View {
             }
             tryAgain
         case .settings:
-            Button("Set up summaries") { model.isSettingUp = true }
+            Button("Set up summaries") { model.setUp() }
                 .contentButton(.secondary, maxWidth: .infinity)
                 .accessibilityHint("Opens the setup of summaries")
         case .models(let ids):

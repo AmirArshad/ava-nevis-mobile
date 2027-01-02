@@ -499,6 +499,27 @@ private actor SummariesDouble: SummaryLibrary, SummaryService {
     }
 
     /// The app was closed since. The job on disk says who was asked and what for.
+    /// The usual writer was changed while the summary waited, and then its model was removed.
+    @Test(arguments: [SummaryJobState.waiting(.needsSetup), .failed(.unavailable(.needsSetup))])
+    func setUpOpensTheWriterTheJobNeeds(job: SummaryJobState) async throws {
+        let bonsai = ModelCatalogue.summaryBonsai
+        model.preferences = preferences
+        preferences.summaryWriter = .apple
+        await double.set(state: .needsSetup)
+        await double.set(request: Request(writer: .downloaded(bonsai)))
+        try await following {
+            await double.send(job, for: id)
+            #expect(await eventually { model.job == job })
+            model.setUp()
+            #expect(model.consent == bonsai && !model.isSettingUp)
+        }
+    }
+
+    @Test func withoutAJobSetUpOpensThePageAboutSummaries() {
+        model.setUp()
+        #expect(model.isSettingUp && model.consent == nil)
+    }
+
     @Test func afterARestartTheSameIsAskedAgain() async throws {
         model.preferences = preferences
         let asked = Request(writer: .downloaded(gemma), format: .video, replaces: "own")

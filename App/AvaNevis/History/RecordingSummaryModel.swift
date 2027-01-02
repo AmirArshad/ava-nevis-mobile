@@ -192,6 +192,16 @@ final class RecordingSummaryModel {
         }
     }
 
+    /// Opens the setup of the writer that the job waits for or failed without, which need not be
+    /// the usual one any more. Without such a job the page about summaries.
+    func setUp() {
+        if job == .waiting(.needsSetup) || failure == .unavailable(.needsSetup), let needed = asked.downloadedModel {
+            consent = needed
+        } else {
+            isSettingUp = true
+        }
+    }
+
     /// An installed model writes summaries from now on. None is made by this.
     func use(_ model: ModelID) {
         guard let preferences else { return }
