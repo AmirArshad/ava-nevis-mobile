@@ -4,6 +4,7 @@ import AVLibrary
 import AVSharedFiles
 import Foundation
 import LocalAuthentication
+import SwiftUI
 import Testing
 @testable import AvaNevis
 
@@ -370,5 +371,36 @@ import Testing
         #expect(shown(.paused)?.text == "Recording paused")
         #expect(shown(.interrupted)?.text == "Recording interrupted")
         #expect(shown(.stopping)?.text == "Saving the recording")
+    }
+}
+
+/// What the window's modifier does, in a window.
+@Suite(.oneAtATimeOnScreen) @MainActor struct AppLockFollowingTests {
+    @MainActor private final class Shown { var isSet = false }
+
+    @Test func theRecorderIsFollowedOnlyWithTheLock() async throws {
+        let bench = RecordBench(library: LibraryDouble())
+        let script = SettingsScript(authenticator: ScriptedAuthenticator(answers: [.success]))
+        let lock = script.dependencies.appLock
+        let shown = Shown()
+        let hosted = try Hosted(
+            Text(verbatim: "App")
+                .appLock()
+                .task { shown.isSet = true }
+                .environment(bench.services)
+                .environment(script.dependencies)
+        )
+        #expect(await eventually { shown.isSet })
+        #expect(await bench.recorder.statusStreams == 0)
+
+        // Switched on while the app is open.
+        #expect(await lock.enable())
+        #expect(await eventually { lock.recorderStatus?.phase == .idle })
+        await bench.recorder.set(RecorderStatus(phase: .recording, sessionID: CaptureSessionID(), audioArriving: true))
+        #expect(await eventually { lock.recorderStatus?.phase == .recording })
+
+        lock.disable()
+        #expect(await eventually { lock.recorderStatus == nil })
+        withExtendedLifetime(hosted) {}
     }
 }

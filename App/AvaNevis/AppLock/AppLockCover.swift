@@ -21,6 +21,8 @@ private struct AppLockModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         let lock = dependencies.appLock
+        // Only the cover reads the recorder, and there is none without the lock.
+        let hasLock = lock.isEnabled || lock.isLocked
         content
             // The cover window stands above. This keeps a locked app's content out
             // of the first frame of a launch and out of VoiceOver.
@@ -28,7 +30,12 @@ private struct AppLockModifier: ViewModifier {
             .accessibilityHidden(lock.isLocked)
             .background(WindowSceneReader { presenter.attach(to: $0, lock: lock, commands: commands) })
             .onChange(of: lock.isLocked) { presenter.update() }
-            .task {
+            .task(id: hasLock) {
+                guard hasLock else {
+                    // Or the next cover would begin with what was said long ago.
+                    lock.recorderStatus = nil
+                    return
+                }
                 for await status in await services.recorder.statusStream() { lock.recorderStatus = status }
             }
     }
