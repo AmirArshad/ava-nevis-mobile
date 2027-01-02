@@ -76,6 +76,7 @@ import Testing
         #expect(await said.next()?.markers.count == 1)
         try await pass(bench, 1, whenDueWithin: 1)
         #expect(await said.next()?.markers.count == 1)
+        try await recorder.discard()
     }
 
     /// The system says that the interruption is over, or the service that would say so is
@@ -114,6 +115,8 @@ import Testing
         try await pass(bench, 16)
         guard case .startFailed = await resume.value else { Issue.record("not given up"); return }
         #expect(await recorder.status().phase == (interrupted ? .interrupted : .paused))
+        opening.open()
+        try await recorder.discard()
     }
 
     /// An event that arrives inside an `open` waits for the next tick. A Resume that is given
@@ -138,6 +141,8 @@ import Testing
             bench.clock.advance(0.25)
             return await recorder.status().input == headset
         }
+        opening.open()
+        try await recorder.discard()
     }
 
     @Test func aPauseDuringALongSleepIsAnnouncedWhenTheMicrophoneDoesNotClose() async throws {
@@ -159,6 +164,7 @@ import Testing
         #expect(await said.next()?.phase == .paused)
         closing.open()
         try await pause.value
+        try await recorder.discard()
     }
 
     /// With no write in flight the watch sleeps its whole limit, while the ticker goes on.
