@@ -111,7 +111,16 @@ import Testing
         private let lock = NSLock()
         private var hot = false, full = false, refuses = false, keeps = false
         private var whenRefused: (@Sendable () -> Void)?
-        var isHot: Bool { get { lock.withLock { hot } } set { lock.withLock { hot = newValue } } }
+        /// Where the queue hears of the heat.
+        let heatNotices = NotificationCenter()
+        /// A change is told, as the system tells it.
+        var isHot: Bool {
+            get { lock.withLock { hot } }
+            set {
+                lock.withLock { hot = newValue }
+                heatNotices.post(name: ProcessInfo.thermalStateDidChangeNotification, object: nil)
+            }
+        }
         var isFull: Bool { get { lock.withLock { full } } set { lock.withLock { full = newValue } } }
 
         /// The library has no space for a transcript, and enough for everything that is small.
@@ -166,7 +175,8 @@ import Testing
                     guard let recording = try? await library.recording(id) else { return .gone }
                     return recording.transcription == .completed ? .withTranscript : .withoutTranscript
                 },
-                isTooHot: { box.app?.isHot == true }, sleep: { [clock] in try await clock.sleep($0) }
+                isTooHot: { box.app?.isHot == true }, heatNotices: heatNotices,
+                sleep: { [clock] in try await clock.sleep($0) }
             )
             box.app = self
             await queue.connect(transcription, for: .transcription)
@@ -836,8 +846,6 @@ import Testing
         #expect(await app.engine.loads == 0)
         #expect(await app.gate.holder == nil)
         await put(false)
-        // Nobody watches the heat while there is no job.
-        if hold == .heat { await app.setActive(false); await app.setActive(true) }
         try await eventually("it is prepared") { await app.engine.loads == 1 }
         try await app.isIdle()
     }

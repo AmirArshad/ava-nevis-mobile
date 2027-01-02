@@ -103,7 +103,16 @@ import Testing
         let summaries: DeviceSummaries
         private let lock = NSLock()
         private var hot = false, full = false
-        var isHot: Bool { get { lock.withLock { hot } } set { lock.withLock { hot = newValue } } }
+        /// Where the queue hears of the heat.
+        let heatNotices = NotificationCenter()
+        /// A change is told, as the system tells it.
+        var isHot: Bool {
+            get { lock.withLock { hot } }
+            set {
+                lock.withLock { hot = newValue }
+                heatNotices.post(name: ProcessInfo.thermalStateDidChangeNotification, object: nil)
+            }
+        }
         var isFull: Bool { get { lock.withLock { full } } set { lock.withLock { full = newValue } } }
 
         init(
@@ -155,7 +164,8 @@ import Testing
                     guard let recording = try? await library.recording(id) else { return .gone }
                     return recording.transcription == .completed ? .withTranscript : .withoutTranscript
                 },
-                isTooHot: { box.app?.isHot == true }, sleep: { [clock] in try await clock.sleep($0) }
+                isTooHot: { box.app?.isHot == true }, heatNotices: heatNotices,
+                sleep: { [clock] in try await clock.sleep($0) }
             )
             box.app = self
             await prepare?(self)

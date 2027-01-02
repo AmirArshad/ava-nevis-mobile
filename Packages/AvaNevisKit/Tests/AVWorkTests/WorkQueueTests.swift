@@ -1,5 +1,6 @@
 @testable import AVCore
 import Foundation
+import Synchronization
 import Testing
 @testable import AVWork
 
@@ -496,12 +497,46 @@ import Testing
         await launch.queue.continueInLowPower()
         try await launch.waits(summary, .tooHot)
 
-        world.isHot = false
+        world.coolsUnnoticed()
         await launch.speakers.set { $0.isHeld = false }
         try await eventually("a look is planned") { !world.clock.sleepers.isEmpty }
         world.clock.pass()
         try await launch.isDone()
         #expect(world.state.saved.suffix(2).map(\.job) == [summary, speakers])
+    }
+
+    /// No time passes on the hand clock here: only the word of the system wakes the queue.
+    @Test func theSystemSaysThatTheHeatChangedAndACoolDeviceIsNotLookedAt() async throws {
+        transcribed(a)
+        let launch = await Launch(world)
+        await launch.speakers.set { $0.isHeld = true }
+        let speakers = await add(.speakers, a, launch)
+        try await launch.runs(speakers)
+        for _ in 0..<50 { await Task.yield() }
+        #expect(world.clock.sleepers.isEmpty)
+
+        world.isHot = true
+        try await launch.waits(speakers, .tooHot)
+        #expect(await launch.speakers.interruptions == [.tooHot])
+
+        await launch.speakers.set { $0.isHeld = false }
+        world.isHot = false
+        try await eventually("it goes on") { world.state.results(.speakers, of: a).map(\.job) == [speakers] }
+        try await launch.isDone()
+    }
+
+    @Test func theQueueListensForHeatAsLongAsItIsThereAndListeningDoesNotKeepIt() async throws {
+        let center = CountingCenter()
+        var queue: WorkQueue? = WorkQueue(
+            gate: world.gate, store: world.store, recording: { _ in .gone }, isTooHot: { false }, heatNotices: center
+        )
+        await queue?.start()
+        await queue?.start()
+        #expect(center.listeners == 1)
+
+        weak let gone = queue
+        queue = nil
+        try await eventually("nobody listens any more") { gone == nil && center.listeners == 0 }
     }
 
     @Test func leavingTheAppAndLowPower() async throws {
@@ -884,6 +919,24 @@ import Testing
         await launch.queue.setAppActive(true)
         while let next = await stream.next() { if next.jobs.isEmpty { break } }
         #expect(world.state.results(.transcription, of: a).count == 1)
+    }
+}
+
+/// Knows how many listen.
+private final class CountingCenter: NotificationCenter, @unchecked Sendable {
+    private let count = Mutex(0)
+    var listeners: Int { count.withLock { $0 } }
+
+    override func addObserver(
+        forName name: NSNotification.Name?, object: Any?, queue: OperationQueue?, using block: @escaping @Sendable (Notification) -> Void
+    ) -> any NSObjectProtocol {
+        count.withLock { $0 += 1 }
+        return super.addObserver(forName: name, object: object, queue: queue, using: block)
+    }
+
+    override func removeObserver(_ observer: Any) {
+        count.withLock { $0 -= 1 }
+        super.removeObserver(observer)
     }
 }
 

@@ -35,6 +35,8 @@ final class Installation: @unchecked Sendable {
     let gate: HeavyWorkGate
     let meter = ModelMeter()
     let clock = HandClock()
+    /// Where the queue hears of the heat. Each installation has its own.
+    let heatNotices = NotificationCenter()
     /// The gate's own, for the rest after a warning.
     let rest = HandClock()
     private let lock = NSRecursiveLock()
@@ -63,7 +65,16 @@ final class Installation: @unchecked Sendable {
     var state: DiskState { locked { disk } }
     /// The disk takes no new file any more. Removing works.
     var isFull: Bool { get { locked { full } } set { locked { full = newValue } } }
-    var isHot: Bool { get { locked { hot } } set { locked { hot = newValue } } }
+    /// A change is told, as the system tells it.
+    var isHot: Bool {
+        get { locked { hot } }
+        set {
+            locked { hot = newValue }
+            heatNotices.post(name: ProcessInfo.thermalStateDidChangeNotification, object: nil)
+        }
+    }
+    /// It is cool again, and the word of it does not come.
+    func coolsUnnoticed() { locked { hot = false } }
 
     @discardableResult
     func change<Value>(_ body: (inout DiskState) -> Value) -> Value {
@@ -418,6 +429,7 @@ struct Launch: Sendable {
                 return state.results(.transcription, of: id).isEmpty ? .withoutTranscript : .withTranscript
             },
             isTooHot: { [unowned world] in world.isHot },
+            heatNotices: world.heatNotices,
             sleep: { [clock = world.clock] in try await clock.sleep($0) },
             now: { Date(timeIntervalSince1970: 1_800_000_000.75) }
         )

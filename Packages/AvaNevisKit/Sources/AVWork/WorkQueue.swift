@@ -21,7 +21,7 @@ public enum WorkRecording: Hashable, Sendable {
 public actor WorkQueue: WorkDesk {
     /// A job the app ended on this many times without a saved piece or an orderly stop is given up.
     static let maximumStarts = 5
-    /// How long until a hot device is looked at again.
+    /// How long until a hot device is looked at again, should the system not say that it is cool.
     static let coolingPause = Duration.seconds(10)
     /// How long the gate stays taken after a model closed because memory ran short.
     static let memoryRest = Duration.seconds(10)
@@ -56,6 +56,7 @@ public actor WorkQueue: WorkDesk {
     private let store: WorkStore
     private let recording: @Sendable (RecordingID) async -> WorkRecording
     private let isTooHot: @Sendable () -> Bool
+    private let heatNotices: NotificationCenter
     private let sleep: @Sendable (Duration) async throws -> Void
     private let now: @Sendable () -> Date
     /// `nil`: nothing ever goes on after the app is left.
@@ -114,6 +115,7 @@ public actor WorkQueue: WorkDesk {
     /// With whether memory ran short: then the gate rests once the call is over.
     private var stuck: [HeavyWorkGate.Lease: Bool] = [:]
     private var stuckEndedEarly: Set<HeavyWorkGate.Lease> = []
+    private var heatListener: HeatListener?
     private var heatWatch: Task<Void, Never>?
     private var awayPause: Task<Void, Never>?
     private var awayTooLong = false
@@ -159,6 +161,7 @@ public actor WorkQueue: WorkDesk {
         gate: HeavyWorkGate, store: WorkStore, scheduler: (any RunScheduler)? = nil, rules: OffScreenRules = OffScreenRules(), mayWorkAway: Bool = true,
         recording: @escaping @Sendable (RecordingID) async -> WorkRecording,
         isTooHot: @escaping @Sendable () -> Bool = { ProcessInfo.processInfo.thermalState == .critical },
+        heatNotices: NotificationCenter = .default,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
@@ -169,6 +172,7 @@ public actor WorkQueue: WorkDesk {
         self.mayWorkAway = mayWorkAway
         self.recording = recording
         self.isTooHot = isTooHot
+        self.heatNotices = heatNotices
         self.sleep = sleep
         self.now = now
         // A start that failed may never be told in another way.
@@ -206,6 +210,7 @@ public actor WorkQueue: WorkDesk {
     }
 
     private func read() async -> Bool {
+        listenForHeat()
         // From here on the gate follows this order.
         await publish()
         let contents: WorkStore.Contents
@@ -989,9 +994,17 @@ public actor WorkQueue: WorkDesk {
         for waiter in waiters { waiter.resume() }
     }
 
+    private func listenForHeat() {
+        guard heatListener == nil else { return }
+        // The system says when the heat changes, but only to who has read it before.
+        _ = isTooHot()
+        heatListener = HeatListener(heatNotices) { [weak self] in Task { await self?.changed() } }
+    }
+
     private func lookAtHeat() {
         isHot = isTooHot()
-        guard heatWatch == nil, hasUnfinished, isHot || running != nil else { return }
+        // While it is hot it is looked at too: work must not wait for ever for a word that does not come.
+        guard heatWatch == nil, hasUnfinished, isHot else { return }
         heatWatch = Task { [weak self, sleep] in
             let slept = (try? await sleep(Self.coolingPause)) != nil
             await self?.heatPauseEnded(looksAgain: slept)
@@ -1412,4 +1425,17 @@ public actor WorkQueue: WorkDesk {
         snapshot.isPreparingModel = running?.id == preparation
         return snapshot
     }
+}
+
+/// Says every change of the heat, for as long as somebody has it.
+private final class HeatListener {
+    private let center: NotificationCenter
+    private let token: any NSObjectProtocol
+
+    init(_ center: NotificationCenter, changed: @escaping @Sendable () -> Void) {
+        self.center = center
+        token = center.addObserver(forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: nil) { _ in changed() }
+    }
+
+    deinit { center.removeObserver(token) }
 }

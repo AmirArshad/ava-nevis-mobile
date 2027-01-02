@@ -661,7 +661,6 @@ extension OffScreenRules {
         if byHeat {
             world.isHot = true
             try await eventually("heat is looked at") { world.clock.sleepers.contains(WorkQueue.coolingPause) }
-            world.clock.pass()
         } else { await launch.queue.setRecording(true) }
         try await eventually("the time runs") { world.clock.sleepers.contains(WorkQueue.closingTime) }
         // Over before the model is gone: that changes nothing about it.
@@ -793,7 +792,6 @@ extension OffScreenRules {
         if condition == .heat {
             world.isHot = true
             try await eventually("heat is looked at") { world.clock.sleepers.contains(WorkQueue.coolingPause) }
-            world.clock.pass()
         } else { await launch.queue.setLowPower(true) }
         try await eventually("it is told") { await launch.job(job)?.runsAfterLeaving == false }
         await hold(launch, false)
@@ -819,7 +817,6 @@ extension OffScreenRules {
         try await launch.runs(job)
         world.isHot = true
         try await eventually("heat is looked at") { world.clock.sleepers.contains(WorkQueue.coolingPause) }
-        world.clock.pass()
         try await eventually("it is told") { await launch.job(job)?.runsAfterLeaving == false }
         await hold(launch, false)
         try await completed(run)
