@@ -96,6 +96,9 @@ final class NemotronRuntime: LoadedSpeakerModel {
             let turns = Self.most(speakers, of: heard)
             guard Set(turns.map(\.voice)).count > 1, !phrases.isEmpty else { return turns }
             try Task.checkCancellation()
+            // Nobody is asked again, also not after a memory warning: with Nemotron gone this takes less
+            // memory than it did, and giving up the turn would lose all of it. With a warning each time
+            // the search would never end.
             let look = try await DownloadedEngine.offSharedThreads(openSecondLook)
             try Task.checkCancellation()
             let sounds = try await look(audio, phrases)
