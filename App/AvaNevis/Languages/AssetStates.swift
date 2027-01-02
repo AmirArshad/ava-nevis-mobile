@@ -13,6 +13,8 @@ final class AssetStates {
     private(set) var isPreparing = false
     /// Models of which a part has arrived and nothing downloads it.
     private(set) var partly: Set<SpeechAsset> = []
+    /// Whether each asset of a `follow` with patience has said how it stands.
+    private(set) var hasAllFirstStates = false
     /// Apple does not say how large its packs are.
     private(set) var sizes: [ModelID: Int64] = [:]
 
@@ -59,6 +61,7 @@ final class AssetStates {
         details: (any ModelSetupDetailsProviding)? = nil, tracksPreparing: Bool = false,
         patience: (@Sendable () async throws -> Void)? = nil
     ) async {
+        if patience != nil, hasAllFirstStates { hasAllFirstStates = false }
         for model in await services.models.models() where sizes[model.id] != model.downloadSize {
             sizes[model.id] = model.downloadSize
         }
@@ -111,14 +114,17 @@ final class AssetStates {
     }
 
     private func take(_ state: ModelSetupState, isPartly: Bool, of asset: SpeechAsset, first: FirstStates?) {
-        guard let first, !first.isWritten else { return set(state, isPartly: isPartly, of: asset) }
-        first.held[asset] = (state, isPartly)
+        guard let first else { return set(state, isPartly: isPartly, of: asset) }
+        if first.isWritten { set(state, isPartly: isPartly, of: asset) } else { first.held[asset] = (state, isPartly) }
         answered(asset, first)
     }
 
     private func answered(_ asset: SpeechAsset, _ first: FirstStates) {
         first.awaited.remove(asset)
-        if first.awaited.isEmpty { write(first) }
+        // A newer follow may have taken over.
+        guard first.awaited.isEmpty, !Task.isCancelled else { return }
+        write(first)
+        if !hasAllFirstStates { hasAllFirstStates = true }
     }
 
     /// One write for all that are held. Those still missing are written as they come.

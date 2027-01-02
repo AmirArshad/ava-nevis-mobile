@@ -28,7 +28,7 @@ struct AllModelsScreen: View {
                         if let about = AllModels.about(section.engine) { Text(verbatim: about).foregroundStyle(AvaTheme.secondary) }
                     }
                 }
-                if sections.isEmpty, !model.entries.isEmpty {
+                if sections.isEmpty, model.knowsWhenNoneIsThere {
                     Text(model.search.isEmpty ? "No model is on this \(SettingsDependencies.deviceName)." : "No models found.")
                         .foregroundStyle(AvaTheme.secondary)
                 }

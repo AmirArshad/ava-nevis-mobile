@@ -119,6 +119,9 @@ final class AllModelsModel {
     let assets = AssetStates()
     var search = ""
     var onlyOnDevice = false
+    /// Whether an empty list means that there is none. A model that is on the device is missing
+    /// from "On device" until its state is known.
+    var knowsWhenNoneIsThere: Bool { !entries.isEmpty && (!onlyOnDevice || assets.hasAllFirstStates) }
     @ObservationIgnored private var following: Task<Void, Never>?
     /// What the system offered when the entries were made.
     @ObservationIgnored private var apple: [String]?

@@ -166,11 +166,18 @@ private actor SlowSpeech: SpeechLanguageSetup {
         model.start(services: script.services, dependencies: dependencies, preferences: script.preferences)
         #expect(await eventually { await speech.isAsked })
         #expect(model.assets.states.isEmpty)
+        // Every model is listed without its state, and none of them is said to be missing.
+        #expect(model.knowsWhenNoneIsThere)
+        model.onlyOnDevice = true
+        #expect(!model.knowsWhenNoneIsThere)
         isOver.finish()
         #expect(await eventually { model.assets.states.count == model.entries.count - 1 })
         #expect(model.assets.states[.appleSpeech("de-DE")] == nil)
+        // The one that is still missing can be the one that is there.
+        #expect(!model.knowsWhenNoneIsThere)
         await speech.answer(.ready)
         #expect(await eventually { model.assets.states[.appleSpeech("de-DE")] == .ready })
+        #expect(model.knowsWhenNoneIsThere)
     }
 
     /// The first look can be the one that learns the system's languages, which the page hears of.
