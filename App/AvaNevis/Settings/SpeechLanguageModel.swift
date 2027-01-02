@@ -70,6 +70,14 @@ final class SpeechLanguageModel {
     private(set) var hasLoaded = false
     private(set) var notice: String?
 
+    /// The packs that are being installed, asked for on any page. The system refuses a second
+    /// request only once it is made, and the page has to know before it goes on.
+    private static var installing: Set<Installing> = []
+    private struct Installing: Hashable {
+        var speech: ObjectIdentifier
+        var pack: ModelID
+    }
+
     init(speech: any SpeechLanguageSetup, deviceName: String) {
         self.speech = speech
         self.deviceName = deviceName
@@ -165,13 +173,20 @@ final class SpeechLanguageModel {
         return use
     }
 
-    func perform(_ action: SpeechLanguagePresentation.Action) async {
-        guard let language, descriptor != nil else { return }
+    /// - Parameter willDownload: called when the pack is there to be asked for, before the
+    ///   download starts. Not called when nothing is downloaded.
+    func perform(_ action: SpeechLanguagePresentation.Action, willDownload: () -> Void = {}) async {
+        guard let language, let descriptor else { return }
         notice = nil
         switch action {
         case .download, .tryAgain:
+            let busy = String(localized: "Language pack is busy. Try again shortly.")
+            let asked = Installing(speech: ObjectIdentifier(speech as AnyObject), pack: descriptor.id)
+            guard Self.installing.insert(asked).inserted else { notice = busy; return }
+            defer { Self.installing.remove(asked) }
+            willDownload()
             do { try await speech.install(language: language) } catch {
-                if error == .busy { notice = String(localized: "Language pack is busy. Try again shortly.") }
+                if error == .busy { notice = busy }
             }
         case .cancel:
             await speech.cancel(language: language)

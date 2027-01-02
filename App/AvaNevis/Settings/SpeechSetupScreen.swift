@@ -54,7 +54,7 @@ struct SpeechSetup: View {
                         // After a failure the same card says what happened, instead of two that name the pack.
                         ConsentCard(
                             model: descriptor, heading: heading, style: consentStyle, buttonTitle: action.title, status: presentation.row,
-                            download: { onAgree(); run(action) }
+                            download: { run(action) }
                         ) {
                             if consentStyle == .onboarding {
                                 Text("Apple Speech · Works offline")
@@ -118,8 +118,9 @@ struct SpeechSetup: View {
 
     private func run(_ action: SpeechLanguagePresentation.Action) {
         let model = model
+        let onAgree = onAgree
         // The system can finish the pack in the same moment: it is not taken for the language then.
         if action == .cancel { LanguageSwitches.shared.end(language) }
-        Task { await model.perform(action) }
+        Task { await model.perform(action, willDownload: onAgree) }
     }
 }
