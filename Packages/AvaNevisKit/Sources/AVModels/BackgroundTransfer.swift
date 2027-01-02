@@ -302,6 +302,15 @@ final class BackgroundTransfer: NSObject, PartTransfer, URLSessionDownloadDelega
         guard FileState.of(location).size == note.length else { return .unexpectedAnswer }
         // No run, no place: thrown away.
         guard let place = place(note.id) else { return .cancelled }
+        #if os(iOS)
+        // As in `ModelFiles.begin`: the system made the file, and a moved one keeps its own protection.
+        // Appending must work while the device is locked.
+        do {
+            try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: location.path)
+        } catch {
+            return SetupFailure.meansFullStorage(error) ? .storageFull : .write(EIO)
+        }
+        #endif
         if rename(location.path, place.path) == 0 { return nil }
         guard errno == EXDEV else { return errno == ENOSPC || errno == EDQUOT ? .storageFull : .write(errno) }
         // Another volume, as in the tests: a copy under the name of a part that still arrives.
