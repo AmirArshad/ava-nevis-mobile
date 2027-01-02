@@ -235,7 +235,7 @@ public actor DeviceSpeakers: SpeakerService, WorkPerformer {
 
     private func isBeingReplaced(_ id: RecordingID) async -> Bool {
         do {
-            _ = try await library.speakerSource(for: id)
+            _ = try await library.speakerSourceHash(for: id)
             return false
         } catch { return error as? SpeakerSaveError == .transcriptChanged }
     }

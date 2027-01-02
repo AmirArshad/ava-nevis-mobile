@@ -87,14 +87,22 @@ actor StandInLibrary: SpeakerLibrary {
         return RecordingSpeakers(speakers: [], lines: [nil], hash: hash, handwork: TranscriptHandwork(speakerNames: [], textEdited: false, stamp: hash), result: result)
     }
 
+    /// How often the timings were read.
+    private(set) var sourceReads = 0
+
     func speakerSource(for id: RecordingID) async throws -> SpeakerSource? {
         let work = beforeSource
         beforeSource = nil
         await work?()
+        sourceReads += 1
+        return try await speakerSourceHash(for: id).map { SpeakerSource(audio: URL(filePath: "/nowhere"), hash: $0, phrases: [1..<2]) }
+    }
+
+    func speakerSourceHash(for id: RecordingID) async throws -> String? {
         guard let hash else { return nil }
         if let sourceError { throw sourceError }
         if isBeingReplaced { throw SpeakerSaveError.transcriptChanged }
-        return SpeakerSource(audio: URL(filePath: "/nowhere"), hash: hash, phrases: [1..<2])
+        return hash
     }
 
     func saveSpeakers(_ found: FoundSpeakers, for id: RecordingID, replacing answer: ReplacementAnswer?) throws {

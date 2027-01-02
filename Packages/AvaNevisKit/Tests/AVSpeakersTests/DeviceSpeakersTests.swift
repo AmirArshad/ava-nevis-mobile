@@ -433,6 +433,15 @@ import Testing
         #expect(await engine.asked.count == 3)
     }
 
+    /// The timings of a long recording take a while to read, and only a run needs them.
+    @Test func onlyARunReadsTheTimings() async {
+        await library.changeAtSaves(1)
+        await service.start(id, SpeakerRequest())
+        await isDone()
+        #expect(await engine.asked.count == 2)
+        #expect(await library.sourceReads == 2)
+    }
+
     @Test func theSecondRunCanBeCancelled() async {
         await engine.hold(true)
         await service.start(id, SpeakerRequest())
