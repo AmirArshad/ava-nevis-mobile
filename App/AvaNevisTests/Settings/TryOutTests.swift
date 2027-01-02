@@ -423,6 +423,37 @@ import Testing
     }
 }
 
+@Suite @MainActor struct TryOutTransferTests {
+    private let script = SettingsScript {
+        $0.systemLanguages = ScriptedSpeech.languages
+        var languages = LanguageSettings()
+        languages.add("en-GB")
+        $0.languages = languages
+    }
+
+    private func items(_ state: TextState?, isShowing: Bool = false) -> [TransferItem] {
+        SetupTransfers.tryOutItems(for: nil, state: state, isShowing: isShowing, preferences: script.preferences)
+    }
+
+    @Test(arguments: [
+        nil, TextState.waitingForDownload(.waitingForWiFi, bytes: nil), .downloading(language: "en", fraction: 0.2),
+        .checkingDownload, .downloadFailed,
+    ] as [TextState?])
+    func aDownloadThatTheTextWaitsForIsFollowed(_ state: TextState?) {
+        #expect(items(state) == [.speech(.parakeet, language: "en-GB")])
+    }
+
+    @Test(arguments: [
+        TextState.audioOnly, .ready, .noSpeech, .failed, .transcribing(0.5), .waiting(.paused),
+        .setUp(language: "en", bytes: 1, isUpdate: false),
+    ])
+    func nothingIsFollowedForATextThatWaitsForNoDownload(_ state: TextState) {
+        #expect(items(state).isEmpty)
+        // An open sheet goes on to say that it arrived.
+        #expect(!items(state, isShowing: true).isEmpty)
+    }
+}
+
 @Suite @MainActor struct TryOutContentTests {
     @Test func downloadPendingStatesShowCalmTextDownloadsAndNoPercentages() {
         let cases: [(TextState, String)] = [

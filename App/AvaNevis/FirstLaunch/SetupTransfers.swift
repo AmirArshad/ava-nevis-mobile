@@ -16,6 +16,18 @@ enum SetupTransfers {
         return [.speech(asset, language: preferences.namedLanguage(of: request))]
     }
 
+    /// What the page of a saved try-out follows. Only its Downloads button and sheet show it, so
+    /// nothing is followed for a text that waits for no download.
+    /// - Parameters:
+    ///   - state: where the text stands. `nil`: the recording is not read yet.
+    ///   - isShowing: the sheet is open, and goes on to say that the download arrived.
+    static func tryOutItems(
+        for request: TranscriptionRequest?, state: TextState?, isShowing: Bool, preferences: AppPreferences
+    ) -> [TransferItem] {
+        if let state, !isShowing, !state.isDownload, state != .downloadFailed { return [] }
+        return speechItems(for: request ?? preferences.transcriptionRequest, preferences: preferences)
+    }
+
     /// Without what the page itself shows.
     static func items(_ preferences: AppPreferences, on step: SetupStep) -> [TransferItem] {
         var items: [TransferItem] = []

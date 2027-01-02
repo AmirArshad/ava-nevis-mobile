@@ -414,8 +414,8 @@ private struct TryOutResultContent: View {
 
     /// Only the speech download for this recording (or the default speech request before load).
     private var transferItems: [TransferItem] {
-        SetupTransfers.speechItems(
-            for: result.recording?.transcriptionRequest ?? preferences.transcriptionRequest,
+        SetupTransfers.tryOutItems(
+            for: result.recording?.transcriptionRequest, state: state, isShowing: isShowingDownloads,
             preferences: preferences
         )
     }
