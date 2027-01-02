@@ -142,6 +142,8 @@ struct ChoiceStatusLine: View {
 /// The setup of one summary or speaker model.
 struct ModelChoicePage: View {
     let model: ModelID
+    /// Where nobody was asked to compare models. `nil`: its name.
+    var title: String?
     @Environment(AppServices.self) private var services
     @Environment(SettingsDependencies.self) private var dependencies: SettingsDependencies?
     @Environment(AppPreferences.self) private var preferences: AppPreferences?
@@ -153,7 +155,7 @@ struct ModelChoicePage: View {
                 DownloadSetup(model: ModelSetupModel(model: model, services: services, dependencies: dependencies, preferences: preferences))
             }
         }
-        .navigationTitle(SpeakerModels.all.contains(model) ? SpeakerModels.name(model) : SummaryModels.name(.downloaded(model)))
+        .navigationTitle(title ?? (SpeakerModels.all.contains(model) ? SpeakerModels.name(model) : SummaryModels.name(.downloaded(model))))
         .navigationBarTitleDisplayMode(.inline)
     }
 }

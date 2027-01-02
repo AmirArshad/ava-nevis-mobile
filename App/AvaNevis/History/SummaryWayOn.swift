@@ -76,7 +76,7 @@ struct SummaryWayOnView: View {
             }
             if let id = way.model { offer(id) }
             if way.offersOtherOptions {
-                Button("Other options") { model.isSettingUp = true }.contentButton(.quiet)
+                Button("Other options") { model.isChoosing = true }.contentButton(.quiet)
                     .accessibilityHint("Opens summary model choices in AvaNevis")
             }
             if way.offersTranscript {
@@ -88,16 +88,15 @@ struct SummaryWayOnView: View {
     }
 
     @ViewBuilder private func offer(_ id: ModelID) -> some View {
-        let name = SummaryModels.name(.downloaded(id))
         if way.isInstalled {
-            Button("Use \(name)") { model.use(id) }.contentButton(.primary, maxWidth: .infinity)
+            Button("Use for summaries") { model.use(id) }.contentButton(.primary, maxWidth: .infinity)
         } else {
             // Its row opens the download with its size; nothing starts from here.
             Button { model.consent = id } label: {
                 HStack(spacing: AvaTheme.gap) {
                     VStack(alignment: .leading, spacing: AvaTheme.small) {
-                        Text(verbatim: SummaryModels.only(id)).font(.headline).foregroundStyle(AvaTheme.ink)
-                        Text(verbatim: name).font(.subheadline).foregroundStyle(AvaTheme.secondary)
+                        Text("Set up summaries").font(.headline).foregroundStyle(AvaTheme.ink)
+                        Text(verbatim: ModelChoices.download(SummaryModels.size(id))).font(.subheadline).foregroundStyle(AvaTheme.secondary)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .multilineTextAlignment(.leading)

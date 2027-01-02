@@ -28,9 +28,6 @@ enum SummaryModels {
         return ModelChoices.line(reason, size(id))
     }
 
-    /// Where only one is offered, so that there is nothing to compare it with.
-    static func only(_ id: ModelID) -> String { ModelChoices.line(String(localized: "Summary model"), size(id)) }
-
     /// The downloads, the one that fits the language first.
     static func ordered(for language: String?) -> [ModelID] {
         let persian = language.map(LanguageNames.base) == "fa"
@@ -235,6 +232,9 @@ enum ModelChoices {
         return reason + " · " + ModelSetupPresentation.bytes(bytes)
     }
 
+    /// Where only one is offered, so that there is nothing to compare it with.
+    static func download(_ bytes: Int64?) -> String { line(String(localized: "One-time download"), bytes) }
+
     /// What the model's own page says besides, for the models that find speakers or write
     /// summaries. Only what our tests of 29 December 2026 showed.
     static func about(_ id: ModelID) -> String? {
@@ -244,9 +244,9 @@ enum ModelChoices {
         case ModelCatalogue.speakersNemotron:
             String(localized: "With more than 8 speakers, some people will share a label.")
         case ModelCatalogue.summaryBonsai:
-            String(localized: "In our tests it did about as well as Gemma in English. Its Persian often read unnaturally.")
+            String(localized: "In our tests it did about as well as the larger model in English. Its Persian often read unnaturally.")
         case ModelCatalogue.summaryGemma:
-            String(localized: "In our tests its Persian was clearly better than Bonsai’s. It needs more memory.")
+            String(localized: "In our tests its Persian was clearly better than the smaller model’s. It needs more memory.")
         default: nil
         }
     }

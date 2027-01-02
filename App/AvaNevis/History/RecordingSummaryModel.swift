@@ -36,6 +36,8 @@ final class RecordingSummaryModel {
     /// The downloaded models that can write one now.
     private(set) var readyModels: [ModelID] = []
     var isSettingUp = false
+    /// The list of all that write summaries is open.
+    var isChoosing = false
     /// The downloaded model whose consent page is open.
     var consent: ModelID?
     /// What each downloaded model says about this recording.
@@ -461,15 +463,21 @@ private struct SummaryQuestions: ViewModifier {
             .onChange(of: preferences?.summaryWriter) { Task { await model.follow(preferences) } }
             .sheet(isPresented: $model.isSettingUp, onDismiss: { Task { await model.follow(preferences) } }) {
                 NavigationStack {
-                    SummaryModelScreen(fit: model.fit)
+                    SummariesStep(language: model.language)
                         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { model.isSettingUp = false } } }
+                }
+            }
+            .sheet(isPresented: $model.isChoosing, onDismiss: { Task { await model.follow(preferences) } }) {
+                NavigationStack {
+                    SummaryModelScreen(fit: model.fit)
+                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { model.isChoosing = false } } }
                 }
             }
             .sheet(isPresented: Binding { model.consent != nil } set: { if !$0 { model.consent = nil } },
                    onDismiss: { Task { await model.follow(preferences) } }) {
                 if let id = model.consent {
                     NavigationStack {
-                        ModelChoicePage(model: id)
+                        ModelChoicePage(model: id, title: String(localized: "Set up summaries"))
                             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { model.consent = nil } } }
                     }
                 }

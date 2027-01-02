@@ -36,7 +36,7 @@ struct SpeakerDownload: Equatable {
     var text: String {
         switch size {
         case .noDownloadNeeded: String(localized: "No download needed")
-        case .bytes(let count): String(localized: "One-time download · \(ModelSetupPresentation.bytes(count))")
+        case .bytes(let count): ModelChoices.download(count)
         case .unavailable: String(localized: "Size unavailable")
         }
     }

@@ -8,7 +8,7 @@ struct SetupSummaries: Equatable {
     /// The button at the bottom.
     enum Main: Equatable {
         case chooseLanguage, done, useApple, use(ModelID)
-        /// The card of the selected download has it, or nothing is selected.
+        /// The card of the download has it.
         case none
     }
 
@@ -22,16 +22,17 @@ struct SetupSummaries: Equatable {
     var notice: AppleModelNotice?
     /// Agreed to and on its way.
     var arriving: ModelID?
-    /// The download that fits the language best. Nothing is said about it while a choice works.
+    /// The one downloaded model to set up or to take. None while a choice works or Apple's would.
     var suggestion: ModelID?
     /// Why none is offered.
     var explanation: String?
 
     /// - Parameters:
+    ///   - kept: a download agreed to on this page. A failure stays where it happened.
     ///   - apple: for this language, on this device.
     ///   - states: of the downloadable models, as far as they are known.
     @MainActor init(
-        language: String?, writer: SummaryWriter, wanted: ModelID?, apple: SummaryAvailability,
+        language: String?, writer: SummaryWriter, wanted: ModelID?, kept: ModelID? = nil, apple: SummaryAvailability,
         fit: SummaryModelFit, states: [ModelID: ModelSetupState]
     ) {
         guard let language else {
@@ -43,18 +44,25 @@ struct SetupSummaries: Equatable {
         let works = writer.downloadedModel.map(isUsable) ?? (apple == .ready)
         if works { current = writer }
         guard !works, arriving == nil else { return }
-        offersApple = apple == .ready
-        if !offersApple { notice = AppleModelNotice(apple) }
-        if fit == .fits { suggestion = SummaryModels.ordered(for: language).first } else { explanation = SummaryModels.explanation(fit) }
+        offersApple = apple == .ready && kept == nil
+        if offersApple { return }
+        notice = AppleModelNotice(apple)
+        guard fit == .fits else {
+            explanation = SummaryModels.explanation(fit)
+            return
+        }
+        // For Persian the one that writes it well comes before one that happens to be here.
+        let ordered = SummaryModels.ordered(for: language)
+        let here = LanguageNames.base(language) == "fa" ? nil : ordered.first(where: isUsable)
+        suggestion = kept ?? wanted ?? writer.downloadedModel ?? here ?? ordered.first
     }
 
-    /// - Parameter selected: the download the person tapped.
-    func main(selected: ModelID?, states: [ModelID: ModelSetupState]) -> Main {
+    func main(_ states: [ModelID: ModelSetupState]) -> Main {
         if needsLanguage { return .chooseLanguage }
         if current != nil || arriving != nil { return .done }
-        if let selected, selected == suggestion { return states[selected]?.isUsable == true ? .use(selected) : .none }
         if offersApple { return .useApple }
-        return suggestion == nil ? .done : .none
+        guard let suggestion else { return .done }
+        return states[suggestion]?.isUsable == true ? .use(suggestion) : .none
     }
 }
 
@@ -78,21 +86,24 @@ extension EnvironmentValues {
 }
 
 struct SummariesStep: View {
+    /// Of the recording the page was opened from. `nil`: the usual one.
+    var language: String?
     @Environment(AppPreferences.self) private var preferences
     @Environment(AppServices.self) private var services
     @Environment(SettingsDependencies.self) private var dependencies
 
     var body: some View {
-        SummariesPage(rows: ModelCatalogue.summaryModels.map {
+        SummariesPage(recordingLanguage: language, rows: ModelCatalogue.summaryModels.map {
             ModelSetupModel(model: $0, services: services, dependencies: dependencies, preferences: preferences)
         })
     }
 }
 
 private struct SummariesPage: View {
+    let recordingLanguage: String?
     @State var rows: [ModelSetupModel]
     @State private var apple: SummaryAvailability?
-    @State private var selected: ModelID?
+    @State private var kept: ModelID?
     @State private var isChoosingLanguage = false
     @State private var showsOthers = false
     /// Counts the taps on "Check again".
@@ -110,6 +121,7 @@ private struct SummariesPage: View {
         var checks: Int
     }
 
+    private var language: String? { recordingLanguage ?? preferences.languages.usual }
     private var device: String { SettingsDependencies.deviceName }
     private var advance: SetupAdvance { SetupAdvance(flow: flow, dismiss: dismiss) }
     private var states: [ModelID: ModelSetupState] {
@@ -119,8 +131,8 @@ private struct SummariesPage: View {
     private var content: SetupSummaries? {
         apple.map {
             SetupSummaries(
-                language: preferences.languages.usual, writer: preferences.summaryWriter, wanted: preferences.wantedSummaryModel,
-                apple: $0, fit: probe.fit, states: states
+                language: language, writer: preferences.summaryWriter, wanted: preferences.wantedSummaryModel,
+                kept: kept, apple: $0, fit: probe.fit, states: states
             )
         }
     }
@@ -146,6 +158,9 @@ private struct SummariesPage: View {
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showsOthers = false } } }
             }
         }
+        // What is chosen there is what the page is about.
+        .onChange(of: preferences.summaryWriter) { kept = nil }
+        .onChange(of: preferences.wantedSummaryModel) { if let wanted = preferences.wantedSummaryModel { kept = wanted } }
         .task {
             await withTaskGroup(of: Void.self) { group in
                 // Not as rows: a card takes its model from here, with the free space.
@@ -153,8 +168,8 @@ private struct SummariesPage: View {
             }
         }
         // Again after a visit to the Settings app.
-        .task(id: Question(isActive: scenePhase == .active, language: preferences.languages.usual, checks: checks)) {
-            let found = await probe.readApple(for: preferences.languages.usual, service: services.summaryService)
+        .task(id: Question(isActive: scenePhase == .active, language: language, checks: checks)) {
+            let found = await probe.readApple(for: language, service: services.summaryService)
             if !Task.isCancelled { apple = found }
         }
     }
@@ -162,7 +177,10 @@ private struct SummariesPage: View {
     @ViewBuilder private func choices(_ content: SetupSummaries) -> some View {
         if let writer = content.current {
             SetupCard {
-                ModelRow(name: SummaryModels.name(writer), detail: writer == .apple ? String(localized: "On device") : nil) {
+                ModelRow(
+                    name: writer == .apple ? SummaryModels.name(writer) : String(localized: "Summaries"),
+                    detail: writer == .apple ? String(localized: "On device") : nil
+                ) {
                     MarkLine.inUse.font(AvaTheme.metadata)
                 }
             }
@@ -183,30 +201,23 @@ private struct SummariesPage: View {
                 if notice.canCheckAgain { Button("Check again") { checks += 1 }.contentButton(.secondary) }
             }
         }
-        if let model = content.arriving { setup(model) }
-        if let model = content.suggestion {
-            let row = rows.first { $0.model == model }
-            let isHere = row?.state?.isUsable == true
-            SetupCard {
-                SetupChoice(
-                    title: SummaryModels.only(model), detail: SummaryModels.name(.downloaded(model)),
-                    isSelected: selected == model
-                ) { selected = model } mark: {
-                    if isHere { MarkLine.onDevice(spoken: String(localized: "Installed on this \(device), not in use")) }
+        // One place for both: the consent stays the same card while the download is on its way.
+        if let model = content.arriving ?? content.suggestion, let row = rows.first(where: { $0.model == model }) {
+            if row.state?.isUsable == true {
+                SetupCard {
+                    ModelRow(name: String(localized: "Summaries")) {
+                        MarkLine.onDevice(spoken: String(localized: "Installed on this \(device), not in use")).font(AvaTheme.metadata)
+                    }
                 }
+            } else {
+                SetupConsent(model: row) { kept = model }
             }
-            if selected == model, !isHere { setup(model) }
         }
         if let explanation = content.explanation { Text(verbatim: explanation).foregroundStyle(AvaTheme.secondary) }
         // Where nothing fits, there are none.
         if !content.needsLanguage, probe.fit == .fits {
             Button("Other options") { showsOthers = true }.contentButton(.quiet)
         }
-    }
-
-    /// The consent, and then its progress. It stays: "Done" is there at once.
-    @ViewBuilder private func setup(_ model: ModelID) -> some View {
-        if let row = rows.first(where: { $0.model == model }) { SetupConsent(model: row) }
     }
 
     /// Without the language, which its list knows nothing about.
@@ -219,7 +230,7 @@ private struct SummariesPage: View {
     }
 
     private func action(_ content: SetupSummaries) -> SetupAction? {
-        switch content.main(selected: selected, states: states) {
+        switch content.main(states) {
         case .none: nil
         case .done: advance.action(from: .summaries)
         case .chooseLanguage: SetupAction(title: String(localized: "Choose language")) { isChoosingLanguage = true }

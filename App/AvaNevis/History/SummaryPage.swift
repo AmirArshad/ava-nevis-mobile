@@ -243,7 +243,7 @@ private struct SummaryOffer: View {
             }
             tryAgain
         case .settings:
-            Button("Choose summary model") { model.isSettingUp = true }
+            Button("Set up summaries") { model.isSettingUp = true }
                 .contentButton(.secondary, maxWidth: .infinity)
                 .accessibilityHint("Opens summary model choices in AvaNevis")
         case .models(let ids):

@@ -353,6 +353,7 @@ private let nemotron = ModelCatalogue.speakersNemotron
         // The rows say what the code can do.
         #expect(SpeakerEngineName.mostSpeakers(SpeakerEngineName.nemotron) == 8 && SpeakerEngineName.mostSpeakers(SpeakerEngineName.model) == nil)
         for id in SpeakerModels.all { #expect(ModelChoices.about(id)?.contains(SpeakerModels.name(nemotron)) == false) }
+        for id in ModelCatalogue.summaryModels { #expect(ModelChoices.about(id)?.contains(/Gemma|Bonsai/) == false) }
     }
 
     @Test(arguments: [
@@ -381,7 +382,7 @@ private let nemotron = ModelCatalogue.speakersNemotron
         #expect(setup.speakerLead == "Smaller download · " + (try size(community)))
         #expect(SummaryModels.lead(.apple) == "No download needed")
         #expect(SummaryModels.lead(.downloaded(bonsai)) == "Smaller download · " + (try size(bonsai)))
-        #expect(SummaryModels.only(bonsai) == "Summary model · " + (try size(bonsai)), "nothing to compare it with")
+        #expect(ModelChoices.download(SummaryModels.size(bonsai)) == "One-time download · " + (try size(bonsai)), "nothing to compare it with")
         #expect(SummaryModels.lead(.downloaded(gemma)) == "Better for Persian · " + (try size(gemma)))
         // The model's page says more.
         for id in [community, nemotron, bonsai, gemma] { #expect(ModelChoices.about(id) != nil) }
