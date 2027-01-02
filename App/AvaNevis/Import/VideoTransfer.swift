@@ -184,16 +184,21 @@ struct HandedOverVideo: Transferable, Sendable {
 
     /// Needs nothing but the right to read the file.
     private static func copyContent(of source: String, to target: String, _ isWanted: () -> Bool) throws(ImportError) {
-        let input = open(source, O_RDONLY | O_CLOEXEC)
+        // Without O_NONBLOCK the open of a pipe would wait for a writer.
+        let input = open(source, O_RDONLY | O_CLOEXEC | O_NONBLOCK)
         guard input >= 0 else { throw refusal("open", errno) }
         defer { close(input) }
+        // Only a file has an end and a size to go by.
+        var facts = stat()
+        guard fstat(input, &facts) == 0, facts.st_mode & S_IFMT == S_IFREG else { throw refusal("kind", EINVAL) }
         let output = open(target, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
         guard output >= 0 else { throw refusal("create", errno) }
         defer { close(output) }
-        var facts = stat(), volume = statfs()
-        // As for shared files: 200 MB stay free. What cannot be told refuses nothing.
-        if fstat(input, &facts) == 0, fstatfs(output, &volume) == 0,
-           Int64(clamping: volume.f_bavail) * Int64(volume.f_bsize) < Int64(facts.st_size) + 200_000_000 {
+        var volume = statfs()
+        // As for shared files: 200 MB stay free. What cannot be told refuses nothing. The reserve
+        // is taken from the free space: added to a file's size it could overflow.
+        if fstatfs(output, &volume) == 0,
+           Int64(clamping: volume.f_bavail) * Int64(volume.f_bsize) - 200_000_000 < Int64(facts.st_size) {
             throw refusal("space", ENOSPC)
         }
         let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: 1 << 20, alignment: 16)

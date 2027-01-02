@@ -278,6 +278,39 @@ import UniformTypeIdentifiers
         #expect(try Data(contentsOf: video) == content, "the original is still there")
     }
 
+    /// Only a file can be read to its end: a device or a pipe could go on for good.
+    @Test(arguments: ["device", "pipe"])
+    func whatIsNoFileIsNotRead(_ kind: String) throws {
+        let root = try handOverFolder(), inbox = root.appending(path: "Inbox", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let video = root.appending(path: "Not a file.mov")
+        var writer: Int32 = -1
+        defer { if writer >= 0 { close(writer) } }
+        if kind == "device" {
+            try FileManager.default.createSymbolicLink(atPath: video.path, withDestinationPath: "/dev/null")
+        } else {
+            #expect(mkfifo(video.path, 0o600) == 0)
+            writer = open(video.path, O_RDWR | O_NONBLOCK)
+            try #require(writer >= 0)
+        }
+        #expect(throws: ImportError.notReadable) {
+            try HandedOverVideo.take(video, isOriginal: true, into: inbox) {
+                // A pipe that is read after all ends here, and the test does not hang.
+                if writer >= 0 { close(writer); writer = -1 }
+                return true
+            }
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: inbox.path).isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aPipeNobodyWritesToIsNotWaitedFor() throws {
+        let root = try handOverFolder(), inbox = root.appending(path: "Inbox", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let video = root.appending(path: "Pipe.mov")
+        #expect(mkfifo(video.path, 0o600) == 0)
+        #expect(throws: ImportError.notReadable) { try HandedOverVideo.take(video, isOriginal: true, into: inbox) }
+    }
+
     private func handOverFolder() throws -> URL {
         let root = FileManager.default.temporaryDirectory.appending(path: "HandOver-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: root.appending(path: "Inbox"), withIntermediateDirectories: true)
