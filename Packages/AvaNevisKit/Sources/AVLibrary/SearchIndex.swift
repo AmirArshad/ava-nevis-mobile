@@ -67,9 +67,12 @@ final class SearchIndex {
     }
 
     /// Raise when the tables or what goes into them change.
-    private static let version = 1
+    private static let version = 2
     /// The most lines a search gives. A word like "the" is in tens of thousands of them.
     static let mostHits = 1_000
+    /// Up to this many lines with the longer words, all of them are sorted. With more it is
+    /// quicker to read one recording after the other until there are enough.
+    var mostSorted = 10_000
     private static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
     private var database: OpaquePointer?
@@ -123,6 +126,7 @@ final class SearchIndex {
             let status = switch value {
             case let text as String: sqlite3_bind_text(statement, index, text, Int32(text.utf8.count), Self.transient)
             case let number as Double: sqlite3_bind_double(statement, index, number)
+            case let number as Int: sqlite3_bind_int64(statement, index, Int64(number))
             default: sqlite3_bind_null(statement, index)
             }
             guard status == SQLITE_OK else { throw error() }
@@ -154,7 +158,7 @@ final class SearchIndex {
             BEGIN;
             CREATE TABLE recordings(id TEXT PRIMARY KEY, signature TEXT NOT NULL);
             CREATE TABLE lines(line INTEGER PRIMARY KEY, recording TEXT NOT NULL, position REAL, text TEXT NOT NULL, folded TEXT NOT NULL);
-            CREATE INDEX lines_by_recording ON lines(recording);
+            CREATE INDEX lines_by_recording ON lines(recording, position);
             CREATE VIRTUAL TABLE lines_text USING fts5(folded, content='lines', content_rowid='line', tokenize='trigram case_sensitive 1');
             CREATE TRIGGER line_added AFTER INSERT ON lines BEGIN
                 INSERT INTO lines_text(rowid, folded) VALUES (new.line, new.folded);
@@ -241,16 +245,15 @@ final class SearchIndex {
         // Three characters are the shortest piece the trigram index knows.
         let indexed = words.filter { $0.unicodeScalars.count >= 3 }
         let short = words.filter { $0.unicodeScalars.count < 3 }
-        var conditions: [String] = []
-        var values: [Any?] = []
-        if !indexed.isEmpty {
-            conditions.append("line IN (SELECT rowid FROM lines_text WHERE lines_text MATCH ?)")
-            values.append(indexed.map { "\"" + $0.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }.joined(separator: " AND "))
+        guard !indexed.isEmpty else { return try firstLines(words) }
+        let match = indexed.map { "\"" + $0.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }.joined(separator: " AND ")
+        var matches = 0
+        try query("SELECT count(*) FROM (SELECT 1 FROM lines_text WHERE lines_text MATCH ? LIMIT ?)", [match, mostSorted + 1]) {
+            matches = Int(sqlite3_column_int64($0, 0))
         }
-        for word in short {
-            conditions.append("instr(folded, ?) > 0")
-            values.append(word)
-        }
+        guard matches <= mostSorted else { return try firstLines(words) }
+        let conditions = ["line IN (SELECT rowid FROM lines_text WHERE lines_text MATCH ?)"] + short.map { _ in "instr(folded, ?) > 0" }
+        let values: [Any?] = [match] + short
         var found = SearchLines(), count = 0
         try query(
             """
@@ -264,10 +267,62 @@ final class SearchIndex {
             count += 1
             // One more only tells that there are more.
             guard count <= Self.mostHits else { return found.leavesOut = true }
-            let position = sqlite3_column_type(row, 1) == SQLITE_NULL ? nil : sqlite3_column_double(row, 1)
-            found.lines[Self.text(row, 0), default: []].append(SearchableLine(position: position, text: Self.text(row, 2)))
+            found.lines[Self.text(row, 0), default: []].append(Self.line(row, from: 1))
         }
         return found
+    }
+
+    /// The answer of `search` for words that are in many lines, without sorting all of those:
+    /// one recording after the other, each only as far as its lines can still be among the
+    /// first `mostHits` of all.
+    private func firstLines(_ words: [String]) throws -> SearchLines {
+        var ids: [String] = []
+        try query("SELECT id FROM recordings ORDER BY id DESC") { ids.append(Self.text($0, 0)) }
+        // The index gives the lines of a recording in this order, the title (no position) first,
+        // so the reading ends with the last one that is wanted.
+        let statement = try compiled("""
+            SELECT position, text FROM lines WHERE recording = ? AND \(words.map { _ in "instr(folded, ?) > 0" }.joined(separator: " AND "))
+            ORDER BY position, line LIMIT ?
+            """)
+        defer { sqlite3_finalize(statement) }
+        // The most lines one recording can give: with one more than `mostHits` in all, which
+        // tells that there are more. It gets smaller with every recording that has some.
+        var depth = Self.mostHits + 1
+        // At each place, the number of recordings with a line there.
+        var reaching = [Int](repeating: 0, count: depth)
+        var total = 0
+        var found: [(id: String, lines: [SearchableLine])] = []
+        let sought: [Any?] = words
+        for id in ids {
+            var lines: [SearchableLine] = []
+            try run(statement, [id] + sought + [depth]) { lines.append(Self.line($0, from: 0)) }
+            guard !lines.isEmpty else { continue }
+            for place in lines.indices { reaching[place] += 1 }
+            total += lines.count
+            while total - reaching[depth - 1] > Self.mostHits {
+                total -= reaching[depth - 1]
+                depth -= 1
+            }
+            found.append((id, lines))
+        }
+        var result = SearchLines(leavesOut: total > Self.mostHits)
+        // Every recording gives all its places but the last, and the newest share what is left.
+        var room = Self.mostHits - (total - reaching[depth - 1])
+        for (id, lines) in found {
+            var count = min(lines.count, depth - 1)
+            if lines.count >= depth, room > 0 {
+                count += 1
+                room -= 1
+            }
+            if count > 0 { result.lines[id] = Array(lines.prefix(count)) }
+        }
+        return result
+    }
+
+    /// A line from its position in `column` and its text in the next one.
+    private static func line(_ statement: OpaquePointer, from column: Int32) -> SearchableLine {
+        let position = sqlite3_column_type(statement, column) == SQLITE_NULL ? nil : sqlite3_column_double(statement, column)
+        return SearchableLine(position: position, text: text(statement, column + 1))
     }
 }
 

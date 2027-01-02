@@ -429,6 +429,67 @@ import Testing
         #expect(try !index.search(["line", "1999"]).leavesOut)
     }
 
+    /// The lines of many recordings in the shapes that decide who gives how many.
+    private static func lines(_ shape: [Int]) -> [String: [SearchableLine]] {
+        let texts = ["the abacus", "theory", "Thé end", "من آمدم", "我们开会", "nothing here"]
+        var library: [String: [SearchableLine]] = [:]
+        for (recording, count) in shape.enumerated() {
+            var lines = (0..<count).map { index in
+                // Not in the order of time, and some at the same time.
+                let pick = (recording &* 7 &+ index &* index) % texts.count
+                return SearchableLine(position: Double((index &* 37) % max(1, count * 2 / 3)), text: "\(texts[pick]) \(recording) \(index)")
+            }
+            lines.insert(SearchableLine(position: nil, text: "The title of the abacus \(recording)"), at: count / 2)
+            library[String(format: "%04d", recording)] = lines
+        }
+        return library
+    }
+
+    /// What `search` promises, worked out over every line: each recording gives its first
+    /// before any gives its second, and the newest come first.
+    private static func firstLines(_ library: [String: [SearchableLine]], _ words: [String]) -> SearchLines {
+        let wanted = words.map { Array($0.utf8) }
+        let places = library.flatMap { id, lines in
+            lines.enumerated().filter { SearchText.matches($0.element.text, words: wanted) }
+                .sorted { ($0.element.position ?? -1, $0.offset) < ($1.element.position ?? -1, $1.offset) }
+                .enumerated().map { (place: $0.offset, id: id, line: $0.element.element) }
+        }.sorted { ($0.place, $1.id) < ($1.place, $0.id) }
+        var result = SearchLines(leavesOut: places.count > SearchIndex.mostHits)
+        for found in places.prefix(SearchIndex.mostHits) { result.lines[found.id, default: []].append(found.line) }
+        return result
+    }
+
+    @Test(arguments: [
+        // Many with a few each, one much longer than all others, a few long ones, and few lines in all.
+        (0..<400).map { $0 % 7 }, [2500] + Array(repeating: 2, count: 60), [900, 0, 700, 3, 800], [5, 0, 3],
+    ])
+    func theSameLinesAreFoundHoweverManyHaveTheWords(_ shape: [Int]) throws {
+        let files = try TestLibrary()
+        let index = try SearchIndex(url: files.base.appendingPathComponent("index.sqlite"))
+        let library = Self.lines(shape)
+        try index.update(signatures: library.mapValues { _ in "1" }) { library[$0] ?? [] }
+        let queries = ["th", "a", "من", "会", "zz", "the", "the ab", "th ab", "theory the", "abacus zz"]
+        // All lines of the longer words sorted, or one recording after the other.
+        for mostSorted in [1_000_000, 0] {
+            index.mostSorted = mostSorted
+            for query in queries {
+                let words = SearchText.words(query)
+                #expect(try index.search(words) == Self.firstLines(library, words), "\(query), \(mostSorted)")
+            }
+        }
+    }
+
+    /// The index of an earlier version is made again.
+    @Test func anIndexOfAnEarlierVersionIsReplaced() async throws {
+        let (files, library, _) = try await seeded()
+        let hits = try await library.search("naive").hits
+        let index = files.directories.search.appendingPathComponent("library-index.sqlite")
+        try SearchIndex(url: index).execute("PRAGMA user_version=1")
+        #expect(throws: SearchIndex.Failure.self) { _ = try SearchIndex(url: index) }
+        #expect(try await files.open().search("naive").hits == hits)
+        _ = try SearchIndex(url: index)
+    }
+
     /// Exactly as many as a search gives, and one more.
     @Test(arguments: [0, 1]) func onlyWhatIsReallyLeftOutIsSaid(more: Int) async throws {
         let files = try TestLibrary()
