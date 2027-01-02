@@ -381,7 +381,8 @@ extension PinnedModelStore {
     ///
     /// Asked twice. The first time it stops at the first source that serves, which gets the usual
     /// attempts. Every one after it is only there in case, so it gets one, and whatever is wrong with
-    /// it only leaves it out.
+    /// it only leaves it out. Nor is it waited for when the app is left: what passed until then is
+    /// handed over. The first answer is waited for, as nothing goes to the system unchecked.
     /// - Parameter found: What the first time returned.
     func preflight(
         _ file: PinnedFile, of model: PinnedModel, after found: [ModelSource] = [], with connection: inout Connection
@@ -398,6 +399,8 @@ extension PinnedModelStore {
             do {
                 let url = try address(of: file, at: source)
                 let delays = good.isEmpty ? Array(environment.retryDelays.prefix(Self.triesPerPart - 1)) : []
+                if !good.isEmpty { smallFetches.insert(model.id) }
+                defer { smallFetches.remove(model.id) }
                 try await keepTrying(file, of: model, delays: delays, with: &connection) { downloader throws(TransferFailure) in
                     unlink(place.path)
                     defer { unlink(place.path) }
@@ -405,6 +408,8 @@ extension PinnedModelStore {
                 }
                 good.append(source)
                 if isFirst { break }
+            } catch is AppWasLeft {
+                break
             } catch let unavailable as SourceUnavailable {
                 last = unavailable.failure
             } catch let failure as SetupFailure where !good.isEmpty {

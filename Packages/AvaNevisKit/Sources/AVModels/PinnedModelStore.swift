@@ -41,7 +41,8 @@ public actor PinnedModelStore: ModelSetupService {
     var followers: [ModelID: (Signal) -> Void] = [:]
     /// Who waits until a download has dealt with all news.
     var idleWaiters: [ModelID: [CheckedContinuation<Void, Never>]] = [:]
-    /// The downloads that fetch a small file, which needs the app.
+    /// The downloads at a small fetch that is given up when the app is left: a small file, or the
+    /// few bytes asked of a source that is only there in case.
     var smallFetches: Set<ModelID> = []
     /// See `setAppLeft`.
     var isLeft = false
@@ -604,8 +605,8 @@ public actor PinnedModelStore: ModelSetupService {
         try environment.checkpoint(.staged(file.path))
     }
 
-    /// A small file is not fetched any more: the system does that now.
-    private struct AppWasLeft: Error {}
+    /// A small fetch is given up: the system fetches the files now.
+    struct AppWasLeft: Error {}
 
     struct Connection {
         let downloader: FileDownloader

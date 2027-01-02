@@ -536,6 +536,104 @@ import Testing
         await killed.rig.expectNoRun(killed.model, system)
     }
 
+    // MARK: Leaving the app while the sources are checked
+
+    /// Nothing is large here but for `hasLarge`, and then that one is with the system already.
+    @Test(arguments: [false, true]) func leavingDoesNotWaitForTheSourceThatIsOnlyThereInCase(hasLarge: Bool) async throws {
+        let rig = try await Rig()
+        let model = try await rig.publishWithMirror()
+        let contents = Dictionary(uniqueKeysWithValues: Rig.contents().map { ($0.path, $0.data) })
+        let byName = Dictionary(uniqueKeysWithValues: model.files.map { (rig.files.partialName($0), contents[$0.path]!) })
+        rig.server.planProbes([.stall(after: 0)])
+        let transfer = FakeTransfer(limit: 8, outlivesApp: true)
+        let store = try rig.store(model, parts: hasLarge ? (600_000, 1_000_000) : (3_000_000, 3_000_000), transfer: transfer)
+        let install = Task { try await store.install(Rig.id) }
+        #expect(await eventually { rig.server.probes.count == 1 })
+
+        let leaving = Task { await store.setAppLeft(true, order: 1) }
+        let isHandedOver = await eventually { transfer.started.count == (hasLarge ? 7 : 4) }
+        // A check that is waited for ends by nothing else, and the time limit cannot end these waits.
+        if !isHandedOver { await store.cancel(Rig.id) }
+        try #require(isHandedOver)
+        await leaving.value
+        #expect(transfer.started.allSatisfy { $0.url.path.hasPrefix("/Mirror/") })
+        #expect(rig.run(model)?.checked == [Rig.mirror])
+        #expect(await store.smallFetches.isEmpty)
+
+        for part in transfer.started { try transfer.deliver(part, of: try #require(byName[part.id.file])) }
+        try await install.value
+        try await rig.expectInstalled(store, model)
+        #expect(rig.server.requests.isEmpty && rig.mirrorServer.requests.isEmpty)
+    }
+
+    /// Nothing goes to the system unchecked: a source is asked also by a download of an app that is
+    /// left, and the next one if it cannot serve. No other one only in case.
+    @Test(arguments: [false, true]) func leftBeforeAnySourceWasCheckedTheFirstThatPassesIsEnough(isFirstGone: Bool) async throws {
+        let rig = try await Rig()
+        let model = try await rig.publishWithMirror()
+        if isFirstGone { rig.mirrorServer.planProbes([.status(404)]) }
+        let transfer = FakeTransfer(limit: 8, outlivesApp: true)
+        let store = try rig.store(model, parts: (3_000_000, 3_000_000), transfer: transfer)
+        await store.setAppLeft(true, order: 1)
+        let install = Task { try await store.install(Rig.id) }
+        #expect(await eventually { transfer.started.count == 4 })
+        #expect(rig.mirrorServer.probes.count == 1 && rig.server.probes.count == (isFirstGone ? 1 : 0))
+        #expect(transfer.started.allSatisfy { $0.url.path.hasPrefix(isFirstGone ? "/Test/" : "/Mirror/") })
+        await store.cancel(Rig.id)
+        _ = await install.result
+    }
+
+    @Test func leavingDoesNotGiveUpTheFirstCheck() async throws {
+        let rig = try await Rig()
+        let model = try await rig.publishWithMirror()
+        rig.mirrorServer.planProbes([.stall(after: 0)])
+        let transfer = FakeTransfer(limit: 8, outlivesApp: true)
+        let store = try rig.store(model, parts: (3_000_000, 3_000_000), transfer: transfer)
+        let install = Task { try await store.install(Rig.id) }
+        #expect(await eventually { rig.mirrorServer.probes.count == 1 })
+        let leaving = Task { await store.setAppLeft(true, order: 1) }
+        while await !store.isLeft { await Task.yield() }
+        // The download stays wanted, and nothing unchecked is with the system.
+        #expect(await store.smallFetches.isEmpty)
+        #expect(transfer.started.isEmpty && rig.server.probes.isEmpty && rig.run(model)?.state == .wanted)
+        await store.cancel(Rig.id)
+        await leaving.value
+        _ = await install.result
+    }
+
+    @Test func backBeforeTheCheckWasGivenUpItIsAskedAgain() async throws {
+        let rig = try await Rig()
+        let model = try await rig.publishWithMirror()
+        rig.server.planProbes([.stall(after: 0)])
+        let transfer = FakeTransfer(limit: 8, outlivesApp: true)
+        let store = try rig.store(model, parts: (3_000_000, 3_000_000), transfer: transfer)
+        let install = Task { try await store.install(Rig.id) }
+        #expect(await eventually { rig.server.probes.count == 1 })
+        await store.leaveAndReturn()
+        let isAskedAgain = await eventually { rig.server.probes.count == 2 }
+        if !isAskedAgain { await store.cancel(Rig.id) }
+        try #require(isAskedAgain)
+        try await install.value
+        try await rig.expectInstalled(store, model)
+        #expect(transfer.started.isEmpty)
+    }
+
+    @Test func aCancelAtTheMomentOfLeavingStaysACancel() async throws {
+        let rig = try await Rig()
+        let model = try await rig.publishWithMirror()
+        rig.server.planProbes([.stall(after: 0)])
+        let transfer = FakeTransfer(limit: 8, outlivesApp: true)
+        let store = try rig.store(model, parts: (3_000_000, 3_000_000), transfer: transfer)
+        let install = Task { try await store.install(Rig.id) }
+        #expect(await eventually { rig.server.probes.count == 1 })
+        await store.leaveAndCancel()
+        await #expect(throws: ModelSetupError.cancelled) { try await install.value }
+        #expect(await store.state(of: Rig.id) == .notInstalled)
+        #expect(await store.smallFetches.isEmpty)
+        #expect(transfer.started.isEmpty)
+        await rig.expectNoRun(model, transfer)
+    }
+
     // MARK: Leaving the app
 
     /// Leaving stops the small file, and the app is back before that is dealt with.
@@ -646,5 +744,22 @@ import Testing
         await going.value
         try await killed.expectInstalled(store, model)
         #expect(system.started.isEmpty && rig.server.requests.isEmpty)
+    }
+}
+
+/// Both are in line for the store before the request that leaving gives up can answer.
+private extension PinnedModelStore {
+    func leaveAndReturn() async {
+        let leaving = Task { await setAppLeft(true, order: 1) }
+        let returning = Task { await setAppLeft(false, order: 2) }
+        await leaving.value
+        await returning.value
+    }
+
+    func leaveAndCancel() async {
+        let leaving = Task { await setAppLeft(true, order: 1) }
+        let cancelling = Task { await cancel(Rig.id) }
+        await leaving.value
+        await cancelling.value
     }
 }
