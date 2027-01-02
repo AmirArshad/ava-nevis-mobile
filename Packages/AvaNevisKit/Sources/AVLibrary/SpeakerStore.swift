@@ -48,11 +48,20 @@ extension FileRecordingLibrary: SpeakerLibrary {
     }
 
     public func speakerSource(for id: RecordingID) async throws -> SpeakerSource? {
+        try labelable(id).map { SpeakerSource(audio: $0.audio, hash: TextRules.transcriptHash($0.markdown), phrases: phrases($0.row, $0.markdown)) }
+    }
+
+    public func speakerSourceHash(for id: RecordingID) async throws -> String? {
+        try labelable(id).map { TextRules.transcriptHash($0.markdown) }
+    }
+
+    /// The transcript that a run would work on, after every check there is. It reads no timings.
+    private func labelable(_ id: RecordingID) throws -> (row: JSONObject, markdown: String, audio: URL)? {
         let row = try row(id)
         guard let markdown = transcriptText(row) else { return nil }
         try checkIsStaying(row)
-        guard canBeLabelled(row, markdown: markdown) else { throw SpeakerSaveError.notLabelable }
-        return SpeakerSource(audio: try audioURL(for: id), hash: TextRules.transcriptHash(markdown), phrases: phrases(row, markdown))
+        guard canBeLabelled(markdown) else { throw SpeakerSaveError.notLabelable }
+        return (row, markdown, try audioURL(for: id))
     }
 
     /// Only from timings made here: only those have a time for every word.

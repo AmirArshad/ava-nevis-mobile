@@ -373,11 +373,13 @@ public actor FileRecordingLibrary: RecordingLibrary, FinishedImportSink {
     /// Gives back what is only kept to be fast: a long transcript is megabytes.
     public func releaseCaches() { lastRead = nil }
 
-    func canBeLabelled(_ row: JSONObject, markdown: String) -> Bool {
-        let read = read(row, markdown: markdown)
-        if let known = read.canBeLabelled { return known }
+    /// Only the text tells, so the timing file is not read for it. The answer is kept with the
+    /// last transcript that was read, when that has this text.
+    func canBeLabelled(_ markdown: String) -> Bool {
+        let isLastRead = lastRead?.markdown == markdown
+        if isLastRead, let known = lastRead?.canBeLabelled { return known }
         let can = TranscriptMarkdown.parse(markdown).isEmpty || TranscriptMarkdown.replacingLines(of: markdown, with: []) != nil
-        lastRead?.canBeLabelled = can
+        if isLastRead { lastRead?.canBeLabelled = can }
         return can
     }
 

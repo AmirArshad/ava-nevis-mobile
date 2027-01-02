@@ -172,6 +172,45 @@ private let phone = SummaryDevice(model: "iPhone18,2", name: "iPhone", osVersion
         #expect(try files.names() == names)
     }
 
+    // MARK: The hash alone
+
+    @Test func theHashAloneIsThatOfTheSourceAndReadsNoTimings() async throws {
+        let (_, library) = try await made()
+        for labelled in [false, true] {
+            if labelled { try await library.saveSpeakers(found(library), for: id, replacing: nil) }
+            let whole = try #require(await library.speakerSource(for: id)).hash
+            await library.releaseCaches()
+            #expect(try await library.speakerSourceHash(for: id) == whole)
+            // The timing file is only read into this.
+            #expect(await library.lastRead == nil)
+        }
+    }
+
+    @Test func theHashAloneIsRefusedAsTheSourceIs() async throws {
+        let (files, library) = try await made()
+        let audio = try files.file("audioPath"), name = try files.file("transcriptPath")
+        let unknown = RecordingID("nobody")
+        await #expect(throws: LibraryError.notFound(unknown)) { try await library.speakerSource(for: unknown) }
+        await #expect(throws: LibraryError.notFound(unknown)) { try await library.speakerSourceHash(for: unknown) }
+
+        let silent = try await library.commit(files.capture("silent", at: TestLibrary.clock + 60))
+        #expect(try await library.speakerSource(for: silent) == nil)
+        #expect(try await library.speakerSourceHash(for: silent) == nil)
+
+        try FileManager.default.removeItem(at: files[audio])
+        await #expect(throws: LibraryError.audioMissing(id)) { try await library.speakerSource(for: self.id) }
+        await #expect(throws: LibraryError.audioMissing(id)) { try await library.speakerSourceHash(for: self.id) }
+
+        // Said before the missing audio.
+        try files.write(files.text(name) + "\nRemember the milk.\n", to: name)
+        await #expect(throws: SpeakerSaveError.notLabelable) { try await library.speakerSource(for: self.id) }
+        await #expect(throws: SpeakerSaveError.notLabelable) { try await library.speakerSourceHash(for: self.id) }
+
+        try await library.markTranscriptionPending(id, request: TranscriptionRequest(engine: .appleSpeech))
+        await #expect(throws: SpeakerSaveError.transcriptChanged) { try await library.speakerSource(for: self.id) }
+        await #expect(throws: SpeakerSaveError.transcriptChanged) { try await library.speakerSourceHash(for: self.id) }
+    }
+
     // MARK: Names
 
     @Test func namesAreCleanedKeptAndTakenAway() async throws {
