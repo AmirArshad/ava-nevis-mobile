@@ -144,6 +144,9 @@ private final class Loaded {
     /// text would stand elsewhere in the memory, and the numbers would come out a little different.
     private let mostKept: Int
     private(set) var tokensRead = 0
+    /// Every token of the vocabulary with its score, filled anew for each choice. Some megabytes:
+    /// too much to ask for again for every word of an answer.
+    private var candidates: [llama_token_data]
 
     init(_ file: URL, contextTokens: Int) throws {
         Reports.listen()
@@ -190,6 +193,7 @@ private final class Loaded {
         self.contextTokens = contextTokens
         let window = Int(llama_model_n_swa(model))
         mostKept = window > 0 ? window : contextTokens
+        candidates = [llama_token_data](repeating: llama_token_data(id: 0, logit: 0, p: 0), count: Int(llama_vocab_n_tokens(vocabulary)))
     }
 
     deinit {
@@ -346,19 +350,20 @@ private final class Loaded {
     /// Only when it says no does it go through all of them, which takes much longer.
     private func choose(_ chain: UnsafeMutablePointer<llama_sampler>, _ grammar: UnsafeMutablePointer<llama_sampler>) throws -> llama_token {
         guard let logits = llama_get_logits_ith(context, -1) else { throw LlamaError.stopped }
-        let size = Int(llama_vocab_n_tokens(vocabulary))
-        return try withUnsafeTemporaryAllocation(of: llama_token_data.self, capacity: size) { all in
+        return try candidates.withUnsafeMutableBufferPointer { all in
+            let data = all.baseAddress, size = all.count
+            // The library sorts them in place, so each use begins with all of them in their order.
             func fill() -> llama_token_data_array {
-                for id in 0..<size { all.initializeElement(at: id, to: llama_token_data(id: llama_token(id), logit: logits[id], p: 0)) }
-                return llama_token_data_array(data: all.baseAddress, size: size, selected: -1, sorted: false)
+                for id in 0..<size { data?[id] = llama_token_data(id: llama_token(id), logit: logits[id], p: 0) }
+                return llama_token_data_array(data: data, size: size, selected: -1, sorted: false)
             }
             func selected(_ candidates: llama_token_data_array) throws -> llama_token_data {
                 guard candidates.selected >= 0, candidates.selected < candidates.size, let data = candidates.data else { throw LlamaError.stopped }
                 return data[Int(candidates.selected)]
             }
-            var candidates = fill()
-            llama_sampler_apply(chain, &candidates)
-            let token = try selected(candidates).id
+            var list = fill()
+            llama_sampler_apply(chain, &list)
+            let token = try selected(list).id
             var one = llama_token_data(id: token, logit: 1, p: 0)
             let isAllowed = withUnsafeMutablePointer(to: &one) { pointer in
                 var single = llama_token_data_array(data: pointer, size: 1, selected: -1, sorted: false)
@@ -366,10 +371,10 @@ private final class Loaded {
                 return pointer.pointee.logit != -.infinity
             }
             if isAllowed { return token }
-            candidates = fill()
-            llama_sampler_apply(grammar, &candidates)
-            llama_sampler_apply(chain, &candidates)
-            let next = try selected(candidates)
+            list = fill()
+            llama_sampler_apply(grammar, &list)
+            llama_sampler_apply(chain, &list)
+            let next = try selected(list)
             // The library ends the app when a grammar is given a token that it does not allow.
             guard next.logit != -.infinity else { throw LlamaError.stopped }
             return next.id
