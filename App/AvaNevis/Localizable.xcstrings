@@ -3219,13 +3219,16 @@
     "Summaries" : {
 
     },
+    "Summaries aren’t set up." : {
+
+    },
     "Summaries go back to Apple Intelligence." : {
 
     },
     "Summarise as…" : {
 
     },
-    "Summarise with %@" : {
+    "Summarise with downloaded model" : {
 
     },
     "Summarise with…" : {
@@ -3902,6 +3905,9 @@
 
     },
     "Uses %@ on this %@." : {
+
+    },
+    "Uses the downloaded model on this %@." : {
 
     },
     "Uses mobile data." : {

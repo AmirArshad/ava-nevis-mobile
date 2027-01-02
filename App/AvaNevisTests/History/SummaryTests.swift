@@ -515,6 +515,13 @@ private actor SummariesDouble: SummaryLibrary, SummaryService {
         }
     }
 
+    @Test func beforeOneIsMadeADownloadedModelIsNotNamed() {
+        #expect(SummaryWording.uses(.apple) == "Uses Apple Intelligence on this iPhone.")
+        for id in ModelCatalogue.summaryModels {
+            #expect(SummaryWording.uses(.downloaded(id)) == "Uses the downloaded model on this iPhone.")
+        }
+    }
+
     @Test func withoutAJobSetUpOpensThePageAboutSummaries() {
         model.setUp()
         #expect(model.isSettingUp && model.consent == nil)

@@ -24,6 +24,13 @@ enum SummaryWording {
         }
     }
 
+    /// Who would write it, before there is one. A downloaded model is not named there.
+    static func uses(_ writer: SummaryWriter) -> String {
+        writer == .apple
+            ? String(localized: "Uses \(SummaryModels.name(writer)) on this \(HistoryText.device).")
+            : String(localized: "Uses the downloaded model on this \(HistoryText.device).")
+    }
+
     static func madeOn(_ summary: RecordingSummary, thisModel: String) -> String {
         guard let device = summary.device else { return String(localized: "Made on your computer") }
         if device.model == thisModel { return String(localized: "Made on this \(HistoryText.device)") }

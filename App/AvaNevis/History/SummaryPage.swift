@@ -178,7 +178,7 @@ private struct SummaryStatus: View {
     private func make(_ availability: SummaryAvailability) -> some View {
         VStack(alignment: .leading, spacing: AvaTheme.groupGap) {
             if let reason = SummaryWording.unavailable(availability, writer: model.writer) {
-                StatusLine(text: reason)
+                StatusLine(text: availability == .needsSetup ? String(localized: "Summaries aren’t set up.") : reason)
                 if availability == .needsSetup {
                     SummaryOffer(model: model, offer: .settings, format: model.nextFormat) { _ in }
                 }
@@ -216,7 +216,7 @@ private struct SummaryStatus: View {
     /// One line, or two at the largest text.
     @ViewBuilder private var formatAndModel: some View {
         let format = SummaryWording.formatLine(model.nextFormat)
-        let uses = String(localized: "Uses \(SummaryModels.name(model.writer)) on this \(HistoryText.device).")
+        let uses = SummaryWording.uses(model.writer)
         if typeSize.isAccessibilitySize {
             Text(verbatim: format)
             Text(verbatim: uses)
@@ -248,7 +248,8 @@ private struct SummaryOffer: View {
                 .accessibilityHint("Opens the setup of summaries")
         case .models(let ids):
             if let only = ids.first, ids.count == 1 {
-                Button("Summarise with \(SummaryModels.name(.downloaded(only)))") { choose(only) }
+                // Without its name: it stands beside Apple's only, and the two are told apart by this.
+                Button("Summarise with downloaded model") { choose(only) }
                     .contentButton(.secondary, maxWidth: .infinity)
                     .accessibilityHint("Uses this model for this summary only, in \(formatName) format.")
             } else {
