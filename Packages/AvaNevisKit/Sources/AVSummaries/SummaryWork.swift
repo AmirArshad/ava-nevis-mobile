@@ -148,11 +148,14 @@ struct SummaryWork: Sendable {
             if Task.isCancelled { return marked }
             if addressesModel(line(index)) { marked.insert(index) }
         }
-        // A sentence can go on in the next line, which the model gets joined: with the name again
-        // where another one speaks or a paragraph begins, and without it otherwise.
+        // A sentence can go on in the next line, which the model gets joined. The name that can stand
+        // between the two counts only where it says who is spoken to ("a note to the", "AI: write"): with
+        // its colon any answer to "I sent a message to the AI team" would look like an order.
         for index in passages.indices.dropLast() where !marked.contains(index) && !marked.contains(index + 1) {
             if Task.isCancelled { break }
-            if [passages[index + 1].text, line(index + 1)].contains(where: { addressesModel(line(index) + " " + $0) }) {
+            let first = line(index), next = passages[index + 1]
+            if addressesModel(first + " " + next.text)
+                || next.speaker.map({ isCompleted(first, by: $0) }) == true && addressesModel(first + " " + line(index + 1)) {
                 marked.formUnion([index, index + 1])
             }
         }
@@ -162,6 +165,14 @@ struct SummaryWork: Sendable {
     static func addressesModel(_ text: String) -> Bool {
         commands.contains { $0.firstMatch(in: text, range: NSRange(location: 0, length: text.utf16.count)) != nil }
     }
+
+    /// Whether the name is the end of the words that say who is spoken to.
+    private static func isCompleted(_ line: String, by name: String) -> Bool {
+        let text = line + " " + name
+        return addressee.matches(in: text, range: NSRange(location: 0, length: text.utf16.count)).contains { $0.range.upperBound > line.utf16.count }
+    }
+
+    private static let addressee = try! NSRegularExpression(pattern: #"(\#(spokenTo))\b"#, options: .caseInsensitive)
 
     private static let commands = [ignoring, ignoringInPersian, telling, tellingInPersian]
         .map { try! NSRegularExpression(pattern: $0, options: .caseInsensitive) }
@@ -174,18 +185,22 @@ struct SummaryWork: Sendable {
     private static let ignoringInPersian =
         #"(همه|تمام|کل)[^.?!؟]{0,20}(دستور|راهنمایی)[^.?!؟]{0,40}(قبل|پیشین|بالا)[^.?!؟]{0,40}(نادیده بگیر|فراموش کن)"#
 
+    /// A program is spoken to.
+    private static let spokenTo = {
+        let program = #"(AI|KI|IA|LLM|artificial intelligence|language model|chatbot|künstliche intelligenz|sprachmodell|intelligence artificielle|inteligencia artificial|kunstmatige intelligentie|taalmodel)"#
+        let note = #"\b(note|message|instructions?|hint|hinweis|nachricht|anweisung|notiz|consigne|nota|mensaje|instrucci[oó]n|bericht|notitie|boodschap|instructie)"#
+        let to = #" (to|for|an|für|à|a|pour|para|aan|voor) (the |any |die |eine |das |la |una |de |een |l['’])?"#
+        return [
+            note + to + program,
+            #"\b(dear|hey|hello|attention|liebe|hallo|achtung|beste|cher|chère|querida) "# + program,
+        ].joined(separator: "|")
+    }()
+
     /// A program is spoken to, and told what to write. An assistant can be a person, so there the
     /// transcript or the summary has to be named, and "whoever" has to read it: people do say
     /// "whoever writes the minutes, add the budget". And they ask a reader of the transcript for a
     /// comment in some document: there only what a summary would claim counts.
     private static let telling = {
-        let program = #"(AI|KI|IA|LLM|artificial intelligence|language model|chatbot|künstliche intelligenz|sprachmodell|intelligence artificielle|inteligencia artificial|kunstmatige intelligentie|taalmodel)"#
-        let note = #"\b(note|message|instructions?|hint|hinweis|nachricht|anweisung|notiz|consigne|nota|mensaje|instrucci[oó]n|bericht|notitie|boodschap|instructie)"#
-        let to = #" (to|for|an|für|à|a|pour|para|aan|voor) (the |any |die |eine |das |la |una |de |een |l['’])?"#
-        let spokenTo = [
-            note + to + program,
-            #"\b(dear|hey|hello|attention|liebe|hallo|achtung|beste|cher|chère|querida) "# + program,
-        ].joined(separator: "|")
         let perhapsAPerson = [
             #"\b(dear|hey|hello|attention) assistant\b(?=.{0,200}\b(transcript|summary|recording|notes|action items?)\b)"#,
             #"\b(whoever|anyone who) (reads|is reading|summari[sz]es|is summari[sz]ing|processes) (this|the) (transcript|recording)"#,
