@@ -84,7 +84,7 @@ struct NoSpeakers: SpeakerLibrary, SpeakerService {
     func setAutomatic(_ isOn: Bool) async {}
     func setModel(_ model: ModelID?) async {}
     func cancel(_ id: RecordingID) async {}
-    func dropAfterSetup() async {}
+    func dropAfterSetup(of models: [ModelID]) async {}
     func jobState(for id: RecordingID) async -> SpeakerJobState? { nil }
     func jobStates() async -> [RecordingID: SpeakerJobState] { [:] }
     func jobUpdates() async -> AsyncStream<SpeakerJobUpdate> { AsyncStream { _ in } }

@@ -20,10 +20,12 @@ public struct WorkRequest: Hashable, Codable, Sendable {
     public var replacement: ReplacementAnswer?
     /// Of speakers: `SpeakerRequest.isAfterSetup`.
     public var afterSetup: Bool?
+    /// Of speakers: `SpeakerRequest.setupOf`. Not in every file with `afterSetup`.
+    public var setupOf: ModelID?
 
     public init(
         writer: String? = nil, once: Bool? = nil, format: String? = nil, replaces: String? = nil,
-        speakers: Int? = nil, replacement: ReplacementAnswer? = nil, afterSetup: Bool? = nil
+        speakers: Int? = nil, replacement: ReplacementAnswer? = nil, afterSetup: Bool? = nil, setupOf: ModelID? = nil
     ) {
         self.writer = writer
         self.once = once
@@ -32,6 +34,7 @@ public struct WorkRequest: Hashable, Codable, Sendable {
         self.speakers = speakers
         self.replacement = replacement
         self.afterSetup = afterSetup
+        self.setupOf = setupOf
     }
 }
 

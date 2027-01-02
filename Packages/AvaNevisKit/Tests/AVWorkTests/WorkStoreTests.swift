@@ -40,6 +40,23 @@ import Testing
         #expect(try store.read().entries == [failed])
     }
 
+    /// Builds 1 to 3 wrote none of the later fields, and one version only that a setup is followed.
+    @Test func olderFilesOfSpeakersAreRead() throws {
+        for (request, expected) in [
+            (#"{"speakers":3}"#, WorkRequest(speakers: 3)),
+            (#"{"afterSetup":true}"#, WorkRequest(afterSetup: true)),
+        ] {
+            try put(text.replacing("\"summary\"", with: "\"speakers\"")
+                .replacing(#"{"writer":"apple","once":false,"format":"meeting","replaces":"s1"}"#, with: request))
+            let contents = try store.read()
+            #expect(contents.entries.map(\.request) == [expected])
+        }
+        var named = entry
+        named.request = WorkRequest(afterSetup: true, setupOf: ModelID(rawValue: "a"))
+        try store.write(named)
+        #expect(try store.read().entries == [named])
+    }
+
     @Test(arguments: ["{", "", "{\"version\":1}", "{\"version\":0}", "[]"]) func damagedIsNotAbsent(_ content: String) throws {
         try put(content)
         let contents = try store.read()

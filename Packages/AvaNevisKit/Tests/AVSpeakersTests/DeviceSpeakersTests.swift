@@ -241,10 +241,63 @@ import Testing
             await order.queue.setRecording(true)
             await reaches(.waiting(.recording))
         }
-        await service.dropAfterSetup()
+        await service.dropAfterSetup(of: [DownloadedEngine.nemotron])
         #expect(await service.jobState(for: id) == nil)
         #expect(await order.queue.snapshot().jobs.map(\.recordingID) == [other])
         #expect(order.files.count == 1)
+    }
+
+    /// One transcript waits for the download. The other was sent to the model that is here, and
+    /// only for its turn.
+    @Test func aCancelledDownloadLeavesWhatWaitsForTheInstalledModel() async {
+        await order.queue.setRecording(true)
+        await service.setModel(nil)
+        await service.start(other, SpeakerRequest(isAfterSetup: true, setupOf: DownloadedEngine.nemotron))
+        await service.setModel(DownloadedEngine.communityOne)
+        await service.start(id, SpeakerRequest(isAfterSetup: true, setupOf: DownloadedEngine.communityOne))
+        await reaches(.waiting(.recording))
+        await service.dropAfterSetup(of: [DownloadedEngine.nemotron])
+        #expect(await order.queue.snapshot().jobs.map(\.recordingID) == [id])
+        await order.queue.setRecording(false)
+        await isDone()
+        #expect(await library.saved.map(\.facts.model) == [SpeakerEngineName.model])
+    }
+
+    /// The file of a job from before it said which model it follows.
+    @Test func withoutANamedModelWhatCouldRunNowStays() async {
+        await order.queue.setRecording(true)
+        await service.start(id, SpeakerRequest(isAfterSetup: true))
+        await reaches(.waiting(.recording))
+        await service.dropAfterSetup(of: [DownloadedEngine.nemotron])
+        #expect(await order.queue.snapshot().jobs.map(\.recordingID) == [id])
+    }
+
+    /// The same transcript was sent to the installed model instead of waiting any longer.
+    @Test func whatIsSentToAnotherModelFollowsThatOne() async {
+        await order.queue.setRecording(true)
+        await service.start(id, SpeakerRequest(isAfterSetup: true, setupOf: DownloadedEngine.nemotron))
+        await service.start(id, SpeakerRequest(isAfterSetup: true, setupOf: DownloadedEngine.communityOne))
+        await reaches(.waiting(.recording))
+        await service.dropAfterSetup(of: [DownloadedEngine.nemotron])
+        #expect(await order.queue.snapshot().jobs.map(\.recordingID) == [id])
+        await service.dropAfterSetup(of: [DownloadedEngine.communityOne])
+        #expect(await order.queue.snapshot().jobs.isEmpty)
+    }
+
+    /// It was transcribed again before the download ended: the labels are for the text that is there now.
+    @Test(arguments: [false, true]) func aNewTextMeanwhileGetsTheLabels(whileItLooks: Bool) async {
+        await service.setModel(nil)
+        await service.start(id, SpeakerRequest(isAfterSetup: true, setupOf: DownloadedEngine.communityOne))
+        await reaches(.waiting(.needsSetup))
+        if whileItLooks { await engine.hold(true) } else { await library.set(hash: "sha256:2") }
+        await service.setModel(DownloadedEngine.communityOne)
+        if whileItLooks {
+            await reaches(.running(fraction: 0.42))
+            await library.set(hash: "sha256:2")
+            await engine.hold(false)
+        }
+        await isDone()
+        #expect(await library.saved.map(\.sourceHash) == ["sha256:2"])
     }
 
     @Test func aDeletedRecordingGetsNothingAfterTheSetup() async {

@@ -660,7 +660,7 @@ final class ModelSetupModel {
             guard gate == .allowed, !isCancelled(since: cancels) else { return }
             willDownload()
             if chooses { want(model) }
-            if findsSpeakers, let recording { await speakerService?.start(recording, SpeakerRequest(isAfterSetup: true)) }
+            if findsSpeakers, let recording { await speakerService?.start(recording, SpeakerRequest(isAfterSetup: true, setupOf: model)) }
             await install(cancels: cancels)
             await dropWhatWaitedInVain()
         case .cancel:
@@ -753,7 +753,7 @@ final class ModelSetupModel {
             let state = await setup.state(of: id)
             if state.isArriving { return }
             if !state.isUsable {
-                await speakerService?.dropAfterSetup()
+                await speakerService?.dropAfterSetup(of: SpeakerModels.needing(id))
                 return
             }
         }

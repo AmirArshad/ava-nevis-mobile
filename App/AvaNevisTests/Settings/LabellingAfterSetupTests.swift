@@ -8,12 +8,20 @@ import Testing
 @Suite @MainActor struct LabellingAfterSetupTests {
     private actor Service: SpeakerService {
         private(set) var calls: [String] = []
+        /// What waits, and the setup it follows.
+        private(set) var waiting: [RecordingID: ModelID?] = [:]
         func availability() -> SpeakerAvailability { .needsSetup }
-        func start(_ id: RecordingID, _ request: SpeakerRequest) { calls.append("\(id.rawValue) \(request.isAfterSetup ? "after the setup" : "now")") }
+        func start(_ id: RecordingID, _ request: SpeakerRequest) {
+            calls.append("\(id.rawValue) \(request.isAfterSetup ? "after the setup" : "now")")
+            waiting[id] = request.setupOf
+        }
         func setAutomatic(_ isOn: Bool) {}
         func setModel(_ model: ModelID?) {}
         func cancel(_ id: RecordingID) { calls.append("cancel \(id.rawValue)") }
-        func dropAfterSetup() { calls.append("drop") }
+        func dropAfterSetup(of models: [ModelID]) {
+            calls.append("drop")
+            waiting = waiting.filter { entry in !models.contains { $0 == entry.value } }
+        }
         func jobState(for id: RecordingID) -> SpeakerJobState? { nil }
         func jobStates() -> [RecordingID: SpeakerJobState] { [:] }
         func jobUpdates() -> AsyncStream<SpeakerJobUpdate> { AsyncStream { $0.finish() } }
@@ -68,6 +76,28 @@ import Testing
         await store.setHoldsInstall(false)
         await download.value
         #expect(await service.calls.last == "drop")
+    }
+
+    /// The other transcript was sent to the installed model and has not had its turn yet.
+    @Test func aCancelLeavesWhatWaitsForAnotherModel() async {
+        await store.set(.ready, of: community)
+        await store.setHoldsInstall(true)
+        let model = await setup(nemotron)
+        let download = Task { await model.perform(.download, labelling: a) }
+        #expect(await eventually { await store.installed == [nemotron] })
+        ModelChoices.useSpeakers(community, labelling: b, preferences, service)
+        #expect(await eventually { await service.waiting == [a: nemotron, b: community] })
+        await model.perform(.cancel)
+        await store.script(install: [.notInstalled], error: .cancelled)
+        await store.setHoldsInstall(false)
+        await download.value
+        #expect(await service.waiting == [b: community])
+    }
+
+    /// Nemotron 3 needs Community-1, and not the other way round.
+    @Test func whatNeedsTheLostDownloadGoesWithIt() {
+        #expect(SpeakerModels.needing(nemotron) == [nemotron])
+        #expect(SpeakerModels.needing(community) == [community, nemotron])
     }
 
     @Test func withoutRoomForTheDownloadNothingIsPromised() async {
@@ -128,9 +158,12 @@ import Testing
         await following {
             // The follower has to have seen it on its way.
             #expect(await eventually { await store.stateReads.contains(nemotron) })
+            await service.start(a, SpeakerRequest(isAfterSetup: true, setupOf: nemotron))
+            await service.start(b, SpeakerRequest(isAfterSetup: true, setupOf: community))
             await store.set(.verifying, of: nemotron)
             await store.set(end, of: nemotron)
-            #expect(await eventually { await service.calls == ["drop"] })
+            #expect(await eventually { await service.calls.last == "drop" })
+            #expect(await service.waiting == [b: community])
         }
     }
 }

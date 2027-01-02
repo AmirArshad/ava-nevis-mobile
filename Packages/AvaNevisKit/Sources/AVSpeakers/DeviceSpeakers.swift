@@ -78,8 +78,14 @@ public actor DeviceSpeakers: SpeakerService, WorkPerformer {
 
     public func start(_ id: RecordingID, _ request: SpeakerRequest) async {
         await mirror.start(id, WorkRequest(
-            speakers: request.speakers, replacement: request.replacement, afterSetup: request.isAfterSetup ? true : nil
+            speakers: request.speakers, replacement: request.replacement, afterSetup: request.isAfterSetup ? true : nil,
+            setupOf: request.setupOf
         ))
+        // It waited already, and the person has chosen another model for it since.
+        guard let setup = request.setupOf, let job = await desk?.job(.speakers, for: id), var kept = await desk?.request(of: job),
+              kept.afterSetup == true, kept.setupOf != setup else { return }
+        kept.setupOf = setup
+        try? await desk?.setRequest(kept, of: job)
     }
 
     public func setAutomatic(_ isOn: Bool) async {
@@ -108,9 +114,16 @@ public actor DeviceSpeakers: SpeakerService, WorkPerformer {
 
     public func cancel(_ id: RecordingID) async { await mirror.cancel(id) }
 
-    public func dropAfterSetup() async {
+    public func dropAfterSetup(of models: [ModelID]) async {
         for id in await mirror.states.keys {
-            guard await mirror.request(for: id)?.afterSetup == true, case .waiting? = await mirror.state(for: id) else { continue }
+            guard let request = await mirror.request(for: id), request.afterSetup == true,
+                  case .waiting? = await mirror.state(for: id) else { continue }
+            if let setup = request.setupOf {
+                guard models.contains(setup) else { continue }
+            } else {
+                // An older file does not say which. One that could run now waits for no download.
+                guard case .missing = await modelReadiness() else { continue }
+            }
             await mirror.cancel(id)
         }
     }

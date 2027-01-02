@@ -280,14 +280,17 @@ public struct SpeakerRequest: Hashable, Sendable {
     /// It follows the download of the model. It ends without a word when there is nothing for it to
     /// label any more, and with `SpeakerService.dropAfterSetup`.
     public var isAfterSetup: Bool
+    /// The model whose setup it follows.
+    public var setupOf: ModelID?
 
     /// What can be asked for.
     public static let choices = 2...9
 
-    public init(speakers: Int? = nil, replacement: ReplacementAnswer? = nil, isAfterSetup: Bool = false) {
+    public init(speakers: Int? = nil, replacement: ReplacementAnswer? = nil, isAfterSetup: Bool = false, setupOf: ModelID? = nil) {
         self.speakers = speakers
         self.replacement = replacement
         self.isAfterSetup = isAfterSetup
+        self.setupOf = setupOf
     }
 }
 
@@ -295,8 +298,8 @@ public struct SpeakerRequest: Hashable, Sendable {
 /// done, and goes on after the app was closed.
 public protocol SpeakerService: Sendable {
     func availability() async -> SpeakerAvailability
-    /// Asking again for a recording whose speakers are being found changes nothing. Without the
-    /// model the job waits until there is one.
+    /// Asking again for a recording whose speakers are being found changes nothing, except which
+    /// setup it follows. Without the model the job waits until there is one.
     func start(_ id: RecordingID, _ request: SpeakerRequest) async
     /// Whether a new transcript without speakers gets them unasked, when the model is set up.
     /// Switched off, what waits unasked is dropped and what runs is finished. What somebody asked
@@ -308,9 +311,9 @@ public protocol SpeakerService: Sendable {
     func setModel(_ model: ModelID?) async
     /// Nothing is saved. The transcript stays as it was.
     func cancel(_ id: RecordingID) async
-    /// The download came to nothing: what was to follow it and has not begun is dropped. What
-    /// somebody asked for in another way still waits for the model.
-    func dropAfterSetup() async
+    /// The setup of these models came to nothing: what was to follow it and has not begun is
+    /// dropped. What follows another model, or was asked for in another way, stays.
+    func dropAfterSetup(of models: [ModelID]) async
     func jobState(for id: RecordingID) async -> SpeakerJobState?
     /// The state of every job the service knows, read in one step, also of a recording that
     /// the library cannot read now. One without a job is not in it.

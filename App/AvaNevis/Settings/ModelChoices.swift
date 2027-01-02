@@ -108,6 +108,9 @@ enum SpeakerModels {
     static func needed(for id: ModelID) -> [ModelID] {
         id == ModelCatalogue.speakersNemotron ? [ModelCatalogue.speakers, id] : [id]
     }
+
+    /// The models that cannot be set up when this one is not.
+    static func needing(_ id: ModelID) -> [ModelID] { all.filter { needed(for: $0).contains(id) } }
 }
 
 /// What the row of Settings says about finding speakers.
@@ -309,7 +312,7 @@ enum ModelChoices {
             if state.isUsable {
                 await adopt(preferences, models: models)
             } else if wasArriving, !state.isArriving {
-                await service.dropAfterSetup()
+                await service.dropAfterSetup(of: SpeakerModels.needing(id))
             }
             wasArriving = state.isArriving
         }
@@ -332,7 +335,7 @@ enum ModelChoices {
     @MainActor
     static func useSpeakers(_ model: ModelID, labelling recording: RecordingID?, _ preferences: AppPreferences, _ service: any SpeakerService) {
         chooseSpeakers(model, preferences)
-        if let recording { Task { await service.start(recording, SpeakerRequest(isAfterSetup: true)) } }
+        if let recording { Task { await service.start(recording, SpeakerRequest(isAfterSetup: true, setupOf: model)) } }
     }
 }
 

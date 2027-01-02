@@ -296,7 +296,7 @@ private let nemotron = ModelCatalogue.speakersNemotron
             func availability() -> SpeakerAvailability { .ready }
             func start(_ id: RecordingID, _ request: SpeakerRequest) {}
             func cancel(_ id: RecordingID) {}
-            func dropAfterSetup() async {}
+            func dropAfterSetup(of models: [ModelID]) async {}
             func jobState(for id: RecordingID) -> SpeakerJobState? { nil }
             func jobStates() -> [RecordingID: SpeakerJobState] { [:] }
             func jobUpdates() -> AsyncStream<SpeakerJobUpdate> { AsyncStream { $0.finish() } }
