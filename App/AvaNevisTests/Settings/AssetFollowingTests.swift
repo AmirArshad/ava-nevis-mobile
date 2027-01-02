@@ -97,6 +97,40 @@ private actor ListenedSpeech: SpeechLanguageSetup {
     }
 }
 
+/// A queue that counts who listens to it.
+private actor CountedWork: WorkQueueService {
+    private(set) var listeners = 0
+
+    func snapshot() -> WorkSnapshot { WorkSnapshot() }
+    func snapshots() -> AsyncStream<WorkSnapshot> {
+        listeners += 1
+        return AsyncStream { $0.finish() }
+    }
+    func endings() -> AsyncStream<WorkEnding> { AsyncStream { $0.finish() } }
+    func doNext(_ id: WorkJobID) {}
+    func pause(_ id: WorkJobID) {}
+    func resume(_ id: WorkJobID) {}
+    func cancel(_ id: WorkJobID) {}
+    func retry(_ id: WorkJobID) {}
+    func dismiss(_ id: WorkJobID) {}
+    func continueInLowPower() {}
+}
+
+@Suite @MainActor struct PreparingFollowingTests {
+    @Test(arguments: [false, true])
+    func onlyWhoAsksListensToTheQueueForParakeet(tracks: Bool) async {
+        let work = CountedWork(), script = SettingsScript(models: ScriptedModelStore(.ready), work: work), assets = AssetStates()
+        let following = Task {
+            await assets.follow([.parakeet], services: script.services, speech: script.speech, tracksPreparing: tracks)
+        }
+        #expect(await eventually { assets.states[.parakeet] == .ready })
+        // Once it has ended, nothing more can start to listen.
+        following.cancel()
+        await following.value
+        #expect(await work.listeners == (tracks ? 1 : 0))
+    }
+}
+
 /// A wait that is over is not kept.
 @Suite(.timeLimit(.minutes(1))) @MainActor struct LanguageSwitchEndTests {
     private func states() -> (AsyncStream<ModelSetupState>, AsyncStream<ModelSetupState>.Continuation) {

@@ -50,15 +50,16 @@ final class AssetStates {
     /// Follows each asset until the task is cancelled.
     /// - Parameter details: asked about a model that is not installed, to tell whether a part
     ///   of it is here.
+    /// - Parameter tracksPreparing: also whether Parakeet is being made ready. Only `shown` says so.
     func follow(
         _ assets: [SpeechAsset], services: AppServices, speech: (any SpeechLanguageSetup)?,
-        details: (any ModelSetupDetailsProviding)? = nil
+        details: (any ModelSetupDetailsProviding)? = nil, tracksPreparing: Bool = false
     ) async {
         for model in await services.models.models() where sizes[model.id] != model.downloadSize {
             sizes[model.id] = model.downloadSize
         }
         await withTaskGroup(of: Void.self) { group in
-            if assets.contains(.parakeet) {
+            if tracksPreparing, assets.contains(.parakeet) {
                 group.addTask { [self] in
                     for await snapshot in await services.work.snapshots() { await set(isPreparing: snapshot.isPreparingModel) }
                 }

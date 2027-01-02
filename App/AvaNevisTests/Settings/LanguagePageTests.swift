@@ -43,7 +43,9 @@ import Testing
 
     @Test func aRowSaysThatItsModelIsMadeReadyAfterTheDownload() async {
         let work = ScriptedWorkQueue(), script = SettingsScript(models: ScriptedModelStore(.ready), work: work), assets = AssetStates()
-        let following = Task { await assets.follow([.parakeet], services: script.services, speech: script.speech) }
+        let following = Task {
+            await assets.follow([.parakeet], services: script.services, speech: script.speech, tracksPreparing: true)
+        }
         defer { following.cancel() }
         #expect(await eventually { assets.shown(.parakeet) == .ready })
         var snapshot = WorkSnapshot()

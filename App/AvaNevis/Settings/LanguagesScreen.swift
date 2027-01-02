@@ -28,7 +28,7 @@ struct LanguagesScreen: View {
         .navigationTitle("Languages")
         .centredTitleWhenWide()
         .task { await preferences.readSystemLanguages(services.transcription) }
-        .task(id: needed) { await assets.follow(needed, services: services, speech: dependencies.speech) }
+        .task(id: needed) { await assets.follow(needed, services: services, speech: dependencies.speech, tracksPreparing: true) }
     }
 
     private var startLine: String? {
