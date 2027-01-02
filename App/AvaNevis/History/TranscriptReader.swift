@@ -108,9 +108,9 @@ struct TranscriptReader<Header: View, Footer: View>: View {
                 // Starting at the top leaves the name and facts in view.
                 if player.position > 0 { show(player.cursor?.index, on: page) }
             }
-            .onChange(of: timeline) { old, new in keepPlace(from: old, to: new, on: page) }
+            .onChange(of: timeline.versioned) { old, new in keepPlace(from: old.timeline, to: new.timeline, on: page) }
             .onChange(of: news) { keepPlace(from: timeline, to: timeline, on: page) }
-            .onChange(of: timeline, initial: true) { open(on: page) }
+            .onChange(of: timeline.version, initial: true) { open(on: page) }
             .onChange(of: openAt) {
                 hasOpened = false
                 open(on: page)

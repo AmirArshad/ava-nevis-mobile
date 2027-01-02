@@ -113,7 +113,8 @@ final class RecordingDetailModel {
             var text: Transcript?
             var problem: String?
             var found: RecordingSpeakers?
-            var source: SpeakerSource?
+            // Of the text that speakers can be put on. `nil`: they cannot.
+            var hash: String?
             // The text is read between the speakers and the source. When both are about the same
             // text, it is that one. Otherwise it changed meanwhile: once more. A later change
             // sends an update of its own.
@@ -141,7 +142,9 @@ final class RecordingDetailModel {
             if speakers != found { speakers = found }
             if canFindSpeakers != canFind { canFindSpeakers = canFind }
             transcriptProblem = problem
-            if isStale || page.isNewTimeline { timeline = page.timeline }
+            // An equal one is not written: its new version would pass for a new text. Compared here
+            // only when another load answered meanwhile, as what was compared with is then gone.
+            if isStale ? page.timeline != timeline : page.isNewTimeline { timeline = page.timeline }
             phase = .ready
         } catch {
             guard turn > answered else { return }
@@ -412,7 +415,7 @@ private struct RecordingDetailContent: View {
                 Menu("More", systemImage: "ellipsis") { DetailMenu(row: row, actions: actions, speakers: speakers, summary: summary.shown, summaryFirst: page == .summary, editing: $editingTitle) }
             }
         }
-        .onChange(of: model.timeline, initial: true) { player.show(model.timeline.lines) }
+        .onChange(of: model.timeline.version, initial: true) { player.show(model.timeline.lines) }
         // Ends with the screen, and the sound with it.
         .task { await player.run { try await library.audioURL(for: id) } }
         #if DEBUG

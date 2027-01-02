@@ -1,5 +1,6 @@
 import AVCore
 import Foundation
+import Synchronization
 
 /// The line at a playback position.
 struct LineCursor: Hashable, Sendable {
@@ -63,9 +64,15 @@ struct ReadingTimeline: Hashable, Sendable {
     let voices: [String?]
     /// The same, each once, in the order they first speak.
     let speakers: [String]
+    /// Another for every timeline that is made, also from the same words. By it a page sees that
+    /// a new one is there without comparing hours of text on the main actor.
+    let version: Int
+
+    private static let counter = Atomic<Int>(0)
 
     /// - Parameter labels: of the segments, in their order. Ignored when they are of another transcript.
     init(segments: [TranscriptSegment], gaps: [CaptureGap], markers: [TimeInterval], labels: [String?] = []) {
+        version = Self.counter.wrappingAdd(1, ordering: .relaxed).newValue
         let inOrder = segments.enumerated().sorted { ($0.element.start, $0.offset) < ($1.element.start, $1.offset) }
         lines = inOrder.map(\.element)
         voices = inOrder.map { labels.count == segments.count ? labels[$0.offset] : $0.element.speaker }
@@ -85,6 +92,25 @@ struct ReadingTimeline: Hashable, Sendable {
     @concurrent static func made(segments: [TranscriptSegment], gaps: [CaptureGap], markers: [TimeInterval]) async -> ReadingTimeline {
         ReadingTimeline(segments: segments, gaps: gaps, markers: markers)
     }
+
+    /// By what is shown: one made again from the same is equal.
+    static func == (one: ReadingTimeline, other: ReadingTimeline) -> Bool {
+        one.lines == other.lines && one.markers == other.markers && one.entries == other.entries
+            && one.voices == other.voices && one.speakers == other.speakers
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(entries)
+        hasher.combine(voices)
+    }
+
+    /// For `onChange(of:)` where the timeline that was is needed too: equal by `version` alone.
+    struct Versioned: Equatable {
+        let timeline: ReadingTimeline
+        static func == (one: Versioned, other: Versioned) -> Bool { one.timeline.version == other.timeline.version }
+    }
+
+    var versioned: Versioned { Versioned(timeline: self) }
 
     /// The line a search hit at `position` points to.
     func lineIndex(startingNear position: TimeInterval) -> Int? {
