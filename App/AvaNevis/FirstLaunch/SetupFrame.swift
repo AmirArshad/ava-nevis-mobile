@@ -41,7 +41,6 @@ struct SetupFrame<Content: View, Controls: View>: View {
     @AccessibilityFocusState private var isTitleFocused: Bool
     @State private var pageHeight: CGFloat = 0
     @State private var footerHeight: CGFloat = 0
-    @State private var reveal = SetupReveal()
     @State private var download = SetupDownload()
 
     /// - Parameters:
@@ -93,16 +92,9 @@ struct SetupFrame<Content: View, Controls: View>: View {
                 .id("setup-top")
             }
             .scrollBounceBehavior(.basedOnSize)
-            .environment(reveal)
             .environment(download)
             .onChange(of: scrollToTop) {
                 Task { withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo("setup-top", anchor: .top) } }
-            }
-            .onChange(of: reveal.count) {
-                // Otherwise its beginning and the button are in view already, and nothing moves.
-                guard isLarge, let model = reveal.model else { return }
-                // From its start: the size comes before the button. After the layout that has it.
-                Task { withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(model, anchor: .top) } }
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -245,34 +237,20 @@ extension View {
     func consentInFooter() -> some View { modifier(ConsentInFooter()) }
 }
 
-/// Asks the page to bring the start of a `SetupConsent` into view.
-@MainActor
-@Observable
-private final class SetupReveal {
-    private(set) var model: ModelID?
-    private(set) var count = 0
-
-    func show(_ model: ModelID) { (self.model, count) = (model, count + 1) }
-}
-
-/// The consent for the model that was just chosen on the page, and then its progress. The page
+/// The consent for the model the page offers, and then its progress. The page
 /// hands over the model it follows, so that the button is there at once.
 struct SetupConsent: View {
     let model: ModelSetupModel
     var onAgree: () -> Void = {}
-    @Environment(SetupReveal.self) private var reveal: SetupReveal?
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: AvaTheme.section) {
             DownloadSetup(
                 model: model, isFollowed: true,
-                showsHeading: false, showsPurpose: false, onConsent: { reveal?.show(model.model) }, onAgree: onAgree
+                showsHeading: false, showsPurpose: false, onAgree: onAgree
             )
             .consentInFooter()
         }
-        // Clear of the bar when the page goes there.
-        .padding(.top, typeSize.isAccessibilitySize ? AvaTheme.inset : 0)
         .id(model.model)
     }
 }
