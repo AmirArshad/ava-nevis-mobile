@@ -288,6 +288,59 @@ import Testing
         #expect(!writes("not listed", .preparing))
     }
 
+    /// Counts what would be drawn again, not how long it takes: the list, and each of its rows.
+    @Test func aStepOfProgressDrawsOneRowOfFiveHundredAndNotTheList() async {
+        let model = await loaded(LibraryDouble((0..<500).map { sample("r\($0)") }))
+        let rows = model.rows.map { HistoryModel.SearchGroup(row: $0, titleMatches: true, lines: []) }
+        let listDraws = Mutex(0)
+        let drawn = Mutex<[Int]>([])
+        withObservationTracking {
+            _ = model.shownRows.map(\.id)
+            _ = model.shown(rows)
+        } onChange: { listDraws.withLock { $0 += 1 } }
+        for (index, row) in rows.enumerated() {
+            withObservationTracking { _ = model.current(row) } onChange: { drawn.withLock { $0.append(index) } }
+        }
+        func step(_ index: Int, _ state: TranscriptionJobState) {
+            model.apply(TranscriptionJobUpdate(recordingID: RecordingID("r\(index)"), engine: .parakeetV3, state: state))
+        }
+        step(250, .running(fraction: 0.1))
+        step(7, .running(fraction: 0.2))
+        #expect(drawn.withLock { $0 } == [250, 7])
+        #expect(listDraws.withLock { $0 } == 0)
+        #expect(model.current(rows[250]).job == .running(fraction: 0.1))
+    }
+
+    /// The row that was handed to the view is from before: none of it may come back. A cancelled
+    /// job ends as a failed one.
+    @Test(arguments: [TranscriptionStatus.completed, .failed(code: "CANCELLED", message: nil)])
+    func aRowShowsNothingOfAJobThatHasEnded(outcome: TranscriptionStatus) async {
+        let library = LibraryDouble([sample("a")])
+        let jobs = TranscriptionDouble()
+        await jobs.set(.running(fraction: 0.4), for: RecordingID("a"))
+        let model = await loaded(library, jobs)
+        let found = HistoryModel.SearchGroup(row: model.rows[0], titleMatches: true, lines: [])
+        #expect(found.row.job == .running(fraction: 0.4))
+        await library.set(items: [sample("a", status: outcome)])
+        await model.apply(.updated(RecordingID("a")))
+        let last: TranscriptionJobState = outcome == .completed ? .completed : .failed(code: "CANCELLED", message: nil)
+        model.apply(TranscriptionJobUpdate(recordingID: RecordingID("a"), engine: .parakeetV3, state: last))
+        let shown = model.current(found)
+        #expect(shown.job == nil && shown.recording.transcription == outcome)
+        #expect(shown.transcriptionAction == (outcome == .completed ? .again : .retry))
+    }
+
+    @Test func aRecordingThatComesBackDoesNotBringItsOldJob() async {
+        let library = LibraryDouble([sample("a")])
+        let model = await loaded(library)
+        model.apply(TranscriptionJobUpdate(recordingID: RecordingID("a"), engine: .parakeetV3, state: .preparing))
+        let found = HistoryModel.SearchGroup(row: model.rows[0], titleMatches: true, lines: [])
+        await model.apply(.deleted(RecordingID("a")))
+        #expect(!model.contains(RecordingID("a")))
+        await model.reload()
+        #expect(model.current(found).job == nil && model.rows.map(\.job) == [nil])
+    }
+
     @Test func aSearchResultFollowsTheListAsItChangesAndIsKeptWhenItLeaves() async {
         let library = LibraryDouble([sample("a"), sample("b")])
         await library.set(hits: [SearchHit(recordingID: RecordingID("b"), position: 4, snippet: "one")])

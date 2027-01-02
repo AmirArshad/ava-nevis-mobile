@@ -153,13 +153,13 @@ private struct HistoryListContent: View {
                     )
                 }
                 if placeholderIsRow { placeholderRow }
-                if !hasFailed { ForEach(model.shownRows) { row($0) } }
+                if !hasFailed { ForEach(model.shownRows) { row(HistoryRow(recording: $0, job: nil)) } }
                 if showsDeleted { Section { recentlyDeleted } }
             } else if case .found(let groups) = model.search {
                 if placeholderIsRow { placeholderRow } else if model.searchLeavesOut { leftOut }
                 ForEach(model.shown(groups)) { group in
                     Section {
-                        row(model.current(group))
+                        row(group.row)
                         ForEach(group.lines) { SearchLine(hit: $0) }
                     }
                 }
@@ -180,7 +180,7 @@ private struct HistoryListContent: View {
             await queue.run()
         }
         .task(id: NeedKey(revision: model.revision, languages: preferences?.languages, system: preferences?.systemLanguages)) {
-            textSetup?.need(model.rows.compactMap(\.recording.transcriptionRequest))
+            textSetup?.need(model.recordings.compactMap(\.transcriptionRequest))
         }
         .task { await attention.load() }
         #if DEBUG
@@ -216,7 +216,7 @@ private struct HistoryListContent: View {
         guard let preferences, dependencies != nil else { return false }
         return BackupQuestion.isDue(
             settled: preferences.backupQuestionSettled, answered: preferences.includeRecordingsInDeviceBackup != nil,
-            setupDone: preferences.firstLaunchDone, hasRecording: !model.rows.isEmpty, isRecording: isRecording,
+            setupDone: preferences.firstLaunchDone, hasRecording: !model.recordings.isEmpty, isRecording: isRecording,
             isRecovering: !attention.unsaved.isEmpty, isSearching: model.search != .idle || !query.isEmpty
         )
     }
@@ -272,7 +272,7 @@ private struct HistoryListContent: View {
             case .searching, .failed: true
             }
         }
-        guard model.search == .idle, hasFailed || model.rows.isEmpty else { return false }
+        guard model.search == .idle, hasFailed || model.recordings.isEmpty else { return false }
         return !attention.isEmpty || showsDeleted || queue.hasRow
     }
 
@@ -359,27 +359,7 @@ private struct HistoryListContent: View {
     }
 
     private func row(_ row: HistoryRow) -> some View {
-        NavigationLink(value: HistoryPage.recording(HistorySelection(row.id))) {
-            RecordingRow(recording: row.recording, job: row.job) { actions.open($0) }
-        }
-        .listRowBackground(HistoryRowBackground(isSelected: selection?.id == row.id))
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            // Without the destructive role, which would take the row away before the answer.
-            Button("Delete", systemImage: "trash") { actions.question = .delete(row.recording) }
-                .tint(AvaTheme.recording)
-            Button("Rename", systemImage: "pencil") { actions.askRename(row.recording) }
-        }
-        .contextMenu { menu(row) }
-    }
-
-    @ViewBuilder private func menu(_ row: HistoryRow) -> some View {
-        Button("Rename", systemImage: "pencil") { actions.askRename(row.recording) }
-        TranscriptionButton(row: row, actions: actions)
-        Button("Share audio", systemImage: "square.and.arrow.up") {
-            actions.sheet = .share(row.recording, audioOnly: true)
-        }
-        Divider()
-        Button("Delete", systemImage: "trash", role: .destructive) { actions.question = .delete(row.recording) }
+        ListedRecording(model: model, row: row, isSelected: selection?.id == row.id, actions: actions)
     }
 
     @ViewBuilder private var placeholder: some View {
@@ -389,7 +369,7 @@ private struct HistoryListContent: View {
             await model.reload()
             await attention.load()
         }
-        case (.ready, .idle) where model.rows.isEmpty: noRecordings
+        case (.ready, .idle) where model.recordings.isEmpty: noRecordings
         case (.ready, .idle) where model.shownRows.isEmpty: noMatches
         case (.ready, .found(let groups)) where model.tagFilter != .all && model.shown(groups).isEmpty:
             // The filter comes after the limit: what fits it can be among those left out.
@@ -408,6 +388,41 @@ private struct HistoryListContent: View {
         } actions: {
             Button("Try again") { Task { await retry() } }.contentButton(.secondary)
         }
+    }
+}
+
+/// One recording of the list with what can be done with it. A view of its own, and the only
+/// one that reads its job: a step of progress draws this row and not the list.
+private struct ListedRecording: View {
+    let model: HistoryModel
+    /// As the list or the search has it.
+    let row: HistoryRow
+    let isSelected: Bool
+    let actions: RecordingActions
+
+    var body: some View {
+        let row = model.current(self.row)
+        NavigationLink(value: HistoryPage.recording(HistorySelection(row.id))) {
+            RecordingRow(recording: row.recording, job: row.job) { actions.open($0) }
+        }
+        .listRowBackground(HistoryRowBackground(isSelected: isSelected))
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            // Without the destructive role, which would take the row away before the answer.
+            Button("Delete", systemImage: "trash") { actions.question = .delete(row.recording) }
+                .tint(AvaTheme.recording)
+            Button("Rename", systemImage: "pencil") { actions.askRename(row.recording) }
+        }
+        .contextMenu { menu(row) }
+    }
+
+    @ViewBuilder private func menu(_ row: HistoryRow) -> some View {
+        Button("Rename", systemImage: "pencil") { actions.askRename(row.recording) }
+        TranscriptionButton(row: row, actions: actions)
+        Button("Share audio", systemImage: "square.and.arrow.up") {
+            actions.sheet = .share(row.recording, audioOnly: true)
+        }
+        Divider()
+        Button("Delete", systemImage: "trash", role: .destructive) { actions.question = .delete(row.recording) }
     }
 }
 

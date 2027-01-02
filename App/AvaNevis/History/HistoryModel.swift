@@ -41,6 +41,14 @@ struct HistoryRow: Hashable, Identifiable, Sendable {
     }
 }
 
+/// The queue's state as one row of the list shows it. Each is observed by itself.
+@MainActor
+@Observable
+private final class ShownJob {
+    var state: TranscriptionJobState?
+    init(_ state: TranscriptionJobState?) { self.state = state }
+}
+
 /// The list: what the library holds, kept current, with the queue's live states.
 @MainActor
 @Observable
@@ -68,14 +76,17 @@ final class HistoryModel {
     private(set) var searchLeavesOut = false
     /// Not kept: every launch shows everything.
     var tagFilter = TagFilter.all
-    /// Newest first, as the library gives them.
-    private(set) var rows: [HistoryRow] = [] {
+    /// Newest first, as the library gives them. Without the queue's states, so that a step of
+    /// progress does not draw the list again.
+    private(set) var recordings: [Recording] = [] {
         didSet { places = nil }
     }
-    /// Where each recording stands in `rows`, so that a search result is found without
-    /// going through all of them. Read it only after `rows`, which is what views observe. Made by
-    /// the first search after a change of the list.
+    /// Where each recording stands in `recordings`, so that one is found without going through
+    /// all of them. Read it only after `recordings`, which is what views observe. Made by the
+    /// first look after a change of the list.
     @ObservationIgnored private var places: [RecordingID: Int]?
+    /// One for each listed recording, and there before its row is drawn.
+    @ObservationIgnored private var shownJobs: [RecordingID: ShownJob] = [:]
     /// Also of recordings that are not listed yet.
     @ObservationIgnored private var jobs: [RecordingID: TranscriptionJobState] = [:]
     /// Reloads can overtake each other: only one asked for after the last that counted is used.
@@ -110,22 +121,41 @@ final class HistoryModel {
         self.transcription = transcription
     }
 
+    /// Every row with its job. A view that reads this is drawn again for each step of every job:
+    /// the list reads `recordings`, and each of its rows `current`.
+    var rows: [HistoryRow] { recordings.map { row(for: $0) } }
+
     /// The recordings the tag filter lets through.
-    var shownRows: [HistoryRow] { rows.filter { tagFilter.matches($0.recording) } }
+    var shownRows: [Recording] { recordings.filter { tagFilter.matches($0) } }
 
     /// Likewise whole search results.
     func shown(_ groups: [SearchGroup]) -> [SearchGroup] {
-        groups.filter { tagFilter.matches(current($0).recording) }
+        groups.filter { tagFilter.matches(recording(of: $0.id) ?? $0.row.recording) }
     }
 
-    func contains(_ id: RecordingID) -> Bool { row(of: id) != nil }
+    func contains(_ id: RecordingID) -> Bool { recording(of: id) != nil }
 
-    private func row(of id: RecordingID) -> HistoryRow? {
-        // `rows` first, also when there is no place: the view has to hear of a change.
-        let rows = rows
-        let places = places ?? Dictionary(rows.indices.map { (rows[$0].id, $0) }, uniquingKeysWith: { first, _ in first })
+    private func recording(of id: RecordingID) -> Recording? {
+        // `recordings` first, also when there is no place: the view has to hear of a change.
+        let recordings = recordings
+        let places = places ?? Dictionary(recordings.indices.map { (recordings[$0].id, $0) }, uniquingKeysWith: { first, _ in first })
         self.places = places
-        return places[id].map { rows[$0] }
+        return places[id].map { recordings[$0] }
+    }
+
+    private func row(for recording: Recording) -> HistoryRow {
+        HistoryRow(recording: recording, job: shownJobs[recording.id]?.state)
+    }
+
+    /// Takes up what the row of `recording` shows of its job. An equal state is not written:
+    /// it would draw the row.
+    private func showJob(of recording: Recording) {
+        let state = HistoryRow(recording: recording, job: jobs[recording.id]).job
+        guard let shown = shownJobs[recording.id] else {
+            shownJobs[recording.id] = ShownJob(state)
+            return
+        }
+        if shown.state != state { shown.state = state }
     }
 
     /// Loads the list and follows both streams until the task is cancelled.
@@ -184,8 +214,9 @@ final class HistoryModel {
                 }
                 let listed = Set(loaded.map(\.id))
                 jobs = jobs.filter { listed.contains($0.key) || updated[$0.key, default: 0] > updatesBefore }
-                let next = loaded.map { HistoryRow(recording: $0, job: jobs[$0.id]) }
-                if rows != next { rows = next }
+                shownJobs = shownJobs.filter { listed.contains($0.key) }
+                for recording in loaded { showJob(of: recording) }
+                if recordings != loaded { recordings = loaded }
                 phase = .ready
             } catch {
                 guard turn > answered else { return }
@@ -216,8 +247,7 @@ final class HistoryModel {
         updates += 1
         updated[id] = updates
         jobs[id] = update.state
-        guard let index = rows.firstIndex(where: { $0.id == id }) else { return }
-        set(HistoryRow(recording: rows[index].recording, job: update.state), at: index)
+        if let recording = recording(of: id) { showJob(of: recording) }
     }
 
     private func update(_ id: RecordingID) async {
@@ -230,21 +260,22 @@ final class HistoryModel {
                 // A newer read or a delete has been applied: this answer may be older.
             } while changes != changesBefore
             guard let recording else { return remove(id) }
-            guard let index = rows.firstIndex(where: { $0.id == id }) else { return await reload() }
+            guard let index = recordings.firstIndex(where: { $0.id == id }) else { return await reload() }
             changes += 1
-            set(HistoryRow(recording: recording, job: jobs[id]), at: index)
+            showJob(of: recording)
+            set(recording, at: index)
             revision += 1
         } catch {
             await reload()
         }
     }
 
-    /// Every write to `rows` redraws the list, so an equal row is not written.
-    private func set(_ row: HistoryRow, at index: Int) {
-        guard rows[index] != row else { return }
+    /// Every write to `recordings` redraws the list, so an equal one is not written.
+    private func set(_ recording: Recording, at index: Int) {
+        guard recordings[index] != recording else { return }
         // The same recording in the same place.
         let places = places
-        rows[index] = row
+        recordings[index] = recording
         self.places = places
     }
 
@@ -258,7 +289,8 @@ final class HistoryModel {
 
     private func remove(_ id: RecordingID) {
         changes += 1
-        if contains(id) { rows.removeAll { $0.id == id } }
+        if contains(id) { recordings.removeAll { $0.id == id } }
+        shownJobs[id] = nil
         jobs[id] = nil
         revision += 1
     }
@@ -266,8 +298,14 @@ final class HistoryModel {
     // MARK: - Search
 
     /// The row of a search result as it is now: a transcription goes on while the results are
-    /// on screen. One that has left the list stays as found until the next search.
-    func current(_ group: SearchGroup) -> HistoryRow { row(of: group.id) ?? group.row }
+    /// on screen. One that has left the list stays as found until the next search. A view that
+    /// reads this is drawn again for this row alone.
+    func current(_ group: SearchGroup) -> HistoryRow { current(group.row) }
+
+    /// Likewise any row that was handed to a view.
+    func current(_ row: HistoryRow) -> HistoryRow {
+        recording(of: row.id).map { self.row(for: $0) } ?? row
+    }
 
     func search(_ query: String) async {
         guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
