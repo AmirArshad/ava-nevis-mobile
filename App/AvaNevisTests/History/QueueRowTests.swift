@@ -237,6 +237,36 @@ private let halfway = ModelSetupState.downloading(receivedBytes: 84_000_000, tot
         #expect(await eventually { says() != before && model.row?.text == says() })
     }
 
+    /// Only an unfinished transcription waits for a download. What is known of a job that ended
+    /// stays for when it comes back, and nothing is followed for it.
+    @Test func noDownloadIsFollowedForAJobThatHasEnded() async {
+        let first = RecordingID("a"), second = RecordingID("b"), third = RecordingID("c")
+        let parakeet = TranscriptionRequest(engine: .parakeetV3)
+        let apple = TranscriptionRequest(engine: .appleSpeech, language: "en")
+        let german = TranscriptionRequest(engine: .parakeetV3, language: "de")
+        var jobs = [
+            Scene.job(1, .transcription, .waiting(.turn)), Scene.job(2, .transcription, .waiting(.turn)), Scene.job(3, .summary, .waiting(.turn)),
+        ]
+        for (index, id) in [first, second, third].enumerated() { jobs[index].recordingID = id }
+        let work = ScriptedWorkQueue(WorkSnapshot(jobs: jobs))
+        let library = LibraryDouble([sample("a", request: parakeet), sample("b", request: apple), sample("c", request: german)])
+        let model = QueueModel(work: work, models: ScriptedModelStore(), library: library, device: "iPhone")
+        let task = Task { await model.run() }
+        defer { task.cancel() }
+        #expect(await eventually { model.isLoaded })
+        #expect(model.awaited == [parakeet, apple], "a summary waits for no speech download")
+
+        jobs[1].state = .failed(WorkFailure(code: "X", message: "No.", remedy: .retry))
+        await work.show(WorkSnapshot(jobs: jobs))
+        #expect(await eventually { model.awaited == [parakeet] })
+        await work.show(WorkSnapshot())
+        #expect(await eventually { model.awaited.isEmpty })
+
+        jobs[1].state = .waiting(.turn)
+        await work.show(WorkSnapshot(jobs: [jobs[1]]))
+        #expect(await eventually { model.awaited == [apple] })
+    }
+
     @Test func itFollowsTheOrderTheModelsAndTheNames() async {
         let work = ScriptedWorkQueue(.one)
         let library = LibraryDouble([sample("20261230_120001", title: "Garden")])

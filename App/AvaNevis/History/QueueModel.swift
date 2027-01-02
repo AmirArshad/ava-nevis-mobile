@@ -34,7 +34,7 @@ struct QueueRowLine: Equatable {
 @MainActor
 @Observable
 final class QueueModel {
-    private(set) var snapshot = WorkSnapshot() { didSet { refreshRow() } }
+    private(set) var snapshot = WorkSnapshot() { didSet { refreshAwaited(); refreshRow() } }
     /// Of the recordings that have a job.
     private(set) var names: [RecordingID: String] = [:]
     /// The order and every model have been read. Until then nothing is said to be empty.
@@ -42,7 +42,12 @@ final class QueueModel {
 
     private var states: [ModelID: ModelSetupState] = [:] { didSet { refreshRow() } }
     /// Of the recordings that have a job: what their text is to be made with.
-    private(set) var requests: [RecordingID: TranscriptionRequest] = [:] { didSet { if requests != oldValue { askForDownloads(); refreshRow() } } }
+    private(set) var requests: [RecordingID: TranscriptionRequest] = [:] {
+        didSet { if requests != oldValue { askForDownloads(); refreshAwaited(); refreshRow() } }
+    }
+    /// Of the transcriptions that are not finished: the downloads that the row can speak of. Kept
+    /// apart from `requests`, which also has those of jobs that ended, and written only when it differs.
+    private(set) var awaited: Set<TranscriptionRequest> = []
     /// Says where a transcription stands, in the words used everywhere. Without it the job says.
     @ObservationIgnored var textSetup: TextSetup? { didSet { askForDownloads(); refreshRow() } }
     private var descriptors: [ModelDescriptor] = []
@@ -111,7 +116,12 @@ final class QueueModel {
     /// The downloads are known beside the queue, not by it. Without `snapshot`, which draws the
     /// row by itself.
     private func followDownloads() async {
-        for await _ in Observations({ self.requests.values.map { self.textSetup?.download(for: $0) } }) { refreshRow() }
+        for await _ in Observations({ self.awaited.map { self.textSetup?.download(for: $0) } }) { refreshRow() }
+    }
+
+    private func refreshAwaited() {
+        let next = Set(unfinished.filter { $0.kind == .transcription }.compactMap { requests[$0.recordingID] })
+        if awaited != next { awaited = next }
     }
 
     func apply(_ next: WorkSnapshot) {
