@@ -18,10 +18,12 @@ public struct WorkRequest: Hashable, Codable, Sendable {
     public var speakers: Int?
     /// The answer about names that new speakers would replace.
     public var replacement: ReplacementAnswer?
+    /// Of speakers: `SpeakerRequest.isAfterSetup`.
+    public var afterSetup: Bool?
 
     public init(
         writer: String? = nil, once: Bool? = nil, format: String? = nil, replaces: String? = nil,
-        speakers: Int? = nil, replacement: ReplacementAnswer? = nil
+        speakers: Int? = nil, replacement: ReplacementAnswer? = nil, afterSetup: Bool? = nil
     ) {
         self.writer = writer
         self.once = once
@@ -29,6 +31,7 @@ public struct WorkRequest: Hashable, Codable, Sendable {
         self.replaces = replaces
         self.speakers = speakers
         self.replacement = replacement
+        self.afterSetup = afterSetup
     }
 }
 

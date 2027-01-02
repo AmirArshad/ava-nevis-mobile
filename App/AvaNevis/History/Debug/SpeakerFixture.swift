@@ -141,6 +141,7 @@ actor SpeakerFixture: SpeakerService {
         work = nil
         set(nil, id)
     }
+    func dropAfterSetup() async {}
     func jobState(for id: RecordingID) -> SpeakerJobState? { job }
     func jobStates() -> [RecordingID: SpeakerJobState] { job.map { [RecordingID("job"): $0] } ?? [:] }
     func jobUpdates() -> AsyncStream<SpeakerJobUpdate> {

@@ -214,6 +214,61 @@ import Testing
         #expect(await library.saved.count == 1)
     }
 
+    // MARK: After the setup
+
+    /// The download was started from one transcript, and the app was closed meanwhile.
+    @Test(arguments: [false, true]) func whatFollowsTheSetupRunsOnceTheModelIsChosen(restarts: Bool) async {
+        await service.setModel(nil)
+        await service.start(id, SpeakerRequest(isAfterSetup: true))
+        await reaches(.waiting(.needsSetup))
+        guard restarts else {
+            await service.setModel(DownloadedEngine.communityOne)
+            await isDone()
+            return #expect(await library.saved.count == 1)
+        }
+        let (_, order) = await reopened()
+        await isDone(order)
+        #expect(await library.saved.count == 1)
+    }
+
+    /// Also during a recording, when the list names another reason for the wait.
+    @Test(arguments: [false, true]) func aDownloadThatCameToNothingDropsOnlyWhatFollowsIt(isRecording: Bool) async {
+        await service.setModel(nil)
+        await service.start(id, SpeakerRequest(isAfterSetup: true))
+        await service.start(other, SpeakerRequest())
+        await reaches(.waiting(.needsSetup))
+        if isRecording {
+            await order.queue.setRecording(true)
+            await reaches(.waiting(.recording))
+        }
+        await service.dropAfterSetup()
+        #expect(await service.jobState(for: id) == nil)
+        #expect(await order.queue.snapshot().jobs.map(\.recordingID) == [other])
+        #expect(order.files.count == 1)
+    }
+
+    @Test func aDeletedRecordingGetsNothingAfterTheSetup() async {
+        await service.setModel(nil)
+        await service.start(id, SpeakerRequest(isAfterSetup: true))
+        await reaches(.waiting(.needsSetup))
+        await order.queue.recordingWasDeleted(id)
+        await service.setModel(DownloadedEngine.communityOne)
+        await isDone()
+        #expect(await engine.asked.isEmpty)
+    }
+
+    /// Nobody asked about the text, only for the setup, so nothing is said about it.
+    @Test(arguments: [SpeakerSaveError.notLabelable, nil]) func aTextThatTakesNoSpeakersEndsItWithoutAWord(problem: SpeakerSaveError?) async {
+        await service.setModel(nil)
+        await service.start(id, SpeakerRequest(isAfterSetup: true))
+        await reaches(.waiting(.needsSetup))
+        if let problem { await library.refuseSource(problem) } else { await library.set(hash: nil) }
+        await service.setModel(DownloadedEngine.communityOne)
+        await isDone()
+        await reaches(nil)
+        #expect(await engine.asked.isEmpty)
+    }
+
     @Test func theChosenModelFindsTheSpeakersAndIsNamed() async throws {
         await service.setModel(DownloadedEngine.nemotron)
         await service.start(id, SpeakerRequest())

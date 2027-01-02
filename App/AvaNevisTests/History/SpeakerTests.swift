@@ -57,6 +57,7 @@ private actor SpeakersDouble: SpeakerLibrary, SpeakerService {
     private(set) var chosen: [ModelID?] = []
     func setModel(_ model: ModelID?) { chosen.append(model) }
     func cancel(_ id: RecordingID) { calls.append("cancel") }
+    func dropAfterSetup() { calls.append("drop") }
     func jobState(for id: RecordingID) -> SpeakerJobState? { job }
     func jobStates() -> [RecordingID: SpeakerJobState] { job.map { [RecordingID("job"): $0] } ?? [:] }
     func jobUpdates() -> AsyncStream<SpeakerJobUpdate> {

@@ -277,13 +277,17 @@ public struct SpeakerRequest: Hashable, Sendable {
     public var speakers: Int?
     /// About names on the transcript as it is. See `SpeakerLibrary.saveSpeakers`.
     public var replacement: ReplacementAnswer?
+    /// It follows the download of the model. It ends without a word when there is nothing for it to
+    /// label any more, and with `SpeakerService.dropAfterSetup`.
+    public var isAfterSetup: Bool
 
     /// What can be asked for.
     public static let choices = 2...9
 
-    public init(speakers: Int? = nil, replacement: ReplacementAnswer? = nil) {
+    public init(speakers: Int? = nil, replacement: ReplacementAnswer? = nil, isAfterSetup: Bool = false) {
         self.speakers = speakers
         self.replacement = replacement
+        self.isAfterSetup = isAfterSetup
     }
 }
 
@@ -304,6 +308,9 @@ public protocol SpeakerService: Sendable {
     func setModel(_ model: ModelID?) async
     /// Nothing is saved. The transcript stays as it was.
     func cancel(_ id: RecordingID) async
+    /// The download came to nothing: what was to follow it and has not begun is dropped. What
+    /// somebody asked for in another way still waits for the model.
+    func dropAfterSetup() async
     func jobState(for id: RecordingID) async -> SpeakerJobState?
     /// The state of every job the service knows, read in one step, also of a recording that
     /// the library cannot read now. One without a job is not in it.

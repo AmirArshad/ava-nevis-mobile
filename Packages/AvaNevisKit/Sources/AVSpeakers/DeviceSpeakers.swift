@@ -77,7 +77,9 @@ public actor DeviceSpeakers: SpeakerService, WorkPerformer {
     }
 
     public func start(_ id: RecordingID, _ request: SpeakerRequest) async {
-        await mirror.start(id, WorkRequest(speakers: request.speakers, replacement: request.replacement))
+        await mirror.start(id, WorkRequest(
+            speakers: request.speakers, replacement: request.replacement, afterSetup: request.isAfterSetup ? true : nil
+        ))
     }
 
     public func setAutomatic(_ isOn: Bool) async {
@@ -105,6 +107,14 @@ public actor DeviceSpeakers: SpeakerService, WorkPerformer {
     private var engine: (any SpeakerEngine)? { choice?.model.flatMap { engines[$0] } }
 
     public func cancel(_ id: RecordingID) async { await mirror.cancel(id) }
+
+    public func dropAfterSetup() async {
+        for id in await mirror.states.keys {
+            guard await mirror.request(for: id)?.afterSetup == true, case .waiting? = await mirror.state(for: id) else { continue }
+            await mirror.cancel(id)
+        }
+    }
+
     public func jobState(for id: RecordingID) async -> SpeakerJobState? { await mirror.state(for: id) }
     public func jobStates() async -> [RecordingID: SpeakerJobState] { await mirror.states }
     public func jobUpdates() async -> AsyncStream<SpeakerJobUpdate> { await mirror.changes() }
@@ -118,6 +128,7 @@ public actor DeviceSpeakers: SpeakerService, WorkPerformer {
             guard startsByItself != false, await isUnknown(job.recordingID) else { return .notWanted }
             if startsByItself == nil { return .checking }
         }
+        if job.request.afterSetup == true, await !isUnknown(job.recordingID) { return .notWanted }
         return await modelReadiness()
     }
 
@@ -283,6 +294,8 @@ public actor DeviceSpeakers: SpeakerService, WorkPerformer {
     private func failed(_ failure: SpeakerFailure, _ job: WorkTicket, technical: String? = nil) -> WorkTurn.End {
         // It was begun unasked, and the transcript it was for is gone: that is no news.
         if job.origin == .automatic, failure == .transcriptChanged || failure == .noTranscript { return .notReady(.notWanted) }
+        // Nor that a text cannot be labelled, where only the setup was asked for.
+        if job.request.afterSetup == true, [.transcriptChanged, .noTranscript, .notLabelable].contains(failure) { return .notReady(.notWanted) }
         return .failed(failure.kept(technical: technical))
     }
 }
