@@ -108,9 +108,10 @@ final class QueueModel {
         }
     }
 
-    /// The downloads are known beside the queue, not by it.
+    /// The downloads are known beside the queue, not by it. Without `snapshot`, which draws the
+    /// row by itself.
     private func followDownloads() async {
-        for await _ in Observations({ self.unfinished.map(self.textState) }) { refreshRow() }
+        for await _ in Observations({ self.requests.values.map { self.textSetup?.download(for: $0) } }) { refreshRow() }
     }
 
     func apply(_ next: WorkSnapshot) {

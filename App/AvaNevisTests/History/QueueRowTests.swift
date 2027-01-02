@@ -207,6 +207,36 @@ private let halfway = ModelSetupState.downloading(receivedBytes: 84_000_000, tot
         #expect(await eventually { model.names[second] == "Attic" })
     }
 
+    /// Told beside the queue: nothing in the order of the work changes when a download moves on.
+    @Test func theRowFollowsTheDownloadThatItsJobWaitsFor() async {
+        var job = Scene.job(1, .transcription, .waiting(.turn))
+        job.recordingID = RecordingID("a")
+        let request = TranscriptionRequest(engine: .parakeetV3)
+        let library = LibraryDouble([sample("a", request: request)])
+        let store = ScriptedModelStore(separate: [:])
+        let work = ScriptedWorkQueue(WorkSnapshot(jobs: [job]))
+        let services = AppServices(
+            recorder: RecorderDouble(), library: library, transcription: TranscriptionDouble(), models: store,
+            audioDecoder: NoAudioDecoder(), directories: .temporary(), work: work
+        )
+        let texts = TextSetup(services: services, preferences: AppPreferences(defaults: UserDefaults(suiteName: "queue-\(UUID().uuidString)")!),
+                              speech: nil)
+        // A catalogue without models, so that the row hears of the download from the texts alone.
+        let model = QueueModel(work: work, models: UnusedModels(), library: library, device: "iPhone")
+        model.textSetup = texts
+        let following = Task { await texts.follow() }
+        let running = Task { await model.run() }
+        defer {
+            following.cancel()
+            running.cancel()
+        }
+        func says() -> String? { texts.download(for: request)?.line(device: "iPhone") }
+        #expect(await eventually { says() != nil && model.row?.text == says() })
+        let before = says()
+        await store.set(.downloading(receivedBytes: 84_000_000, totalBytes: 200_000_000, fraction: 0.42), of: ModelCatalogue.parakeetV3)
+        #expect(await eventually { says() != before && model.row?.text == says() })
+    }
+
     @Test func itFollowsTheOrderTheModelsAndTheNames() async {
         let work = ScriptedWorkQueue(.one)
         let library = LibraryDouble([sample("20261230_120001", title: "Garden")])
