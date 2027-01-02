@@ -11,6 +11,8 @@ final class TextSetup {
     private(set) var waits: [RecordingID: WorkWait] = [:]
     /// Of recordings in a language that is not among the chosen ones.
     private var wanted: Set<SpeechAsset> = []
+    /// Counts the changes of `Followed`.
+    @ObservationIgnored private var changes = 0
 
     @ObservationIgnored private let services: AppServices
     @ObservationIgnored private let preferences: AppPreferences
@@ -95,24 +97,39 @@ final class TextSetup {
     private func followAssets() async {
         var following: [SpeechAsset: Following] = [:]
         defer { following.values.forEach { $0.task?.cancel() } }
-        var last: Set<SpeechAsset>?
-        for await now in Observations({ self.wanted.union(self.preferences.languages.downloads(self.preferences.table).map(\.asset)) }) {
+        var last: Followed?
+        for await now in Observations({
+            let table = self.preferences.table
+            return Followed(assets: self.wanted.union(self.preferences.languages.downloads(table).map(\.asset)), apple: table.apple)
+        }) {
             guard now != last else { continue }
             last = now
-            for asset in following.keys where !now.contains(asset) { following.removeValue(forKey: asset)?.task?.cancel() }
+            changes += 1
+            for asset in following.keys where !now.assets.contains(asset) { following.removeValue(forKey: asset)?.task?.cancel() }
             // One whose states ended is asked again: the system may have its language by now.
-            for asset in now where following[asset]?.isOver ?? true { following[asset] = follow(asset) }
+            for asset in now.assets where following[asset]?.isOver ?? true { following[asset] = follow(asset) }
         }
     }
 
     private func follow(_ asset: SpeechAsset) -> Following {
         let following = Following()
         following.task = Task {
-            await assets.follow([asset], services: services, speech: speech)
+            var seen: Int
+            // A change that came before the end was noticed has passed this one over.
+            repeat {
+                seen = changes
+                await assets.follow([asset], services: services, speech: speech)
+            } while changes != seen && !Task.isCancelled
             following.isOver = true
         }
         return following
     }
+}
+
+/// What is followed, and what the system has said it offers: with that an answer can change.
+private struct Followed: Equatable {
+    var assets: Set<SpeechAsset>
+    var apple: [String]?
 }
 
 /// The task that follows one asset.

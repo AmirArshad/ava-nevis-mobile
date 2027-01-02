@@ -87,13 +87,36 @@ private actor ListenedSpeech: SpeechLanguageSetup {
         texts.need([request("de-DE")])
         #expect(await isKnown("de-DE", texts))
         await speech.finish("de-DE")
-        // Each change of the list looks again; the end may not have been noticed at the first.
-        var isThere = false
-        #expect(await eventually {
-            isThere.toggle()
-            if isThere { script.preferences.languages.add("ja") } else { script.preferences.languages.remove("ja") }
-            return await speech.timesAsked("de-DE") == 2
-        })
+        // One change is enough, also when the end was not noticed before it.
+        script.preferences.languages.add("ja")
+        #expect(await eventually(within: .seconds(20)) { await speech.timesAsked("de-DE") == 2 })
+    }
+
+    @Test func aChangeBeforeTheStatesEndedIsNotMissed() async {
+        script.preferences.systemLanguages = ["ja-JP"]
+        let texts = texts()
+        let following = Task { await texts.follow() }
+        defer { following.cancel() }
+        texts.need([request("de-DE")])
+        #expect(await isKnown("de-DE", texts))
+        script.preferences.languages.add("ja")
+        // The change was taken in while the states of the other one went on.
+        #expect(await isKnown("ja", texts))
+        #expect(await speech.timesAsked("de-DE") == 1)
+        await speech.finish("de-DE")
+        #expect(await eventually(within: .seconds(20)) { await speech.timesAsked("de-DE") == 2 })
+    }
+
+    /// The downloads stay the same ones, and only the system's list says that one is there now.
+    @Test func aLanguageTheSystemNamesLaterIsAskedAgain() async {
+        let texts = texts()
+        let following = Task { await texts.follow() }
+        defer { following.cancel() }
+        texts.need([request("de-DE")])
+        #expect(await isKnown("de-DE", texts))
+        await speech.finish("de-DE")
+        script.preferences.systemLanguages = ["de-DE"]
+        #expect(await eventually(within: .seconds(20)) { await speech.timesAsked("de-DE") == 2 })
     }
 }
 
