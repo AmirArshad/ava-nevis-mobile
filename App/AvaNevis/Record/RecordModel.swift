@@ -514,46 +514,50 @@ final class RecordModel {
     ///   Action Button or Control Center. `nil` means the user's own setting.
     func startTapped(audioOnly: Bool? = nil) async {
         guard request == nil, startStep == nil, !isAskingForMicrophone, status.phase == .idle else { return }
+        _ = await beginStart(audioOnly: audioOnly)
+    }
+
+    private func beginStart(audioOnly: Bool?) async -> RecordingStartRequests.Answer {
         audioOnlyOverride = audioOnly
         notice = nil
-        if preferences.recordingReminderSeen {
-            await checkMicrophone()
-        } else {
+        guard preferences.recordingReminderSeen else {
             startStep = .reminder
+            return .waiting
         }
+        return await checkMicrophone()
     }
 
     /// A start that came from outside the app. It can be the first thing this model
     /// does, so the recorder is asked what it is doing before anything is decided.
-    /// - Returns: false when a start or a recording is open already. Nothing was changed.
-    func startFromOutside(audioOnly: Bool?) async -> Bool {
+    /// - Returns: `declined` when a start or a recording is open already. Nothing was changed.
+    func startFromOutside(audioOnly: Bool?) async -> RecordingStartRequests.Answer {
         subscribe()
         receive(await recorder.status())
-        guard request == nil, startStep == nil, !isAskingForMicrophone, status.phase == .idle else { return false }
-        await startTapped(audioOnly: audioOnly)
-        return true
+        guard request == nil, startStep == nil, !isAskingForMicrophone, status.phase == .idle else { return .declined }
+        return await beginStart(audioOnly: audioOnly)
     }
 
     func acceptReminder() async {
         guard startStep == .reminder, !isAskingForMicrophone else { return }
         preferences.recordingReminderSeen = true
-        await checkMicrophone()
+        _ = await checkMicrophone()
     }
 
-    private func checkMicrophone() async {
+    private func checkMicrophone() async -> RecordingStartRequests.Answer {
         switch system.microphonePermission() {
         case .undetermined:
-            await askForMicrophone()
+            return await askForMicrophone()
         case .denied:
             microphoneIsDenied = true
             startStep = .denied
+            return .waiting
         case .granted:
             startStep = nil
-            await start()
+            return await start()
         }
     }
 
-    private func askForMicrophone() async {
+    private func askForMicrophone() async -> RecordingStartRequests.Answer {
         // The reminder stays behind the system's question, so that nothing flashes by.
         let step = startStep
         isAskingForMicrophone = true
@@ -561,13 +565,13 @@ final class RecordModel {
         isAskingForMicrophone = false
         microphoneIsDenied = !isGranted
         // The user closed the sheet meanwhile: they do not want to record now.
-        guard startStep == step else { return }
-        if isGranted {
-            startStep = nil
-            await start()
-        } else {
+        guard startStep == step else { return .cancelled }
+        guard isGranted else {
             startStep = .denied
+            return .waiting
         }
+        startStep = nil
+        return await start()
     }
 
     func dismissStartSheet() {
@@ -577,20 +581,26 @@ final class RecordModel {
 
     /// "Audio only" asked for by the start in progress, when it differs from the setting.
     private var audioOnlyOverride: Bool?
-    /// The start that has not asked the recorder yet. `cancelStart()` takes it away.
-    @ObservationIgnored private var unasked: UUID?
+    /// The start that has not asked the recorder yet, and the end of its wait for the
+    /// waveform. `cancelStart()` takes it away.
+    @ObservationIgnored private var unasked: (id: UUID, wait: AsyncStream<Void>.Continuation)?
 
-    private func start() async {
-        guard request == nil else { return }
+    private func start() async -> RecordingStartRequests.Answer {
+        guard request == nil else { return .declined }
         subscribe()
         request = .starting
         cancelRequested = false
         let me = UUID()
-        unasked = me
+        let (waiting, wait) = AsyncStream<Void>.makeStream()
+        unasked = (me, wait)
         clearWaveform()
-        _ = await waveformBegin.value
+        Task { [waveformBegin] in
+            _ = await waveformBegin.value
+            wait.finish()
+        }
+        for await _ in waiting {}
         // Cancelled meanwhile: the microphone is not opened. A later start can be under way.
-        guard unasked == me else { return }
+        guard unasked?.id == me else { return .cancelled }
         unasked = nil
         let audioOnly = audioOnlyOverride ?? preferences.recordAudioOnly
         audioOnlyOverride = nil
@@ -601,28 +611,33 @@ final class RecordModel {
             audioOnly: audioOnly, transcription: preferences.request(for: chosenPick), tag: chosenTag
         )
         do {
-            startedSession = try await recorder.start(options)
+            let session = try await recorder.start(options)
+            startedSession = session
             self.options = options
             receive(await recorder.status())
             request = nil
             if cancelRequested {
                 await discard()
-            } else {
-                // The recording has them now. The next one starts without.
-                chosenTag = nil
-                chosenPick = nil
-                pulse(.start)
+                return .cancelled
             }
+            // The recording has them now. The next one starts without.
+            chosenTag = nil
+            chosenPick = nil
+            pulse(.start)
+            return .started(session)
         } catch {
             receive(await recorder.status())
             request = nil
-            if cancelRequested { return }
+            if cancelRequested { return .cancelled }
             if error == .microphoneDenied {
                 microphoneIsDenied = true
                 startStep = .denied
             } else {
                 report(error, during: .start)
             }
+            // Another window's recording came first. It is not the one that was asked for.
+            if case .invalidState = error { return .declined }
+            return .waiting
         }
     }
 
@@ -630,8 +645,11 @@ final class RecordModel {
     func cancelStart() async {
         guard shownStatus.phase == .starting else { return }
         // The recorder has not been asked yet: there is nothing to tell it or to wait for.
-        if unasked != nil {
-            unasked = nil
+        if let unasked {
+            // Its wait ends now, so that a Shortcut that asked for it hears of the cancel
+            // before another recording can begin.
+            unasked.wait.finish()
+            self.unasked = nil
             request = nil
             audioOnlyOverride = nil
             return

@@ -1,3 +1,4 @@
+import AVCore
 import SwiftUI
 
 /// The way from an intent to the Record screen. An intent puts a request here; the
@@ -19,6 +20,10 @@ final class RecordingStartRequests {
             case waitingForUnlock(until: ContinuousClock.Instant)
             /// The Record screen has it.
             case taken
+            /// The recorder opened this recording for it.
+            case started(CaptureSessionID)
+            /// The user cancelled it before it recorded.
+            case cancelled
             /// The Record screen was busy with another start, or a recording was open.
             case declined
             /// Withdrawn, replaced, expired or left behind.
@@ -31,6 +36,16 @@ final class RecordingStartRequests {
         fileprivate(set) var state = State.waiting
 
         fileprivate init(audioOnly: Bool?) { self.audioOnly = audioOnly }
+    }
+
+    /// What the Record screen made of a request.
+    enum Answer: Equatable {
+        case started(CaptureSessionID)
+        /// It shows the reminder or asks for the microphone, or it explains a problem.
+        case waiting
+        case cancelled
+        /// It did not act on the request.
+        case declined
     }
 
     enum Submission {
@@ -115,10 +130,14 @@ final class RecordingStartRequests {
         return request
     }
 
-    /// - Parameter accepted: false when the Record screen did not act on the request.
-    func finish(_ request: Request, accepted: Bool) {
+    func finish(_ request: Request, _ answer: Answer) {
         if starting === request { starting = nil }
-        if !accepted { request.state = .declined }
+        switch answer {
+        case .started(let session): request.state = .started(session)
+        case .waiting: break
+        case .cancelled: request.state = .cancelled
+        case .declined: request.state = .declined
+        }
     }
 
     // MARK: For the app
@@ -145,10 +164,8 @@ extension View {
     /// Runs `start` for a start that was asked for by Siri, a shortcut, the Action
     /// Button or Control Center. Put it on the Record screen. `RecordingStartRequests`
     /// hands a request out only when nothing covers that screen.
-    ///
-    /// - Parameter start: returns false when it did not act on the request.
     func onRecordingStartRequest(
-        _ requests: RecordingStartRequests, start: @escaping @MainActor (_ audioOnly: Bool?) async -> Bool
+        _ requests: RecordingStartRequests, start: @escaping @MainActor (_ audioOnly: Bool?) async -> RecordingStartRequests.Answer
     ) -> some View {
         modifier(RecordingStartRequestModifier(requests: requests, start: start))
     }
@@ -156,7 +173,7 @@ extension View {
 
 private struct RecordingStartRequestModifier: ViewModifier {
     let requests: RecordingStartRequests
-    let start: @MainActor (Bool?) async -> Bool
+    let start: @MainActor (Bool?) async -> RecordingStartRequests.Answer
     @Environment(\.scenePhase) private var scenePhase
 
     private struct Trigger: Equatable {
@@ -167,7 +184,7 @@ private struct RecordingStartRequestModifier: ViewModifier {
     func body(content: Content) -> some View {
         content.onChange(of: Trigger(request: requests.ready?.id, isActive: scenePhase == .active), initial: true) { _, now in
             guard now.isActive, let request = requests.take() else { return }
-            Task { requests.finish(request, accepted: await start(request.audioOnly)) }
+            Task { requests.finish(request, await start(request.audioOnly)) }
         }
     }
 }

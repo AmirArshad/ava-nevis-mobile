@@ -162,12 +162,90 @@ import Testing
         async let outcome = actions(take: .seconds(30)).requestStart(audioOnly: true)
         #expect(await becomesTrue { requests.pending != nil })
         let request = try #require(requests.take())
-        requests.finish(request, accepted: false)
+        requests.finish(request, .declined)
         await recorder.send(RecorderStatus(phase: .recording, sessionID: CaptureSessionID(), audioArriving: true))
         #expect(await outcome == .alreadyOpen(.recording))
     }
 
+    /// The recorder opened one for the request, and another one is open now.
+    @Test func onlyItsOwnSessionIsReportedAsRecording() async throws {
+        for isOwn in [true, false] {
+            await recorder.send(.idle)
+            async let outcome = actions(take: .seconds(30), start: .seconds(30)).requestStart(audioOnly: nil)
+            #expect(await becomesTrue { requests.pending != nil })
+            let request = try #require(requests.take())
+            let own = CaptureSessionID()
+            requests.finish(request, .started(own))
+            await recorder.send(RecorderStatus(phase: .recording, sessionID: isOwn ? own : CaptureSessionID(), audioArriving: true))
+            #expect(await outcome == (isOwn ? .recording : .alreadyOpen(.recording)))
+        }
+    }
+
     // MARK: On the real Record screen
+
+    private func actions(_ bench: RecordBench) -> AppRecordingActions {
+        // Long limits: only the cancel can end the wait.
+        AppRecordingActions(
+            recorder: bench.recorder, requests: requests, queueTranscription: { _ in },
+            limits: .init(take: .seconds(30), start: .seconds(30), step: .milliseconds(5))
+        )
+    }
+
+    /// Cancelled while the waveform is made ready, or while the microphone opens.
+    @Test(arguments: [true, false]) func aCancelledStartIsNotReportedAsAccepted(beforeTheRecorder: Bool) async throws {
+        let bench = RecordBench()
+        await bench.follow()
+        if beforeTheRecorder {
+            await bench.recorder.holdRecentLevels()
+        } else {
+            await bench.recorder.holdStart()
+            // As the real recorder answers a start that was discarded.
+            await bench.recorder.fail(start: .superseded)
+        }
+        async let outcome = actions(bench).requestStart(audioOnly: nil)
+        #expect(await becomesTrue { requests.pending != nil })
+        let request = try #require(requests.take())
+        let model = bench.model
+        let screen = Task { requests.finish(request, await model.startFromOutside(audioOnly: nil)) }
+        #expect(await eventually { await bench.recorder.isHolding })
+        await model.cancelStart()
+        // What the waveform waits for may stay away.
+        if !beforeTheRecorder { await bench.recorder.release() }
+        #expect(await outcome == .notShown)
+        #expect(!requests.isUnderWay)
+        #expect(await bench.recorder.status().phase == .idle)
+        await bench.recorder.release()
+        await screen.value
+    }
+
+    /// Another window's recording was first, and the recorder refuses this one.
+    @Test func aStartThatTheRecorderRefusesIsDeclined() async {
+        let bench = RecordBench()
+        await bench.follow()
+        await bench.recorder.isTaken(by: CaptureSessionID())
+        #expect(await bench.model.startFromOutside(audioOnly: nil) == .declined)
+    }
+
+    /// The user starts one by hand right after the cancel, while the first still waited.
+    @Test func aRecordingByHandIsNotTakenForTheCancelledStart() async throws {
+        let bench = RecordBench()
+        await bench.follow()
+        await bench.recorder.holdRecentLevels()
+        async let outcome = actions(bench).requestStart(audioOnly: nil)
+        #expect(await becomesTrue { requests.pending != nil })
+        let request = try #require(requests.take())
+        let model = bench.model
+        let first = Task { requests.finish(request, await model.startFromOutside(audioOnly: nil)) }
+        #expect(await eventually { await bench.recorder.isHolding })
+        await model.cancelStart()
+        await model.startTapped()
+        #expect(model.display.controls == .session)
+        // Asked between the two it is not recording, and after them another one is.
+        let answer = await outcome
+        #expect(answer == .notShown || answer == .alreadyOpen(.recording), "\(answer)")
+        await bench.recorder.release()
+        await first.value
+    }
 
     private func show(_ bench: RecordBench) throws -> UIWindow {
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -201,16 +279,16 @@ import Testing
     @Test func aStartFromOutsideAsksTheRecorderFirst() async {
         let bench = RecordBench()
         await bench.recorder.set(RecorderStatus(phase: .recording, sessionID: CaptureSessionID(), audioArriving: true))
-        #expect(await bench.model.startFromOutside(audioOnly: nil) == false)
+        #expect(await bench.model.startFromOutside(audioOnly: nil) == .declined)
         #expect(await bench.recorder.calls.isEmpty)
         #expect(bench.model.notice == nil)
     }
 
     @Test func aStartFromOutsideDoesNotChangeAStartThatWaitsForTheUser() async {
         let bench = RecordBench(reminderSeen: false)
-        #expect(await bench.model.startFromOutside(audioOnly: true))
+        #expect(await bench.model.startFromOutside(audioOnly: true) == .waiting)
         #expect(bench.model.startStep == .reminder)
-        #expect(await bench.model.startFromOutside(audioOnly: false) == false)
+        #expect(await bench.model.startFromOutside(audioOnly: false) == .declined)
         await bench.model.acceptReminder()
         #expect(await bench.recorder.startOptions.map(\.audioOnly) == [true])
     }

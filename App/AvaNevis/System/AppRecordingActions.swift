@@ -63,7 +63,7 @@ struct AppRecordingActions: AVIntents.RecordingActions {
             case .waiting: break
             case .waitingForUnlock: return .waitsForUnlock
             case .dropped: return .notShown
-            case .taken, .declined: break waiting
+            case .taken, .started, .cancelled, .declined: break waiting
             }
             if clock.now >= deadline || Task.isCancelled {
                 if await requests.withdraw(request) { return .notShown }
@@ -76,8 +76,15 @@ struct AppRecordingActions: AVIntents.RecordingActions {
         while true {
             let status = await recorder.status()
             // Whatever is recording now, it is not this request.
-            if case .declined = await requests.state(of: request) {
+            switch await requests.state(of: request) {
+            case .declined:
                 return status.phase == .idle ? .alreadyStarting : .alreadyOpen(status.phase)
+            case .cancelled:
+                return status.phase == .idle ? .notShown : .alreadyOpen(status.phase)
+            case .started(let session):
+                if let other = status.sessionID, other != session { return .alreadyOpen(status.phase) }
+            case .waiting, .waitingForUnlock, .taken, .dropped:
+                break
             }
             if status.phase == .recording, status.audioArriving { return .recording }
             if clock.now >= deadline || Task.isCancelled {

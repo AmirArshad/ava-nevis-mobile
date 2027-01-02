@@ -248,7 +248,7 @@ import Testing
         #expect(takenStart)
         #expect(SetupFinishRoute.resolve(destination: .library(selection), hasExternalStart: takenStart).action == .keepExternalStart)
         #expect(SetupFinishRoute.resolve(destination: .importTab, hasExternalStart: takenStart).action == .keepExternalStart)
-        requests.finish(taken!, accepted: true)
+        requests.finish(taken!, .waiting)
         #expect(!requests.isUnderWay)
 
         // Active recording on setupRecord overrides Library and Import even without a Shortcut request.

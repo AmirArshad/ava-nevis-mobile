@@ -271,7 +271,7 @@ import os
         let bench = RecordBench(reminderSeen: false)
         await bench.model.activate()
         #expect(!bench.model.isBeginning)
-        #expect(await bench.model.startFromOutside(audioOnly: nil))
+        #expect(await bench.model.startFromOutside(audioOnly: nil) == .waiting)
         #expect(bench.model.startStep == .reminder && bench.model.isBeginning)
         await bench.model.acceptReminder()
         #expect(bench.model.display.controls == .session && bench.model.isBeginning)
