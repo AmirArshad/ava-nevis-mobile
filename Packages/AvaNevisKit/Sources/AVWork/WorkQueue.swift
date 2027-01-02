@@ -708,11 +708,17 @@ public actor WorkQueue: WorkDesk {
         return entries.values.filter { $0.failure == nil }.sorted(by: WorkEntry.inOrder)
     }
 
+    /// Whether `inOrder` has any, without putting them in order.
+    private var hasUnfinished: Bool { entries.values.contains { $0.failure == nil } }
+
     /// For the tests: what is shown must not sort the list again for each job.
     private(set) var timesSorted = 0
 
     /// The first that nothing of its own holds back, beside the running one.
-    private var nextID: WorkJobID? { inOrder.first { $0.id != running?.id && ownHolds(on: $0).isEmpty }?.id }
+    private var nextID: WorkJobID? { next(in: inOrder) }
+
+    /// - Parameter order: `inOrder`, which is put in order once by whoever needs it for more than this.
+    private func next(in order: [WorkEntry]) -> WorkJobID? { order.first { $0.id != running?.id && ownHolds(on: $0).isEmpty }?.id }
 
     private func isSaving(_ id: WorkJobID) -> Bool { running?.id == id && running?.state == .saving }
 
@@ -832,7 +838,7 @@ public actor WorkQueue: WorkDesk {
     /// in a moment.
     private var mayPrepare: Bool {
         hasModelToPrepare && isRead && isActive && !isLowPower && commonHolds.isEmpty && stuck.isEmpty && runnable.isEmpty
-            && !inOrder.contains { unanswered.contains($0.id) && !$0.isPaused }
+            && !entries.values.contains { $0.failure == nil && unanswered.contains($0.id) && !$0.isPaused }
     }
 
     private func follows(_ answer: WorkFollowing, to question: Int) async {
@@ -905,9 +911,11 @@ public actor WorkQueue: WorkDesk {
         return nil
     }
 
-    private var runnable: [WorkEntry] {
+    private var runnable: [WorkEntry] { runnable(in: inOrder) }
+
+    private func runnable(in order: @autoclosure () -> [WorkEntry]) -> [WorkEntry] {
         guard isRead, !transcriptionsAreUnreadable, commonHolds.isEmpty else { return [] }
-        return inOrder.filter { ownHolds(on: $0).isEmpty && awayHolds(on: $0.id).isEmpty }
+        return order().filter { ownHolds(on: $0).isEmpty && awayHolds(on: $0.id).isEmpty }
     }
 
     /// Where the piece of a running job must not be finished.
@@ -930,7 +938,7 @@ public actor WorkQueue: WorkDesk {
     /// that must not be finished has been told.
     private func changed() async {
         dropWhatIsOver()
-        if isRead, inOrder.isEmpty { allowsLowPower = false }
+        if isRead, !hasUnfinished { allowsLowPower = false }
         lookAtHeat()
         lookAtRun()
         wake()
@@ -983,7 +991,7 @@ public actor WorkQueue: WorkDesk {
 
     private func lookAtHeat() {
         isHot = isTooHot()
-        guard heatWatch == nil, !inOrder.isEmpty, isHot || running != nil else { return }
+        guard heatWatch == nil, hasUnfinished, isHot || running != nil else { return }
         heatWatch = Task { [weak self, sleep] in
             let slept = (try? await sleep(Self.coolingPause)) != nil
             await self?.heatPauseEnded(looksAgain: slept)
@@ -1100,7 +1108,7 @@ public actor WorkQueue: WorkDesk {
         case .stuck: await leave(job.lease)
         }
         // A prepared model is kept for a transcription that came meanwhile, and for nothing else.
-        let isWanted = id != preparation || inOrder.contains { $0.kind == .transcription }
+        let isWanted = id != preparation || entries.values.contains { $0.failure == nil && $0.kind == .transcription }
         if isShortOfMemory || !isWanted, let holder = kept { await free(holder) }
         await changed()
     }
@@ -1393,8 +1401,8 @@ public actor WorkQueue: WorkDesk {
 
     private func makeSnapshot() -> WorkSnapshot {
         let order = inOrder
-        let next = nextID
-        let first = running?.id == preparation ? runnable.first?.id : nil
+        let next = next(in: order)
+        let first = running?.id == preparation ? runnable(in: order).first?.id : nil
         let jobs = order.filter { $0.id == running?.id } + order.filter { $0.id != running?.id }
             + entries.values.filter { $0.failure != nil }.sorted(by: WorkEntry.inOrder)
         var snapshot = WorkSnapshot(

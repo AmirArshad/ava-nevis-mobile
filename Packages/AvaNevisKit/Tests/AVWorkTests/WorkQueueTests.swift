@@ -66,6 +66,7 @@ import Testing
         let first = await launch.transcribe(a)
         try await eventually("its row says so") { await launch.state(first) == .preparing }
         let short = await launch.queue.timesSortedForASnapshot()
+        #expect(short == 1)
 
         var others: [WorkJobID] = []
         for number in 0..<20 {
