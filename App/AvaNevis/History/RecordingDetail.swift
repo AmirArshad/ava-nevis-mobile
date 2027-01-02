@@ -121,11 +121,12 @@ final class RecordingDetailModel {
                 (text, problem) = (nil, nil)
                 found = try? await speakerLibrary.speakers(for: id)
                 do { text = try await library.transcript(for: id) } catch { problem = HistoryText.message(for: error) }
-                source = text == nil ? nil : try? await speakerLibrary.speakerSource(for: id)
-                guard let found, let source, found.hash != source.hash else { break }
+                // Only its hash: the rest is for a run, and reading it takes a while.
+                hash = text == nil ? nil : try? await speakerLibrary.speakerSourceHash(for: id)
+                guard let found, let hash, found.hash != hash else { break }
             }
             if text == nil { found = nil }
-            let canFind = source != nil && text?.segments.isEmpty == false
+            let canFind = hash != nil && text?.segments.isEmpty == false
             let older = try? await library.transcriptVersionCount(for: id)
             let comparedWith = answered
             let page = await Self.page(text, found, loaded, shown: (transcript, timeline))

@@ -15,6 +15,9 @@ private actor SpeakersDouble: SpeakerLibrary, SpeakerService {
     var failure: SpeakerSaveError?
     private(set) var calls: [String] = []
     private(set) var requests: [SpeakerRequest] = []
+    /// How often the whole source was read, with its timings.
+    private(set) var sourceReads = 0
+    private(set) var availabilityReads = 0
     private var listeners: [AsyncStream<SpeakerJobUpdate>.Continuation] = []
 
     func set(found: RecordingSpeakers?) { self.found = found }
@@ -29,8 +32,13 @@ private actor SpeakersDouble: SpeakerLibrary, SpeakerService {
 
     func speakers(for id: RecordingID) -> RecordingSpeakers? { found }
     func speakerSource(for id: RecordingID) throws -> SpeakerSource? {
+        sourceReads += 1
+        return SpeakerSource(audio: URL(filePath: "/a.opus"), hash: try labelableHash())
+    }
+    func speakerSourceHash(for id: RecordingID) throws -> String? { try labelableHash() }
+    private func labelableHash() throws -> String {
         guard isLabelable else { throw SpeakerSaveError.notLabelable }
-        return SpeakerSource(audio: URL(filePath: "/a.opus"), hash: hash)
+        return hash
     }
     func saveSpeakers(_ found: FoundSpeakers, for id: RecordingID, replacing answer: ReplacementAnswer?) {}
     func speakersAreSaved(by job: WorkJobID, for id: RecordingID) -> Bool { false }
@@ -42,7 +50,7 @@ private actor SpeakersDouble: SpeakerLibrary, SpeakerService {
         calls.append("remove \(stamp)")
         if let failure { throw failure }
     }
-    func availability() -> SpeakerAvailability { state }
+    func availability() -> SpeakerAvailability { availabilityReads += 1; return state }
     func start(_ id: RecordingID, _ request: SpeakerRequest) { requests.append(request) }
     func setAutomatic(_ isOn: Bool) async {}
     func setModel(_ model: ModelID?) async {}
@@ -164,6 +172,30 @@ private func speakers(_ names: [String?], lines: [String?], count: Int? = nil, m
             #expect(model.isSettingUp && model.question == nil)
             #expect(await double.requests.count == 2)
         }
+    }
+
+    /// The timings of a long recording take a while to read, and the page has no use for them.
+    @Test func thePageAsksOnlyForTheHashOfTheSource() async throws {
+        #expect(page.canFindSpeakers)
+        await page.load()
+        #expect(await double.sourceReads == 0)
+        await double.set(isLabelable: false)
+        await page.load()
+        #expect(!page.canFindSpeakers)
+    }
+
+    /// Each stream starts with the state that is there already, which is no news.
+    @Test func openingAPageAsksAboutTheModelsOnce() async {
+        let store = FirstStateStore()
+        let services = AppServices(
+            recorder: RecorderDouble(), library: library, transcription: TranscriptionDouble(), models: store,
+            audioDecoder: NoAudioDecoder(), directories: .temporary(), speakers: double, speakerService: double
+        )
+        let model = RecordingSpeakersModel(page: page, services: services) { _ in }
+        let running = Task { await model.run() }
+        defer { running.cancel() }
+        #expect(await eventually { await store.dealtWith == SpeakerModels.all.count })
+        #expect(await double.availabilityReads == 1)
     }
 
     /// One of the two arrives while the transcript stays open and the other one fails.

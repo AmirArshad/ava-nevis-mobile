@@ -134,6 +134,8 @@ final class RecordingSpeakersModel {
 
     private func applyModelState(_ state: ModelSetupState, of model: ModelID) async {
         let previous = modelStates[model]
+        // Each stream starts with the state that is there now, which was asked about already.
+        guard state != previous else { return }
         modelStates[model] = state
         let arriving = modelStates.values.contains(where: \.isArriving)
         // Suppress immediately when a download becomes active; clearing waits until
