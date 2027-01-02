@@ -225,8 +225,13 @@ final class RecordingSummaryModel {
         let updates = await service.jobUpdates()
         job = await service.jobState(for: id)
         request = await service.request(for: id)
-        var setups: [AsyncStream<ModelSetupState>] = []
-        for model in ModelCatalogue.summaryModels { setups.append(await models.stateStream(of: model)) }
+        // Each stream starts with the state that is there now, which is no news. It is known by
+        // one read after the subscription and before what the page reads, so that a change between
+        // them is not taken for it.
+        var setups: [(AsyncStream<ModelSetupState>, ModelSetupState)] = []
+        for model in ModelCatalogue.summaryModels {
+            setups.append((await models.stateStream(of: model), await models.state(of: model)))
+        }
         await refreshModels()
         await load()
         hasLoadedSummaries = true
@@ -243,10 +248,14 @@ final class RecordingSummaryModel {
                     }
                 }
             }
-            for setup in setups {
+            for (setup, known) in setups {
                 group.addTask {
+                    var last = known
                     // A download agreed to from the page is taken up as soon as it is here.
-                    for await state in setup where !state.isBusy { await self.follow(self.preferences) }
+                    for await state in setup where state != last {
+                        last = state
+                        if !state.isBusy { await self.follow(self.preferences) }
+                    }
                 }
             }
             group.addTask {

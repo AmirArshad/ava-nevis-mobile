@@ -17,6 +17,7 @@ private actor SummariesDouble: SummaryLibrary, SummaryService {
     var failure: (any Error)?
     private(set) var calls: [String] = []
     private(set) var started: [SummaryRequest] = []
+    private(set) var availabilityReads = 0
     private var request: SummaryRequest?
     /// As it comes back from disk after a restart.
     func set(request: SummaryRequest?) { self.request = request }
@@ -54,7 +55,8 @@ private actor SummariesDouble: SummaryLibrary, SummaryService {
         return "Words of \(summary.rawValue)"
     }
     func availability(for id: RecordingID, with writer: SummaryWriter) -> SummaryAvailability {
-        withoutTheLanguage.contains(writer) ? .unsupportedLanguage("fa") : state
+        availabilityReads += 1
+        return withoutTheLanguage.contains(writer) ? .unsupportedLanguage("fa") : state
     }
     func start(_ id: RecordingID, _ request: SummaryRequest) {
         calls.append("start")
@@ -571,6 +573,40 @@ private actor SummariesDouble: SummaryLibrary, SummaryService {
         #expect(reopened.askedFormat == .video && reopened.asked == gemma)
         reopened.tryAgain()
         #expect(await started(3) == [Request(format: .video), Request(writer: gemma, format: .video), Request(writer: gemma, format: .video)])
+    }
+
+    /// Each stream starts with the state that is there already, which is no news.
+    @Test func openingAPageAsksAboutEachWriterOnce() async {
+        let store = FirstStateStore()
+        let services = AppServices(
+            recorder: RecorderDouble(), library: library, transcription: TranscriptionDouble(), models: store,
+            audioDecoder: NoAudioDecoder(), directories: .temporary(), summaries: double, summaryService: double
+        )
+        let page = RecordingSummaryModel(id: id, services: services, fit: .fits) { _ in }
+        let running = Task { await page.run() }
+        defer { running.cancel() }
+        let downloadable = ModelCatalogue.summaryModels.count
+        #expect(await eventually { await store.dealtWith == downloadable })
+        // Each downloaded model, and who the setting names.
+        #expect(await double.availabilityReads == downloadable + 1)
+    }
+
+    @Test func aModelThatArrivesWhileThePageOpensIsSeen() async throws {
+        let store = ScriptedModelStore(separate: [:])
+        let services = AppServices(
+            recorder: RecorderDouble(), library: library, transcription: TranscriptionDouble(), models: store,
+            audioDecoder: NoAudioDecoder(), directories: .temporary(), summaries: double, summaryService: double
+        )
+        let page = RecordingSummaryModel(id: id, services: services, fit: .fits) { _ in }
+        var held = await library.holdNextRecording().makeAsyncIterator()
+        let running = Task { await page.run() }
+        defer { running.cancel() }
+        // The models were looked at, and the page is still reading.
+        let answer = try #require(await held.next())
+        #expect(page.readyModels.isEmpty)
+        await store.set(.ready, of: ModelCatalogue.summaryGemma)
+        answer.resume()
+        #expect(await eventually { page.readyModels == [ModelCatalogue.summaryGemma] })
     }
 
     private let gemma = ModelCatalogue.summaryGemma

@@ -1,6 +1,7 @@
 import AVCore
 import AVFAudio
 import Foundation
+import Synchronization
 @testable import AvaNevis
 
 func sample(_ id: String, title: String = "Title", status: TranscriptionStatus = .pending, audioOnly: Bool = false,
@@ -376,6 +377,31 @@ actor TranscriptionDouble: TranscriptionService {
         listeners.append(continuation)
         return stream
     }
+}
+
+/// Models that are not set up. It counts the streams whose first state the reader is done with:
+/// it then asks for the next one, which ends the stream.
+actor FirstStateStore: ModelSetupService {
+    private(set) var dealtWith = 0
+    func models() async -> [ModelDescriptor] { [] }
+    func state(of model: ModelID) async -> ModelSetupState { .notInstalled }
+    func stateStream(of model: ModelID) async -> AsyncStream<ModelSetupState> {
+        let isSent = Mutex(false)
+        return AsyncStream<ModelSetupState>(unfolding: { () -> ModelSetupState? in
+            let isFirst = isSent.withLock { sent -> Bool in
+                defer { sent = true }
+                return !sent
+            }
+            if isFirst { return .notInstalled }
+            await self.done()
+            return nil
+        })
+    }
+    private func done() { dealtWith += 1 }
+    func install(_ model: ModelID) async throws(ModelSetupError) { throw .unknownModel(model) }
+    func cancel(_ model: ModelID) async {}
+    func remove(_ model: ModelID) async throws(ModelSetupError) {}
+    func installedLocation(of model: ModelID) async -> URL? { nil }
 }
 
 actor RecorderDouble: Recorder {
