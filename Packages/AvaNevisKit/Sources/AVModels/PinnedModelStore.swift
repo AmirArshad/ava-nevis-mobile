@@ -544,16 +544,17 @@ public actor PinnedModelStore: ModelSetupService {
         // Before anything large is asked for, and also before the small files: a source that cannot
         // serve is then known at once.
         var checked: [ModelSource] = []
+        var isAnyUnchecked = false
         var ahead: Set<PartID> = []
         var isAnyInParts = false
         do {
             var connection = connect(for: model.id)
             defer { connection.downloader.shutDown() }
             if let file = firstToAskFor(of: model) {
-                checked = try await preflight(file, of: model, with: &connection)
+                checked = try await preflight(file, of: model, with: &connection).sources
                 if transfer.outlivesApp { ahead = try await handOverAhead(model, from: checked) }
                 // Only there in case, so nothing large waits for its answer, which can take long.
-                checked = try await preflight(file, of: model, after: checked, with: &connection)
+                (checked, isAnyUnchecked) = try await preflight(file, of: model, after: checked, with: &connection)
             }
             guard case .run(let run) = files.run(of: model) else { throw SetupFailure.storageProblem }
             let small = missing.filter { !arrivesInParts($0) && run.files[files.partialName($0)] == nil }
@@ -573,7 +574,7 @@ public actor PinnedModelStore: ModelSetupService {
                 try await finish(file, of: model)
             }
         }
-        if isAnyInParts { try await fetchParts(of: model, from: checked, ahead: ahead) }
+        if isAnyInParts { try await fetchParts(of: model, from: checked, isAnyUnchecked: isAnyUnchecked, ahead: ahead) }
     }
 
     /// Checks a file that has arrived as a whole and moves it to the staged set.
@@ -614,7 +615,7 @@ public actor PinnedModelStore: ModelSetupService {
         let changes: Int
     }
 
-    private func connect(for model: ModelID) -> Connection {
+    func connect(for model: ModelID) -> Connection {
         let board = board
         return Connection(
             downloader: FileDownloader(

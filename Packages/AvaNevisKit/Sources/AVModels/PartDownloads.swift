@@ -384,22 +384,26 @@ extension PinnedModelStore {
     /// it only leaves it out. Nor is it waited for when the app is left: what passed until then is
     /// handed over. The first answer is waited for, as nothing goes to the system unchecked.
     /// - Parameter found: What the first time returned.
+    /// - Parameter isNeeded: None of `found` can serve any more, so the others are asked like the first.
+    /// - Returns: Those that passed, and whether one was not waited for because the app was left.
     func preflight(
-        _ file: PinnedFile, of model: PinnedModel, after found: [ModelSource] = [], with connection: inout Connection
-    ) async throws -> [ModelSource] {
+        _ file: PinnedFile, of model: PinnedModel, after found: [ModelSource] = [], isNeeded: Bool = false, with connection: inout Connection
+    ) async throws -> (sources: [ModelSource], isGivenUp: Bool) {
         let isFirst = found.isEmpty
         let sources = found.last.flatMap { model.sources.firstIndex(of: $0) }.map { model.sources[($0 + 1)...] } ?? model.sources[...]
-        guard !sources.isEmpty else { return found }
+        guard !sources.isEmpty else { return (found, false) }
         try files.createFolder(files.partsFolder(model))
         let place = files.partsFolder(model).appendingPathComponent("preflight", isDirectory: false)
         let total = file.download.sizeBytes
         var good = found
         var last: SetupFailure?
+        var isGivenUp = false
         for source in sources {
             do {
                 let url = try address(of: file, at: source)
-                let delays = good.isEmpty ? Array(environment.retryDelays.prefix(Self.triesPerPart - 1)) : []
-                if !good.isEmpty { smallFetches.insert(model.id) }
+                let isOnlyInCase = !good.isEmpty && !isNeeded
+                let delays = !isOnlyInCase ? Array(environment.retryDelays.prefix(Self.triesPerPart - 1)) : []
+                if isOnlyInCase { smallFetches.insert(model.id) }
                 defer { smallFetches.remove(model.id) }
                 try await keepTrying(file, of: model, delays: delays, with: &connection) { downloader throws(TransferFailure) in
                     unlink(place.path)
@@ -409,6 +413,7 @@ extension PinnedModelStore {
                 good.append(source)
                 if isFirst { break }
             } catch is AppWasLeft {
+                isGivenUp = true
                 break
             } catch let unavailable as SourceUnavailable {
                 last = unavailable.failure
@@ -418,7 +423,7 @@ extension PinnedModelStore {
         }
         if good.isEmpty, let last { throw last }
         try change(model) { $0.checked = good }
-        return good
+        return (good, isGivenUp)
     }
 
     // MARK: Parts
@@ -522,7 +527,8 @@ extension PinnedModelStore {
 
     /// Which source is asked next: our copy first, and none again that could not serve.
     private struct SourceChoice {
-        let sources: [ModelSource]
+        /// Only those that passed the check.
+        var sources: [ModelSource]
         private var gone: Set<ModelSource> = []
         private var refused: [String: Set<ModelSource>] = [:]
 
@@ -753,7 +759,8 @@ extension PinnedModelStore {
     }
 
     /// Fetches every file that `run.json` has an entry for. `sources`: those that may be asked, in order.
-    func fetchParts(of model: PinnedModel, from sources: [ModelSource], ahead: Set<PartID>) async throws {
+    /// - Parameter isAnyUnchecked: The check of another one was given up when the app was left.
+    func fetchParts(of model: PinnedModel, from sources: [ModelSource], isAnyUnchecked: Bool, ahead: Set<PartID>) async throws {
         let (signals, continuation) = AsyncStream<Signal>.makeStream()
         transfer.follow(model.id) { continuation.yield(.part($0)) }
         followers[model.id] = { continuation.yield($0) }
@@ -774,6 +781,7 @@ extension PinnedModelStore {
         }
         var tries: [PartID: Int] = [:]
         var choice = SourceChoice(sources: sources)
+        var isAnyUnchecked = isAnyUnchecked
         var known = try renew(model)
         // Whoever began to wait before this was heard has no `flush` in the stream.
         var mayTellIdle = true
@@ -874,6 +882,12 @@ extension PinnedModelStore {
                         }
                     } catch let unavailable as SourceUnavailable {
                         choice.leaveOut(part.source, for: unavailable.isForAllFiles ? nil : id.file)
+                        if choice.usable(for: id.file).isEmpty, isAnyUnchecked {
+                            isAnyUnchecked = false
+                            var connection = connect(for: model.id)
+                            defer { connection.downloader.shutDown() }
+                            choice.sources = try await preflight(file, of: model, after: choice.sources, isNeeded: true, with: &connection).sources
+                        }
                         guard !choice.usable(for: id.file).isEmpty else { throw unavailable.failure }
                         tries[id] = nil
                     }

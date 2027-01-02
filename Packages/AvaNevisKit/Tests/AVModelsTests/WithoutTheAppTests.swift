@@ -583,6 +583,37 @@ import Testing
         _ = await install.result
     }
 
+    /// The source whose check was given up is checked once the other one cannot serve a file, and not
+    /// used if it does not pass. The app is still away, or back.
+    @Test(arguments: [false, true], [false, true]) func aSourceThatWasNotWaitedForIsCheckedWhenItIsNeeded(isBack: Bool, passes: Bool) async throws {
+        let rig = try await Rig()
+        let model = try await rig.publishWithMirror()
+        let contents = Dictionary(uniqueKeysWithValues: Rig.contents().map { ($0.path, $0.data) })
+        let byName = Dictionary(uniqueKeysWithValues: model.files.map { (rig.files.partialName($0), contents[$0.path]!) })
+        rig.server.planProbes([.stall(after: 0)] + (passes ? [] : [.status(404)]))
+        let transfer = FakeTransfer(limit: 8, outlivesApp: true)
+        let store = try rig.store(model, parts: (3_000_000, 3_000_000), transfer: transfer)
+        let install = Task { try await store.install(Rig.id) }
+        #expect(await eventually { rig.server.probes.count == 1 })
+        await store.setAppLeft(true, order: 1)
+        let started = transfer.started
+        #expect(started.count == 4 && started.allSatisfy { $0.url.path.hasPrefix("/Mirror/") })
+        if isBack { await store.setAppLeft(false, order: 2) }
+
+        transfer.fail(try #require(started.first), .server(404))
+        if passes {
+            #expect(await transfer.waitForStarts(5).count == 5)
+            #expect(rig.run(model)?.checked == [Rig.mirror, Rig.original])
+            for part in transfer.started.dropFirst() { try transfer.deliver(part, of: try #require(byName[part.id.file])) }
+            try await install.value
+            try await rig.expectInstalled(store, model)
+        } else {
+            await #expect(throws: ModelSetupError.downloadFailed("the server returned an error (404)")) { try await install.value }
+        }
+        #expect(rig.server.probes.count == 2)
+        #expect(transfer.started.dropFirst(4).map { $0.url.path.hasPrefix("/Test/") } == (passes ? [true] : []))
+    }
+
     @Test func leavingDoesNotGiveUpTheFirstCheck() async throws {
         let rig = try await Rig()
         let model = try await rig.publishWithMirror()
