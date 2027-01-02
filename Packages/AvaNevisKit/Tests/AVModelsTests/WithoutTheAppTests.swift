@@ -778,19 +778,18 @@ import Testing
     }
 }
 
-/// Both are in line for the store before the request that leaving gives up can answer.
+/// Leaving runs up to its first wait, and the other follows while nothing else has the store: so
+/// the request that leaving gives up cannot answer in between.
 private extension PinnedModelStore {
     func leaveAndReturn() async {
-        let leaving = Task { await setAppLeft(true, order: 1) }
-        let returning = Task { await setAppLeft(false, order: 2) }
+        let leaving = Task.immediate { await setAppLeft(true, order: 1) }
+        await setAppLeft(false, order: 2)
         await leaving.value
-        await returning.value
     }
 
     func leaveAndCancel() async {
-        let leaving = Task { await setAppLeft(true, order: 1) }
-        let cancelling = Task { await cancel(Rig.id) }
+        let leaving = Task.immediate { await setAppLeft(true, order: 1) }
+        await cancel(Rig.id)
         await leaving.value
-        await cancelling.value
     }
 }
