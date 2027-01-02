@@ -5,6 +5,98 @@ import Observation
 import Testing
 @testable import AvaNevis
 
+/// Apple's packs, telling which states were asked for and which are no longer listened to.
+private actor ListenedSpeech: SpeechLanguageSetup {
+    nonisolated let isDeviceSupported = true
+    private(set) var asked: [String] = []
+    private(set) var dropped: [String] = []
+    private var open: [String: [AsyncStream<ModelSetupState>.Continuation]] = [:]
+
+    func descriptor(for language: String) -> ModelDescriptor? { nil }
+
+    func stateStream(for language: String) -> AsyncStream<ModelSetupState> {
+        asked.append(language)
+        let (stream, continuation) = AsyncStream.makeStream(of: ModelSetupState.self)
+        continuation.onTermination = { [weak self] reason in
+            if case .cancelled = reason { Task { await self?.drop(language) } }
+        }
+        continuation.yield(.notInstalled)
+        open[language, default: []].append(continuation)
+        return stream
+    }
+
+    /// The states of `language` end.
+    func finish(_ language: String) { open[language]?.forEach { $0.finish() } }
+    func timesAsked(_ language: String) -> Int { asked.count { $0 == language } }
+    private func drop(_ language: String) { dropped.append(language) }
+
+    func install(language: String) async throws(ModelSetupError) {}
+    func cancel(language: String) {}
+    func release(language: String) {}
+}
+
+@Suite @MainActor struct TextSetupFollowingTests {
+    private let speech = ListenedSpeech()
+    private let script = SettingsScript()
+
+    private func texts() -> TextSetup {
+        TextSetup(services: script.services, preferences: script.preferences, speech: speech)
+    }
+
+    private func request(_ language: String) -> TranscriptionRequest {
+        TranscriptionRequest(engine: .appleSpeech, language: language)
+    }
+
+    private func isKnown(_ language: String, _ texts: TextSetup) async -> Bool {
+        await eventually { texts.assets.states[.appleSpeech(language)] == .notInstalled }
+    }
+
+    @Test func aNewLanguageLeavesTheOnesFollowedAsTheyAre() async {
+        let texts = texts()
+        let following = Task { await texts.follow() }
+        defer { following.cancel() }
+        texts.need([request("de-DE")])
+        #expect(await isKnown("de-DE", texts))
+        texts.need([request("fr-FR")])
+        #expect(await isKnown("fr-FR", texts))
+        #expect(await speech.asked == ["de-DE", "fr-FR"])
+        #expect(await speech.dropped.isEmpty)
+        // All of them end with the one who follows.
+        following.cancel()
+        #expect(await eventually { await speech.dropped.sorted() == ["de-DE", "fr-FR"] })
+    }
+
+    @Test func aLanguageThatIsDroppedIsNoLongerListenedTo() async {
+        script.preferences.systemLanguages = ["ja-JP", "ko-KR"]
+        for language in ["ja", "ko"] { script.preferences.languages.add(language) }
+        let texts = texts()
+        let following = Task { await texts.follow() }
+        defer { following.cancel() }
+        #expect(await isKnown("ja", texts))
+        #expect(await isKnown("ko", texts))
+        script.preferences.languages.remove("ja")
+        #expect(await eventually { await speech.dropped == ["ja"] })
+        #expect(await speech.asked.sorted() == ["ja", "ko"])
+    }
+
+    @Test func aLanguageWhoseStatesEndedIsAskedAgain() async {
+        script.preferences.systemLanguages = ["ja-JP"]
+        let texts = texts()
+        let following = Task { await texts.follow() }
+        defer { following.cancel() }
+        texts.need([request("de-DE")])
+        #expect(await isKnown("de-DE", texts))
+        await speech.finish("de-DE")
+        // Each change of the list looks again; the end may not have been noticed at the first.
+        var isThere = false
+        #expect(await eventually {
+            isThere.toggle()
+            if isThere { script.preferences.languages.add("ja") } else { script.preferences.languages.remove("ja") }
+            return await speech.timesAsked("de-DE") == 2
+        })
+    }
+}
+
 /// A wait that is over is not kept.
 @Suite(.timeLimit(.minutes(1))) @MainActor struct LanguageSwitchEndTests {
     private func states() -> (AsyncStream<ModelSetupState>, AsyncStream<ModelSetupState>.Continuation) {

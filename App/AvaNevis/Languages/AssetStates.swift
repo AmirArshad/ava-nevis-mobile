@@ -54,7 +54,9 @@ final class AssetStates {
         _ assets: [SpeechAsset], services: AppServices, speech: (any SpeechLanguageSetup)?,
         details: (any ModelSetupDetailsProviding)? = nil
     ) async {
-        for model in await services.models.models() { sizes[model.id] = model.downloadSize }
+        for model in await services.models.models() where sizes[model.id] != model.downloadSize {
+            sizes[model.id] = model.downloadSize
+        }
         await withTaskGroup(of: Void.self) { group in
             if assets.contains(.parakeet) {
                 group.addTask { [self] in

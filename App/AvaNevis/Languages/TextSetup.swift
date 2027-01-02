@@ -91,15 +91,33 @@ final class TextSetup {
         }
     }
 
+    /// One task for each asset, so that a new one leaves the others as they are.
     private func followAssets() async {
-        var following: Task<Void, Never>?
-        defer { following?.cancel() }
+        var following: [SpeechAsset: Following] = [:]
+        defer { following.values.forEach { $0.task?.cancel() } }
         var last: Set<SpeechAsset>?
         for await now in Observations({ self.wanted.union(self.preferences.languages.downloads(self.preferences.table).map(\.asset)) }) {
             guard now != last else { continue }
             last = now
-            following?.cancel()
-            following = Task { await self.assets.follow(Array(now), services: self.services, speech: self.speech) }
+            for asset in following.keys where !now.contains(asset) { following.removeValue(forKey: asset)?.task?.cancel() }
+            // One whose states ended is asked again: the system may have its language by now.
+            for asset in now where following[asset]?.isOver ?? true { following[asset] = follow(asset) }
         }
     }
+
+    private func follow(_ asset: SpeechAsset) -> Following {
+        let following = Following()
+        following.task = Task {
+            await assets.follow([asset], services: services, speech: speech)
+            following.isOver = true
+        }
+        return following
+    }
+}
+
+/// The task that follows one asset.
+@MainActor
+private final class Following {
+    var task: Task<Void, Never>?
+    var isOver = false
 }
