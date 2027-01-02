@@ -66,6 +66,8 @@ private let everyStatus: [RecorderStatus] = phases.flatMap { phase in
             #expect(shown.line.text == "Interrupted")
             #expect(shown.line.tone == .warning)
             #expect(shown.line.detail?.contains("gap is marked") == true)
+            // The recorder does not go on trying, and the system does not always say when it may.
+            #expect(shown.line.detail?.contains("Resumes") == false)
         }
     }
 

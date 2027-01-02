@@ -393,14 +393,17 @@ public actor CaptureRecorder: Recorder {
 
     /// The app is on screen again. The system does not promise to say when an
     /// interruption is over, and it may refuse the microphone to an app in the
-    /// background, so an interrupted recording tries again now, once. Looking at the
-    /// app during a call must not start a series of tries: those wait for the system's
-    /// word or the user's Resume. The app calls this each time it becomes active.
+    /// background, so an interrupted recording tries again now, and for a short while
+    /// after: the call may be ending just then. Looking at the app during a call must not
+    /// start tries without an end: those wait for the system's word or the user's Resume.
+    /// The app calls this each time it becomes active.
     public func applicationDidBecomeActive() {
         drain()
         guard let s = current, s.phase == .interrupted else { return }
         checkOutage(s)
-        if s.phase == .interrupted { requestOpen(s) }
+        guard s.phase == .interrupted else { return }
+        s.outage?.triesUntil = clock.seconds() + configuration.returnTriesLimit
+        requestOpen(s)
     }
 
     public func addMarker() {
@@ -1479,7 +1482,7 @@ public actor CaptureRecorder: Recorder {
         let now = clock.seconds()
         if now - outage.since >= limit(outage.kind) {
             endEarly(s, outage.kind == .interruption ? .interruptionNotResumed : .inputLost)
-        } else if outage.mayReopen, now >= outage.nextAttempt {
+        } else if outage.mayTry(at: now), now >= outage.nextAttempt {
             requestOpen(s)
         }
     }
@@ -1654,7 +1657,9 @@ public actor CaptureRecorder: Recorder {
         if owesRepetition(s) { due = min(due, s.publishedAt + 1) }
         if s.phase == .interrupted, let outage = s.outage {
             due = min(due, outage.since + limit(outage.kind))
-            if outage.mayReopen { due = min(due, outage.nextAttempt) }
+            // One that is overdue is made now, and by now the tries can be over.
+            let next = max(outage.nextAttempt, clock.seconds())
+            if outage.mayTry(at: next) { due = min(due, next) }
         }
         let delay = max(oneTick, due - clock.seconds())
         s.isTickingSlowly = delay > oneTick
@@ -1812,6 +1817,10 @@ private struct Outage {
     /// False until the system says that the interruption is over.
     var mayReopen: Bool
     var nextAttempt: TimeInterval
+    /// Until then it is tried without that word: the user has come back to the app.
+    var triesUntil = -TimeInterval.infinity
+
+    func mayTry(at time: TimeInterval) -> Bool { mayReopen || time < triesUntil }
 }
 
 /// One recording from Start to its end. Only the recorder touches it.

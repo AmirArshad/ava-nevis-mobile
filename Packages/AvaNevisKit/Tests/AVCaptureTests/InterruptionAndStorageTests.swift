@@ -367,10 +367,9 @@ import Testing
         #expect(await recorder.status().phase == .recording)
     }
 
-    /// The user looks at the app during a long call: one try, and no series of them. Looking
-    /// again when the call is over brings the recording back, also when the system never
-    /// says that it is over.
-    @Test func openingTheAppTriesTheMicrophoneOnce() async throws {
+    /// The one try at the return comes just before the call ends, and the system never says
+    /// that it is over.
+    @Test func aTryThatFailsAtTheReturnIsRepeated() async throws {
         let bench = Bench()
         let recorder = bench.recorder()
         _ = try await recorder.start(RecordingOptions())
@@ -381,18 +380,39 @@ import Testing
         await recorder.applicationDidBecomeActive()
         await recorder.settle()
         #expect(await recorder.status().phase == .interrupted)
-        // The microphone would open now, so another try would show.
-        for _ in 0..<12 { await bench.pass(recorder, seconds: 5) }
-        #expect(bench.source.openCount == 1)
+        await bench.pass(recorder, seconds: 4)
         #expect(await recorder.status().phase == .interrupted)
-
-        await recorder.applicationDidBecomeActive()
-        await recorder.settle()
+        await bench.pass(recorder, seconds: 1.1)
         #expect(await recorder.status().phase == .recording)
         await bench.record(recorder, seconds: 1)
         _ = try await recorder.stop()
         #expect(isPattern(bench.library.saved.first?.samples, seconds: 2))
         #expect(bench.library.saved.first?.capture.gaps.map(\.reason) == [.interruption])
+    }
+
+    /// The user looks at the app during a long call: six tries in half a minute, and no more.
+    /// Looking again when the call is over brings the recording back.
+    @Test(arguments: [5, 6]) func theTriesAfterAReturnEnd(failures: Int) async throws {
+        let bench = Bench()
+        let recorder = bench.recorder()
+        _ = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        bench.source.send(.interruptionBegan)
+        await recorder.settle()
+        // After these the microphone would open, so another try would show.
+        bench.source.failNextOpens(Array(repeating: .unavailable("a call"), count: failures))
+        await recorder.applicationDidBecomeActive()
+        await recorder.settle()
+        // Each a little late, as in real life.
+        for _ in 0..<60 { await bench.pass(recorder, seconds: 5.1) }
+        #expect(await recorder.status().phase == (failures < 6 ? .recording : .interrupted))
+        #expect(bench.source.openCount == (failures < 6 ? 2 : 1))
+        if failures == 6 {
+            await recorder.applicationDidBecomeActive()
+            await recorder.settle()
+            #expect(await recorder.status().phase == .recording)
+        }
+        try await recorder.discard()
     }
 
     /// What the system has allowed stays allowed when the app comes to the screen.

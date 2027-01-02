@@ -107,7 +107,8 @@ struct RecordDisplay: Equatable {
         case .interrupted:
             return Line(
                 text: String(localized: "Interrupted"),
-                detail: String(localized: "Paused by the system. Resumes when the microphone is free. The gap is marked."),
+                // Not that it resumes by itself: the system does not always say that it may.
+                detail: String(localized: "Paused by the system. The gap is marked."),
                 tone: .warning
             )
         case .noAudio:

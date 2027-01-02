@@ -100,6 +100,30 @@ import Testing
         try await recorder.discard()
     }
 
+    /// The user comes back to the app while the ticker sleeps long. The tries that follow wake
+    /// it, and when they are used up it sleeps long again.
+    @Test(arguments: [true, false]) func theTriesAfterAReturnWakeTheTickerUntilTheyEnd(callEnds: Bool) async throws {
+        let bench = Bench()
+        let recorder = recorder(bench)
+        _ = try await recorder.start(RecordingOptions())
+        await bench.record(recorder, seconds: 1)
+        bench.source.send(.interruptionBegan)
+        try await nap(bench)
+        bench.source.failNextOpens(Array(repeating: .unavailable("a call"), count: callEnds ? 1 : 1000))
+        await recorder.applicationDidBecomeActive()
+        if callEnds {
+            try await until("recording again") {
+                bench.clock.advance(0.25)
+                return await recorder.status().phase == .recording
+            }
+        } else {
+            try await nap(bench)
+            #expect(await recorder.status().phase == .interrupted)
+        }
+        #expect(bench.source.openCount == (callEnds ? 2 : 1))
+        try await recorder.discard()
+    }
+
     @Test(arguments: [true, false]) func aResumeThatHangsAfterALongSleepIsGivenUp(interrupted: Bool) async throws {
         let bench = Bench()
         let source = GatedSource(bench.source)

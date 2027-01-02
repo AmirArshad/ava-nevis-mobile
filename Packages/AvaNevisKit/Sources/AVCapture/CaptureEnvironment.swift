@@ -62,6 +62,10 @@ public struct CaptureConfiguration: Hashable, Sendable {
     public var interruptionLimit: TimeInterval = 30 * 60
     /// Time between attempts to reopen the microphone once the system allows it.
     public var reopenInterval: TimeInterval = 5
+    /// After each return to the app an interrupted recording tries the microphone for this
+    /// long, also without the system's word that the interruption is over. Short: a call can
+    /// go on for much longer, and nobody may be looking any more.
+    public var returnTriesLimit: TimeInterval = 30
     /// The microphone itself failed and could not be reopened. Short, because the
     /// system soon suspends an app that no longer records, and then nothing can
     /// be saved or said until the user comes back.
