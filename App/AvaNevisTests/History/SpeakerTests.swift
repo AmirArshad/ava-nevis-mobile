@@ -53,7 +53,9 @@ private actor SpeakersDouble: SpeakerLibrary, SpeakerService {
     func availability() -> SpeakerAvailability { availabilityReads += 1; return state }
     func start(_ id: RecordingID, _ request: SpeakerRequest) { requests.append(request) }
     func setAutomatic(_ isOn: Bool) async {}
-    func setModel(_ model: ModelID?) async {}
+    /// Every choice it was told.
+    private(set) var chosen: [ModelID?] = []
+    func setModel(_ model: ModelID?) { chosen.append(model) }
     func cancel(_ id: RecordingID) { calls.append("cancel") }
     func jobState(for id: RecordingID) -> SpeakerJobState? { job }
     func jobStates() -> [RecordingID: SpeakerJobState] { job.map { [RecordingID("job"): $0] } ?? [:] }
@@ -916,6 +918,30 @@ private func speakers(_ names: [String?], lines: [String?], count: Int? = nil, m
         let (last, after) = try #require(place.top)
         #expect(last == now)
         #expect(abs(after.minY - moved.minY) < 2, "\(moved) \(after)")
+    }
+
+    /// The real page, with everything that it starts when it appears.
+    @Test func thePageAsksAboutTheModelsOnceAndAgainForAnotherChoice() async throws {
+        let double = SpeakersDouble()
+        let store = FirstStateStore()
+        let bench = RecordBench()
+        let services = AppServices(
+            recorder: RecorderDouble(), library: LibraryDouble([sample("a", status: .completed)]), transcription: TranscriptionDouble(),
+            models: store, audioDecoder: NoAudioDecoder(), directories: .temporary(), speakers: double, speakerService: double
+        )
+        let hosted = try Hosted(
+            NavigationStack { RecordingDetail(id: RecordingID("a")) }.environment(services).environment(bench.preferences),
+            takesFocus: false
+        )
+        // Every first state has been dealt with, of the summary models too.
+        #expect(await eventually { await store.dealtWith == SpeakerModels.all.count + ModelCatalogue.summaryModels.count })
+        #expect(await double.availabilityReads == 1)
+        #expect(await double.chosen == [nil])
+
+        bench.preferences.speakerModel = ModelCatalogue.speakersNemotron
+        #expect(await eventually { await double.availabilityReads == 2 })
+        #expect(await double.chosen == [nil, ModelCatalogue.speakersNemotron])
+        withExtendedLifetime(hosted) {}
     }
 
     /// Names, the question about them and the sheet are below the lock's window, and

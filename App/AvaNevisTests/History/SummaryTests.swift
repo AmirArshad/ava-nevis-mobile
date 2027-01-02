@@ -1,6 +1,7 @@
 import AVCore
 import AVModels
 import Foundation
+import SwiftUI
 import Testing
 @testable import AvaNevis
 
@@ -589,6 +590,40 @@ private actor SummariesDouble: SummaryLibrary, SummaryService {
         #expect(await eventually { await store.dealtWith == downloadable })
         // Each downloaded model, and who the setting names.
         #expect(await double.availabilityReads == downloadable + 1)
+    }
+
+    /// The real page, with everything that it starts when it appears.
+    @Test(.oneAtATimeOnScreen) func theRealPageAsksAboutEachWriterOnceAndAgainForAnotherChoice() async throws {
+        let store = FirstStateStore()
+        let services = AppServices(
+            recorder: RecorderDouble(), library: library, transcription: TranscriptionDouble(), models: store,
+            audioDecoder: NoAudioDecoder(), directories: .temporary(), summaries: double, summaryService: double
+        )
+        let hosted = try Hosted(
+            NavigationStack { RecordingDetail(id: id) }.environment(services).environment(preferences), takesFocus: false
+        )
+        #expect(await eventually { await store.dealtWith == SpeakerModels.all.count + ModelCatalogue.summaryModels.count })
+        let once = (SummaryModelFit.thisDevice == .fits ? ModelCatalogue.summaryModels.count : 0) + 1
+        #expect(await double.availabilityReads == once)
+
+        preferences.summaryWriter = .downloaded(gemma)
+        #expect(await eventually { await double.availabilityReads == 2 * once })
+        withExtendedLifetime(hosted) {}
+    }
+
+    /// The choice changes while the page still reads: the answer that stays is about the new one.
+    @Test func aChoiceMadeWhileThePageOpensIsAnswered() async throws {
+        await double.set(withoutTheLanguage: [.downloaded(gemma)])
+        var held = await library.holdNextRecording().makeAsyncIterator()
+        let running = Task { await model.run(preferences) }
+        defer { running.cancel() }
+        let answer = try #require(await held.next())
+        preferences.summaryWriter = .downloaded(gemma)
+        await model.follow(preferences)
+        #expect(model.availability == .unsupportedLanguage("fa"))
+        answer.resume()
+        #expect(await eventually { model.hasLoadedSummaries })
+        #expect(model.availability == .unsupportedLanguage("fa"))
     }
 
     @Test func aModelThatArrivesWhileThePageOpensIsSeen() async throws {

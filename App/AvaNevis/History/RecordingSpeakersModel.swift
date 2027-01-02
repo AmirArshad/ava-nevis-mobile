@@ -101,14 +101,15 @@ final class RecordingSpeakersModel {
         )
     }
 
-    /// Loads and follows until the task is cancelled.
-    func run() async {
+    /// Loads and follows until the task is cancelled. It alone looks for the first time, with the
+    /// choice in `preferences`; `follow` is for a choice that changes later.
+    func run(_ preferences: AppPreferences? = nil) async {
         // Subscribed before the first read, so that nothing falls in between.
         let updates = await service.jobUpdates()
         var setups: [(ModelID, AsyncStream<ModelSetupState>)] = []
         for model in SpeakerModels.all { setups.append((model, await models.stateStream(of: model))) }
         job = await service.jobState(for: id)
-        await refreshAvailability()
+        if let preferences { await follow(preferences) } else { await refreshAvailability() }
         await withTaskGroup(of: Void.self) { group in
             group.addTask {
                 for await update in updates where update.recordingID == self.id { await self.apply(update.state) }
@@ -121,7 +122,7 @@ final class RecordingSpeakersModel {
         }
     }
 
-    /// Whenever the page appears or another model is chosen or wanted.
+    /// When another model is chosen or wanted. The page's first look is in `run`.
     func follow(_ preferences: AppPreferences?) async {
         guard let preferences else { return }
         await ModelChoices.adopt(preferences, models: models)
@@ -349,8 +350,9 @@ private struct SpeakerQuestions: ViewModifier {
                         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { model.isSettingUp = false } } }
                 }
             }
-            .task(id: SpeakerChoiceKey(chosen: preferences?.speakerModel, wanted: preferences?.wantedSpeakerModel)) {
-                await model.follow(preferences)
+            // Not when the page appears: `run` asks then.
+            .onChange(of: SpeakerChoiceKey(chosen: preferences?.speakerModel, wanted: preferences?.wantedSpeakerModel)) {
+                Task { await model.follow(preferences) }
             }
             .sensoryFeedback(.warning, trigger: deletions)
     }

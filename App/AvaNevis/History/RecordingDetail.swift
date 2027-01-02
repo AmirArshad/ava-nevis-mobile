@@ -261,12 +261,12 @@ private struct RecordingDetailContent: View {
             summary.language = model.transcript?.language
             summary.isLocked = { [settings] in settings?.appLock.isLocked ?? false }
             summary.copier.isLocked = { [settings] in settings?.appLock.isClosed ?? false }
-            await summary.run()
+            await summary.run(preferences)
         }
         .task { actions.copier.isLocked = { [settings] in settings?.appLock.isClosed ?? false } }
         .task {
             speakers.isLocked = { [settings] in settings?.appLock.isLocked ?? false }
-            await speakers.run()
+            await speakers.run(preferences)
         }
         // Another search hit in this recording is a place in its transcript.
         .onChange(of: position) {

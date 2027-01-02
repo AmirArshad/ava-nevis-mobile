@@ -217,8 +217,10 @@ final class RecordingSummaryModel {
 
     var failure: SummaryFailure? { if case .failed(let failure) = job { failure } else { nil } }
 
-    /// Loads and follows until the task is cancelled.
-    func run() async {
+    /// Loads and follows until the task is cancelled. It alone looks for the first time, with the
+    /// choice in `preferences`; `follow` is for a choice that changes later.
+    func run(_ preferences: AppPreferences? = nil) async {
+        if let preferences { self.preferences = preferences }
         // Subscribed before the first read, so that nothing falls in between. The first
         // value only says to read everything.
         let changes = await library.changes().dropFirst()
@@ -232,6 +234,7 @@ final class RecordingSummaryModel {
         for model in ModelCatalogue.summaryModels {
             setups.append((await models.stateStream(of: model), await models.state(of: model)))
         }
+        if let preferences { await ModelChoices.adopt(preferences, models: models) }
         await refreshModels()
         await load()
         hasLoadedSummaries = true
@@ -304,7 +307,7 @@ final class RecordingSummaryModel {
         if found == .ready, failure == .unavailable(.needsSetup) { job = nil }
     }
 
-    /// Whenever the page appears or the choice changes.
+    /// When the choice changes, or can have changed. The page's first look is in `run`.
     func follow(_ preferences: AppPreferences?) async {
         self.preferences = preferences
         if let preferences { await ModelChoices.adopt(preferences, models: models) }
@@ -454,7 +457,8 @@ private struct SummaryQuestions: ViewModifier {
             .sheet(item: Binding { model.shared.map(SharedFile.init) } set: { if $0 == nil { model.shared = nil } }) { file in
                 SystemShareSheet(url: file.url) { model.shared = nil }.presentationDetents([.medium, .large])
             }
-            .task(id: preferences?.summaryWriter) { await model.follow(preferences) }
+            // Not when the page appears: `run` asks then.
+            .onChange(of: preferences?.summaryWriter) { Task { await model.follow(preferences) } }
             .sheet(isPresented: $model.isSettingUp, onDismiss: { Task { await model.follow(preferences) } }) {
                 NavigationStack {
                     SummaryModelScreen(fit: model.fit)
