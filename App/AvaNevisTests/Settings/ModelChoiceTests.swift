@@ -338,18 +338,39 @@ private let nemotron = ModelCatalogue.speakersNemotron
     }
 
     /// The size leads with the purpose, and only what is still to come is counted.
-    @Test func aSpeakerRowSaysTheLimitAndWhatIsStillToDownload() async throws {
+    @Test func aSpeakerRowSaysWhyAndWhatIsStillToDownload() async throws {
         let catalogue = try ModelCatalogue.bundled()
         let own = try #require(catalogue[nemotron]).totalSizeBytes
         let other = try #require(catalogue[community]).totalSizeBytes
         let setup = await model(nemotron)
-        #expect(setup.speakerLead == "Up to 8 speakers · " + ModelSetupPresentation.bytes(own + other))
+        #expect(setup.speakerLead == "Recommended · " + ModelSetupPresentation.bytes(own + other))
         await store.set(.ready, of: community)
         await setup.load()
-        #expect(setup.speakerLead == "Up to 8 speakers · " + ModelSetupPresentation.bytes(own))
-        #expect(SpeakerModels.second(nemotron) == "Nemotron 3 · More accurate in our tests")
-        #expect(SpeakerModels.second(community) == "Community-1 · Smaller download")
+        #expect(setup.speakerLead == "Recommended · " + ModelSetupPresentation.bytes(own))
+        #expect(SpeakerModels.second(nemotron) == "Nemotron 3 · For up to 8 people")
+        #expect(SpeakerModels.second(community) == "Community-1 · Also for groups of more than 8 people")
         #expect(SpeakerModels.offered == [nemotron, community])
+        // The rows say what the code can do.
+        #expect(SpeakerEngineName.mostSpeakers(SpeakerEngineName.nemotron) == 8 && SpeakerEngineName.mostSpeakers(SpeakerEngineName.model) == nil)
+        for id in SpeakerModels.all { #expect(ModelChoices.about(id)?.contains(SpeakerModels.name(nemotron)) == false) }
+    }
+
+    @Test(arguments: [
+        // Chosen, wished for, Community-1, Nemotron 3 with what it needs, the one offered.
+        (nil, nil, .notInstalled, .notInstalled, nemotron),
+        (nil, nil, .ready, .notInstalled, community),
+        (nil, nil, .updateRequired, .notInstalled, community),
+        (nil, nil, .ready, .ready, nemotron),
+        (nil, nil, .ready, .failed(code: "X", message: "No."), nemotron),
+        (community, nil, .ready, .ready, community),
+        (community, nil, .notInstalled, .notInstalled, community),
+        (community, nemotron, .ready, .notInstalled, community),
+        (nil, community, .notInstalled, .notInstalled, community),
+    ] as [(ModelID?, ModelID?, ModelSetupState, ModelSetupState, ModelID)])
+    func whoHasAModelKeepsItAndTheOthersAreOfferedOne(
+        chosen: ModelID?, wanted: ModelID?, one: ModelSetupState, two: ModelSetupState, offered: ModelID
+    ) {
+        #expect(SpeakerModels.suggested(chosen: chosen, wanted: wanted, states: [community: one, nemotron: two]) == offered)
     }
 
     @Test func everyRowLeadsWithPurposeAndSizeFromTheCatalogue() async throws {
@@ -357,7 +378,7 @@ private let nemotron = ModelCatalogue.speakersNemotron
         func size(_ id: ModelID) throws -> String { ModelSetupPresentation.bytes(try #require(catalogue[id]).totalSizeBytes) }
         #expect(SpeakerModels.name(nemotron) == "Nemotron 3")
         let setup = await model(community)
-        #expect(setup.speakerLead == "No speaker limit · " + (try size(community)))
+        #expect(setup.speakerLead == "Smaller download · " + (try size(community)))
         #expect(SummaryModels.lead(.apple) == "No download needed")
         #expect(SummaryModels.lead(.downloaded(bonsai)) == "Smaller download · " + (try size(bonsai)))
         #expect(SummaryModels.only(bonsai) == "Summary model · " + (try size(bonsai)), "nothing to compare it with")
@@ -393,15 +414,15 @@ private let nemotron = ModelCatalogue.speakersNemotron
         // Chosen, wished for, Community-1, Nemotron 3, the row.
         (nil, nil, .notInstalled, .notInstalled, SpeakerRow.notSetUp),
         (nil, nil, nil, nil, .checking),
-        (nil, nil, .ready, .notInstalled, .chooseOne),
-        (nil, nil, .ready, .ready, .chooseOne),
+        (nil, nil, .ready, .notInstalled, .notSetUp),
+        (nil, nil, .ready, .ready, .notSetUp),
         (nil, nemotron, .ready, .downloading(receivedBytes: 1, totalBytes: 2, fraction: 0.5), .model(nemotron)),
         (nil, community, .waiting(.waitingForWiFi), .notInstalled, .model(community)),
         // A stopped download leaves Community-1.
-        (nil, nemotron, .ready, .notInstalled, .chooseOne),
+        (nil, nemotron, .ready, .notInstalled, .notSetUp),
         (nil, nemotron, .notInstalled, .notInstalled, .model(nemotron)),
         (community, nil, .ready, .notInstalled, .model(community)),
-        (nil, nil, .updateRequired, .notInstalled, .chooseOne),
+        (nil, nil, .updateRequired, .notInstalled, .notSetUp),
         (nemotron, nil, .ready, .notInstalled, .model(nemotron)),
         (community, nemotron, .ready, .downloading(receivedBytes: 1, totalBytes: 2, fraction: 0.5), .model(community)),
     ] as [(ModelID?, ModelID?, ModelSetupState?, ModelSetupState?, SpeakerRow)])

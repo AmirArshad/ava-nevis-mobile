@@ -74,21 +74,36 @@ enum SpeakerModels {
         id == ModelCatalogue.speakersNemotron ? "Nemotron 3" : "Community-1"
     }
 
-    /// In the order a chooser offers them.
-    static let offered = [ModelCatalogue.speakersNemotron, ModelCatalogue.speakers]
+    /// The one for somebody who has none: nobody should have to compare models they do not know.
+    static let recommended = ModelCatalogue.speakersNemotron
+    /// In the order the list of them has.
+    static let offered = [recommended, ModelCatalogue.speakers]
 
-    /// What leads the row: what one can count on, and the size of what is still to come.
-    static func lead(_ id: ModelID, bytes: Int64?) -> String {
-        let limit = id == ModelCatalogue.speakersNemotron
-            ? String(localized: "Up to 8 speakers") : String(localized: "No speaker limit")
-        return ModelChoices.line(limit, bytes)
+    /// The one to set up or to take. A choice stays, and what is here comes before a download.
+    /// - Parameter states: with what each model needs besides itself.
+    static func suggested(chosen: ModelID?, wanted: ModelID?, states: [ModelID: ModelSetupState]) -> ModelID {
+        if let asked = chosen ?? wanted { return asked }
+        switch states[recommended] {
+        // One that failed says why, and can be tried again.
+        case .ready, .preparing, .updateRequired, .failed: return recommended
+        default: break
+        }
+        switch states[ModelCatalogue.speakers] {
+        case .ready, .preparing, .updateRequired: return ModelCatalogue.speakers
+        default: return recommended
+        }
     }
 
-    /// Below it: the model's name, and why one would take it.
+    /// What leads the row: why one would take it, and the size of what is still to come.
+    static func lead(_ id: ModelID, bytes: Int64?) -> String {
+        ModelChoices.line(id == recommended ? String(localized: "Recommended") : String(localized: "Smaller download"), bytes)
+    }
+
+    /// Below it: the model's name, and for how many people it is.
     static func second(_ id: ModelID) -> String {
-        let reason = id == ModelCatalogue.speakersNemotron
-            ? String(localized: "More accurate in our tests") : String(localized: "Smaller download")
-        return name(id) + " · " + reason
+        let people = id == recommended
+            ? String(localized: "For up to 8 people") : String(localized: "Also for groups of more than 8 people")
+        return name(id) + " · " + people
     }
 
     /// What must be downloaded before this one works, and in which order.
@@ -101,9 +116,9 @@ enum SpeakerModels {
 enum SpeakerRow: Hashable {
     /// The chosen one or the one on its way, with what it still needs.
     case model(ModelID)
-    /// Installed, and none is chosen.
-    case chooseOne
-    case notSetUp, checking
+    /// None is chosen, also when one is installed.
+    case notSetUp
+    case checking
 
     init(chosen: ModelID?, wanted: ModelID?, community: ModelSetupState?, nemotron: ModelSetupState?) {
         let wantedState = wanted == ModelCatalogue.speakersNemotron ? nemotron : community
@@ -113,7 +128,7 @@ enum SpeakerRow: Hashable {
             self = .model(wanted)
         } else if [community, nemotron].contains(where: { $0?.isUsable == true || $0 == .updateRequired }) {
             // Also after a download that stopped and left Community-1, and when it needs an update.
-            self = .chooseOne
+            self = .notSetUp
         } else if let wanted {
             self = .model(wanted)
         } else {
@@ -224,7 +239,7 @@ enum ModelChoices {
     static func about(_ id: ModelID) -> String? {
         switch id {
         case ModelCatalogue.speakers:
-            String(localized: "No set limit on speakers. In our tests with real meetings of 5 to 7 people, Nemotron 3 counted them correctly more often.")
+            String(localized: "No set limit on speakers. In our tests with real meetings of 5 to 7 people, the recommended model counted them correctly more often.")
         case ModelCatalogue.speakersNemotron:
             String(localized: "With more than 8 speakers, some people will share a label.")
         case ModelCatalogue.summaryBonsai:

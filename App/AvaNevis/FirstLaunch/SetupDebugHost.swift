@@ -13,8 +13,10 @@ struct SetupDebugHost: View {
         case speech, speechmetered, speechpartly, speecharriving, speechwaiting, speechfailed, speechstorage, speechready
         /// None chosen, nobody takes it, Apple's pack, the same with another model on offer, and installed.
         case speechnone, speechunsupported, speechapple, speechalternative, speechappleready
-        /// Nothing chosen, one selected, one arriving, and one here but not in use.
-        case speakers, speakersselected, speakersarriving, speakersready, speakersunchosen
+        /// Nothing chosen, arriving, in use, here but not in use, stopped, and no room for it.
+        case speakers, speakersarriving, speakersready, speakersunchosen, speakersfailed, speakersstorage
+        /// Community-1 from an earlier version, in use.
+        case speakerscommunity
         /// The row of the downloads: one, several, several with a failure.
         case transfer, transfers, transferfailed
         /// In use, chosen away, off, getting ready, no Persian, not on this device, and too little memory.
@@ -102,15 +104,17 @@ struct SetupDebugHost: View {
         case .speechappleready: (language, speech) = ("ja-JP", .ready)
         case .speakersarriving: models = [community: .ready, nemotron: part]
         case .speakersready, .speakersunchosen: models = [community: .ready, nemotron: .ready]
+        case .speakerscommunity: models = [community: .ready]
+        case .speakersfailed: models = [community: .ready, nemotron: failure]
         case .transfers: models = [parakeet: part, community: part]
         case .transferfailed: models = [parakeet: failure, community: part]
-        case .speech, .speechmetered, .speechpartly, .speechstorage, .speechalternative, .speakers, .speakersselected,
+        case .speech, .speechmetered, .speechpartly, .speechstorage, .speechalternative, .speakers, .speakersstorage,
              .alonespeech, .alonespeakers, .alonesummaries, .summaries, .summariesother, .summariesoff, .summariespreparing,
              .summariesineligible, .summariesnone: break
         }
         return SettingsScript(
             models: ScriptedModelStore(staged: state == .speechpartly ? 187_400_000 : 0, separate: models),
-            speech: ScriptedSpeech(speech), storage: ScriptedStorage(free: state == .speechstorage ? 640_000_000 : 48_000_000_000)
+            speech: ScriptedSpeech(speech), storage: ScriptedStorage(free: state == .speechstorage ? 640_000_000 : state == .speakersstorage ? 90_000_000 : 48_000_000_000)
         ) { preferences in
             preferences.systemLanguages = ScriptedSpeech.languages
             if let language { preferences.languages.add(language) }
@@ -118,8 +122,9 @@ struct SetupDebugHost: View {
                 preferences.languages.choose(.appleSpeech, for: language, table: preferences.table)
             }
             switch state {
-            case .speakersselected, .speakersarriving: preferences.wantedSpeakerModel = nemotron
+            case .speakersarriving: preferences.wantedSpeakerModel = nemotron
             case .speakersready: preferences.speakerModel = nemotron
+            case .speakerscommunity: preferences.speakerModel = community
             case .transfers, .transferfailed: preferences.wantedSpeakerModel = community
             case .summariesother: preferences.summaryWriter = .downloaded(ModelCatalogue.summaryGemma)
             case .summariesarriving: preferences.wantedSummaryModel = ModelCatalogue.summaryBonsai

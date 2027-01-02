@@ -67,19 +67,36 @@ import Testing
     private let nemotron = ModelCatalogue.speakersNemotron
     private let community = ModelCatalogue.speakers
 
-    @Test func theSizeIsWhatIsStillToCome() {
-        #expect(SetupSpeakers.title(nemotron, bytes: 123_700_000, isHere: false) == "Up to 8 speakers · \(ModelSetupPresentation.bytes(123_700_000))")
-        #expect(SetupSpeakers.title(community, bytes: nil, isHere: false) == "No speaker limit")
-        #expect(SetupSpeakers.title(community, bytes: 21_600_000, isHere: true) == "No speaker limit")
+    private let part = ModelSetupState.downloading(receivedBytes: 1, totalBytes: 2, fraction: 0.5)
+    private let failure = ModelSetupState.failed(code: "", message: "")
+
+    private func shown(kept: ModelID? = nil, chosen: ModelID? = nil, wanted: ModelID? = nil, _ one: ModelSetupState, _ two: ModelSetupState) -> ModelID {
+        SetupSpeakers.shown(kept: kept, chosen: chosen, wanted: wanted, states: [community: one, nemotron: two])
     }
 
-    @Test func theMainButtonFollowsTheSelection() {
-        #expect(SetupSpeakers.next(selected: nil, state: nil, chosen: nil) == .nothing)
-        #expect(SetupSpeakers.next(selected: nemotron, state: .notInstalled, chosen: nil) == .nothing, "its card has the button")
-        #expect(SetupSpeakers.next(selected: nemotron, state: .waiting(.waitingForWiFi), chosen: nil) == .goOn)
-        #expect(SetupSpeakers.next(selected: nemotron, state: .ready, chosen: community) == .use)
-        #expect(SetupSpeakers.next(selected: nemotron, state: .ready, chosen: nemotron) == .goOn)
-        #expect(SetupSpeakers.next(selected: nemotron, state: .failed(code: "", message: ""), chosen: nil) == .nothing)
+    @Test func thePageIsAboutOneModel() {
+        #expect(shown(.notInstalled, .notInstalled) == nemotron)
+        #expect(shown(chosen: community, .ready, .notInstalled) == community, "who uses it sees nothing else")
+        #expect(shown(.ready, .notInstalled) == community, "what is here comes before a download")
+        // What is on its way is shown, also beside a choice.
+        #expect(shown(wanted: community, part, part) == community)
+        #expect(shown(chosen: community, wanted: nemotron, .ready, part) == nemotron)
+    }
+
+    /// Community-1 came first and is here, and the page still says what became of the download.
+    @Test func aDownloadThatStoppedStaysOnThePageItWasStartedFrom() {
+        #expect(shown(kept: nemotron, .ready, .notInstalled) == nemotron)
+        #expect(shown(kept: community, failure, .notInstalled) == community)
+        #expect(shown(.ready, failure) == nemotron, "also when the page is opened again")
+    }
+
+    @Test func theMainButtonFollowsTheState() {
+        #expect(SetupSpeakers.next(nemotron, state: nil, chosen: nil) == .nothing)
+        #expect(SetupSpeakers.next(nemotron, state: .notInstalled, chosen: nil) == .nothing, "its card has the button")
+        #expect(SetupSpeakers.next(nemotron, state: .waiting(.waitingForWiFi), chosen: nil) == .goOn)
+        #expect(SetupSpeakers.next(nemotron, state: .ready, chosen: community) == .use)
+        #expect(SetupSpeakers.next(nemotron, state: .ready, chosen: nemotron) == .goOn)
+        #expect(SetupSpeakers.next(nemotron, state: failure, chosen: nil) == .nothing)
     }
 }
 
@@ -177,7 +194,7 @@ import Testing
     @Test func speakersWithoutAChoiceAreNotSetUp() {
         #expect(SetupValue.speakers(nil, nil, isChosen: false) == "Not set up")
         #expect(SetupValue.speakers(ModelCatalogue.speakers, .ready, isChosen: true) == "On device")
-        #expect(SetupValue.speakers(ModelCatalogue.speakers, .ready, isChosen: false) == "Choose a model")
+        #expect(SetupValue.speakers(ModelCatalogue.speakers, .ready, isChosen: false) == "Not set up")
     }
 
     @Test func summariesSayTheSystemsModelOrTheDownload() {

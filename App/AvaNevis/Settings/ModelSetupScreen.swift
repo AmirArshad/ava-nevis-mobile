@@ -105,11 +105,16 @@ struct DownloadSetup: View {
 
     private var heading: String { model.heading(languages: languages) }
 
+    /// Above the state on a step, which said before the consent what it is for and its limits.
+    private var stepName: String {
+        if model.findsSpeakers { return String(localized: "Speaker labels") }
+        return model.writesSummaries ? String(localized: "Summaries") : name
+    }
+
     private func stateCard(_ presentation: ModelSetupPresentation) -> some View {
-        // On a step, what it is for and its limits stood there before the consent. Now it needs its name.
         let purpose = showsPurpose ? [model.purpose(languages: languages), ModelChoices.about(model.model)].compactMap(\.self) : []
         return InfoCard(
-            title: presentation.title ?? (showsHeading ? heading : showsPurpose ? "" : name),
+            title: presentation.title ?? (showsHeading ? heading : showsPurpose ? "" : stepName),
             purpose: (presentation.title == nil ? purpose.joined(separator: "\n") : presentation.notes.first) ?? ""
         ) {
             if let row = presentation.row { ProgressRow(state: row, justFinished: model.justFinished) }

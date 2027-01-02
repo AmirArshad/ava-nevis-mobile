@@ -2,24 +2,28 @@ import AVCore
 import AVModels
 import SwiftUI
 
-/// The page about finding speakers. Pure.
+/// The page about finding speakers: one model, and the others behind a button. Pure.
 enum SetupSpeakers {
-    /// The size is what is still to come, and is not said once it is here.
-    @MainActor static func title(_ model: ModelID, bytes: Int64?, isHere: Bool) -> String {
-        SpeakerModels.lead(model, bytes: isHere ? nil : bytes)
+    /// The model the page is about.
+    /// - Parameters:
+    ///   - kept: agreed to on this page. A failure stays where it happened.
+    ///   - states: with what each model needs besides itself.
+    static func shown(kept: ModelID?, chosen: ModelID?, wanted: ModelID?, states: [ModelID: ModelSetupState]) -> ModelID {
+        if let wanted, states[wanted]?.isArriving == true { return wanted }
+        return kept ?? SpeakerModels.suggested(chosen: chosen, wanted: wanted, states: states)
     }
 
     enum Next: Equatable {
-        /// None is selected, or its card has the button.
+        /// Its card has the button.
         case nothing
         /// It is in use or on its way.
         case goOn
         case use
     }
 
-    static func next(selected: ModelID?, state: ModelSetupState?, chosen: ModelID?) -> Next {
-        guard let selected, let state else { return .nothing }
-        if state.isUsable { return selected == chosen ? .goOn : .use }
+    static func next(_ model: ModelID, state: ModelSetupState?, chosen: ModelID?) -> Next {
+        guard let state else { return .nothing }
+        if state.isUsable { return model == chosen ? .goOn : .use }
         return state.isArriving ? .goOn : .nothing
     }
 }
@@ -38,44 +42,52 @@ struct SpeakersStep: View {
 
 private struct SpeakersPage: View {
     @State var rows: [ModelSetupModel]
-    @State private var picked: ModelID?
+    @State private var kept: ModelID?
+    @State private var showsOthers = false
     @Environment(SetupFlow.self) private var flow: SetupFlow?
     @Environment(AppPreferences.self) private var preferences
     @Environment(AppServices.self) private var services
     @Environment(\.dismiss) private var dismiss
 
     private var advance: SetupAdvance { SetupAdvance(flow: flow, dismiss: dismiss) }
-    /// Nothing is selected for somebody who never chose one.
-    private var selected: ModelID? { picked ?? preferences.wantedSpeakerModel ?? preferences.speakerModel }
+
+    /// `nil` until both were looked at: which one is offered depends on what is here.
+    private var shown: ModelSetupModel? {
+        let states = Dictionary(uniqueKeysWithValues: rows.compactMap { row in row.state.map { (row.model, $0) } })
+        guard states.count == rows.count else { return nil }
+        let model = SetupSpeakers.shown(kept: kept, chosen: preferences.speakerModel, wanted: preferences.wantedSpeakerModel, states: states)
+        return rows.first { $0.model == model }
+    }
 
     var body: some View {
-        let state = rows.first { $0.model == selected }?.state
-        SetupFrame(.speakers, title: String(localized: "Find speakers"), isOptional: true, action: action(state)) {
+        let shown = shown
+        SetupFrame(.speakers, title: String(localized: "Find speakers"), isOptional: true, action: shown.flatMap(action)) {
             // Closer than sections, because the row is often not there.
             VStack(alignment: .leading, spacing: AvaTheme.gap) {
                 Text("Label each speaker in new transcripts on this \(SettingsDependencies.deviceName).").foregroundStyle(AvaTheme.secondary)
                 if flow != nil { TransferRow(SetupTransfers.items(preferences, on: .speakers)) }
             }
-            SetupCard {
-                ForEach(rows, id: \.model) { row in
-                    if row.model != rows.first?.model { Hairline() }
-                    let isHere = row.state?.isUsable == true
-                    SetupChoice(
-                        title: SetupSpeakers.title(row.model, bytes: row.facts?.downloadBytes, isHere: isHere),
-                        detail: SpeakerModels.second(row.model), isSelected: row.model == selected
-                    ) { picked = row.model } mark: {
-                        if isHere {
-                            if row.isChosen { MarkLine.inUse } else {
-                                MarkLine.onDevice(spoken: String(localized: "Installed on this \(SettingsDependencies.deviceName), not in use"))
-                            }
-                        }
+            if let shown {
+                if shown.state?.isUsable == true { here(shown) } else {
+                    SetupConsent(model: shown) {
+                        kept = shown.model
+                        flow?.next(from: .speakers)
                     }
                 }
-            }
-            if let row = rows.first(where: { $0.model == selected }), let state, !state.isUsable {
-                SetupConsent(model: row) { flow?.next(from: .speakers) }
+                Button("Other options") { showsOthers = true }.contentButton(.quiet)
+            } else {
+                ProgressView("Checking what is installed").frame(maxWidth: .infinity)
             }
         }
+        .sheet(isPresented: $showsOthers) {
+            NavigationStack {
+                SpeakerSetupScreen()
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showsOthers = false } } }
+            }
+        }
+        // What is chosen there is what the page is about.
+        .onChange(of: preferences.speakerModel) { kept = nil }
+        .onChange(of: preferences.wantedSpeakerModel) { if let wanted = preferences.wantedSpeakerModel { kept = wanted } }
         .task { await ModelChoices.adopt(preferences, models: services.models) }
         .task {
             await withTaskGroup(of: Void.self) { group in
@@ -85,13 +97,26 @@ private struct SpeakersPage: View {
         }
     }
 
-    private func action(_ state: ModelSetupState?) -> SetupAction? {
-        switch SetupSpeakers.next(selected: selected, state: state, chosen: preferences.speakerModel) {
+    private func here(_ model: ModelSetupModel) -> some View {
+        SetupCard {
+            ModelRow(name: String(localized: "Speaker labels")) {
+                Group {
+                    if model.isChosen { MarkLine.inUse } else {
+                        MarkLine.onDevice(spoken: String(localized: "Installed on this \(SettingsDependencies.deviceName), not in use"))
+                    }
+                }
+                .font(AvaTheme.metadata)
+            }
+        }
+    }
+
+    private func action(_ model: ModelSetupModel) -> SetupAction? {
+        switch SetupSpeakers.next(model.model, state: model.state, chosen: preferences.speakerModel) {
         case .nothing: nil
         case .goOn: advance.action(from: .speakers)
         case .use:
             SetupAction(title: String(localized: "Use to find speakers")) {
-                ModelChoices.chooseSpeakers(selected, preferences)
+                ModelChoices.chooseSpeakers(model.model, preferences)
                 advance(from: .speakers)
             }
         }

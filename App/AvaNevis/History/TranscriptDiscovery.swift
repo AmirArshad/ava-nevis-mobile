@@ -22,8 +22,8 @@ enum TranscriptDiscovery {
     }
 }
 
-/// Remaining download size for one speaker model option shown in the discovery card.
-struct SpeakerDownloadOption: Equatable, Identifiable {
+/// What is still to download before speakers can be found, as the discovery card says it.
+struct SpeakerDownload: Equatable {
     enum Size: Equatable {
         case noDownloadNeeded
         case bytes(Int64)
@@ -31,13 +31,12 @@ struct SpeakerDownloadOption: Equatable, Identifiable {
     }
 
     let id: ModelID
-    let name: String
     let size: Size
 
-    var sizeText: String {
+    var text: String {
         switch size {
         case .noDownloadNeeded: String(localized: "No download needed")
-        case .bytes(let count): ModelSetupPresentation.bytes(count)
+        case .bytes(let count): String(localized: "One-time download · \(ModelSetupPresentation.bytes(count))")
         case .unavailable: String(localized: "Size unavailable")
         }
     }

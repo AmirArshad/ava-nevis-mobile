@@ -225,11 +225,6 @@ private struct SettingsForm: View {
         let title = String(localized: "Find speakers")
         if let model = chosenSpeakerModel {
             chosenRow(title, model, name: SpeakerModels.name(model.model), isChosen: preferences.speakerModel == model.model)
-        } else if speakerChoice == .chooseOne {
-            markRow(title, MarkLine(
-                symbol: "internaldrive", text: String(localized: "Choose a model"),
-                symbolColor: AvaTheme.companion, textColor: AvaTheme.ink
-            ))
         } else if speakerChoice == .checking {
             statusRow(title, String(localized: "Checking"), symbol: "hourglass")
         } else {

@@ -34,8 +34,8 @@ enum SetupValue {
     ///   - state: of the wanted or chosen model.
     ///   - isChosen: one is in use. Files alone do not find speakers.
     static func speakers(_ model: ModelID?, _ state: ModelSetupState?, isChosen: Bool) -> String {
-        guard model != nil else { return notSetUp }
-        return state?.isUsable == true && !isChosen ? String(localized: "Choose a model") : files(state)
+        guard model != nil, isChosen || state?.isUsable != true else { return notSetUp }
+        return files(state)
     }
 
     static func summaries(_ writer: SummaryWriter, wanted: ModelID?, apple: SummaryAvailability?, state: ModelSetupState?) -> String {

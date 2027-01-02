@@ -24,7 +24,7 @@ struct SpeakersSection: View {
                     Button("Find speakers", systemImage: "person.2") { model.find() }.contentButton(.quiet)
                 } else if model.showsOffer(preferences: preferences), let preferences {
                     SpeakerOffer(
-                        options: model.downloadOptions,
+                        download: model.download,
                         open: { model.isSettingUp = true },
                         dismiss: { preferences.speakerOfferDismissed = true }
                     )
@@ -111,7 +111,7 @@ struct SpeakersSection: View {
 
 /// On the surface of a notice. All of it opens the setup; only the cross does not.
 private struct SpeakerOffer: View {
-    let options: [SpeakerDownloadOption]
+    let download: SpeakerDownload?
     let open: () -> Void
     let dismiss: () -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -137,11 +137,8 @@ private struct SpeakerOffer: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(AvaTheme.elevated, in: .rect(cornerRadius: AvaTheme.buttonRadius))
                     .besideRowSymbol()
-                if !options.isEmpty {
-                    VStack(alignment: .leading, spacing: AvaTheme.small) {
-                        ForEach(options) { option in optionRow(option) }
-                    }
-                    .besideRowSymbol()
+                if let download {
+                    Text(verbatim: download.text).foregroundStyle(AvaTheme.secondary).besideRowSymbol()
                 }
                 VStack(alignment: .leading, spacing: AvaTheme.gap) {
                     Hairline()
@@ -198,25 +195,6 @@ private struct SpeakerOffer: View {
         }
         .font(.subheadline.weight(.semibold))
         .foregroundStyle(color)
-    }
-
-    private func optionRow(_ option: SpeakerDownloadOption) -> some View {
-        let size = option.sizeText
-        return ViewThatFits(in: .horizontal) {
-            HStack(alignment: .firstTextBaseline, spacing: AvaTheme.small) {
-                Text(verbatim: option.name).foregroundStyle(AvaTheme.ink)
-                Text(verbatim: "·").foregroundStyle(AvaTheme.secondary).accessibilityHidden(true)
-                Text(verbatim: size).foregroundStyle(AvaTheme.secondary)
-            }
-            .fixedSize(horizontal: true, vertical: false)
-            VStack(alignment: .leading, spacing: 0) {
-                Text(verbatim: option.name).foregroundStyle(AvaTheme.ink)
-                Text(verbatim: size).foregroundStyle(AvaTheme.secondary)
-            }
-        }
-        .font(.footnote)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(option.name), \(size)")
     }
 }
 

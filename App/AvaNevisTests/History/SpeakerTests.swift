@@ -220,21 +220,20 @@ private func speakers(_ names: [String?], lines: [String?], count: Int? = nil, m
         defer { running.cancel() }
         await model.follow(preferences)
         #expect(await eventually {
-            model.downloadOptions == [SpeakerDownloadOption(id: nemotron, name: "Nemotron 3", size: .bytes(communitySize + nemotronSize))]
+            model.download == SpeakerDownload(id: nemotron, size: .bytes(communitySize + nemotronSize))
         })
         await store.set(.ready, of: community)
         await store.set(.failed(code: "X", message: "No."), of: nemotron)
         #expect(await eventually {
-            model.downloadOptions == [SpeakerDownloadOption(id: nemotron, name: "Nemotron 3", size: .bytes(nemotronSize))]
+            model.download == SpeakerDownload(id: nemotron, size: .bytes(nemotronSize))
         })
         await store.set(.ready, of: nemotron)
         #expect(await eventually {
-            model.downloadOptions == [SpeakerDownloadOption(id: nemotron, name: "Nemotron 3", size: .noDownloadNeeded)]
+            model.download == SpeakerDownload(id: nemotron, size: .noDownloadNeeded)
         })
     }
 
-    /// Two sizes are on offer in equal order when nothing is chosen or wanted.
-    @Test func withNothingChosenTheOfferShowsBothSizes() async throws {
+    @Test func withNothingChosenTheOfferIsTheRecommendedModel() async throws {
         let community = ModelCatalogue.speakers
         let nemotron = ModelCatalogue.speakersNemotron
         let communitySize = try #require(try ModelCatalogue.bundled()[community]).totalSizeBytes
@@ -252,16 +251,13 @@ private func speakers(_ names: [String?], lines: [String?], count: Int? = nil, m
         defer { running.cancel() }
         await model.follow(preferences)
         #expect(await eventually {
-            model.downloadOptions == [SpeakerDownloadOption(id: community, name: "Community-1", size: .bytes(communitySize))]
+            model.download == SpeakerDownload(id: community, size: .bytes(communitySize))
         })
         preferences.speakerModel = nil
         preferences.wantedSpeakerModel = nil
         await model.follow(preferences)
         #expect(await eventually {
-            model.downloadOptions == [
-                SpeakerDownloadOption(id: nemotron, name: "Nemotron 3", size: .bytes(communitySize + nemotronSize)),
-                SpeakerDownloadOption(id: community, name: "Community-1", size: .bytes(communitySize)),
-            ]
+            model.download == SpeakerDownload(id: nemotron, size: .bytes(communitySize + nemotronSize))
         })
         #expect(preferences.speakerModel == nil && preferences.wantedSpeakerModel == nil)
         #expect(model.availability == .needsSetup)
@@ -269,7 +265,7 @@ private func speakers(_ names: [String?], lines: [String?], count: Int? = nil, m
         #expect(model.isSettingUp)
     }
 
-    @Test func downloadOptionMatrixAndWantedSelection() async throws {
+    @Test func whatIsHereComesBeforeADownloadAndAWishBeforeBoth() async throws {
         let community = ModelCatalogue.speakers
         let nemotron = ModelCatalogue.speakersNemotron
         let c = try #require(try ModelCatalogue.bundled()[community]).totalSizeBytes
@@ -285,41 +281,31 @@ private func speakers(_ names: [String?], lines: [String?], count: Int? = nil, m
         let running = Task { await model.run() }
         defer { running.cancel() }
 
-        // Community-1 installed only: Nemotron 3 needs N, Community-1 needs no download.
+        // Who has Community-1 is offered it, and no download.
         await model.follow(preferences)
         #expect(await eventually {
-            model.downloadOptions == [
-                SpeakerDownloadOption(id: nemotron, name: "Nemotron 3", size: .bytes(n)),
-                SpeakerDownloadOption(id: community, name: "Community-1", size: .noDownloadNeeded),
-            ]
+            model.download == SpeakerDownload(id: community, size: .noDownloadNeeded)
         })
 
-        // Nemotron 3 installed only: both still need Community-1 (C).
+        // Nemotron 3 alone still needs Community-1.
         await store.set(.notInstalled, of: community)
         await store.set(.ready, of: nemotron)
         #expect(await eventually {
-            model.downloadOptions == [
-                SpeakerDownloadOption(id: nemotron, name: "Nemotron 3", size: .bytes(c)),
-                SpeakerDownloadOption(id: community, name: "Community-1", size: .bytes(c)),
-            ]
+            model.download == SpeakerDownload(id: nemotron, size: .bytes(c))
         })
 
-        // Both installed: both say no download needed.
         await store.set(.ready, of: community)
         #expect(await eventually {
-            model.downloadOptions == [
-                SpeakerDownloadOption(id: nemotron, name: "Nemotron 3", size: .noDownloadNeeded),
-                SpeakerDownloadOption(id: community, name: "Community-1", size: .noDownloadNeeded),
-            ]
+            model.download == SpeakerDownload(id: nemotron, size: .noDownloadNeeded)
         })
 
-        // Wanted model while setup is outstanding: show only that option, without setting speakerModel.
+        // Wanted model while setup is outstanding: show it, without setting speakerModel.
         await store.set(.notInstalled, of: community)
         await store.set(.notInstalled, of: nemotron)
         preferences.wantedSpeakerModel = nemotron
         await model.follow(preferences)
         #expect(await eventually {
-            model.downloadOptions == [SpeakerDownloadOption(id: nemotron, name: "Nemotron 3", size: .bytes(c + n))]
+            model.download == SpeakerDownload(id: nemotron, size: .bytes(c + n))
         })
         #expect(preferences.speakerModel == nil)
     }
@@ -353,11 +339,8 @@ private func speakers(_ names: [String?], lines: [String?], count: Int? = nil, m
         let model = RecordingSpeakersModel(page: page, services: services) { _ in }
         let preferences = SettingsScript().preferences
         await model.follow(preferences)
-        #expect(model.downloadOptions == [
-            SpeakerDownloadOption(id: nemotron, name: "Nemotron 3", size: .unavailable),
-            SpeakerDownloadOption(id: community, name: "Community-1", size: .unavailable),
-        ])
-        #expect(model.downloadOptions[0].sizeText == "Size unavailable")
+        #expect(model.download == SpeakerDownload(id: nemotron, size: .unavailable))
+        #expect(model.download?.text == "Size unavailable")
     }
 
     @Test(arguments: [
@@ -485,7 +468,7 @@ private func speakers(_ names: [String?], lines: [String?], count: Int? = nil, m
         #expect(await eventually {
             model.hasActiveSpeakerDownload
                 && model.availability == .needsSetup
-                && model.downloadOptions == [SpeakerDownloadOption(id: community, name: "Community-1", size: .bytes(bundled.totalSizeBytes))]
+                && model.download == SpeakerDownload(id: community, size: .bytes(bundled.totalSizeBytes))
         })
 
         // Ensure run() has subscribed to every speaker state stream before finishing the download.
@@ -498,13 +481,13 @@ private func speakers(_ names: [String?], lines: [String?], count: Int? = nil, m
         await store.set(.ready, of: community)
         await entered.value
         #expect(model.hasActiveSpeakerDownload, "must stay suppressed until refreshed sizes and availability publish")
-        #expect(model.downloadOptions == [SpeakerDownloadOption(id: community, name: "Community-1", size: .bytes(bundled.totalSizeBytes))])
+        #expect(model.download == SpeakerDownload(id: community, size: .bytes(bundled.totalSizeBytes)))
 
         await store.releaseHeldCatalogRead()
         #expect(await eventually {
             !model.hasActiveSpeakerDownload
                 && model.availability == .ready
-                && model.downloadOptions == [SpeakerDownloadOption(id: community, name: "Community-1", size: .noDownloadNeeded)]
+                && model.download == SpeakerDownload(id: community, size: .noDownloadNeeded)
         })
     }
 
@@ -526,22 +509,19 @@ private func speakers(_ names: [String?], lines: [String?], count: Int? = nil, m
 
         await model.follow(preferences)
         #expect(await eventually {
-            model.downloadOptions == [
-                SpeakerDownloadOption(id: nemotron, name: "Nemotron 3", size: .bytes(communitySize + nemotronSize)),
-                SpeakerDownloadOption(id: community, name: "Community-1", size: .bytes(communitySize)),
-            ]
+            model.download == SpeakerDownload(id: nemotron, size: .bytes(communitySize + nemotronSize))
         })
 
         preferences.wantedSpeakerModel = community
         await model.follow(preferences)
         #expect(await eventually {
-            model.downloadOptions == [SpeakerDownloadOption(id: community, name: "Community-1", size: .bytes(communitySize))]
+            model.download == SpeakerDownload(id: community, size: .bytes(communitySize))
         })
 
         preferences.speakerModel = nemotron
         await model.follow(preferences)
         #expect(await eventually {
-            model.downloadOptions == [SpeakerDownloadOption(id: nemotron, name: "Nemotron 3", size: .bytes(communitySize + nemotronSize))]
+            model.download == SpeakerDownload(id: nemotron, size: .bytes(communitySize + nemotronSize))
         })
     }
 

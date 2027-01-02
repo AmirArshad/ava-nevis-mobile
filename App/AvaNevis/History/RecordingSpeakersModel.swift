@@ -27,8 +27,8 @@ final class RecordingSpeakersModel {
     /// `nil` until it is known.
     private(set) var availability: SpeakerAvailability?
     private(set) var job: SpeakerJobState?
-    /// Remaining download size for each option offered in the speaker discovery card.
-    private(set) var downloadOptions: [SpeakerDownloadOption] = []
+    /// What the offer above the transcript would download. `nil` until it is known.
+    private(set) var download: SpeakerDownload?
     /// Whether any speaker model transfer is waiting, downloading, or verifying.
     private(set) var hasActiveSpeakerDownload = false
     @ObservationIgnored private var chosen: ModelID?
@@ -162,12 +162,12 @@ final class RecordingSpeakersModel {
         }
         let version = refreshVersion
         await sizing.ask({ [self] in
-            let options = await self.computeDownloadOptions()
+            let download = await self.findDownload()
             let current = await self.service.availability()
-            return (options, current)
-        }) { [self] options, current in
+            return (download, current)
+        }) { [self] download, current in
             // Publish together synchronously so clearing hasActiveSpeakerDownload never flashes stale sizes.
-            if self.downloadOptions != options { self.downloadOptions = options }
+            if self.download != download { self.download = download }
             if self.availability != current { self.availability = current }
             let stillArriving = self.modelStates.values.contains(where: \.isArriving)
             if stillArriving {
@@ -178,45 +178,25 @@ final class RecordingSpeakersModel {
         }
     }
 
-    private func computeDownloadOptions() async -> [SpeakerDownloadOption] {
-        let targets: [ModelID]
-        if let chosen {
-            targets = [chosen]
-        } else if let wanted {
-            targets = [wanted]
-        } else {
-            targets = SpeakerModels.offered
-        }
+    /// What the setup opens with, and what it would still download.
+    private func findDownload() async -> SpeakerDownload {
         let listed = await models.models()
-        var options: [SpeakerDownloadOption] = []
-        for target in targets {
-            var seen: Set<ModelID> = []
-            var needed: [ModelID] = []
-            for id in SpeakerModels.needed(for: target) where seen.insert(id).inserted {
-                needed.append(id)
-            }
-            var sum: Int64 = 0
-            var needsDownload = false
-            var hasMissingSize = false
-            for id in needed {
-                if await models.state(of: id).isUsable { continue }
-                needsDownload = true
-                guard let size = listed.first(where: { $0.id == id })?.downloadSize else {
-                    hasMissingSize = true
-                    break
-                }
-                sum += size
-            }
-            let size: SpeakerDownloadOption.Size = if !needsDownload {
-                .noDownloadNeeded
-            } else if hasMissingSize {
-                .unavailable
-            } else {
-                .bytes(sum)
-            }
-            options.append(SpeakerDownloadOption(id: target, name: SpeakerModels.name(target), size: size))
+        var states: [ModelID: ModelSetupState] = [:]
+        for id in SpeakerModels.all { states[id] = await models.state(of: id) }
+        let isMissing = states.mapValues { !$0.isUsable }
+        // One that needs another is not here without it.
+        for id in SpeakerModels.all where SpeakerModels.needed(for: id).contains(where: { $0 != id && isMissing[$0] == true }) {
+            states[id] = .notInstalled
         }
-        return options
+        let target = SpeakerModels.suggested(chosen: chosen, wanted: wanted, states: states)
+        let missing = SpeakerModels.needed(for: target).filter { isMissing[$0] == true }
+        guard !missing.isEmpty else { return SpeakerDownload(id: target, size: .noDownloadNeeded) }
+        var sum: Int64 = 0
+        for id in missing {
+            guard let size = listed.first(where: { $0.id == id })?.downloadSize else { return SpeakerDownload(id: target, size: .unavailable) }
+            sum += size
+        }
+        return SpeakerDownload(id: target, size: .bytes(sum))
     }
 
     private func apply(_ state: SpeakerJobState?) async {
@@ -346,7 +326,7 @@ private struct SpeakerQuestions: ViewModifier {
             }
             .sheet(isPresented: $model.isSettingUp) {
                 NavigationStack {
-                    SpeakerSetupScreen()
+                    SpeakersStep()
                         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { model.isSettingUp = false } } }
                 }
             }
