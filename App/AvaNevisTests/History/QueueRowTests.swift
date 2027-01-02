@@ -74,7 +74,8 @@ private let halfway = ModelSetupState.downloading(receivedBytes: 84_000_000, tot
             queueModelDouble(WorkSnapshot(jobs: [ScriptedWorkQueue.Scene.job(1, .summary, .waiting(wait))])).row?.text
         }
         #expect(held(.recording) == "Waiting for the recording to finish")
-        #expect(held(.needsModel(nil)) == "Set up model")
+        #expect(held(.needsModel(nil)) == "Setup needed")
+        #expect(QueueWording.button(.setUpModel) == "Set up", "the button below says it in other words")
         #expect(held(.turn) == "Waiting")
         let mixed = WorkSnapshot(jobs: [
             ScriptedWorkQueue.Scene.job(1, .summary, .waiting(.needsModel(nil))),

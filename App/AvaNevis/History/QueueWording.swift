@@ -41,7 +41,7 @@ enum QueueWording {
         case .needs(.speakers): String(localized: "Waiting for speaker labels")
         case .needs(.summary), .turn: isNext ? String(localized: "Waiting · Next") : String(localized: "Waiting")
         case .checkingModel: String(localized: "Checking model files")
-        case .needsModel: String(localized: "Set up model")
+        case .needsModel: String(localized: "Setup needed")
         case .lowPower: lowPowerPaused
         case .leftApp: String(localized: "Paused because you left AvaNevis")
         case .endedBySystem: String(localized: "Paused by the system")
@@ -135,7 +135,7 @@ enum QueueWording {
         case .doNext: String(localized: "Do next")
         case .cancel: String(localized: "Cancel")
         case .retry: String(localized: "Try again")
-        case .setUpModel: String(localized: "Set up model")
+        case .setUpModel: String(localized: "Set up")
         case .dismiss: String(localized: "Dismiss")
         }
     }

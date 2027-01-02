@@ -57,7 +57,7 @@ struct ConsentSpace: Hashable {
     var free: Int64?
 }
 
-/// Compact text for the onboarding storage line. Pure.
+/// The free space in words, on every card before a download. Pure.
 enum ConsentStorageText {
     static func summary(needed: Int64?, free: Int64?) -> (primary: String, secondary: String?) {
         switch (needed, free) {
@@ -125,17 +125,7 @@ struct ConsentCard<Facts: View>: View {
                 } else if model.kind != .systemAsset {
                     StatusLine(text: String(localized: "Download unavailable until the size is known."), tone: .warning)
                 }
-                if let space {
-                    if isOnboarding {
-                        ConsentStorageSummary(space: space)
-                    } else {
-                        if let needed = space.needed { FactRow("Free space needed", ModelSetupPresentation.bytes(needed)) }
-                        FactRow(
-                            "Free space available",
-                            space.free.map(ModelSetupPresentation.bytes) ?? String(localized: "Not reported by the system")
-                        )
-                    }
-                }
+                if let space { ConsentStorageSummary(space: space) }
                 if !isOnboarding {
                     Text("Stays on this \(SettingsDependencies.deviceName) and is used only here.")
                         .foregroundStyle(AvaTheme.secondary)

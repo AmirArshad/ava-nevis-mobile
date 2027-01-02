@@ -1537,12 +1537,6 @@
     "Free some space and try again." : {
 
     },
-    "Free space available" : {
-
-    },
-    "Free space needed" : {
-
-    },
     "From" : {
 
     },
@@ -2251,9 +2245,6 @@
 
     },
     "Not removed. Readable again in Recently Deleted." : {
-
-    },
-    "Not reported by the system" : {
 
     },
     "Not saved. Their audio is still on this %@." : {
@@ -2992,9 +2983,6 @@
     "Set up AvaNevis" : {
 
     },
-    "Set up model" : {
-
-    },
     "Set up the model in Settings." : {
 
     },
@@ -3008,6 +2996,9 @@
 
     },
     "Settings" : {
+
+    },
+    "Setup needed" : {
 
     },
     "Share" : {
