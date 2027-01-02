@@ -271,6 +271,34 @@ import Testing
         #expect(model.rows.map(\.job) == [.running(fraction: 0.9)])
     }
 
+    /// An update is remembered for the reads that began before it, and no longer.
+    @Test func onlyUpdatesNewerThanTheLastReadAreRemembered() async {
+        let a = RecordingID("a"), b = RecordingID("b"), gone = RecordingID("gone")
+        let library = LibraryDouble([sample("a"), sample("b")])
+        let jobs = TranscriptionDouble()
+        let model = await loaded(library, jobs)
+        func update(_ id: RecordingID, _ fraction: Double) {
+            model.apply(TranscriptionJobUpdate(recordingID: id, engine: .parakeetV3, state: .running(fraction: fraction)))
+        }
+        update(a, 0.1)
+        update(gone, 0.1)
+        await model.apply(.deleted(gone))
+        #expect(Set(model.updated.keys) == [a])
+
+        update(gone, 0.2)
+        await jobs.holdStates()
+        let reload = Task { await model.reload(askingAgain: true) }
+        #expect(await eventually { await jobs.isHolding })
+        update(b, 0.9)
+        await jobs.releaseStates()
+        await reload.value
+        #expect(Set(model.updated.keys) == [b])
+        #expect(model.rows.map(\.job) == [nil, .running(fraction: 0.9)], "the queue knows no job of a")
+        await model.reload()
+        #expect(model.updated.isEmpty)
+        #expect(model.rows.map(\.job) == [nil, .running(fraction: 0.9)])
+    }
+
     @Test func progressChangesItsRowAndAnEqualStateNothing() async {
         let model = await loaded(LibraryDouble([sample("a"), sample("b"), sample("c", status: .completed)]))
         let before = model.rows

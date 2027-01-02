@@ -94,9 +94,10 @@ final class HistoryModel {
     @ObservationIgnored private var answered = 0
     /// Counts changes to the list. A read that began before one is read again.
     @ObservationIgnored private var changes = 0
-    /// Counts job updates, and says which was the last of each recording.
+    /// Counts job updates, and says which was the last of each recording. A read asks only about
+    /// those that came after it began, so the older ones go with each read that counts.
     @ObservationIgnored private var updates = 0
-    @ObservationIgnored private var updated: [RecordingID: Int] = [:]
+    @ObservationIgnored private(set) var updated: [RecordingID: Int] = [:]
     /// The last reload that was to ask about known jobs, and the last that did.
     @ObservationIgnored private var askedAgain = 0
     @ObservationIgnored private var answeredAgain = 0
@@ -214,6 +215,8 @@ final class HistoryModel {
                 }
                 let listed = Set(loaded.map(\.id))
                 jobs = jobs.filter { listed.contains($0.key) || updated[$0.key, default: 0] > updatesBefore }
+                // Another read that is on its way begins again, as `changes` went up.
+                updated = updated.filter { $0.value > updatesBefore }
                 shownJobs = shownJobs.filter { listed.contains($0.key) }
                 for recording in loaded { showJob(of: recording) }
                 if recordings != loaded { recordings = loaded }
@@ -292,6 +295,7 @@ final class HistoryModel {
         if contains(id) { recordings.removeAll { $0.id == id } }
         shownJobs[id] = nil
         jobs[id] = nil
+        updated[id] = nil
         revision += 1
     }
 
