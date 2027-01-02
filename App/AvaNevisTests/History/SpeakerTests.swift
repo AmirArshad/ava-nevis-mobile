@@ -536,6 +536,46 @@ private func speakers(_ names: [String?], lines: [String?], count: Int? = nil, m
         #expect(model.isWorking && model.failure == nil)
     }
 
+    /// The setup was opened from here. What comes of it is said, as after a tap on "Find speakers".
+    @Test func thisTranscriptFollowsTheSetup() async throws {
+        await double.set(state: .needsSetup)
+        let store = ScriptedModelStore(separate: [:])
+        let services = AppServices(
+            recorder: RecorderDouble(), library: library, transcription: TranscriptionDouble(), models: store,
+            audioDecoder: NoAudioDecoder(), directories: .temporary(), speakers: double, speakerService: double
+        )
+        let model = RecordingSpeakersModel(page: page, services: services) { [spoken] in spoken.texts.append($0) }
+        let running = Task { await model.run() }
+        defer { running.cancel() }
+        #expect(await eventually { model.availability == .needsSetup })
+        #expect(model.recordingToLabel == id)
+        model.isSettingUp = true
+        await double.send(.waiting(.needsSetup), for: id)
+        #expect(await eventually { model.isWorking })
+        #expect(!model.followsDownload && spoken.texts.isEmpty, "the setup above says it")
+        await store.set(.waiting(.waitingForWiFi), of: ModelCatalogue.speakersNemotron)
+        #expect(await eventually { model.followsDownload })
+        model.isSettingUp = false
+        await double.set(found: speakers([], lines: [nil, nil], count: 1))
+        await double.send(.completed, for: id)
+        #expect(await eventually { model.outcome == "One speaker found" })
+        #expect(model.recordingToLabel == nil)
+    }
+
+    @Test func aTranscriptThatCannotHaveSpeakersIsNotPromisedAny() async throws {
+        await double.set(state: .needsSetup)
+        try await following {
+            #expect(await eventually { model.recordingToLabel == id })
+            await double.set(isLabelable: false)
+            await page.load()
+            #expect(model.recordingToLabel == nil)
+            await double.set(isLabelable: true)
+            await double.set(found: speakers(["Sara"], lines: ["Speaker 1", nil]))
+            await page.load()
+            #expect(model.recordingToLabel == nil, "it has some")
+        }
+    }
+
     @Test func aNameIsForTheTranscriptItWasGivenIn() async throws {
         await double.set(found: speakers([nil, nil], lines: ["Speaker 1", "Speaker 2"], count: 2))
         await page.load()

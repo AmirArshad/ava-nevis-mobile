@@ -55,7 +55,7 @@ struct SpeakersSection: View {
         return VStack(alignment: .leading, spacing: AvaTheme.gap) {
             layout {
                 line(job).frame(maxWidth: .infinity, alignment: .leading)
-                if job == .waiting(.needsSetup) {
+                if job == .waiting(.needsSetup), !model.followsDownload {
                     Button("Set up") { model.isSettingUp = true }.contentButton(.secondary, maxWidth: typeSize.isAccessibilitySize ? .infinity : nil)
                 }
                 if job != .saving {
@@ -86,6 +86,7 @@ struct SpeakersSection: View {
 
     @ViewBuilder private func line(_ job: SpeakerJobState) -> some View {
         switch job {
+        case .waiting where model.followsDownload: StatusLine(text: String(localized: "Speaker labels come after the download"), symbol: "clock")
         case .waiting(let reason):
             StatusLine(text: SpeakerWording.waiting(reason), symbol: reason == .appNotActive || reason == .paused ? "pause.circle" : "clock")
         case .preparing: StatusLine(text: String(localized: "Preparing to find speakers"), symbol: "hourglass")

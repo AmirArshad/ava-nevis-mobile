@@ -11,6 +11,8 @@ actor SpeakerFixture: SpeakerService {
         case speakers
         case speakers5, speakers9, speakersfa, speakersdesktop, speakersone, speakersnone, speakersdetails
         case speakersoffer, speakersready, speakersnew
+        /// The setup opened from the transcript, and the transcript while the model downloads.
+        case speakerssetup, speakersfollow
         case speakerspreparing, speakersrunning, speakerstranscription, speakerssummary, speakersother, speakersrecording
         case speakerspaused, speakerssaving, speakersfailed, speakersbroken, speakersagain, speakersagainrunning, speakersremove
         case speakersname, speakersnamed, speakersnamelong
@@ -19,7 +21,7 @@ actor SpeakerFixture: SpeakerService {
         /// As many as the second model can tell apart.
         case speakerslimit
 
-        var isSetUp: Bool { ![.speakersoffer, .speakersnew].contains(self) }
+        var isSetUp: Bool { ![.speakersoffer, .speakersnew, .speakerssetup, .speakersfollow].contains(self) }
     }
 
     nonisolated let state: State
@@ -43,7 +45,7 @@ actor SpeakerFixture: SpeakerService {
         case .speakerspaused: .waiting(.appNotActive)
         case .speakerssaving: .saving
         case .speakersfailed: .failed(.transcriptChanged)
-        case .speakersbroken: .waiting(.needsSetup)
+        case .speakersbroken, .speakersfollow: .waiting(.needsSetup)
         default: nil
         }
     }
@@ -102,6 +104,7 @@ actor SpeakerFixture: SpeakerService {
     @MainActor func show(on model: RecordingSpeakersModel) async {
         guard let found = model.found else { return }
         switch state {
+        case .speakerssetup: model.isSettingUp = true
         case .speakersagain: model.question = .findAgain(nil, found.handwork)
         case .speakersremove: model.question = .remove(found.handwork)
         case .speakersname: model.askName("Speaker 2")

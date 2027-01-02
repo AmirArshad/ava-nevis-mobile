@@ -288,6 +288,8 @@ final class ModelSetupModel {
     private let dependency: ModelID?
     /// Whether the system's summary model can be chosen in place of this one.
     @ObservationIgnored var isAppleAvailable: @MainActor () async -> Bool = { true }
+    /// Labels the transcript the setup was opened from, once a speaker model is there.
+    @ObservationIgnored var speakerService: (any SpeakerService)?
     private(set) var removal = ModelRemoval()
     @ObservationIgnored private var isRow = false
     /// Whose first state has come since the page was opened: this model's, the other one's.
@@ -348,6 +350,7 @@ final class ModelSetupModel {
             }
         )
         isAppleAvailable = { await SummaryModels.isAppleAvailable(services.summaryService) }
+        speakerService = services.speakerService
     }
 
     var findsSpeakers: Bool { SpeakerModels.all.contains(model) }
@@ -628,7 +631,10 @@ final class ModelSetupModel {
 
     /// - Parameter willDownload: called when the checks have let a download through,
     ///   before it starts. Not called when nothing is downloaded.
-    func perform(_ action: ModelSetupPresentation.Action, willDownload: () -> Void = {}) async {
+    /// - Parameter recording: gets its speakers once the download is done.
+    func perform(
+        _ action: ModelSetupPresentation.Action, labelling recording: RecordingID? = nil, willDownload: () -> Void = {}
+    ) async {
         notice = nil
         // Before anything is waited for: a cancel from now on wins, and the button said
         // what it would do.
@@ -644,7 +650,9 @@ final class ModelSetupModel {
             guard gate == .allowed, !isCancelled(since: cancels) else { return }
             willDownload()
             if chooses { want(model) }
+            if findsSpeakers, let recording { await speakerService?.start(recording, SpeakerRequest(isAfterSetup: true)) }
             await install(cancels: cancels)
+            await dropWhatWaitedInVain()
         case .cancel:
             unwant()
             await cancelDownloads()
@@ -661,6 +669,7 @@ final class ModelSetupModel {
         case .deletePartial:
             unwant()
             await deletePartial()
+            await dropWhatWaitedInVain()
             await refresh()
         case .remove, .tryRemovingAgain:
             if await isInUse() {
@@ -724,6 +733,19 @@ final class ModelSetupModel {
         if preferences.wantedSummaryModel == model { preferences.wantedSummaryModel = nil }
         if let wanted = preferences.wantedSpeakerModel, SpeakerModels.needed(for: wanted).contains(model) {
             preferences.wantedSpeakerModel = nil
+        }
+    }
+
+    /// The download failed or was cancelled. Not when another one has begun since.
+    private func dropWhatWaitedInVain() async {
+        guard findsSpeakers else { return }
+        for id in [dependency, model].compactMap(\.self) {
+            let state = await setup.state(of: id)
+            if state.isArriving { return }
+            if !state.isUsable {
+                await speakerService?.dropAfterSetup()
+                return
+            }
         }
     }
 

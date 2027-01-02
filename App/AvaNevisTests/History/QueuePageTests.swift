@@ -76,6 +76,21 @@ private func job(
         #expect(model.actions(for: item(job(.summary, .waiting(.needsModel(nil))))) == [.setUpModel, .pause, .cancel])
     }
 
+    /// Its model is on its way, so there is nothing to set up.
+    @Test func speakersThatFollowADownloadOnlyWait() {
+        let model = queueModelDouble(Scene.afterDownload.snapshot)
+        let waiting = Scene.afterDownload.snapshot.jobs[0]
+        #expect(model.actions(for: item(waiting)) == [.setUpModel, .pause, .cancel])
+        let nemotron = ModelDescriptor(
+            id: SpeakerModels.recommended, name: "", purpose: "", kind: .pinnedDownload, downloadSize: nil, source: nil, revision: nil, license: nil, attribution: nil
+        )
+        model.apply(.waiting(.waitingForWiFi), of: nemotron)
+        #expect(model.actions(for: item(waiting)) == [.pause, .cancel])
+        #expect(model.status(of: waiting) == "Waiting for download" && model.row?.text == "Waiting for download")
+        model.apply(.failed(code: "X", message: "No."), of: nemotron)
+        #expect(model.actions(for: item(waiting)) == [.setUpModel, .pause, .cancel])
+    }
+
     @Test func aReasonThatTheCardGivesIsNotRepeatedInEachRow() {
         let hot = job(.transcription, .waiting(.tooHot)), other = job(.summary, .waiting(.needs(.speakers)), number: 2)
         let (model, _) = page([hot, other])

@@ -1,9 +1,10 @@
 import AVCore
 import AVModels
 import Foundation
+import SwiftUI
 
 // Which model writes summaries and which finds speakers: what is offered, what is chosen
-// and what may be removed. No views, so that it is tested without them.
+// and what may be removed. Nearly no views, so that it is tested without them.
 
 /// The models that write summaries, as people see them.
 enum SummaryModels {
@@ -291,6 +292,29 @@ enum ModelChoices {
         await service.setAutomatic(preferences.findsSpeakersAutomatically)
     }
 
+    /// For downloads that no page follows, such as one that goes on after the app was closed:
+    /// takes the model once it is there, and ends what waited for one that came to nothing.
+    /// Until the task is cancelled.
+    @MainActor
+    static func followSpeakerDownloads(_ service: any SpeakerService, _ preferences: AppPreferences, models: any ModelSetupService) async {
+        await withTaskGroup(of: Void.self) { group in
+            for id in SpeakerModels.all { group.addTask { await follow(id, service, preferences, models: models) } }
+        }
+    }
+
+    @MainActor
+    private static func follow(_ id: ModelID, _ service: any SpeakerService, _ preferences: AppPreferences, models: any ModelSetupService) async {
+        var wasArriving = false
+        for await state in await models.stateStream(of: id) {
+            if state.isUsable {
+                await adopt(preferences, models: models)
+            } else if wasArriving, !state.isArriving {
+                await service.dropAfterSetup()
+            }
+            wasArriving = state.isArriving
+        }
+    }
+
     @MainActor
     static func choose(_ writer: SummaryWriter, _ preferences: AppPreferences) {
         preferences.summaryWriter = writer
@@ -301,5 +325,30 @@ enum ModelChoices {
     static func chooseSpeakers(_ model: ModelID?, _ preferences: AppPreferences) {
         preferences.speakerModel = model
         preferences.wantedSpeakerModel = nil
+    }
+
+    /// Takes a speaker model that is here.
+    /// - Parameter recording: the transcript the setup was opened from, which gets its speakers now.
+    @MainActor
+    static func useSpeakers(_ model: ModelID, labelling recording: RecordingID?, _ preferences: AppPreferences, _ service: any SpeakerService) {
+        chooseSpeakers(model, preferences)
+        if let recording { Task { await service.start(recording, SpeakerRequest(isAfterSetup: true)) } }
+    }
+}
+
+extension EnvironmentValues {
+    /// The transcript the setup of the speakers was opened from, which has none yet. It gets them
+    /// when the setup is done. `nil`: opened from somewhere else.
+    @Entry var recordingToLabel: RecordingID?
+}
+
+/// Says before the download what happens after it.
+struct LabellingNote: View {
+    @Environment(\.recordingToLabel) private var recording
+
+    var body: some View {
+        if recording != nil {
+            Text("This recording gets speaker labels too, as soon as setup is done.").foregroundStyle(AvaTheme.secondary)
+        }
     }
 }

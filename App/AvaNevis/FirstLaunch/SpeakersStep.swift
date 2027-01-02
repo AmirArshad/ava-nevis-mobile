@@ -47,6 +47,7 @@ private struct SpeakersPage: View {
     @Environment(SetupFlow.self) private var flow: SetupFlow?
     @Environment(AppPreferences.self) private var preferences
     @Environment(AppServices.self) private var services
+    @Environment(\.recordingToLabel) private var recordingToLabel
     @Environment(\.dismiss) private var dismiss
 
     private var advance: SetupAdvance { SetupAdvance(flow: flow, dismiss: dismiss) }
@@ -65,6 +66,7 @@ private struct SpeakersPage: View {
             // Closer than sections, because the row is often not there.
             VStack(alignment: .leading, spacing: AvaTheme.gap) {
                 Text("Label each speaker in new transcripts on this \(SettingsDependencies.deviceName).").foregroundStyle(AvaTheme.secondary)
+                LabellingNote()
                 if flow != nil { TransferRow(SetupTransfers.items(preferences, on: .speakers)) }
             }
             if let shown {
@@ -116,7 +118,7 @@ private struct SpeakersPage: View {
         case .goOn: advance.action(from: .speakers)
         case .use:
             SetupAction(title: String(localized: "Use to find speakers")) {
-                ModelChoices.chooseSpeakers(model.model, preferences)
+                ModelChoices.useSpeakers(model.model, labelling: recordingToLabel, preferences, services.speakerService)
                 advance(from: .speakers)
             }
         }

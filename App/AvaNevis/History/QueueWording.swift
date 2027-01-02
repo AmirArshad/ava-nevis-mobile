@@ -48,6 +48,7 @@ enum QueueWording {
         }
     }
 
+    static var waitingForDownload: String { String(localized: "Waiting for download") }
     static var lowPowerPaused: String { String(localized: "Paused in Low Power Mode") }
 
     static func download(_ wait: ModelWaitReason) -> String {

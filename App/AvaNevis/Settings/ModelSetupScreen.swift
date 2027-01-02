@@ -38,6 +38,7 @@ struct DownloadSetup: View {
     private let onAgree: () -> Void
     @Environment(AppPreferences.self) private var preferences
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.recordingToLabel) private var recordingToLabel
     @State private var confirming: ModelSetupPresentation.Action?
 
     init(model: ModelSetupModel, isFollowed: Bool = false, title: String? = nil, languages: [String] = [], showsHeading: Bool = true,
@@ -198,7 +199,8 @@ struct DownloadSetup: View {
     private func run(_ action: ModelSetupPresentation.Action) {
         let model = model
         let onAgree = onAgree
-        Task { await model.perform(action, willDownload: onAgree) }
+        let recording = recordingToLabel
+        Task { await model.perform(action, labelling: recording, willDownload: onAgree) }
     }
 }
 
@@ -206,6 +208,8 @@ struct DownloadSetup: View {
 private struct ChoiceUse: View {
     let model: ModelSetupModel
     @Environment(AppPreferences.self) private var preferences
+    @Environment(AppServices.self) private var services
+    @Environment(\.recordingToLabel) private var recordingToLabel
 
     var body: some View {
         if model.isChosen {
@@ -215,7 +219,7 @@ private struct ChoiceUse: View {
                 if model.writesSummaries {
                     ModelChoices.choose(.downloaded(model.model), preferences)
                 } else {
-                    ModelChoices.chooseSpeakers(model.model, preferences)
+                    ModelChoices.useSpeakers(model.model, labelling: recordingToLabel, preferences, services.speakerService)
                 }
             }
             .contentButton(.secondary, maxWidth: .infinity)

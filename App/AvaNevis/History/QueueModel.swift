@@ -267,6 +267,7 @@ final class QueueModel {
     /// Where one job stands, as the row says it.
     private func words(of job: WorkJob) -> String {
         if let state = textState(of: job) { return state.line(device: device) }
+        if followsDownload(job) { return QueueWording.waitingForDownload }
         if case .waiting(let wait) = job.state { return QueueWording.waiting(wait, isNext: false, device: device) }
         return stage(of: job)
     }

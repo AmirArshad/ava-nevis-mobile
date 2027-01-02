@@ -148,6 +148,7 @@ struct ModelChoicePage: View {
 
     var body: some View {
         SetupPage {
+            if SpeakerModels.all.contains(model) { LabellingNote() }
             if let dependencies, let preferences {
                 DownloadSetup(model: ModelSetupModel(model: model, services: services, dependencies: dependencies, preferences: preferences))
             }
@@ -188,9 +189,12 @@ private struct SpeakerModelList: View {
                 }
             } header: {
                 if !isReady {
-                    Text("Once set up, speakers are found on this \(SettingsDependencies.deviceName) after each new transcription.")
-                        .foregroundStyle(AvaTheme.secondary)
-                        .textCase(nil)
+                    VStack(alignment: .leading, spacing: AvaTheme.gap) {
+                        Text("Once set up, speakers are found on this \(SettingsDependencies.deviceName) after each new transcription.")
+                            .foregroundStyle(AvaTheme.secondary)
+                        LabellingNote()
+                    }
+                    .textCase(nil)
                 }
             } footer: {
                 Text("Nothing is downloaded until you agree to it.").foregroundStyle(AvaTheme.secondary)

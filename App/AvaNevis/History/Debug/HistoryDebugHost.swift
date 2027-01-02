@@ -3,6 +3,7 @@ import AVCapture
 import AVCore
 import AVEncoding
 import AVLibrary
+import AVModels
 import AVTranscription
 import SwiftUI
 
@@ -35,7 +36,8 @@ import SwiftUI
 /// `queuerowdownloads` (with two downloads) and `queuerowfailed` (a failure beside work).
 /// For the queue's page: `queueone`, `queueunmeasured`, `queueseveral` (with two downloads),
 /// `queuewaits`, `queuepausing`, `queuepaused`, `queuefailed` (also a download), `queueonlyfailed`,
-/// `queuelowpower`, `queuelowpowerpaused`, `queuehot`, `queueempty`, `queueunreadable`, `queuesetaside` and `queuenotsaved`.
+/// `queuelowpower`, `queuelowpowerpaused`, `queuehot`, `queueempty`, `queueunreadable`, `queuesetaside`, `queuenotsaved` and
+/// `queuefollows` (speakers after a download; `queuerowfollows` is its row).
 /// `-QueueAsk cancel` or `pause` presses that button on the job under way.
 /// For tags: `tagged` (the list, some recordings with a tag) and `taggeddetail` (a page with one).
 /// Add `-HistoryTag meeting`, `none` or another slug to filter the list (`music` matches nothing).
@@ -110,6 +112,13 @@ struct HistoryDebugHost: View {
     private static func makeScript() -> SettingsScript {
         let summary = UserDefaults.standard.string(forKey: "HistoryPreview").flatMap(SummaryFixture.State.init)
             ?? UserDefaults.standard.string(forKey: "HistoryPreview").flatMap(Page.init)?.summaryOfferState
+        let speakers = UserDefaults.standard.string(forKey: "HistoryPreview").flatMap(SpeakerFixture.State.init)
+        if speakers == .speakersfollow {
+            let part = ModelSetupState.downloading(receivedBytes: 42_000_000, totalBytes: 100_000_000, fraction: 0.42)
+            return SettingsScript(models: ScriptedModelStore(separate: [ModelCatalogue.speakers: .ready, ModelCatalogue.speakersNemotron: part])) {
+                $0.wantedSpeakerModel = ModelCatalogue.speakersNemotron
+            }
+        }
         let ready = (summary?.ready ?? []).map { ($0, ModelSetupState.ready) }
         let queue = UserDefaults.standard.string(forKey: "HistoryPreview").flatMap(QueuePreview.init)
         let states = queue?.downloads ?? Dictionary(uniqueKeysWithValues: ready)

@@ -92,7 +92,7 @@ extension QueueModel {
                 }
             }
             var actions: [QueueAction] = []
-            if case .waiting(.needsModel) = job.state { actions.append(.setUpModel) }
+            if case .waiting(.needsModel) = job.state, !followsDownload(job) { actions.append(.setUpModel) }
             if job.state == .waiting(.paused) {
                 actions.append(.resume)
             } else if job.canPause && !job.isPausing {
@@ -195,12 +195,19 @@ extension QueueModel {
         names[job.recordingID].flatMap { $0.isEmpty ? nil : $0 } ?? QueueWording.recording
     }
 
+    /// Speakers that wait for a model which is on its way: there is nothing to set up.
+    func followsDownload(_ job: WorkJob) -> Bool {
+        guard job.kind == .speakers, case .waiting(.needsModel) = job.state else { return false }
+        return downloads.contains { !$0.isFailed && SpeakerModels.all.contains($0.id) }
+    }
+
     /// The stage or the reason, without a number.
     func status(of job: WorkJob) -> String {
         switch job.state {
         // The card above the page says it once for all.
         case .waiting(.tooHot) where condition == .tooHot, .waiting(.lowPower) where condition == .pausedInLowPower:
             QueueWording.waiting(.turn, isNext: false, device: device)
+        case .waiting where followsDownload(job): QueueWording.waitingForDownload
         case .waiting(let wait): textState(of: job)?.line(device: device) ?? QueueWording.waiting(wait, isNext: job.isNext, device: device)
         case .preparing, .running, .saving: stage(of: job)
         case .failed(let failure): failure.message ?? QueueWording.unexpected

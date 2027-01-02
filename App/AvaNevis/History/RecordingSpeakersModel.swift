@@ -40,7 +40,8 @@ final class RecordingSpeakersModel {
     private(set) var outcome: String?
     var question: Question?
     var naming: Naming?
-    var isSettingUp = false
+    /// Opened for a transcript without speakers it asks for them too.
+    var isSettingUp = false { didSet { if isSettingUp, recordingToLabel != nil { wasAsked = true } } }
     @ObservationIgnored private var wasAsked = false
 
     @ObservationIgnored private let library: any SpeakerLibrary
@@ -77,6 +78,13 @@ final class RecordingSpeakersModel {
 
     /// Nobody has looked for speakers in this transcript, and it says nothing about them.
     var isNew: Bool { found.map { $0.result == nil && $0.speakers.isEmpty } ?? false }
+
+    /// For the setup opened from here: this transcript has no speakers, could have them, and only
+    /// the model is missing.
+    var recordingToLabel: RecordingID? { isNew && page.canFindSpeakers && availability != .ready ? id : nil }
+
+    /// It waits for a download that is on its way, and nobody has to do anything.
+    var followsDownload: Bool { job == .waiting(.needsSetup) && hasActiveSpeakerDownload }
 
     /// Whether the quiet manual **Find speakers** button should appear above the transcript.
     var showsReadyButton: Bool {
@@ -219,7 +227,8 @@ final class RecordingSpeakersModel {
             await refreshAvailability()
         case .waiting(let reason) where before != state:
             job = state
-            announce(SpeakerWording.waiting(reason))
+            // The setup, which is open above, says it itself.
+            if !isSettingUp || reason != .needsSetup { announce(SpeakerWording.waiting(reason)) }
         case nil:
             let wasWorking = isWorking
             job = nil
@@ -329,6 +338,7 @@ private struct SpeakerQuestions: ViewModifier {
                     SpeakersStep()
                         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { model.isSettingUp = false } } }
                 }
+                .environment(\.recordingToLabel, model.recordingToLabel)
             }
             // Not when the page appears: `run` asks then.
             .onChange(of: SpeakerChoiceKey(chosen: preferences?.speakerModel, wanted: preferences?.wantedSpeakerModel)) {

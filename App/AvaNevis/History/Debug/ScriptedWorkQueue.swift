@@ -75,6 +75,8 @@ extension ScriptedWorkQueue {
         /// Saved work that cannot be read, and one damaged task beside work.
         case unreadable, setAside
         case lowPower, hot
+        /// Speakers that follow the download of their model.
+        case afterDownload
         /// Off screen in Low Power Mode: every job waits for it.
         case lowPowerPaused
         /// Like `one`; every command fails with `notSaved`.
@@ -105,6 +107,7 @@ extension ScriptedWorkQueue {
             case .lowPowerPaused: WorkSnapshot(
                 jobs: (1...2).map { Self.job($0, WorkKind.allCases[$0 - 1], .waiting(.lowPower), canPause: true) }, isLowPower: true
             )
+            case .afterDownload: WorkSnapshot(jobs: [Self.job(1, .speakers, .waiting(.needsModel(nil)), canPause: true)])
             case .hot: WorkSnapshot(jobs: (1...2).map { Self.job($0, WorkKind.allCases[$0 - 1], .waiting(.tooHot), canPause: true) })
             }
         }

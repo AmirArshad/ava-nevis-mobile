@@ -289,6 +289,7 @@ final class LiveServices {
                     await ModelChoices.prepare(speakerService, preferences, models: models)
                     Task { await preferences.followSpeakerSwitch(speakerService) }
                     Task { await preferences.followSpeakerModel(speakerService) }
+                    Task { await ModelChoices.followSpeakerDownloads(speakerService, preferences, models: models) }
                 }
             },
             settleImports: {
