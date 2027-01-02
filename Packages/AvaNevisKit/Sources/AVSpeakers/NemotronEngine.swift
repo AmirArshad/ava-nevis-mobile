@@ -11,7 +11,7 @@ import Foundation
 /// `Nemotron3Models.loadFromHuggingFace` downloads, and deletes a folder without its own marker.
 /// `Nemotron3Models.init` and `Nemotron3Diarizer` only use what they are given. Never add a call
 /// to `loadFromHuggingFace` here.
-struct NemotronRuntime: LoadedSpeakerModel {
+final class NemotronRuntime: LoadedSpeakerModel {
     private static let silence = "learnable_sil_emb.bin", projection = "pre_encode_proj_t.bin"
     private static let network = "split/Nemotron3Diarizer_s32_split_w8a8.mlmodelc"
     static let requiredFiles = [silence, projection, network]
@@ -21,35 +21,59 @@ struct NemotronRuntime: LoadedSpeakerModel {
     /// fewest wrong labels without losing right ones.
     static let brief: TimeInterval = 1.5
 
-    private let config: Nemotron3Config
-    /// They write into buffers of their own, so only one search at a time may use them. Each
-    /// search loads its own.
-    nonisolated(unsafe) private let models: Nemotron3Models
-    private let voices: OfflineDiarizerModels
+    /// Who speaks when, as Nemotron hears it.
+    typealias Hearing = @Sendable (SpeechSamples) async throws -> [SpeakerTurn]
+    /// What each phrase sounds like to community-1.
+    typealias SecondLook = @Sendable (SpeechSamples, [Range<TimeInterval>]) async throws -> [[Float]]
 
-    /// Blocks while Core ML prepares the models: the first time that took over 20 seconds on a Mac.
+    /// Holds Nemotron. `nil` once it has heard the recording, so that it has left memory before
+    /// community-1 comes in: there is one search for each load.
+    nonisolated(unsafe) private var hearing: Hearing?
+    /// Opens community-1. Blocks while Core ML prepares it.
+    private let openSecondLook: @Sendable () throws -> SecondLook
+
+    init(hearing: @escaping Hearing, openSecondLook: @escaping @Sendable () throws -> SecondLook) {
+        self.hearing = hearing
+        self.openSecondLook = openSecondLook
+    }
+
+    /// Blocks while Core ML prepares Nemotron: the first time that took over 20 seconds on a Mac.
+    /// Community-1 is only looked for here, and opened when there is something to look at again.
     /// - Parameter voices: the folder of community-1.
-    init(folder: URL, voices: URL) throws {
+    convenience init(folder: URL, voices: URL) throws {
         if !ModelHub.offlineMode { ModelHub.offlineMode = true }
         try SpeakerRuntime.check(Self.requiredFiles, in: folder)
         try SpeakerRuntime.check([SpeakerRuntime.filterbank, SpeakerRuntime.embedding], in: voices)
         guard let config = Nemotron3Config.preset(named: "fast32-split-w8a8"), "\(config.hubSubdirectory)/\(config.modelFileName)" == Self.network
         else { throw SpeakerEngineError.failed("The speaker models do not fit this version of the app.") }
-        self.config = config
         func numbers(_ name: String, _ count: Int) throws -> [Float] {
             try Self.numbers(Data(contentsOf: folder.appending(path: name)), count)
         }
         let silence = try numbers(Self.silence, config.preEncoderDims)
         let projection = try numbers(Self.projection, config.preEncoderDims * config.subsamplingFactor * config.melFeatures)
-        models = try Nemotron3Models(
+        // They write into buffers of their own, so only one search at a time may use them. Each
+        // search loads its own.
+        nonisolated(unsafe) let models = try Nemotron3Models(
             config: config, model: SpeakerRuntime.open(Self.network, in: folder), silenceEmbedding: silence, preEncodeProjection: projection
         )
+        self.init(
+            hearing: { try await Self.turns(in: $0, config: config, models: models) },
+            openSecondLook: { try Self.secondLook(in: voices) }
+        )
+    }
+
+    private static func secondLook(in folder: URL) throws -> SecondLook {
         // `embedSpans` uses the filterbank and the embedding. The other places have to be filled.
-        let embedding = try SpeakerRuntime.open(SpeakerRuntime.embedding, in: voices)
-        self.voices = OfflineDiarizerModels(
-            segmentationModel: embedding, fbankModel: try SpeakerRuntime.open(SpeakerRuntime.filterbank, in: voices, .cpuOnly),
+        let embedding = try SpeakerRuntime.open(SpeakerRuntime.embedding, in: folder)
+        let models = OfflineDiarizerModels(
+            segmentationModel: embedding, fbankModel: try SpeakerRuntime.open(SpeakerRuntime.filterbank, in: folder, .cpuOnly),
             embeddingModel: embedding, pldaRhoModel: embedding, pldaPsi: [Double](repeating: 1, count: 128), compilationDuration: 0
         )
+        return { audio, phrases in
+            let manager = OfflineDiarizerManager(config: SpeakerRuntime.configuration(speakers: nil))
+            manager.initialize(models: models)
+            return try await manager.embedSpans(audioSource: audio, spans: phrases)
+        }
     }
 
     static func numbers(_ data: Data, _ count: Int) throws -> [Float] {
@@ -66,11 +90,15 @@ struct NemotronRuntime: LoadedSpeakerModel {
         let said = phrases.reduce(0) { $0 + $1.upperBound - $1.lowerBound } * Double(SpeechAudioReader.sampleRate)
         audio.expect(audio.sampleCount + Int(said)) { progress($0 * 0.95) }
         do {
-            let turns = Self.most(speakers, of: try await engineTurns(in: audio))
+            guard let heard = try await hearing?(audio) else { throw SpeakerEngineError.stopped }
+            // One model at a time.
+            hearing = nil
+            let turns = Self.most(speakers, of: heard)
             guard Set(turns.map(\.voice)).count > 1, !phrases.isEmpty else { return turns }
-            let manager = OfflineDiarizerManager(config: SpeakerRuntime.configuration(speakers: nil))
-            manager.initialize(models: voices)
-            let sounds = try await manager.embedSpans(audioSource: audio, spans: phrases)
+            try Task.checkCancellation()
+            let look = try await DownloadedEngine.offSharedThreads(openSecondLook)
+            try Task.checkCancellation()
+            let sounds = try await look(audio, phrases)
             try Task.checkCancellation()
             return PhraseVoices.corrected(turns, phrases: phrases, sounds: sounds, keepingTurnsUnder: Self.brief)
         } catch let error where error is Nemotron3Error || error is OfflineDiarizationError {
@@ -79,7 +107,7 @@ struct NemotronRuntime: LoadedSpeakerModel {
         }
     }
 
-    private func engineTurns(in audio: SpeechSamples) async throws -> [SpeakerTurn] {
+    private static func turns(in audio: SpeechSamples, config: Nemotron3Config, models: Nemotron3Models) async throws -> [SpeakerTurn] {
         let diarizer = Nemotron3Diarizer(config: config, models: models)
         var chances: [Float] = [], frames = 0
         // A row for every hundredth of a second and one more: 35 MB for three hours. An array that grows
@@ -106,7 +134,7 @@ struct NemotronRuntime: LoadedSpeakerModel {
         let turns = Nemotron3Diarizer.segments(probabilities: chances, frameCount: frames).map {
             SpeakerTurn(start: Double($0.startSeconds), end: Double($0.endSeconds), voice: $0.speakerIndex)
         }
-        return Self.within(Double(audio.sampleCount) / Double(SpeechAudioReader.sampleRate), turns)
+        return within(Double(audio.sampleCount) / Double(SpeechAudioReader.sampleRate), turns)
     }
 
     /// Its last frame can reach a hundredth of a second past the recording.

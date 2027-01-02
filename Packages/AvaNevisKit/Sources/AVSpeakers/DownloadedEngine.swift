@@ -88,9 +88,13 @@ struct DownloadedEngine: SpeakerEngine {
     }
 
     private func load(from folders: [URL]) async throws -> any LoadedSpeakerModel {
+        try await Self.offSharedThreads { [open] in try open(folders) }
+    }
+
+    /// For what blocks for long: not on a thread that Swift concurrency shares.
+    static func offSharedThreads<Value: Sendable>(_ work: @escaping @Sendable () throws -> Value) async throws -> Value {
         try await withCheckedThrowingContinuation { continuation in
-            // Not on a thread that Swift concurrency shares.
-            DispatchQueue.global(qos: .userInitiated).async { continuation.resume(with: Result { try open(folders) }) }
+            DispatchQueue.global(qos: .userInitiated).async { continuation.resume(with: Result { try work() }) }
         }
     }
 }

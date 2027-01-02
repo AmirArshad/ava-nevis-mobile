@@ -2,6 +2,7 @@ import AVCore
 import AVModels
 @testable import AVSpeakers
 import Foundation
+import Synchronization
 import Testing
 
 /// Only what needs no real model: how the engine treats the files it loads.
@@ -198,6 +199,64 @@ import Testing
         await #expect(throws: SpeakerEngineError.damagedParameters) { try await nemotronTurns(setup) { _ in throw SpeakerEngineError.damagedParameters } }
         #expect(await setup.calls == ["reserve", "reserve", "release", "release"])
         #expect(await setup.held.isEmpty)
+    }
+
+    // MARK: Nemotron 3 and the second look by community-1
+
+    /// Stands for Nemotron in memory, and tells when it has left.
+    private final class Loaded: Sendable {
+        private let gone: @Sendable () -> Void
+        init(_ gone: @escaping @Sendable () -> Void) { self.gone = gone }
+        deinit { gone() }
+    }
+
+    /// Runs Nemotron's turns over one second of audio with stand-ins for both models.
+    /// - Returns: how often community-1 was opened.
+    private func openings(
+        voices: [Int], phrases: [Range<TimeInterval>], failure: SpeakerEngineError? = nil
+    ) async throws -> Int {
+        let isInMemory = Mutex(true), opened = Mutex(0)
+        let runtime = NemotronRuntime(
+            hearing: { [nemotron = Loaded { isInMemory.withLock { $0 = false } }] _ in
+                _ = nemotron
+                return voices.enumerated().map { SpeakerTurn(start: Double($0) * 0.4, end: Double($0) * 0.4 + 0.4, voice: $1) }
+            },
+            openSecondLook: {
+                opened.withLock { $0 += 1 }
+                let isNemotronStillThere = isInMemory.withLock { $0 }
+                #expect(!isNemotronStillThere, "Both models are in memory")
+                if let failure { throw failure }
+                return { _, phrases in phrases.map { _ in [1, 0] } }
+            }
+        )
+        let audio = try SpeechSamples(Silence())
+        let turns = try await runtime.turns(in: audio, speakers: nil, phrases: phrases) { _ in }
+        #expect(Set(turns.map(\.voice)) == Set(voices))
+        return opened.withLock { $0 }
+    }
+
+    @Test func communityOneIsOpenedOnlyForASecondLookAndAfterNemotronHasLeft() async throws {
+        #expect(try await openings(voices: [0, 1], phrases: [0..<0.6]) == 1)
+        #expect(try await openings(voices: [0, 0], phrases: [0..<0.6]) == 0)
+        #expect(try await openings(voices: [0, 1], phrases: []) == 0)
+        // Too short to tell anything.
+        #expect(try await openings(voices: [0, 1], phrases: [0..<0.2]) == 0)
+    }
+
+    @Test func aSecondLookThatCannotBeOpenedEndsTheSearch() async {
+        await #expect(throws: SpeakerEngineError.stopped) { try await openings(voices: [0, 1], phrases: [0..<0.6], failure: .stopped) }
+    }
+
+    /// Community-1 is opened late, and what it lacks is said before anything is loaded all the same.
+    @Test func missingFilesOfTheSecondLookAreSaidAtTheLoad() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "nemotron-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for file in NemotronRuntime.requiredFiles {
+            try FileManager.default.createDirectory(at: folder.appending(path: file), withIntermediateDirectories: true)
+        }
+        #expect(throws: SpeakerEngineError.missingFile(SpeakerRuntime.filterbank)) {
+            try NemotronRuntime(folder: folder, voices: folder.appending(path: "voices"))
+        }
     }
 
     @Test(arguments: both) func withoutOneOfTheTwoNothingIsLoadedOrHeld(_ missing: ModelID) async {
