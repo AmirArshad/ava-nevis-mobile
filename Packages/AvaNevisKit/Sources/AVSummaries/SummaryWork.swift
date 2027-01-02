@@ -34,6 +34,8 @@ struct SummaryWork: Sendable {
     private var busyPauses: ArraySlice<Duration>
     /// Overviews still to be brought together.
     private var overviews: [String]?
+    /// Those of them that stand for a group the model did not bring together: the first sentence of each.
+    private var stitched: [String] = []
     /// The groups of them that are still to do, and what came of the others.
     private var round: (groups: ArraySlice<[String]>, merged: [String])?
     private(set) var result: SummaryText?
@@ -57,7 +59,7 @@ struct SummaryWork: Sendable {
         guard let check else { return nil }
         return Saved(
             hasQuestionMarks: check.hasQuestionMarks, open: open, done: done, missing: missing, leftOut: leftOut, unmerged: unmerged, facts: facts,
-            overviews: overviews, round: round.map { .init(groups: Array($0.groups), merged: $0.merged) }, result: result
+            overviews: overviews, stitched: stitched, round: round.map { .init(groups: Array($0.groups), merged: $0.merged) }, result: result
         )
     }
 
@@ -65,7 +67,7 @@ struct SummaryWork: Sendable {
     mutating func goOn(from saved: Saved) {
         check = DraftCheck(format: format, quoteMatch: tuning.quoteMatch, hasQuestionMarks: saved.hasQuestionMarks, language: language)
         (open, done, missing, leftOut, unmerged, facts) = (saved.open, saved.done, saved.missing, saved.leftOut, saved.unmerged, saved.facts)
-        (overviews, round, result) = (saved.overviews, saved.round.map { ($0.groups[...], $0.merged) }, saved.result)
+        (overviews, stitched, round, result) = (saved.overviews, saved.stitched, saved.round.map { ($0.groups[...], $0.merged) }, saved.result)
     }
 
     /// The piece that comes next, counted from 1, and how many there are by now.
@@ -241,7 +243,7 @@ struct SummaryWork: Sendable {
             guard let piece = open.first else {
                 // Bringing the overviews together did not work. The first sentence of each says it as well.
                 unmerged += 1
-                result = text(overview: Self.openings(done.map(\.overview)))
+                result = text(overview: openings(done.map(\.overview)))
                 return
             }
             let size = await model.tokens(in: piece.passages.map(\.text).joined(separator: " "))
@@ -297,7 +299,7 @@ struct SummaryWork: Sendable {
                     if Task.isCancelled { throw error }
                     if error == .unknown { unknowns += 1 }
                     unmerged += 1
-                    now.merged.append(Self.openings(group))
+                    now.merged.append(stitch(group))
                 }
             }
             now.groups.removeFirst()
@@ -334,17 +336,24 @@ struct SummaryWork: Sendable {
             groups[groups.count - 1].overviews.append(overview)
             groups[groups.count - 1].tokens += size
         }
-        // Two long ones can leave no room for the answer. The model is not asked then: their first
-        // sentences stand for them, as when it does not take them.
+        // Two long ones can leave no room for the instructions and the answer. The model is not asked
+        // then: their first sentences stand for them, as when it does not take them.
         return groups.map { group in
-            guard group.overviews.count > 1, group.tokens > context - tuning.overviewTokens else { return group.overviews }
+            guard group.overviews.count > 1, group.tokens > context - tuning.overviewTokens - tuning.reserveTokens else { return group.overviews }
             unmerged += 1
-            return [Self.openings(group.overviews)]
+            return [stitch(group.overviews)]
         }
     }
 
-    private static func openings(_ overviews: [String]) -> String {
-        overviews.compactMap { DraftCheck.sentences($0).first }.joined(separator: " ")
+    /// What is made of first sentences stays whole: each stands for another part of the recording.
+    private func openings(_ overviews: [String]) -> String {
+        overviews.compactMap { stitched.contains($0) ? $0 : DraftCheck.sentences($0).first }.joined(separator: " ")
+    }
+
+    private mutating func stitch(_ overviews: [String]) -> String {
+        let overview = openings(overviews)
+        stitched.append(overview)
+        return overview
     }
 
     private func text(overview: String) -> SummaryText {

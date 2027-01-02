@@ -4,9 +4,10 @@ import Foundation
 /// The finished pieces of a summary as they are on disk, so that an end of the app costs no more
 /// than the piece in hand. They are worth something only for exactly the same work.
 struct SavedPieces: Codable, Hashable, Sendable {
-    /// Raise it with every change to the instructions, the tuning, the checks of a draft or this
-    /// file: a summary never consists of pieces that were made in two ways.
-    static let version = 1
+    /// Raise it with every change to the instructions, the tuning, the checks of a draft, what is
+    /// withheld from the model, how overviews are brought together or this file: a summary never
+    /// consists of pieces that were made in two ways.
+    static let version = 2
 
     /// What the pieces were made from and with.
     struct Basis: Codable, Hashable, Sendable {
@@ -60,6 +61,7 @@ extension SummaryWork {
         var unmerged: Int
         var facts: SummaryRunFacts
         var overviews: [String]?
+        var stitched: [String]
         var round: Round?
         var result: SummaryText?
 

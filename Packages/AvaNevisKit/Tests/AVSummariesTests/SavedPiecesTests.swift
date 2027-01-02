@@ -278,6 +278,6 @@ import Testing
         all += AppleSummaryModel.piecePrompt("a", language: "en") + AppleSummaryModel.overviewPrompt(["a", "b"]) + DownloadedSummaryModel.overviewGrammar
         let digest = SHA256.hash(data: Data(all.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
         #expect(digest == "35ab1ac1b418e1a4", "It is \(digest)")
-        #expect(SavedPieces.version == 1)
+        #expect(SavedPieces.version == 2)
     }
 }

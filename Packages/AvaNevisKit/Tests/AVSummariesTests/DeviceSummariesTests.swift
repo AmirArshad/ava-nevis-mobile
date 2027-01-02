@@ -242,9 +242,9 @@ import Testing
         #expect(await model.batches == expected)
     }
 
-    /// Two at least are brought together. Where two leave no room for the answer, the model is not
-    /// asked, and each still has its first sentence in the overview.
-    @Test(.timeLimit(.minutes(1)), arguments: [(1_500, false), (1_750, true)]) func longOverviews(_ tokens: Int, _ isTooMuch: Bool) async throws {
+    /// Two at least are brought together. Where two leave no room for the instructions and the answer,
+    /// the model is not asked, and each still has its first sentence in the overview.
+    @Test(.timeLimit(.minutes(1)), arguments: [(1_500, false), (1_600, true), (1_750, true)]) func longOverviews(_ tokens: Int, _ isTooMuch: Bool) async throws {
         await model.answer { text throws(SummaryModelError) in
             var draft = StandInModel.honest(text)
             // One sentence without an end, as a model writes none.
@@ -269,6 +269,31 @@ import Testing
             #expect(merges.first?.count == 2)
             #expect(work.result?.overview == "All of it.")
         }
+    }
+
+    /// Two rounds and more without the model, also over an end of the app at each step: the first
+    /// sentence of every piece is still there.
+    @Test func whatTheModelNeverBringsTogetherKeepsEveryPiece() async throws {
+        await model.answer { text throws(SummaryModelError) in
+            var draft = StandInModel.honest(text)
+            draft.overview = "Line \(text.firstMatch(of: /number (\d+)/)?.1 ?? "") came. Then it was quiet."
+            return draft
+        }
+        await model.merge { _ throws(SummaryModelError) in throw .refused }
+        var tuning = SummaryTuning()
+        tuning.mergedAtOnce = 2
+        func work() -> SummaryWork { SummaryWork(source: speech(720), language: "en", model: model, tuning: tuning) }
+        var now = work(), rounds = 0
+        while try await now.step() {
+            let saved = try JSONDecoder().decode(SummaryWork.Saved.self, from: JSONEncoder().encode(#require(now.saved)))
+            now = work()
+            now.goOn(from: saved)
+            rounds = saved.facts.merges
+        }
+        #expect(rounds > 0)
+        let lines = try await model.pieces.map { try "Line \(#require($0.firstMatch(of: /number (\d+)/)).1) came." }
+        #expect(lines.count > 3)
+        #expect(now.result?.overview == lines.joined(separator: " "))
     }
 
     /// Off screen it can be the system's doing, so it must not look like an answer without sense.
