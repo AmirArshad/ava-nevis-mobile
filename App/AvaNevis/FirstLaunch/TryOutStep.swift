@@ -641,12 +641,13 @@ struct TryOutLinkRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: AvaTheme.gap) {
-            if let result { TryOutLinkContent(result: result).task { await result.run() } }
+            if let result { TryOutLinkContent(result: result) }
         }
-        .onAppear {
-            if result == nil {
-                result = RecordingDetailModel(id: id, library: services.library, transcription: services.transcription)
-            }
+        // Not on the content: it draws nothing before the recording is read, and would never start.
+        .task {
+            let result = result ?? RecordingDetailModel(id: id, library: services.library, transcription: services.transcription)
+            self.result = result
+            await result.run()
         }
     }
 }
