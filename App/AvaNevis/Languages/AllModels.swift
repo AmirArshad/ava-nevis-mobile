@@ -122,6 +122,12 @@ final class AllModelsModel {
     @ObservationIgnored private var following: Task<Void, Never>?
     /// What the system offered when the entries were made.
     @ObservationIgnored private var apple: [String]?
+    /// How long the list waits for all states before it shows those it has.
+    @ObservationIgnored private let patience: @Sendable () async throws -> Void
+
+    init(patience: @escaping @Sendable () async throws -> Void = { try await Task.sleep(for: .milliseconds(500)) }) {
+        self.patience = patience
+    }
 
     /// Call whenever the page appears or the system's languages change.
     func start(services: AppServices, dependencies: SettingsDependencies, preferences: AppPreferences) {
@@ -130,6 +136,7 @@ final class AllModelsModel {
             return
         }
         let assets = assets
+        let patience = patience
         following?.cancel()
         apple = preferences.table.apple
         following = Task { [weak self] in
@@ -145,7 +152,9 @@ final class AllModelsModel {
             let entries = await AllModels.entries(table: table, packs: used + claimed, speech: speech)
             guard !Task.isCancelled else { return }
             self?.entries = entries
-            await assets.follow(entries.map(\.asset), services: services, speech: speech, details: dependencies.modelDetails)
+            await assets.follow(
+                entries.map(\.asset), services: services, speech: speech, details: dependencies.modelDetails, patience: patience
+            )
         }
     }
 

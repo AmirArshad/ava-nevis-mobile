@@ -48,32 +48,46 @@ final class AssetStates {
     }
 
     /// Follows each asset until the task is cancelled.
-    /// - Parameter details: asked about a model that is not installed, to tell whether a part
-    ///   of it is here.
-    /// - Parameter tracksPreparing: also whether Parakeet is being made ready. Only `shown` says so.
+    /// - Parameters:
+    ///   - details: asked about a model that is not installed, to tell whether a part of it
+    ///     is here.
+    ///   - tracksPreparing: also whether Parakeet is being made ready. Only `shown` says so.
+    ///   - patience: for a long list. The first states are written in one go, when all have
+    ///     arrived or this returns, whichever is first. `nil`: each is written as it comes.
     func follow(
         _ assets: [SpeechAsset], services: AppServices, speech: (any SpeechLanguageSetup)?,
-        details: (any ModelSetupDetailsProviding)? = nil, tracksPreparing: Bool = false
+        details: (any ModelSetupDetailsProviding)? = nil, tracksPreparing: Bool = false,
+        patience: (@Sendable () async throws -> Void)? = nil
     ) async {
         for model in await services.models.models() where sizes[model.id] != model.downloadSize {
             sizes[model.id] = model.downloadSize
         }
+        let first = patience.map { _ in FirstStates(awaited: Set(assets)) }
         await withTaskGroup(of: Void.self) { group in
             if tracksPreparing, assets.contains(.parakeet) {
                 group.addTask { [self] in
                     for await snapshot in await services.work.snapshots() { await set(isPreparing: snapshot.isPreparingModel) }
                 }
             }
+            if let patience, let first {
+                group.addTask { [self] in
+                    try? await patience()
+                    await write(first)
+                }
+            }
             for asset in Set(assets) {
                 group.addTask { [self] in
-                    guard let updates = await Self.stream(of: asset, services: services, speech: speech) else { return }
-                    for await state in updates {
-                        var staged: Int64 = 0
-                        if state == .notInstalled, let model = await Self.model(of: asset) {
-                            staged = await details?.progressDetails(of: model)?.stagedBytes ?? 0
+                    if let updates = await Self.stream(of: asset, services: services, speech: speech) {
+                        for await state in updates {
+                            var staged: Int64 = 0
+                            if state == .notInstalled, let model = await Self.model(of: asset) {
+                                staged = await details?.progressDetails(of: model)?.stagedBytes ?? 0
+                            }
+                            await take(state, isPartly: staged > 0, of: asset, first: first)
                         }
-                        await set(state, isPartly: staged > 0, of: asset)
                     }
+                    // One that has nothing to say is not waited for.
+                    if let first { await answered(asset, first) }
                 }
             }
         }
@@ -96,6 +110,32 @@ final class AssetStates {
         if self.isPreparing != isPreparing { self.isPreparing = isPreparing }
     }
 
+    private func take(_ state: ModelSetupState, isPartly: Bool, of asset: SpeechAsset, first: FirstStates?) {
+        guard let first, !first.isWritten else { return set(state, isPartly: isPartly, of: asset) }
+        first.held[asset] = (state, isPartly)
+        answered(asset, first)
+    }
+
+    private func answered(_ asset: SpeechAsset, _ first: FirstStates) {
+        first.awaited.remove(asset)
+        if first.awaited.isEmpty { write(first) }
+    }
+
+    /// One write for all that are held. Those still missing are written as they come.
+    private func write(_ first: FirstStates) {
+        // A newer follow may have taken over.
+        guard !first.isWritten, !Task.isCancelled else { return }
+        first.isWritten = true
+        var next = states
+        var nextPartly = partly
+        for (asset, found) in first.held {
+            if next[asset]?.looksLike(found.state) != true { next[asset] = found.state }
+            if found.isPartly { nextPartly.insert(asset) } else { nextPartly.remove(asset) }
+        }
+        if next != states { states = next }
+        if nextPartly != partly { partly = nextPartly }
+    }
+
     private func set(_ state: ModelSetupState, isPartly: Bool, of asset: SpeechAsset) {
         if states[asset]?.looksLike(state) != true { states[asset] = state }
         // Also a change that changes nothing would be heard.
@@ -103,4 +143,14 @@ final class AssetStates {
             if isPartly { partly.insert(asset) } else { partly.remove(asset) }
         }
     }
+}
+
+/// The first states of one `follow`, while they are held back.
+@MainActor
+private final class FirstStates {
+    var awaited: Set<SpeechAsset>
+    var held: [SpeechAsset: (state: ModelSetupState, isPartly: Bool)] = [:]
+    var isWritten = false
+
+    init(awaited: Set<SpeechAsset>) { self.awaited = awaited }
 }

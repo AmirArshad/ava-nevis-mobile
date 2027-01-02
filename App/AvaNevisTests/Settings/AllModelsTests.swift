@@ -1,8 +1,32 @@
 import AVCore
 import AVModels
 import Foundation
+import Observation
 import Testing
 @testable import AvaNevis
+
+/// The scripted packs, except that one says nothing until it is told to.
+private actor SlowSpeech: SpeechLanguageSetup {
+    nonisolated let isDeviceSupported = true
+    private let others = ScriptedSpeech()
+    private let slow: String
+    private var held: AsyncStream<ModelSetupState>.Continuation?
+    var isAsked: Bool { held != nil }
+
+    init(slow: String) { self.slow = slow }
+
+    func descriptor(for language: String) async -> ModelDescriptor? { await others.descriptor(for: language) }
+    func stateStream(for language: String) async -> AsyncStream<ModelSetupState> {
+        guard language == slow else { return await others.stateStream(for: language) }
+        let (stream, continuation) = AsyncStream.makeStream(of: ModelSetupState.self)
+        held = continuation
+        return stream
+    }
+    func answer(_ state: ModelSetupState) { held?.yield(state) }
+    func install(language: String) async throws(ModelSetupError) {}
+    func cancel(language: String) {}
+    func release(language: String) {}
+}
 
 @Suite @MainActor struct AllModelsTests {
     private let table = EngineTable(apple: ["de-DE", "en-GB", "en-US", "ja-JP"])
@@ -114,5 +138,52 @@ import Testing
         await script.preferences.readSystemLanguages(script.services.transcription)
         start()
         #expect(await eventually { model.entries.contains { $0.engine == .appleSpeech } })
+    }
+
+    @Test func theFirstStatesOfTheListArriveInOneWrite() async {
+        let script = SettingsScript(models: ScriptedModelStore(separate: [:]))
+        // It waits for every one of them.
+        let model = AllModelsModel(patience: { try await Task.sleep(for: .seconds(3_600)) })
+        let redraws = Redraws { _ = model.assets.states }
+        model.start(services: script.services, dependencies: script.dependencies, preferences: script.preferences)
+        #expect(await eventually { !model.entries.isEmpty && model.assets.states.count == model.entries.count })
+        #expect(redraws.count == 1)
+        // Afterwards each change is one write.
+        await script.models.set(.verifying, of: persian)
+        #expect(await eventually { model.assets.states[.tinyASR(persian)] == .verifying })
+        #expect(redraws.count == 2)
+    }
+
+    @Test func aStateThatIsSlowToArriveDoesNotHoldBackTheOthers() async {
+        let script = SettingsScript(models: ScriptedModelStore(separate: [:]))
+        let speech = SlowSpeech(slow: "de-DE")
+        let dependencies = SettingsDependencies(
+            modelDetails: script.models, speech: speech, backup: script.backup, storage: script.storage,
+            appLock: script.dependencies.appLock
+        )
+        let (patience, isOver) = AsyncStream.makeStream(of: Void.self)
+        let model = AllModelsModel(patience: { for await _ in patience {} })
+        model.start(services: script.services, dependencies: dependencies, preferences: script.preferences)
+        #expect(await eventually { await speech.isAsked })
+        #expect(model.assets.states.isEmpty)
+        isOver.finish()
+        #expect(await eventually { model.assets.states.count == model.entries.count - 1 })
+        #expect(model.assets.states[.appleSpeech("de-DE")] == nil)
+        await speech.answer(.ready)
+        #expect(await eventually { model.assets.states[.appleSpeech("de-DE")] == .ready })
+    }
+
+    /// The first look can be the one that learns the system's languages, which the page hears of.
+    @Test func thePageThatLearnsTheSystemsLanguagesLoadsOnce() async {
+        let script = SettingsScript(models: ScriptedModelStore(separate: [:]))
+        #expect(script.preferences.table.apple == nil)
+        let model = AllModelsModel()
+        func start() { model.start(services: script.services, dependencies: script.dependencies, preferences: script.preferences) }
+        // As the page does, on appearing and at each change of the system's list.
+        let page = Task { for await _ in Observations({ script.preferences.table.apple }) { start() } }
+        defer { page.cancel() }
+        #expect(await eventually { !model.entries.isEmpty && model.assets.states.count == model.entries.count })
+        #expect(script.preferences.table.apple != nil)
+        #expect(await script.models.stateReads.count { $0 == ModelCatalogue.parakeetV3 } == 1)
     }
 }
