@@ -619,6 +619,48 @@ private func speakers(_ names: [String?], lines: [String?], count: Int? = nil, m
         #expect(model.canFindSpeakers)
         #expect(await library.transcriptReads == 2)
     }
+
+    /// The text is replaced during both looks, each time by one with as many lines.
+    @Test(.timeLimit(.minutes(1))) func twoReplacementsInARowLeaveNoOldLabels() async throws {
+        let id = RecordingID("a")
+        func text(_ words: String) -> Transcript {
+            Transcript(segments: [TranscriptSegment(start: 0, end: 1, text: words)], language: nil, duration: 1, engineRun: HistoryFixture.run)
+        }
+        func labelled(_ label: String, _ hash: String) -> RecordingSpeakers {
+            var found = speakers([nil, nil, nil], lines: [label])
+            found.hash = hash
+            return found
+        }
+        let library = LibraryDouble([sample("a", status: .completed)])
+        await library.set(text("first"), for: id)
+        let store = SpeakersDouble()
+        await store.set(found: labelled("Speaker 1", "first"))
+        await store.set(hash: "first")
+        let model = RecordingDetailModel(id: id, library: library, transcription: TranscriptionDouble(), speakers: store)
+
+        var held = await library.holdNextTranscript().makeAsyncIterator()
+        let load = Task { await model.load() }
+        let firstLook = try #require(await held.next())
+        // The second look gets the speakers of the second text, and the third text.
+        await store.set(found: labelled("Speaker 2", "second"))
+        await store.set(hash: "second")
+        await library.set(text("third"), for: id)
+        held = await library.holdNextTranscript().makeAsyncIterator()
+        firstLook.resume()
+        let secondLook = try #require(await held.next())
+        await store.set(found: labelled("Speaker 3", "third"))
+        await store.set(hash: "third")
+        secondLook.resume()
+        await load.value
+        #expect(model.timeline.lines.map(\.text) == ["third"])
+        #expect(model.timeline.voices == [nil])
+        #expect(model.speakers == nil)
+
+        // The update for the last change.
+        await model.load(isUpdate: true)
+        #expect(model.timeline.lines.map(\.text) == ["third"])
+        #expect(model.timeline.voices == ["Speaker 3"])
+    }
 }
 
 @Suite struct TranscriptAndSpeakerDiscoveryTests {

@@ -126,6 +126,8 @@ final class RecordingDetailModel {
                 hash = text == nil ? nil : try? await speakerLibrary.speakerSourceHash(for: id)
                 guard let found, let hash, found.hash != hash else { break }
             }
+            // Still about another text. Without labels until the update for that change is here.
+            if let known = found, let hash, known.hash != hash { found = nil }
             if text == nil { found = nil }
             let canFind = hash != nil && text?.segments.isEmpty == false
             let older = try? await library.transcriptVersionCount(for: id)
