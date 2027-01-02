@@ -88,7 +88,9 @@ private func downloading(_ fraction: Double, total: Int64? = total) -> ModelSetu
         let store = ScriptedModelStore(separate: [:])
         let script = SettingsScript(models: store)
         let transfers = Transfers()
+        #expect(!transfers.hasLoaded)
         let following = Task { await transfers.follow([speakers], services: script.services, speech: script.speech) }
+        #expect(await eventually { transfers.hasLoaded })
         await store.set(downloading(0.3), of: ModelCatalogue.speakersNemotron)
         #expect(await eventually { transfers.contents(device: "iPhone").first?.fraction == 0.3 })
         await store.set(.ready, of: ModelCatalogue.speakersNemotron)
@@ -99,5 +101,37 @@ private func downloading(_ fraction: Double, total: Int64? = total) -> ModelSetu
         #expect(await eventually { transfers.contents(device: "iPhone").isEmpty })
         #expect(await store.installCalls == 0)
         following.cancel()
+    }
+
+    @Test func hasLoadedTracksEmptyAndSwitchedItemLists() async {
+        let store = ScriptedModelStore(separate: [:])
+        let script = SettingsScript(models: store)
+        let transfers = Transfers()
+        #expect(!transfers.hasLoaded)
+        await transfers.follow([], services: script.services, speech: script.speech)
+        #expect(transfers.hasLoaded)
+
+        let first = Task { await transfers.follow([speakers], services: script.services, speech: script.speech) }
+        #expect(await eventually { transfers.hasLoaded })
+        first.cancel()
+
+        // Switching to another item resets until the new item reports.
+        let second = Task { await transfers.follow([speech], services: script.services, speech: script.speech) }
+        #expect(await eventually { transfers.hasLoaded })
+        second.cancel()
+    }
+
+    @Test func setupTransfersSpeechItemsExcludeUnrelatedSpeakerAndSummaryModels() {
+        let script = SettingsScript {
+            $0.systemLanguages = ScriptedSpeech.languages
+            var languages = LanguageSettings()
+            languages.add("en-GB")
+            $0.languages = languages
+            $0.wantedSpeakerModel = ModelCatalogue.speakersNemotron
+            $0.wantedSummaryModel = ModelCatalogue.summaryGemma
+        }
+        let items = SetupTransfers.speechItems(for: script.preferences.transcriptionRequest, preferences: script.preferences)
+        #expect(items == [.speech(.parakeet, language: "en-GB")])
+        #expect(SetupTransfers.speechItems(for: nil, preferences: script.preferences).isEmpty)
     }
 }

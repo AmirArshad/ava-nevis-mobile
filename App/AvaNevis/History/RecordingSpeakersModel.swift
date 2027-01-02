@@ -27,9 +27,14 @@ final class RecordingSpeakersModel {
     /// `nil` until it is known.
     private(set) var availability: SpeakerAvailability?
     private(set) var job: SpeakerJobState?
-    /// What the chosen model still needs, together. `nil`: nothing, or it is not known.
-    private(set) var missingBytes: Int64?
+    /// Remaining download size for each option offered in the speaker discovery card.
+    private(set) var downloadOptions: [SpeakerDownloadOption] = []
+    /// Whether any speaker model transfer is waiting, downloading, or verifying.
+    private(set) var hasActiveSpeakerDownload = false
     @ObservationIgnored private var chosen: ModelID?
+    @ObservationIgnored private var wanted: ModelID?
+    @ObservationIgnored private var modelStates: [ModelID: ModelSetupState] = [:]
+    @ObservationIgnored private var refreshVersion = 0
     @ObservationIgnored private let sizing = NewestAnswer()
     /// What came of a run asked for on this page, when it left nothing to see in the text.
     private(set) var outcome: String?
@@ -73,53 +78,142 @@ final class RecordingSpeakersModel {
     /// Nobody has looked for speakers in this transcript, and it says nothing about them.
     var isNew: Bool { found.map { $0.result == nil && $0.speakers.isEmpty } ?? false }
 
+    /// Whether the quiet manual **Find speakers** button should appear above the transcript.
+    var showsReadyButton: Bool {
+        isNew && page.canFindSpeakers && availability == .ready && !isWorking && failure == nil && outcome == nil
+    }
+
+    /// Whether the promotional speaker setup card should appear above the transcript.
+    func showsOffer(preferences: AppPreferences?) -> Bool {
+        SpeakerDiscovery.shouldShowOffer(
+            phase: page.phase,
+            transcriptProblem: page.transcriptProblem,
+            recordingTranscription: page.recording?.transcription,
+            canFindSpeakers: page.canFindSpeakers,
+            isNew: isNew,
+            segments: page.transcript?.segments ?? [],
+            availability: availability,
+            isWorking: isWorking,
+            hasFailure: failure != nil,
+            hasOutcome: outcome != nil,
+            hasActiveSpeakerDownload: hasActiveSpeakerDownload,
+            offerDismissed: preferences?.speakerOfferDismissed ?? true
+        )
+    }
+
     /// Loads and follows until the task is cancelled.
     func run() async {
         // Subscribed before the first read, so that nothing falls in between.
         let updates = await service.jobUpdates()
-        var setups: [AsyncStream<ModelSetupState>] = []
-        for model in SpeakerModels.all { setups.append(await models.stateStream(of: model)) }
+        var setups: [(ModelID, AsyncStream<ModelSetupState>)] = []
+        for model in SpeakerModels.all { setups.append((model, await models.stateStream(of: model))) }
         job = await service.jobState(for: id)
         await refreshAvailability()
         await withTaskGroup(of: Void.self) { group in
             group.addTask {
                 for await update in updates where update.recordingID == self.id { await self.apply(update.state) }
             }
-            for setup in setups {
+            for (model, setup) in setups {
                 group.addTask {
-                    for await state in setup where !state.isBusy { await self.refreshAvailability() }
+                    for await state in setup { await self.applyModelState(state, of: model) }
                 }
             }
         }
     }
 
-    /// Whenever the page appears or another model is chosen.
+    /// Whenever the page appears or another model is chosen or wanted.
     func follow(_ preferences: AppPreferences?) async {
         guard let preferences else { return }
         await ModelChoices.adopt(preferences, models: models)
         chosen = preferences.speakerModel
+        wanted = preferences.wantedSpeakerModel
         // Also told by the app, which may be later than this question.
         await service.setModel(preferences.speakerModel)
         await refreshAvailability()
     }
 
-    /// After each change of either installation, and of the choice.
-    private func refreshAvailability() async {
-        await sizing.ask(missing) { missingBytes = $0 }
-        let current = await service.availability()
-        if availability != current { availability = current }
+    private func applyModelState(_ state: ModelSetupState, of model: ModelID) async {
+        let previous = modelStates[model]
+        modelStates[model] = state
+        let arriving = modelStates.values.contains(where: \.isArriving)
+        // Suppress immediately when a download becomes active; clearing waits until
+        // refreshAvailability() finishes so pre-install download sizes never flash.
+        if arriving, !hasActiveSpeakerDownload { hasActiveSpeakerDownload = true }
+        // Avoid querying catalogue and availability on every download progress tick.
+        if !state.isBusy || previous?.isBusy != state.isBusy || previous?.isArriving != state.isArriving {
+            refreshVersion += 1
+            await refreshAvailability()
+        }
     }
 
-    private func missing() async -> Int64? {
-        guard let chosen else { return nil }
-        let listed = await models.models()
-        var sum: Int64 = 0
-        for id in SpeakerModels.needed(for: chosen) {
-            if await models.state(of: id).isUsable { continue }
-            guard let size = listed.first(where: { $0.id == id })?.downloadSize else { return nil }
-            sum += size
+    /// After each change of either installation, and of the choice.
+    private func refreshAvailability() async {
+        if modelStates.count < SpeakerModels.all.count {
+            for id in SpeakerModels.all where modelStates[id] == nil {
+                let fetched = await models.state(of: id)
+                if modelStates[id] == nil { modelStates[id] = fetched }
+            }
+            if modelStates.values.contains(where: \.isArriving), !hasActiveSpeakerDownload {
+                hasActiveSpeakerDownload = true
+            }
         }
-        return sum > 0 ? sum : nil
+        let version = refreshVersion
+        await sizing.ask({ [self] in
+            let options = await self.computeDownloadOptions()
+            let current = await self.service.availability()
+            return (options, current)
+        }) { [self] options, current in
+            // Publish together synchronously so clearing hasActiveSpeakerDownload never flashes stale sizes.
+            if self.downloadOptions != options { self.downloadOptions = options }
+            if self.availability != current { self.availability = current }
+            let stillArriving = self.modelStates.values.contains(where: \.isArriving)
+            if stillArriving {
+                if !self.hasActiveSpeakerDownload { self.hasActiveSpeakerDownload = true }
+            } else if version == self.refreshVersion {
+                if self.hasActiveSpeakerDownload { self.hasActiveSpeakerDownload = false }
+            }
+        }
+    }
+
+    private func computeDownloadOptions() async -> [SpeakerDownloadOption] {
+        let targets: [ModelID]
+        if let chosen {
+            targets = [chosen]
+        } else if let wanted {
+            targets = [wanted]
+        } else {
+            targets = SpeakerModels.offered
+        }
+        let listed = await models.models()
+        var options: [SpeakerDownloadOption] = []
+        for target in targets {
+            var seen: Set<ModelID> = []
+            var needed: [ModelID] = []
+            for id in SpeakerModels.needed(for: target) where seen.insert(id).inserted {
+                needed.append(id)
+            }
+            var sum: Int64 = 0
+            var needsDownload = false
+            var hasMissingSize = false
+            for id in needed {
+                if await models.state(of: id).isUsable { continue }
+                needsDownload = true
+                guard let size = listed.first(where: { $0.id == id })?.downloadSize else {
+                    hasMissingSize = true
+                    break
+                }
+                sum += size
+            }
+            let size: SpeakerDownloadOption.Size = if !needsDownload {
+                .noDownloadNeeded
+            } else if hasMissingSize {
+                .unavailable
+            } else {
+                .bytes(sum)
+            }
+            options.append(SpeakerDownloadOption(id: target, name: SpeakerModels.name(target), size: size))
+        }
+        return options
     }
 
     private func apply(_ state: SpeakerJobState?) async {
@@ -226,6 +320,11 @@ extension View {
     }
 }
 
+private struct SpeakerChoiceKey: Equatable {
+    let chosen: ModelID?
+    let wanted: ModelID?
+}
+
 private struct SpeakerQuestions: ViewModifier {
     @Environment(AppPreferences.self) private var preferences: AppPreferences?
     @Bindable var model: RecordingSpeakersModel
@@ -248,7 +347,9 @@ private struct SpeakerQuestions: ViewModifier {
                         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { model.isSettingUp = false } } }
                 }
             }
-            .task(id: preferences?.speakerModel) { await model.follow(preferences) }
+            .task(id: SpeakerChoiceKey(chosen: preferences?.speakerModel, wanted: preferences?.wantedSpeakerModel)) {
+                await model.follow(preferences)
+            }
             .sensoryFeedback(.warning, trigger: deletions)
     }
 

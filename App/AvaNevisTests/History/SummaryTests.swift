@@ -70,6 +70,109 @@ private actor SummariesDouble: SummaryLibrary, SummaryService {
     }
 }
 
+@MainActor @Suite struct SummaryDiscoveryTests {
+    private let enough = [TranscriptSegment(start: 0, end: 10, text: String(repeating: "a", count: 80))]
+    private let short = [TranscriptSegment(start: 0, end: 10, text: String(repeating: "a", count: 79))]
+    private let bonsai = ModelCatalogue.summaryBonsai
+    private let gemma = ModelCatalogue.summaryGemma
+
+    private func offer(
+        phase: RecordingDetailModel.Phase = .ready,
+        transcriptProblem: String? = nil,
+        transcription: TranscriptionStatus? = .completed,
+        segments: [TranscriptSegment]? = nil,
+        availability: SummaryAvailability? = .ready,
+        writer: SummaryWriter = .apple,
+        fit: SummaryModelFit = .fits,
+        wayOn: SummaryWayOn? = nil,
+        hasLoadedSummaries: Bool = true,
+        hasSummaries: Bool = false,
+        summaryProblem: String? = nil,
+        isWorking: Bool = false,
+        hasFailure: Bool = false,
+        dismissed: Bool = false
+    ) -> SummaryDiscovery? {
+        SummaryDiscovery.offer(
+            phase: phase,
+            transcriptProblem: transcriptProblem,
+            transcription: transcription,
+            segments: segments ?? enough,
+            availability: availability,
+            writer: writer,
+            fit: fit,
+            wayOn: wayOn,
+            hasLoadedSummaries: hasLoadedSummaries,
+            hasSummaries: hasSummaries,
+            summaryProblem: summaryProblem,
+            isWorking: isWorking,
+            hasFailure: hasFailure,
+            offerDismissed: dismissed
+        )
+    }
+
+    @Test func availabilityMappingAndWayOn() {
+        let withModel = SummaryWayOn(
+            .deviceNotEligible, writer: .apple, fit: .fits,
+            models: [bonsai: .needsSetup, gemma: .needsSetup], installed: [], language: "en"
+        )
+        let withoutModel = SummaryWayOn(
+            .deviceNotEligible, writer: .apple, fit: .tooLittleMemory,
+            models: [:], installed: [], language: "en"
+        )
+        #expect(withModel?.model != nil && withoutModel?.model == nil)
+
+        #expect(offer(availability: .ready) == .ready)
+        #expect(offer(availability: .needsSetup, writer: .apple, fit: .tooLittleMemory) == .setup)
+        #expect(offer(availability: .needsSetup, writer: .downloaded(gemma), fit: .fits) == .setup)
+        #expect(offer(availability: .needsSetup, writer: .downloaded(gemma), fit: .tooLittleMemory) == nil)
+        #expect(offer(availability: .needsSetup, writer: .downloaded(gemma), fit: .unknown) == nil)
+        #expect(offer(availability: .turnedOff, wayOn: nil) == .setup)
+
+        for availability in [
+            SummaryAvailability.unsupportedLanguage("fa"),
+            .deviceNotEligible,
+            .tooLittleMemory,
+            .notReady,
+        ] {
+            #expect(offer(availability: availability, wayOn: withModel) == .setup)
+            #expect(offer(availability: availability, wayOn: withoutModel) == nil)
+            #expect(offer(availability: availability, wayOn: nil) == nil)
+        }
+        #expect(offer(availability: .tooLittleSpeech, wayOn: withModel) == nil)
+    }
+
+    @Test func shortTranscriptAndOtherGuardsSuppressOffer() {
+        // Short transcript is suppressed even when availability masks length (.needsSetup / .turnedOff).
+        #expect(offer(segments: short, availability: .ready) == nil)
+        #expect(offer(segments: short, availability: .needsSetup) == nil)
+        #expect(offer(segments: short, availability: .turnedOff) == nil)
+
+        #expect(offer(phase: .loading) == nil)
+        #expect(offer(transcriptProblem: "Unreadable") == nil)
+        #expect(offer(transcription: .pending) == nil)
+        #expect(offer(availability: nil) == nil)
+        #expect(offer(hasLoadedSummaries: false) == nil)
+        #expect(offer(hasSummaries: true) == nil)
+        #expect(offer(summaryProblem: "Unreadable") == nil)
+        #expect(offer(isWorking: true) == nil)
+        #expect(offer(hasFailure: true) == nil)
+        #expect(offer(dismissed: true) == nil)
+    }
+
+    @Test func debugPreviewInitialPageDoesNotDismissSummaryOffer() {
+        let key = "HistoryPreview"
+        let previous = UserDefaults.standard.string(forKey: key)
+        defer {
+            if let previous { UserDefaults.standard.set(previous, forKey: key) }
+            else { UserDefaults.standard.removeObject(forKey: key) }
+        }
+        let preferences = AppPreferences(defaults: UserDefaults(suiteName: "summary-preview-\(UUID().uuidString)")!)
+        UserDefaults.standard.set("summary", forKey: key)
+        #expect(DetailPage.first == .summary)
+        #expect(!preferences.summaryOfferDismissed)
+    }
+}
+
 @MainActor @Suite struct RecordingSummaryModelTests {
     private let id = RecordingID("1")
     private let double = SummariesDouble()
@@ -116,6 +219,98 @@ private actor SummariesDouble: SummaryLibrary, SummaryService {
         defer { running.cancel() }
         #expect(await eventually { model.availability != nil })
         try await body()
+    }
+
+    @Test(.timeLimit(.minutes(1))) func delayedInitialSummaryLoadSuppressesOfferEvenAfterFollow() async throws {
+        actor DelayedSummaries: SummaryLibrary {
+            var kept: [RecordingSummary] = []
+            var failure: (any Error)?
+            private var entered: CheckedContinuation<Void, Never>?
+            private var gate: CheckedContinuation<Void, Never>?
+            private var didEnter = false
+            private var hold = true
+
+            func set(kept: [RecordingSummary]) { self.kept = kept }
+            func set(failure: (any Error)?) { self.failure = failure }
+            func waitUntilReading() async {
+                if didEnter { return }
+                await withCheckedContinuation { entered = $0 }
+            }
+            func release() {
+                gate?.resume()
+                gate = nil
+            }
+            func summaries(for id: RecordingID) async throws -> [RecordingSummary] {
+                if hold {
+                    hold = false
+                    didEnter = true
+                    entered?.resume()
+                    entered = nil
+                    await withCheckedContinuation { gate = $0 }
+                }
+                if let failure { throw failure }
+                return kept
+            }
+            func summarySource(for id: RecordingID) -> SummarySource? { nil }
+            func saveSummary(_ summary: FinishedSummary, for id: RecordingID, replacing replaced: SummaryID?) {}
+            func summaryIsSaved(by job: WorkJobID, for id: RecordingID) -> Bool { false }
+            func deleteSummary(_ summary: SummaryID, for id: RecordingID) throws {}
+            func exportSummary(_ summary: SummaryID, for id: RecordingID) throws -> URL { URL(filePath: "/x.md") }
+            func plainSummary(_ summary: SummaryID, for id: RecordingID) throws -> String { "" }
+        }
+
+        let enough = [TranscriptSegment(start: 0, end: 10, text: String(repeating: "a", count: 80))]
+        let delayed = DelayedSummaries()
+        let delayedServices = AppServices(
+            recorder: RecorderDouble(), library: library, transcription: TranscriptionDouble(), models: UnusedModels(),
+            audioDecoder: NoAudioDecoder(), directories: .temporary(), summaries: delayed, summaryService: double
+        )
+        let delayedModel = RecordingSummaryModel(id: id, services: delayedServices) { _ in }
+        delayedModel.preferences = preferences
+        #expect(!delayedModel.hasLoadedSummaries)
+
+        let waitingForRead = Task { await delayed.waitUntilReading() }
+        let running = Task { await delayedModel.run() }
+        defer { running.cancel() }
+        await waitingForRead.value
+
+        // Even after follow() publishes availability, discovery stays suppressed until initial load() finishes.
+        await delayedModel.follow(preferences)
+        #expect(delayedModel.availability == .ready)
+        #expect(!delayedModel.hasLoadedSummaries)
+        #expect(SummaryDiscovery.offer(
+            phase: .ready, transcriptProblem: nil, transcription: .completed, segments: enough,
+            availability: delayedModel.availability, writer: delayedModel.writer, fit: delayedModel.fit,
+            wayOn: delayedModel.wayOn, hasLoadedSummaries: delayedModel.hasLoadedSummaries,
+            hasSummaries: !delayedModel.summaries.isEmpty, summaryProblem: delayedModel.problem,
+            isWorking: delayedModel.isWorking, hasFailure: delayedModel.failure != nil, offerDismissed: false
+        ) == nil)
+
+        await delayed.release()
+        #expect(await eventually { delayedModel.hasLoadedSummaries })
+        #expect(SummaryDiscovery.offer(
+            phase: .ready, transcriptProblem: nil, transcription: .completed, segments: enough,
+            availability: delayedModel.availability, writer: delayedModel.writer, fit: delayedModel.fit,
+            wayOn: delayedModel.wayOn, hasLoadedSummaries: delayedModel.hasLoadedSummaries,
+            hasSummaries: !delayedModel.summaries.isEmpty, summaryProblem: delayedModel.problem,
+            isWorking: delayedModel.isWorking, hasFailure: delayedModel.failure != nil, offerDismissed: false
+        ) == .ready)
+
+        // Error during initial load also marks hasLoadedSummaries true while keeping problem non-nil.
+        let failing = DelayedSummaries()
+        await failing.set(failure: LibraryError.writeFailed("Unreadable"))
+        let failingServices = AppServices(
+            recorder: RecorderDouble(), library: library, transcription: TranscriptionDouble(), models: UnusedModels(),
+            audioDecoder: NoAudioDecoder(), directories: .temporary(), summaries: failing, summaryService: double
+        )
+        let failingModel = RecordingSummaryModel(id: id, services: failingServices) { _ in }
+        let failingRead = Task { await failing.waitUntilReading() }
+        let failingRun = Task { await failingModel.run() }
+        defer { failingRun.cancel() }
+        await failingRead.value
+        #expect(!failingModel.hasLoadedSummaries)
+        await failing.release()
+        #expect(await eventually { failingModel.hasLoadedSummaries && failingModel.problem == "Unreadable" })
     }
 
     @Test func aFinishedOneIsShown() async throws {

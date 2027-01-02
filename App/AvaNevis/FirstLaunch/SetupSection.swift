@@ -57,49 +57,12 @@ enum SetupValue {
         return summaries(writer, wanted: nil, apple: apple, state: nil)
     }
 
-    /// - Parameter hasRecordings: who has recorded needs no try-out, and the row in Settings counts it so.
-    static func tryOut(_ state: TextState?, hasRecordings: Bool = false, device: String) -> String {
-        state?.line(device: device) ?? (hasRecordings ? String(localized: "Done") : String(localized: "Not tried yet"))
-    }
-}
-
-/// Which steps of the setup still have something to do. Pure.
-struct SetupProgress: Equatable {
-    /// `nil`: not known yet.
-    var open: [SetupStep: Bool?]
-
-    /// - Parameters:
-    ///   - speech: what the page about the download shows.
-    ///   - hasRecordings: who has recorded needs no try-out.
-    ///   - summariesFit: whether a downloaded model can run here.
-    init(
-        language: String?, speech: SetupSpeech.Content, speakers: ModelID?, speakerState: ModelSetupState?, hasRecordings: Bool?,
-        writer: SummaryWriter, writerState: ModelSetupState?, apple: SummaryAvailability?, summariesFit: Bool
-    ) {
-        let isSpeechOpen: Bool? = switch speech {
-        case .checking: nil
-        case .ready: false
-        default: true
-        }
-        let areSpeakersOpen: Bool? = speakers == nil ? true : speakerState.map { !$0.isUsable }
-        let areSummariesOpen: Bool? = if writer.downloadedModel != nil, summariesFit {
-            writerState.map { !$0.isUsable }
-        } else {
-            // Where nothing can make summaries, nothing is left to do.
-            apple.map { $0 != .ready && ($0 != .deviceNotEligible || summariesFit) }
-        }
-        open = [
-            .language: language == nil, .speech: isSpeechOpen, .speakers: areSpeakersOpen,
-            .tryOut: hasRecordings.map { !$0 }, .summaries: areSummariesOpen,
-        ]
-    }
-
-    /// The value of the row in Settings.
-    var line: String {
-        let known = open.values.compactMap(\.self)
-        guard known.count == SetupStep.allCases.count else { return String(localized: "Checking") }
-        let done = known.count { !$0 }
-        return done == known.count ? String(localized: "Done") : String(localized: "\(done) of \(known.count) done")
+    /// - Parameter hasRecordings: `nil` while the library has not answered yet; who has recorded
+    ///   needs no try-out, and the row in Settings counts it so.
+    static func tryOut(_ state: TextState?, hasRecordings: Bool? = false, device: String) -> String {
+        if let state { return state.line(device: device) }
+        guard let hasRecordings else { return String(localized: "Checking") }
+        return hasRecordings ? String(localized: "Done") : String(localized: "Not tried yet")
     }
 }
 
@@ -130,40 +93,25 @@ final class SetupFacts {
     }
 }
 
-/// The steps of the first setup behind one row, first in Settings. For everybody: who skipped
+/// The setup pages behind one row, first in Settings. For everybody: who skipped
 /// them and who never saw them.
 struct SetupSection: View {
     let assets: AssetStates
     /// Those Settings follows anyway.
     let models: [ModelSetupModel]
     let facts: SetupFacts
-    @Environment(AppPreferences.self) private var preferences
-    @Environment(\.summaryProbe) private var probe
 
     var body: some View {
         Section {
             NavigationLink { SetupOverview(assets: assets, models: models, facts: facts) } label: {
-                ModelRow(name: String(localized: "Set up AvaNevis")) {
-                    Text(verbatim: progress.line).foregroundStyle(AvaTheme.secondary).monospacedDigit()
-                }
+                Text("Set up AvaNevis").foregroundStyle(AvaTheme.ink)
             }
-            .modelRowLink()
         }
         .modifier(SetupFactsReader(facts: facts))
     }
-
-    private var progress: SetupProgress {
-        let speech = SetupSpeech(preferences.languages, table: preferences.table)
-        let writer = preferences.summaryWriter
-        return SetupProgress(
-            language: preferences.languages.usual, speech: speech.content(speech.asset.flatMap { assets.states[$0] }, table: preferences.table),
-            speakers: preferences.speakerModel, speakerState: models.state(of: preferences.speakerModel), hasRecordings: facts.hasRecordings,
-            writer: writer, writerState: models.state(of: writer.downloadedModel), apple: facts.apple, summariesFit: probe.fit == .fits
-        )
-    }
 }
 
-/// The five steps with where each stands. Each opens its own page.
+/// The five setup pages grouped into getting started and optional features.
 struct SetupOverview: View {
     let assets: AssetStates
     let models: [ModelSetupModel]
@@ -174,19 +122,22 @@ struct SetupOverview: View {
 
     var body: some View {
         Form {
-            Section {
+            Section("Getting started") {
                 row(.language, String(localized: "Language")) {
                     value(LanguageNames.summary(preferences.languages, table: preferences.table))
                 }
                 row(.speech, String(localized: "Transcription")) { value(speech) }
-                row(.speakers, String(localized: "Find speakers")) { value(speakers) }
                 row(.tryOut, String(localized: "Try recording")) {
                     if let id = preferences.tryOutRecording {
                         TryOutValue(result: RecordingDetailModel(id: id, library: services.library, transcription: services.transcription)).id(id)
                     } else {
-                        value(SetupValue.tryOut(nil, hasRecordings: facts.hasRecordings == true, device: SettingsDependencies.deviceName))
+                        value(SetupValue.tryOut(nil, hasRecordings: facts.hasRecordings, device: SettingsDependencies.deviceName))
                     }
                 }
+            }
+            .listRowBackground(AvaTheme.surface)
+            Section("Optional features") {
+                row(.speakers, String(localized: "Find speakers")) { value(speakers) }
                 row(.summaries, String(localized: "Summaries")) { value(summaries) }
             }
             .listRowBackground(AvaTheme.surface)

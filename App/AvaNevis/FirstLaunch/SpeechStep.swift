@@ -95,10 +95,16 @@ struct SpeechStep: View {
     var body: some View {
         let speech = speech
         let content = speech.content(speech.asset.flatMap { assets.states[$0] }, table: preferences.table)
-        SetupFrame(.speech, title: speech.title, action: action(content)) {
+        SetupFrame(
+            .speech,
+            title: flow != nil ? String(localized: "Transcription") : speech.title,
+            action: action(content),
+            secondaryAction: secondaryAction(content)
+        ) {
             switch content {
             case .chooseLanguage:
-                Text("Choose the language you record to see what it needs.").foregroundStyle(AvaTheme.secondary)
+                Text(flow != nil ? "Choose a language for transcription." : "Choose the language you record to see what it needs.")
+                    .foregroundStyle(AvaTheme.secondary)
             case .checking:
                 ProgressView("Checking what is installed").frame(maxWidth: .infinity)
             case .unsupported(let language):
@@ -106,10 +112,30 @@ struct SpeechStep: View {
                 Text("You can still record audio.").foregroundStyle(AvaTheme.secondary)
             case .download(let asset, let isArriving):
                 if let prepared, prepared.asset == asset {
-                    Text("You can record while this downloads.").foregroundStyle(AvaTheme.secondary)
+                    if flow == nil {
+                        Text("You can record while this downloads.").foregroundStyle(AvaTheme.secondary)
+                    }
                     if let language = speech.language { LanguageLimits(language: language) }
                     consent(prepared, speech).consentInFooter().id(asset)
-                    if !isArriving, let language = speech.language { ForEach(alternatives) { offer($0, for: language) } }
+                    if flow != nil, !isArriving {
+                        Text("You can record while you wait.")
+                            .font(.subheadline)
+                            .foregroundStyle(AvaTheme.secondary)
+                    }
+                    if !isArriving, !alternatives.isEmpty, let language = speech.language {
+                        if flow != nil {
+                            DisclosureGroup("Other transcription options") {
+                                VStack(alignment: .leading, spacing: AvaTheme.groupGap) {
+                                    ForEach(alternatives) { offer($0, for: language) }
+                                }
+                                .padding(.top, AvaTheme.gap)
+                            }
+                            .tint(AvaTheme.accent)
+                            .frame(minHeight: AvaTheme.target)
+                        } else {
+                            ForEach(alternatives) { offer($0, for: language) }
+                        }
+                    }
                 } else {
                     // The same wait as for the files: one, and then the whole page.
                     ProgressView("Checking what is installed").frame(maxWidth: .infinity)
@@ -127,7 +153,10 @@ struct SpeechStep: View {
                 if let language = speech.language { LanguageLimits(language: language) }
             }
         }
-        .languageSheet(isPresented: $isChoosing, selection: speech.language) { SetupLanguages.save($0, in: preferences) }
+        .languageSheet(isPresented: $isChoosing, selection: speech.language) { language in
+            SetupLanguages.save(language, in: preferences)
+            flow?.pickedLanguage = language
+        }
         .sheet(item: $alternative) { offered in
             SpeechAssetSetupSheet(asset: offered.choice.asset, language: offered.language) {
                 use(offered.choice, for: offered.language, isAgreed: true)
@@ -147,13 +176,36 @@ struct SpeechStep: View {
         switch content {
         case .chooseLanguage: SetupAction(title: String(localized: "Choose language")) { isChoosing = true }
         case .unsupported: SetupAction(title: String(localized: "Choose another language")) { isChoosing = true }
-        case .ready, .download(_, isArriving: true): advance.action(from: .speech)
+        case .ready, .download(_, isArriving: true):
+            SetupAction(
+                title: flow == nil || SetupStep.speech.nextFirstLaunch == nil ? String(localized: "Done") : String(localized: "Continue")
+            ) {
+                if let flow {
+                    flow.next(from: .speech, withoutTranscription: false)
+                } else {
+                    dismiss()
+                }
+            }
         case .checking, .download: nil
         }
     }
 
+    private func secondaryAction(_ content: SetupSpeech.Content) -> SetupAction? {
+        guard let flow else { return nil }
+        switch content {
+        case .ready, .download(_, isArriving: true):
+            return nil
+        case .chooseLanguage, .checking, .unsupported, .download(_, isArriving: false):
+            return SetupAction(title: String(localized: "Record without transcription")) {
+                flow.next(from: .speech, withoutTranscription: true)
+            }
+        }
+    }
+
     /// The page goes on once a download is agreed to. Opened alone, it stays and shows it.
-    private func agreed() { flow?.next(from: .speech) }
+    private func agreed() {
+        flow?.next(from: .speech, withoutTranscription: false)
+    }
 
     private func prepare(_ asset: SpeechAsset?) async {
         guard let asset, prepared?.asset != asset else { return }
@@ -173,17 +225,21 @@ struct SpeechStep: View {
     }
 
     @ViewBuilder private func consent(_ prepared: Prepared, _ speech: SetupSpeech) -> some View {
+        let consentStyle: ConsentCardStyle = flow != nil ? .onboarding : .standard
         switch prepared {
         case .pack(let asset, let model):
             if case .appleSpeech(let code) = asset {
-                SpeechSetup(language: code, model: model) {
+                SpeechSetup(language: code, model: model, consentStyle: consentStyle) {
                     // Remembered, so that the pack can be removed also after the language is.
                     if !preferences.speechPackLanguages.contains(code) { preferences.speechPackLanguages.append(code) }
                     agreed()
                 }
             }
         case .model(_, let model):
-            DownloadSetup(model: model, languages: speech.language.map { [$0] } ?? [], showsHeading: false, onAgree: agreed)
+            DownloadSetup(
+                model: model, languages: speech.language.map { [$0] } ?? [],
+                showsHeading: false, consentStyle: consentStyle, onAgree: agreed
+            )
         }
     }
 

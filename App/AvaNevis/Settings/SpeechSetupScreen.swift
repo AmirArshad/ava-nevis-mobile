@@ -27,12 +27,14 @@ struct SpeechSetupScreen: View {
 struct SpeechSetup: View {
     private let language: String
     @State private var model: SpeechLanguageModel
+    private let consentStyle: ConsentCardStyle
     private let onAgree: () -> Void
     @State private var confirming = false
 
-    init(language: String, model: SpeechLanguageModel, onAgree: @escaping () -> Void = {}) {
+    init(language: String, model: SpeechLanguageModel, consentStyle: ConsentCardStyle = .standard, onAgree: @escaping () -> Void = {}) {
         self.language = language
         _model = State(initialValue: model)
+        self.consentStyle = consentStyle
         self.onAgree = onAgree
     }
 
@@ -51,9 +53,14 @@ struct SpeechSetup: View {
                     if let action {
                         // After a failure the same card says what happened, instead of two that name the pack.
                         ConsentCard(
-                            model: descriptor, heading: heading, buttonTitle: action.title, status: presentation.row,
+                            model: descriptor, heading: heading, style: consentStyle, buttonTitle: action.title, status: presentation.row,
                             download: { onAgree(); run(action) }
                         ) {
+                            if consentStyle == .onboarding {
+                                Text("Apple Speech · Works offline")
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(AvaTheme.ink)
+                            }
                             Text("The system updates this language pack automatically.")
                                 .font(.footnote).foregroundStyle(AvaTheme.secondary)
                         }

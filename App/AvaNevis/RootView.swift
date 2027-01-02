@@ -34,6 +34,9 @@ struct RootView: View {
     @State private var notifiedModel: NotifiedModel?
     /// The first setup's, whose try-out Record goes on to tell about.
     @State private var setupRecord: RecordModel?
+    /// Destination chosen while finishing first launch, consumed once on cover dismissal.
+    @State private var pendingSetupDestination: SetupDestination?
+    @State private var didFinishSetup = false
     private let routes = NotificationRoutes.shared
     @Environment(\.scenePhase) private var scenePhase
 
@@ -110,6 +113,10 @@ struct RootView: View {
             if request != nil { tab = .record }
         }
         .onChange(of: waiting?.tabSwitchToken, initial: true) { _, token in
+            guard SetupFinishRoute.canSwitchToImport(
+                firstLaunchDone: preferences.firstLaunchDone,
+                didFinishSetup: didFinishSetup
+            ) else { return }
             if token != nil, waiting?.takeTabSwitch() == true { tab = .importing }
         }
         .onChange(of: imports?.recordingToOpen, initial: true) { _, id in
@@ -130,10 +137,11 @@ struct RootView: View {
             }
         }
         .recoveryOffer(when: preferences.firstLaunchDone)
-        .fullScreenCover(isPresented: firstLaunchShown) {
-            SetupScreen { record in
+        .fullScreenCover(isPresented: firstLaunchShown, onDismiss: handleSetupDismissed) {
+            SetupScreen { record, destination in
                 setupRecord = record
-                Task { await waiting?.actOnArrivals() }
+                pendingSetupDestination = destination
+                didFinishSetup = true
             }
         }
         // For the whole life of the app: a try-out can also be stopped on the cover of the app
@@ -142,6 +150,40 @@ struct RootView: View {
             await TryOutLink(preferences: preferences, library: services.library, directories: services.directories).follow()
         }
         .onOpenRecording { open($0) }
+    }
+
+    private func handleSetupDismissed() {
+        guard didFinishSetup else { return }
+        let destination = pendingSetupDestination
+        pendingSetupDestination = nil
+        didFinishSetup = false
+        let hasExternalStart = SetupFinishRoute.hasExternalStart(
+            requestIsUnderWay: startRequests?.isUnderWay == true,
+            recordControls: setupRecord?.display.controls,
+            recordIsBeginning: setupRecord?.isBeginning == true
+        )
+        let route = SetupFinishRoute.resolve(destination: destination, hasExternalStart: hasExternalStart)
+        if route.shouldClearTabSwitch {
+            _ = waiting?.takeTabSwitch()
+            if let waiting {
+                Task { await waiting.acknowledgeArrivalsWithoutSwitching() }
+            }
+        }
+        switch route.action {
+        case .openLibrary(let selection):
+            historyOpening = selection
+            historyToken += 1
+            tab = .history
+        case .openImport:
+            tab = .importing
+        case .showRecord:
+            tab = .record
+        case .keepExternalStart:
+            break
+        }
+        if route.shouldActOnArrivals {
+            Task { await waiting?.actOnArrivals() }
+        }
     }
 
     private func open(_ id: RecordingID) {

@@ -192,6 +192,20 @@ final class WaitingFilesModel {
         return true
     }
 
+    /// Marks deferred arrivals as seen and clears any queued tab switch without switching away
+    /// from an explicit destination (such as opening Library or Import from onboarding). The
+    /// shared files remain safely listed and badged in Import.
+    func acknowledgeArrivalsWithoutSwitching() async {
+        tabSwitchToken = nil
+        let ids = Set(files.filter(\.isNew).map(\.id))
+        guard !ids.isEmpty else { return }
+        actedOn.formUnion(ids)
+        for index in files.indices where ids.contains(files[index].id) {
+            files[index].isNew = false
+        }
+        await shelf.markShown(ids)
+    }
+
     /// The recording of this file is in the library. Reading the folder removes the copy, and
     /// keeps it in sight when that fails.
     func tidyAfterSave() async { await load() }

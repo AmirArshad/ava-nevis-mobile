@@ -20,8 +20,14 @@ struct SpeakersSection: View {
                     failed(failure)
                 } else if let outcome = model.outcome {
                     StatusLine(text: outcome, symbol: "person.2").font(AvaTheme.metadata)
-                } else if model.isNew, model.page.canFindSpeakers, let availability = model.availability {
-                    offer(availability)
+                } else if model.showsReadyButton {
+                    Button("Find speakers", systemImage: "person.2") { model.find() }.contentButton(.quiet)
+                } else if model.showsOffer(preferences: preferences), let preferences {
+                    SpeakerOffer(
+                        options: model.downloadOptions,
+                        open: { model.isSettingUp = true },
+                        dismiss: { preferences.speakerOfferDismissed = true }
+                    )
                 }
                 if let found = model.found, !found.speakers.isEmpty {
                     SpeakersStrip(model: model, found: found, color: color)
@@ -34,9 +40,10 @@ struct SpeakersSection: View {
 
     /// Nothing at all where there is nothing to say, also no room for it.
     private var isShown: Bool {
-        if model.isWorking || model.failure != nil || model.outcome != nil || model.found?.speakers.isEmpty == false { return true }
-        guard model.isNew, model.page.canFindSpeakers, let availability = model.availability else { return false }
-        return availability == .ready || preferences?.speakerOfferDismissed == false
+        model.isWorking || model.failure != nil || model.outcome != nil
+            || model.found?.speakers.isEmpty == false
+            || model.showsReadyButton
+            || model.showsOffer(preferences: preferences)
     }
 
     // MARK: Work
@@ -100,23 +107,14 @@ struct SpeakersSection: View {
         }
     }
 
-    // MARK: Offer
-
-    @ViewBuilder private func offer(_ availability: SpeakerAvailability) -> some View {
-        if availability == .ready {
-            Button("Find speakers", systemImage: "person.2") { model.find() }.contentButton(.quiet)
-        } else if let preferences, !preferences.speakerOfferDismissed {
-            SpeakerOffer(bytes: model.missingBytes, open: { model.isSettingUp = true }, dismiss: { preferences.speakerOfferDismissed = true })
-        }
-    }
 }
 
 /// On the surface of a notice. All of it opens the setup; only the cross does not.
 private struct SpeakerOffer: View {
-    /// Still to be downloaded, when it is known.
-    let bytes: Int64?
+    let options: [SpeakerDownloadOption]
     let open: () -> Void
     let dismiss: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         Button(action: open) {
@@ -129,7 +127,16 @@ private struct SpeakerOffer: View {
                     .font(.subheadline)
                     // Only the title makes room for the cross.
                     .padding(.trailing, AvaTheme.target - AvaTheme.groupGap)
-                    Text(detail).foregroundStyle(AvaTheme.secondary).besideRowSymbol()
+                    Text("See who spoke when. Runs on this \(HistoryText.device).")
+                        .foregroundStyle(AvaTheme.secondary)
+                        .besideRowSymbol()
+                }
+                example.besideRowSymbol()
+                if !options.isEmpty {
+                    VStack(alignment: .leading, spacing: AvaTheme.small) {
+                        ForEach(options) { option in optionRow(option) }
+                    }
+                    .besideRowSymbol()
                 }
                 Text("Set up")
                     .font(.subheadline.weight(.medium)).foregroundStyle(AvaTheme.strong).besideRowSymbol()
@@ -146,14 +153,60 @@ private struct SpeakerOffer: View {
                 .labelStyle(.iconOnly)
                 .contentButton(.quietest)
                 .font(.footnote)
+                .accessibilitySortPriority(-1)
         }
     }
 
-    private var detail: String {
-        let purpose = String(localized: "See who spoke when. Runs on this \(HistoryText.device).")
-        guard let bytes else { return purpose }
-        // The size on a line of its own, not broken off the sentence.
-        return purpose + "\n" + String(localized: "Download size: \(bytes, format: .byteCount(style: .file))") + "."
+    private var example: some View {
+        Group {
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: AvaTheme.small) { exampleItems }
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: AvaTheme.groupGap) { exampleItems }
+                        .fixedSize(horizontal: true, vertical: false)
+                    WrappingRow(spacing: AvaTheme.groupGap) { exampleItems }
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Example, Speaker 1 and Speaker 2")
+    }
+
+    @ViewBuilder private var exampleItems: some View {
+        Text("Example")
+            .font(.footnote)
+            .foregroundStyle(AvaTheme.secondary)
+        exampleSpeaker("Speaker 1", color: AvaTheme.speakers[0])
+        exampleSpeaker("Speaker 2", color: AvaTheme.speakers[1])
+    }
+
+    private func exampleSpeaker(_ label: String, color: Color) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            SpeakerDot()
+            Text(verbatim: label)
+        }
+        .font(.subheadline.weight(.semibold))
+        .foregroundStyle(color)
+    }
+
+    private func optionRow(_ option: SpeakerDownloadOption) -> some View {
+        let size = option.sizeText
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: AvaTheme.small) {
+                Text(verbatim: option.name).foregroundStyle(AvaTheme.ink)
+                Text(verbatim: "·").foregroundStyle(AvaTheme.secondary).accessibilityHidden(true)
+                Text(verbatim: size).foregroundStyle(AvaTheme.secondary)
+            }
+            .fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(verbatim: option.name).foregroundStyle(AvaTheme.ink)
+                Text(verbatim: size).foregroundStyle(AvaTheme.secondary)
+            }
+        }
+        .font(.footnote)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(option.name), \(size)")
     }
 }
 

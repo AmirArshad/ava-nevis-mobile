@@ -168,8 +168,10 @@ private func speakers(_ names: [String?], lines: [String?], count: Int? = nil, m
 
     /// One of the two arrives while the transcript stays open and the other one fails.
     @Test func theOfferedSizeFollowsBothInstallations() async throws {
-        let both = [ModelCatalogue.speakers, ModelCatalogue.speakersNemotron]
-        let sizes = try both.map { try #require(try ModelCatalogue.bundled()[$0]).totalSizeBytes }
+        let community = ModelCatalogue.speakers
+        let nemotron = ModelCatalogue.speakersNemotron
+        let communitySize = try #require(try ModelCatalogue.bundled()[community]).totalSizeBytes
+        let nemotronSize = try #require(try ModelCatalogue.bundled()[nemotron]).totalSizeBytes
         let store = ScriptedModelStore(separate: [:])
         await double.set(state: .needsSetup)
         let services = AppServices(
@@ -178,20 +180,30 @@ private func speakers(_ names: [String?], lines: [String?], count: Int? = nil, m
         )
         let model = RecordingSpeakersModel(page: page, services: services) { _ in }
         let preferences = SettingsScript().preferences
-        preferences.speakerModel = both[1]
+        preferences.speakerModel = nemotron
         let running = Task { await model.run() }
         defer { running.cancel() }
         await model.follow(preferences)
-        #expect(await eventually { model.missingBytes == sizes[0] + sizes[1] })
-        await store.set(.ready, of: both[0])
-        await store.set(.failed(code: "X", message: "No."), of: both[1])
-        #expect(await eventually { model.missingBytes == sizes[1] })
-        await store.set(.ready, of: both[1])
-        #expect(await eventually { model.missingBytes == nil })
+        #expect(await eventually {
+            model.downloadOptions == [SpeakerDownloadOption(id: nemotron, name: "Nemotron 3", size: .bytes(communitySize + nemotronSize))]
+        })
+        await store.set(.ready, of: community)
+        await store.set(.failed(code: "X", message: "No."), of: nemotron)
+        #expect(await eventually {
+            model.downloadOptions == [SpeakerDownloadOption(id: nemotron, name: "Nemotron 3", size: .bytes(nemotronSize))]
+        })
+        await store.set(.ready, of: nemotron)
+        #expect(await eventually {
+            model.downloadOptions == [SpeakerDownloadOption(id: nemotron, name: "Nemotron 3", size: .noDownloadNeeded)]
+        })
     }
 
-    /// Two sizes are on offer then, so none is claimed for the download.
-    @Test func withNothingChosenTheOfferNamesNoSize() async throws {
+    /// Two sizes are on offer in equal order when nothing is chosen or wanted.
+    @Test func withNothingChosenTheOfferShowsBothSizes() async throws {
+        let community = ModelCatalogue.speakers
+        let nemotron = ModelCatalogue.speakersNemotron
+        let communitySize = try #require(try ModelCatalogue.bundled()[community]).totalSizeBytes
+        let nemotronSize = try #require(try ModelCatalogue.bundled()[nemotron]).totalSizeBytes
         let store = ScriptedModelStore(separate: [:])
         await double.set(state: .needsSetup)
         let services = AppServices(
@@ -200,16 +212,302 @@ private func speakers(_ names: [String?], lines: [String?], count: Int? = nil, m
         )
         let model = RecordingSpeakersModel(page: page, services: services) { _ in }
         let preferences = SettingsScript().preferences
-        preferences.speakerModel = ModelCatalogue.speakers
+        preferences.speakerModel = community
         let running = Task { await model.run() }
         defer { running.cancel() }
         await model.follow(preferences)
-        #expect(await eventually { model.missingBytes != nil })
+        #expect(await eventually {
+            model.downloadOptions == [SpeakerDownloadOption(id: community, name: "Community-1", size: .bytes(communitySize))]
+        })
         preferences.speakerModel = nil
+        preferences.wantedSpeakerModel = nil
         await model.follow(preferences)
-        #expect(model.missingBytes == nil && model.availability == .needsSetup)
+        #expect(await eventually {
+            model.downloadOptions == [
+                SpeakerDownloadOption(id: nemotron, name: "Nemotron 3", size: .bytes(communitySize + nemotronSize)),
+                SpeakerDownloadOption(id: community, name: "Community-1", size: .bytes(communitySize)),
+            ]
+        })
+        #expect(preferences.speakerModel == nil && preferences.wantedSpeakerModel == nil)
+        #expect(model.availability == .needsSetup)
         model.find()
         #expect(model.isSettingUp)
+    }
+
+    @Test func downloadOptionMatrixAndWantedSelection() async throws {
+        let community = ModelCatalogue.speakers
+        let nemotron = ModelCatalogue.speakersNemotron
+        let c = try #require(try ModelCatalogue.bundled()[community]).totalSizeBytes
+        let n = try #require(try ModelCatalogue.bundled()[nemotron]).totalSizeBytes
+        let store = ScriptedModelStore(separate: [community: .ready])
+        await double.set(state: .needsSetup)
+        let services = AppServices(
+            recorder: RecorderDouble(), library: library, transcription: TranscriptionDouble(), models: store,
+            audioDecoder: NoAudioDecoder(), directories: .temporary(), speakers: double, speakerService: double
+        )
+        let model = RecordingSpeakersModel(page: page, services: services) { _ in }
+        let preferences = SettingsScript().preferences
+        let running = Task { await model.run() }
+        defer { running.cancel() }
+
+        // Community-1 installed only: Nemotron 3 needs N, Community-1 needs no download.
+        await model.follow(preferences)
+        #expect(await eventually {
+            model.downloadOptions == [
+                SpeakerDownloadOption(id: nemotron, name: "Nemotron 3", size: .bytes(n)),
+                SpeakerDownloadOption(id: community, name: "Community-1", size: .noDownloadNeeded),
+            ]
+        })
+
+        // Nemotron 3 installed only: both still need Community-1 (C).
+        await store.set(.notInstalled, of: community)
+        await store.set(.ready, of: nemotron)
+        #expect(await eventually {
+            model.downloadOptions == [
+                SpeakerDownloadOption(id: nemotron, name: "Nemotron 3", size: .bytes(c)),
+                SpeakerDownloadOption(id: community, name: "Community-1", size: .bytes(c)),
+            ]
+        })
+
+        // Both installed: both say no download needed.
+        await store.set(.ready, of: community)
+        #expect(await eventually {
+            model.downloadOptions == [
+                SpeakerDownloadOption(id: nemotron, name: "Nemotron 3", size: .noDownloadNeeded),
+                SpeakerDownloadOption(id: community, name: "Community-1", size: .noDownloadNeeded),
+            ]
+        })
+
+        // Wanted model while setup is outstanding: show only that option, without setting speakerModel.
+        await store.set(.notInstalled, of: community)
+        await store.set(.notInstalled, of: nemotron)
+        preferences.wantedSpeakerModel = nemotron
+        await model.follow(preferences)
+        #expect(await eventually {
+            model.downloadOptions == [SpeakerDownloadOption(id: nemotron, name: "Nemotron 3", size: .bytes(c + n))]
+        })
+        #expect(preferences.speakerModel == nil)
+    }
+
+    @Test func missingCatalogueSizeIsUnavailableNeverZeroOrPartial() async throws {
+        struct MissingSizeStore: ModelSetupService {
+            let descriptors: [ModelDescriptor]
+            func models() async -> [ModelDescriptor] { descriptors }
+            func state(of model: ModelID) async -> ModelSetupState { .notInstalled }
+            func stateStream(of model: ModelID) async -> AsyncStream<ModelSetupState> {
+                AsyncStream { $0.yield(.notInstalled) }
+            }
+            func install(_ model: ModelID) async throws(ModelSetupError) { throw .unknownModel(model) }
+            func cancel(_ model: ModelID) async {}
+            func remove(_ model: ModelID) async throws(ModelSetupError) {}
+            func installedLocation(of model: ModelID) async -> URL? { nil }
+        }
+        let community = ModelCatalogue.speakers
+        let nemotron = ModelCatalogue.speakersNemotron
+        let store = MissingSizeStore(descriptors: [
+            ModelDescriptor(id: community, name: "Community-1", purpose: "", kind: .pinnedDownload, downloadSize: nil,
+                            source: nil, revision: "rev", license: nil, attribution: nil),
+            ModelDescriptor(id: nemotron, name: "Nemotron 3", purpose: "", kind: .pinnedDownload, downloadSize: 123_456,
+                            source: nil, revision: "rev", license: nil, attribution: nil),
+        ])
+        await double.set(state: .needsSetup)
+        let services = AppServices(
+            recorder: RecorderDouble(), library: library, transcription: TranscriptionDouble(), models: store,
+            audioDecoder: NoAudioDecoder(), directories: .temporary(), speakers: double, speakerService: double
+        )
+        let model = RecordingSpeakersModel(page: page, services: services) { _ in }
+        let preferences = SettingsScript().preferences
+        await model.follow(preferences)
+        #expect(model.downloadOptions == [
+            SpeakerDownloadOption(id: nemotron, name: "Nemotron 3", size: .unavailable),
+            SpeakerDownloadOption(id: community, name: "Community-1", size: .unavailable),
+        ])
+        #expect(model.downloadOptions[0].sizeText == "Size unavailable")
+    }
+
+    @Test(arguments: [
+        ModelSetupState.waiting(.waitingForWiFi),
+        .downloading(receivedBytes: 10, totalBytes: 100, fraction: 0.1),
+        .verifying,
+    ])
+    func activeSpeakerDownloadSuppressesOfferIndependently(active: ModelSetupState) async throws {
+        let community = ModelCatalogue.speakers
+        let store = ScriptedModelStore(separate: [:])
+        await double.set(state: .needsSetup)
+        let services = AppServices(
+            recorder: RecorderDouble(), library: library, transcription: TranscriptionDouble(), models: store,
+            audioDecoder: NoAudioDecoder(), directories: .temporary(), speakers: double, speakerService: double
+        )
+        let model = RecordingSpeakersModel(page: page, services: services) { _ in }
+        let running = Task { await model.run() }
+        defer { running.cancel() }
+        #expect(await eventually { model.availability == .needsSetup && !model.hasActiveSpeakerDownload })
+
+        await store.set(active, of: community)
+        #expect(await eventually { model.hasActiveSpeakerDownload })
+
+        await store.set(.failed(code: "X", message: "No."), of: community)
+        #expect(await eventually { !model.hasActiveSpeakerDownload })
+    }
+
+    @Test func alreadyRunningDownloadSuppressesOfferBeforeRunStarts() async throws {
+        let community = ModelCatalogue.speakers
+        let store = ScriptedModelStore(separate: [community: .downloading(receivedBytes: 25, totalBytes: 100, fraction: 0.25)])
+        await double.set(state: .needsSetup)
+        let services = AppServices(
+            recorder: RecorderDouble(), library: library, transcription: TranscriptionDouble(), models: store,
+            audioDecoder: NoAudioDecoder(), directories: .temporary(), speakers: double, speakerService: double
+        )
+        let model = RecordingSpeakersModel(page: page, services: services) { _ in }
+        let running = Task { await model.run() }
+        defer { running.cancel() }
+        #expect(await eventually { model.availability == .needsSetup && model.hasActiveSpeakerDownload })
+    }
+
+    @Test(.timeLimit(.minutes(1))) func finishingDownloadNeverClearsSuppressionBeforeFreshSizesArrive() async throws {
+        actor DelayedStore: ModelSetupService {
+            let descriptors: [ModelDescriptor]
+            var states: [ModelID: ModelSetupState] = [:]
+            private var continuations: [ModelID: [AsyncStream<ModelSetupState>.Continuation]] = [:]
+            private var holdCatalogReads = false
+            private var didEnterHold = false
+            private var modelsGates: [CheckedContinuation<Void, Never>] = []
+            private var modelsEntered: CheckedContinuation<Void, Never>?
+            private var subscribedWaiter: CheckedContinuation<Void, Never>?
+
+            init(descriptors: [ModelDescriptor]) { self.descriptors = descriptors }
+
+            func waitForStreamsSubscribed(expected: Int) async {
+                if continuations.count >= expected { return }
+                await withCheckedContinuation { subscribedWaiter = $0 }
+            }
+
+            func holdNextCatalogRead() {
+                holdCatalogReads = true
+                didEnterHold = false
+            }
+            func waitForHeldCatalogRead() async {
+                if didEnterHold { return }
+                await withCheckedContinuation { modelsEntered = $0 }
+            }
+            func releaseHeldCatalogRead() {
+                holdCatalogReads = false
+                let gates = modelsGates
+                modelsGates.removeAll()
+                gates.forEach { $0.resume() }
+            }
+            func set(_ state: ModelSetupState, of model: ModelID) {
+                states[model] = state
+                continuations[model]?.forEach { $0.yield(state) }
+            }
+
+            func models() async -> [ModelDescriptor] {
+                if holdCatalogReads, states[ModelCatalogue.speakers] == .ready {
+                    didEnterHold = true
+                    modelsEntered?.resume()
+                    modelsEntered = nil
+                    await withCheckedContinuation { modelsGates.append($0) }
+                }
+                return descriptors
+            }
+            func state(of model: ModelID) async -> ModelSetupState { states[model] ?? .notInstalled }
+            func stateStream(of model: ModelID) async -> AsyncStream<ModelSetupState> {
+                let (stream, continuation) = AsyncStream.makeStream(of: ModelSetupState.self)
+                continuations[model, default: []].append(continuation)
+                continuation.yield(states[model] ?? .notInstalled)
+                if continuations.count >= SpeakerModels.all.count {
+                    subscribedWaiter?.resume()
+                    subscribedWaiter = nil
+                }
+                return stream
+            }
+            func install(_ model: ModelID) async throws(ModelSetupError) { throw .unknownModel(model) }
+            func cancel(_ model: ModelID) async {}
+            func remove(_ model: ModelID) async throws(ModelSetupError) {}
+            func installedLocation(of model: ModelID) async -> URL? { nil }
+        }
+
+        let community = ModelCatalogue.speakers
+        let bundled = try #require(try ModelCatalogue.bundled()[community])
+        let store = DelayedStore(descriptors: [
+            ModelDescriptor(
+                id: community, name: "Community-1", purpose: "", kind: .pinnedDownload,
+                downloadSize: bundled.totalSizeBytes, source: nil, revision: "rev", license: nil, attribution: nil
+            ),
+        ])
+        await store.set(.downloading(receivedBytes: 10, totalBytes: 100, fraction: 0.1), of: community)
+        await double.set(state: .needsSetup)
+        let services = AppServices(
+            recorder: RecorderDouble(), library: library, transcription: TranscriptionDouble(), models: store,
+            audioDecoder: NoAudioDecoder(), directories: .temporary(), speakers: double, speakerService: double
+        )
+        let preferences = SettingsScript().preferences
+        preferences.speakerModel = community
+        let model = RecordingSpeakersModel(page: page, services: services) { _ in }
+        let running = Task { await model.run() }
+        defer { running.cancel() }
+        await model.follow(preferences)
+        #expect(await eventually {
+            model.hasActiveSpeakerDownload
+                && model.availability == .needsSetup
+                && model.downloadOptions == [SpeakerDownloadOption(id: community, name: "Community-1", size: .bytes(bundled.totalSizeBytes))]
+        })
+
+        // Ensure run() has subscribed to every speaker state stream before finishing the download.
+        await store.waitForStreamsSubscribed(expected: SpeakerModels.all.count)
+
+        // Finish download while holding the refresh catalogue read: suppression must stay on while sizes are stale.
+        await store.holdNextCatalogRead()
+        let entered = Task { await store.waitForHeldCatalogRead() }
+        await double.set(state: .ready)
+        await store.set(.ready, of: community)
+        await entered.value
+        #expect(model.hasActiveSpeakerDownload, "must stay suppressed until refreshed sizes and availability publish")
+        #expect(model.downloadOptions == [SpeakerDownloadOption(id: community, name: "Community-1", size: .bytes(bundled.totalSizeBytes))])
+
+        await store.releaseHeldCatalogRead()
+        #expect(await eventually {
+            !model.hasActiveSpeakerDownload
+                && model.availability == .ready
+                && model.downloadOptions == [SpeakerDownloadOption(id: community, name: "Community-1", size: .noDownloadNeeded)]
+        })
+    }
+
+    @Test func speakerOptionChangeDuringReadingRefreshesDownloadOptions() async throws {
+        let community = ModelCatalogue.speakers
+        let nemotron = ModelCatalogue.speakersNemotron
+        let communitySize = try #require(try ModelCatalogue.bundled()[community]).totalSizeBytes
+        let nemotronSize = try #require(try ModelCatalogue.bundled()[nemotron]).totalSizeBytes
+        let store = ScriptedModelStore(separate: [:])
+        await double.set(state: .needsSetup)
+        let services = AppServices(
+            recorder: RecorderDouble(), library: library, transcription: TranscriptionDouble(), models: store,
+            audioDecoder: NoAudioDecoder(), directories: .temporary(), speakers: double, speakerService: double
+        )
+        let preferences = SettingsScript().preferences
+        let model = RecordingSpeakersModel(page: page, services: services) { _ in }
+        let running = Task { await model.run() }
+        defer { running.cancel() }
+
+        await model.follow(preferences)
+        #expect(await eventually {
+            model.downloadOptions == [
+                SpeakerDownloadOption(id: nemotron, name: "Nemotron 3", size: .bytes(communitySize + nemotronSize)),
+                SpeakerDownloadOption(id: community, name: "Community-1", size: .bytes(communitySize)),
+            ]
+        })
+
+        preferences.wantedSpeakerModel = community
+        await model.follow(preferences)
+        #expect(await eventually {
+            model.downloadOptions == [SpeakerDownloadOption(id: community, name: "Community-1", size: .bytes(communitySize))]
+        })
+
+        preferences.speakerModel = nemotron
+        await model.follow(preferences)
+        #expect(await eventually {
+            model.downloadOptions == [SpeakerDownloadOption(id: nemotron, name: "Nemotron 3", size: .bytes(communitySize + nemotronSize))]
+        })
     }
 
     /// The model was removed while it waited: the way to the setup is there, and the job stays.
@@ -288,6 +586,119 @@ private func speakers(_ names: [String?], lines: [String?], count: Int? = nil, m
         #expect(model.timeline.voices == ["Speaker 2"])
         #expect(model.canFindSpeakers)
         #expect(await library.transcriptReads == 2)
+    }
+}
+
+@Suite struct TranscriptAndSpeakerDiscoveryTests {
+    private func segment(_ text: String, speaker: String? = nil) -> TranscriptSegment {
+        TranscriptSegment(start: 0, end: 1, text: text, speaker: speaker)
+    }
+
+    @Test func enoughSpeechCountsLettersAndDigitsAcrossScripts() {
+        #expect(!TranscriptDiscovery.hasEnoughSpeech([segment(String(repeating: "a", count: 79))]))
+        #expect(TranscriptDiscovery.hasEnoughSpeech([segment(String(repeating: "a", count: 80))]))
+        // Whitespace, punctuation, and speaker names do not count.
+        let padded = segment(String(repeating: "a", count: 79) + " ... ! — \n\t ", speaker: "Speaker With A Very Long Name")
+        #expect(!TranscriptDiscovery.hasEnoughSpeech([padded]))
+        // Persian letters and digits count equally.
+        #expect(!TranscriptDiscovery.hasEnoughSpeech([segment(String(repeating: "آ", count: 79))]))
+        #expect(TranscriptDiscovery.hasEnoughSpeech([segment(String(repeating: "آ", count: 75) + "۱۲۳۴۵")]))
+    }
+
+    @Test func speakerOfferRequiresAllEligibilityConditions() {
+        let enough = [segment(String(repeating: "a", count: 80))]
+        let short = [segment(String(repeating: "a", count: 79))]
+        func show(
+            phase: RecordingDetailModel.Phase = .ready,
+            problem: String? = nil,
+            recordingTranscription: TranscriptionStatus? = .completed,
+            canFind: Bool = true,
+            isNew: Bool = true,
+            segments: [TranscriptSegment]? = nil,
+            availability: SpeakerAvailability? = .needsSetup,
+            isWorking: Bool = false,
+            hasFailure: Bool = false,
+            hasOutcome: Bool = false,
+            hasActiveDownload: Bool = false,
+            dismissed: Bool = false
+        ) -> Bool {
+            SpeakerDiscovery.shouldShowOffer(
+                phase: phase, transcriptProblem: problem, recordingTranscription: recordingTranscription,
+                canFindSpeakers: canFind, isNew: isNew,
+                segments: segments ?? enough, availability: availability, isWorking: isWorking,
+                hasFailure: hasFailure, hasOutcome: hasOutcome, hasActiveSpeakerDownload: hasActiveDownload,
+                offerDismissed: dismissed
+            )
+        }
+        #expect(show())
+        #expect(!show(segments: short))
+        #expect(!show(dismissed: true))
+        #expect(!show(phase: .loading))
+        #expect(!show(problem: "Unreadable"))
+        #expect(!show(recordingTranscription: nil))
+        #expect(!show(recordingTranscription: .pending))
+        #expect(!show(recordingTranscription: .failed(code: "ENGINE_FAILED", message: "Failed.")))
+        #expect(!show(canFind: false))
+        #expect(!show(isNew: false))
+        #expect(!show(availability: .ready))
+        #expect(!show(availability: nil))
+        #expect(!show(isWorking: true))
+        #expect(!show(hasFailure: true))
+        #expect(!show(hasOutcome: true))
+        #expect(!show(hasActiveDownload: true))
+    }
+
+    @MainActor @Test func failedReplacementWithReadableTranscriptSuppressesOfferButKeepsManualButton() async throws {
+        let id = RecordingID("replaced-failed")
+        let enough = segment(String(repeating: "a", count: 80))
+        let library = LibraryDouble([sample("replaced-failed", status: .failed(code: "ENGINE_FAILED", message: "Failed."))])
+        await library.set(Transcript(segments: [enough], language: "en", duration: 10, engineRun: HistoryFixture.run), for: id)
+        let double = SpeakersDouble()
+        await double.set(found: speakers([], lines: [nil]))
+        await double.set(state: .needsSetup)
+        let services = AppServices(
+            recorder: RecorderDouble(), library: library, transcription: TranscriptionDouble(), models: ScriptedModelStore(separate: [:]),
+            audioDecoder: NoAudioDecoder(), directories: .temporary(), speakers: double, speakerService: double
+        )
+        let page = RecordingDetailModel(id: id, library: library, transcription: services.transcription, speakers: double)
+        await page.load()
+        let model = RecordingSpeakersModel(page: page, services: services) { _ in }
+        let preferences = SettingsScript().preferences
+        let running = Task { await model.run() }
+        defer { running.cancel() }
+        #expect(await eventually { model.availability == .needsSetup })
+        #expect(page.canFindSpeakers)
+        #expect(!model.showsOffer(preferences: preferences))
+
+        // Manual Find speakers button remains available when ready regardless of recordingTranscription.
+        await double.set(state: .ready)
+        await model.follow(preferences)
+        #expect(await eventually { model.availability == .ready })
+        #expect(model.showsReadyButton)
+        #expect(!model.showsOffer(preferences: preferences))
+    }
+
+    @MainActor @Test func readyButtonIgnoresDismissalAndShortTranscript() async throws {
+        let id = RecordingID("short")
+        let library = LibraryDouble([sample("short", status: .completed)])
+        await library.set(Transcript(segments: [segment("Hi")], language: "en", duration: 1, engineRun: HistoryFixture.run), for: id)
+        let double = SpeakersDouble()
+        await double.set(found: speakers([], lines: [nil]))
+        await double.set(state: .ready)
+        let services = AppServices(
+            recorder: RecorderDouble(), library: library, transcription: TranscriptionDouble(), models: ScriptedModelStore(.ready),
+            audioDecoder: NoAudioDecoder(), directories: .temporary(), speakers: double, speakerService: double
+        )
+        let page = RecordingDetailModel(id: id, library: library, transcription: services.transcription, speakers: double)
+        await page.load()
+        let model = RecordingSpeakersModel(page: page, services: services) { _ in }
+        let preferences = SettingsScript().preferences
+        preferences.speakerOfferDismissed = true
+        let running = Task { await model.run() }
+        defer { running.cancel() }
+        #expect(await eventually { model.availability == .ready })
+        #expect(model.showsReadyButton)
+        #expect(!model.showsOffer(preferences: preferences))
     }
 }
 

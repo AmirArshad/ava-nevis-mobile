@@ -53,6 +53,16 @@ struct HistoryDebugHost: View {
         case transcribemissing, transcribenone
         /// The question about backups: its notice above the list, and the question itself.
         case backupnotice, backupsheet
+        /// The transcript page with the summary discovery footer (ready, or setup needed).
+        case transcriptsummary, transcriptsummarysetup
+
+        var summaryOfferState: SummaryFixture.State? {
+            switch self {
+            case .transcriptsummary: .summaryoffer
+            case .transcriptsummarysetup: .summaryoff
+            default: nil
+            }
+        }
 
         var waiting: TranscriptionRequest? {
             switch self {
@@ -88,6 +98,7 @@ struct HistoryDebugHost: View {
     @State private var questions = AttentionQuestions()
     private let page = UserDefaults.standard.string(forKey: "HistoryPreview").flatMap(Page.init) ?? .list
     private let summary = UserDefaults.standard.string(forKey: "HistoryPreview").flatMap(SummaryFixture.State.init)
+        ?? UserDefaults.standard.string(forKey: "HistoryPreview").flatMap(Page.init)?.summaryOfferState
     private let speakers = UserDefaults.standard.string(forKey: "HistoryPreview").flatMap(SpeakerFixture.State.init)
     private let queue = UserDefaults.standard.string(forKey: "HistoryPreview").flatMap(QueuePreview.init)
     @State private var work = ScriptedWorkQueue()
@@ -98,6 +109,7 @@ struct HistoryDebugHost: View {
 
     private static func makeScript() -> SettingsScript {
         let summary = UserDefaults.standard.string(forKey: "HistoryPreview").flatMap(SummaryFixture.State.init)
+            ?? UserDefaults.standard.string(forKey: "HistoryPreview").flatMap(Page.init)?.summaryOfferState
         let ready = (summary?.ready ?? []).map { ($0, ModelSetupState.ready) }
         let queue = UserDefaults.standard.string(forKey: "HistoryPreview").flatMap(QueuePreview.init)
         let states = queue?.downloads ?? Dictionary(uniqueKeysWithValues: ready)
@@ -163,7 +175,7 @@ struct HistoryDebugHost: View {
     }
 
     @ViewBuilder private func screen(_ fixture: HistoryFixture) -> some View {
-        if let summary {
+        if let summary, page.summaryOfferState == nil {
             HistoryScreen(selection: (summary.isPersian ? fixture.persian : fixture.garden).map { HistorySelection($0) })
         } else if speakers != nil {
             HistoryScreen(selection: fixture.garden.map { HistorySelection($0) })
@@ -179,7 +191,7 @@ struct HistoryDebugHost: View {
             HistoryScreen().sheet(isPresented: .constant(true)) {
                 BackupQuestionSheet(backup: BackupChoiceModel(backup: script.backup, preferences: script.preferences))
             }
-        case .taggeddetail: HistoryScreen(selection: fixture.garden.map { HistorySelection($0) })
+        case .taggeddetail, .transcriptsummary, .transcriptsummarysetup: HistoryScreen(selection: fixture.garden.map { HistorySelection($0) })
         case .search: HistoryScreen(selection: fixture.garden.map { HistorySelection($0, at: 18) })
         case .detail: HistoryScreen(selection: fixture.garden.map { HistorySelection($0) })
         case .imported:

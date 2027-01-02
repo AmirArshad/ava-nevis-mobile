@@ -57,6 +57,34 @@ struct ConsentSpace: Hashable {
     var free: Int64?
 }
 
+/// Compact text for the onboarding storage line. Pure.
+enum ConsentStorageText {
+    static func summary(needed: Int64?, free: Int64?) -> (primary: String, secondary: String?) {
+        switch (needed, free) {
+        case let (needed?, free?):
+            (
+                String(localized: "Requires \(ModelSetupPresentation.bytes(needed)) free"),
+                String(localized: "\(ModelSetupPresentation.bytes(free)) available")
+            )
+        case let (needed?, nil):
+            (
+                String(localized: "Requires \(ModelSetupPresentation.bytes(needed)) free"),
+                String(localized: "Available space not reported by the system.")
+            )
+        case let (nil, free?):
+            (String(localized: "\(ModelSetupPresentation.bytes(free)) available"), nil)
+        case (nil, nil):
+            (String(localized: "Available space not reported by the system."), nil)
+        }
+    }
+}
+
+/// Presentation density for `ConsentCard`.
+enum ConsentCardStyle: Equatable {
+    case standard
+    case onboarding
+}
+
 /// What is read before a download, in one order: what it is for, its size, the room it
 /// needs, what stays here, the technical facts behind a closed row, mobile data and the
 /// button. `facts` holds warnings and limits, which are never behind that row.
@@ -67,6 +95,7 @@ struct ConsentCard<Facts: View>: View {
     /// `false`: the page above has the same words as its title.
     var showsHeading = true
     var showsPurpose = true
+    var style: ConsentCardStyle = .standard
     var buttonTitle = String(localized: "Download")
     var isEnabled = true
     /// What the last attempt came to, when it has no card of its own.
@@ -82,8 +111,13 @@ struct ConsentCard<Facts: View>: View {
     @State private var id = UUID()
     @ViewBuilder let facts: () -> Facts
 
+    private var isOnboarding: Bool { style == .onboarding }
+
     var body: some View {
-        InfoCard(title: showsHeading ? heading ?? model.name : "", purpose: showsPurpose ? model.purpose : "") {
+        InfoCard(
+            title: isOnboarding ? "" : (showsHeading ? heading ?? model.name : ""),
+            purpose: isOnboarding ? model.purpose : (showsPurpose ? model.purpose : "")
+        ) {
             if let status { ProgressRow(state: status) }
             VStack(alignment: .leading, spacing: AvaTheme.gap) {
                 if let bytes = model.downloadSize {
@@ -92,19 +126,30 @@ struct ConsentCard<Facts: View>: View {
                     StatusLine(text: String(localized: "Download unavailable until the size is known."), tone: .warning)
                 }
                 if let space {
-                    if let needed = space.needed { FactRow("Free space needed", ModelSetupPresentation.bytes(needed)) }
-                    FactRow(
-                        "Free space available",
-                        space.free.map(ModelSetupPresentation.bytes) ?? String(localized: "Not reported by the system")
-                    )
+                    if isOnboarding {
+                        ConsentStorageSummary(space: space)
+                    } else {
+                        if let needed = space.needed { FactRow("Free space needed", ModelSetupPresentation.bytes(needed)) }
+                        FactRow(
+                            "Free space available",
+                            space.free.map(ModelSetupPresentation.bytes) ?? String(localized: "Not reported by the system")
+                        )
+                    }
                 }
-                Text("Stays on this \(SettingsDependencies.deviceName) and is used only here.")
-                    .foregroundStyle(AvaTheme.secondary)
+                if !isOnboarding {
+                    Text("Stays on this \(SettingsDependencies.deviceName) and is used only here.")
+                        .foregroundStyle(AvaTheme.secondary)
+                }
             }
             .font(.subheadline.monospacedDigit())
             facts()
-            DownloadDetails(model: model)
-            if let mobileData { MobileDataChoice(isOn: mobileData, bytes: model.downloadSize) }
+            if isOnboarding {
+                if let mobileData { MobileDataChoice(isOn: mobileData, bytes: model.downloadSize) }
+                DownloadDetails(model: model)
+            } else {
+                DownloadDetails(model: model)
+                if let mobileData { MobileDataChoice(isOn: mobileData, bytes: model.downloadSize) }
+            }
             if model.kind == .systemAsset {
                 Text("Apple doesn’t report the download size.")
             }
@@ -127,6 +172,30 @@ struct ConsentCard<Facts: View>: View {
                 }
             }
         }
+    }
+}
+
+private struct ConsentStorageSummary: View {
+    let space: ConsentSpace
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let text = ConsentStorageText.summary(needed: space.needed, free: space.free)
+        ViewThatFits(in: .horizontal) {
+            if !typeSize.isAccessibilitySize, let secondary = text.secondary, space.free != nil {
+                Text(verbatim: "\(text.primary) · \(secondary)")
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                Text(verbatim: text.primary)
+                if let secondary = text.secondary {
+                    Text(verbatim: secondary)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .foregroundStyle(AvaTheme.secondary)
+        .accessibilityElement(children: .combine)
     }
 }
 

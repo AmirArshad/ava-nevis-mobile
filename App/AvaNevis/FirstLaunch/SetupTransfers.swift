@@ -10,6 +10,12 @@ enum SetupTransfers {
         state.isDownload && items.contains { if case .speech(let shown, _) = $0 { shown == asset } else { false } }
     }
 
+    /// Only the speech download needed for `request` (excludes unrelated speaker or summary downloads).
+    static func speechItems(for request: TranscriptionRequest?, preferences: AppPreferences) -> [TransferItem] {
+        guard let request, let asset = preferences.withEngine(request).asset else { return [] }
+        return [.speech(asset, language: preferences.namedLanguage(of: request))]
+    }
+
     /// Without what the page itself shows.
     static func items(_ preferences: AppPreferences, on step: SetupStep) -> [TransferItem] {
         var items: [TransferItem] = []

@@ -26,6 +26,7 @@ final class AppPreferences {
         static let worksAway = "allowBackgroundWork"
         static let cellularDownloads = "allowCellularModelDownloads"
         static let speakerOfferDismissed = "speakerOfferDismissed"
+        static let summaryOfferDismissed = "summaryOfferDismissed"
         static let speakersAutomatic = "findSpeakersAutomatically"
         static let speakerModel = "speakerModel"
         static let speakerChoiceSettled = "speakerChoiceSettled"
@@ -34,6 +35,7 @@ final class AppPreferences {
         static let wantedSummaryModel = "wantedSummaryModel"
         static let lateTags = "lateTags"
         static let setupStep = "setupStep"
+        static let setupRecordWithoutTranscription = "setupRecordWithoutTranscription"
         static let tryOutRecording = "tryOutRecording"
         static let tryOutSession = "tryOutSession"
         static let backupQuestionSettled = "backupQuestionSettled"
@@ -46,6 +48,12 @@ final class AppPreferences {
 
     /// Where the first setup was left, so that a new launch goes on there. `nil`: at its start.
     var setupStep: SetupStep? { didSet { defaults.set(setupStep?.rawValue, forKey: Key.setupStep) } }
+
+    /// One-recording flag set when choosing "Record without transcription" during first launch.
+    /// Cleared when onboarding finishes or when transcription is chosen; never changes `recordAudioOnly`.
+    var setupRecordWithoutTranscription: Bool {
+        didSet { defaults.set(setupRecordWithoutTranscription, forKey: Key.setupRecordWithoutTranscription) }
+    }
 
     /// The recording made on the setup's try-out page. It can have been deleted since.
     var tryOutRecording: RecordingID? {
@@ -99,6 +107,9 @@ final class AppPreferences {
     /// The suggestion to set up finding speakers was put away for good. Settings still has it.
     var speakerOfferDismissed: Bool { didSet { defaults.set(speakerOfferDismissed, forKey: Key.speakerOfferDismissed) } }
 
+    /// The suggestion to set up or make summaries was put away or used. Settings and the Summary tab stay.
+    var summaryOfferDismissed: Bool { didSet { defaults.set(summaryOfferDismissed, forKey: Key.summaryOfferDismissed) } }
+
     /// With the models set up, speakers are found after each new transcript. On until switched off.
     var findsSpeakersAutomatically: Bool { didSet { defaults.set(findsSpeakersAutomatically, forKey: Key.speakersAutomatic) } }
 
@@ -146,6 +157,7 @@ final class AppPreferences {
         allowsBackgroundWork = defaults.object(forKey: Key.worksAway) as? Bool ?? true
         allowCellularModelDownloads = defaults.bool(forKey: Key.cellularDownloads)
         speakerOfferDismissed = defaults.bool(forKey: Key.speakerOfferDismissed)
+        summaryOfferDismissed = defaults.bool(forKey: Key.summaryOfferDismissed)
         findsSpeakersAutomatically = defaults.object(forKey: Key.speakersAutomatic) as? Bool ?? true
         let speakers = defaults.string(forKey: Key.speakerModel).map(ModelID.init(rawValue:))
         speakerModel = speakers
@@ -155,6 +167,7 @@ final class AppPreferences {
         wantedSpeakerModel = defaults.string(forKey: Key.wantedSpeakerModel).map(ModelID.init(rawValue:))
         wantedSummaryModel = defaults.string(forKey: Key.wantedSummaryModel).map(ModelID.init(rawValue:))
         setupStep = defaults.string(forKey: Key.setupStep).flatMap(SetupStep.init)
+        setupRecordWithoutTranscription = defaults.bool(forKey: Key.setupRecordWithoutTranscription)
         tryOutRecording = defaults.string(forKey: Key.tryOutRecording).map(RecordingID.init(rawValue:))
         tryOutSession = defaults.string(forKey: Key.tryOutSession)
         // Without a value an earlier version ran here, or none. The earlier one asked everybody

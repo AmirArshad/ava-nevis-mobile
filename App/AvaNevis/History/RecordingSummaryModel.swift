@@ -63,6 +63,8 @@ final class RecordingSummaryModel {
     private(set) var summaries: [RecordingSummary] = []
     /// Why saved summaries cannot be read.
     private(set) var problem: String?
+    /// `true` once the initial `load()` in `run()` has finished (empty, non-empty, or errored).
+    private(set) var hasLoadedSummaries = false
     /// `nil` until it is known.
     private(set) var availability: SummaryAvailability?
     private(set) var job: SummaryJobState?
@@ -227,6 +229,7 @@ final class RecordingSummaryModel {
         for model in ModelCatalogue.summaryModels { setups.append(await models.stateStream(of: model)) }
         await refreshModels()
         await load()
+        hasLoadedSummaries = true
         await refreshAvailability()
         await withTaskGroup(of: Void.self) { group in
             group.addTask {

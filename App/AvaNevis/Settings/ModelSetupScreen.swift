@@ -30,6 +30,7 @@ struct DownloadSetup: View {
     private let showsHeading: Bool
     /// `false`: the page above has said what it is for.
     private let showsPurpose: Bool
+    private let consentStyle: ConsentCardStyle
     /// Called when the consent, with its button, comes up.
     private let onConsent: () -> Void
     /// Called when a download the user agreed to starts. Not when there turns out to
@@ -40,13 +41,15 @@ struct DownloadSetup: View {
     @State private var confirming: ModelSetupPresentation.Action?
 
     init(model: ModelSetupModel, isFollowed: Bool = false, title: String? = nil, languages: [String] = [], showsHeading: Bool = true,
-         showsPurpose: Bool = true, onConsent: @escaping () -> Void = {}, onAgree: @escaping () -> Void = {}) {
+         showsPurpose: Bool = true, consentStyle: ConsentCardStyle = .standard, onConsent: @escaping () -> Void = {},
+         onAgree: @escaping () -> Void = {}) {
         _model = State(initialValue: model)
         self.isFollowed = isFollowed
         self.title = title
         self.languages = languages
         self.showsHeading = showsHeading
         self.showsPurpose = showsPurpose
+        self.consentStyle = consentStyle
         self.onConsent = onConsent
         self.onAgree = onAgree
     }
@@ -135,6 +138,7 @@ struct DownloadSetup: View {
             MeteredReader { isMetered in
                 ConsentCard(
                     model: descriptor(facts), heading: heading, showsHeading: showsHeading, showsPurpose: showsPurpose,
+                    style: consentStyle,
                     buttonTitle: model.button(for: action, isMetered: isMetered),
                     space: ConsentSpace(needed: model.details?.neededBytes, free: model.freeBytes),
                     mobileData: mobileData, block: DownloadBlock(model.gate),

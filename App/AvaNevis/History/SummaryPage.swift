@@ -50,7 +50,6 @@ struct SummaryPage<Header: View>: View {
     let player: PlayerModel
     var readTranscript: () -> Void = {}
     @ViewBuilder let header: Header
-    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var typeSize
     #if DEBUG
     @State private var place = ScrollPosition(edge: .top)
@@ -88,9 +87,6 @@ struct SummaryPage<Header: View>: View {
             place.scrollTo(y: start)
         }
         #endif
-        .onChange(of: scenePhase) {
-            if scenePhase == .active { Task { await model.refreshAvailability() } }
-        }
     }
 }
 

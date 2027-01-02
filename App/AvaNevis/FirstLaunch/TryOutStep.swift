@@ -35,13 +35,18 @@ private struct TryOutPage: View {
 
     @Environment(SetupFlow.self) private var flow: SetupFlow?
     @Environment(AppPreferences.self) private var preferences
+    @Environment(AppServices.self) private var services
+    @Environment(SettingsDependencies.self) private var dependencies
     @Environment(NeedsAttentionModel.self) private var attention: NeedsAttentionModel?
     @Environment(TextSetup.self) private var texts: TextSetup?
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.dismiss) private var dismiss
     @State private var isShowingRecovery = false
     @State private var isChoosingLanguage = false
+    @State private var isShowingDownloads = false
+    @State private var transfers = Transfers()
     @State private var setUp: SetUp?
+    @State private var standaloneOpening: TryOutOpening?
     /// The room for the state's name and a sentence of two lines, so that nothing below moves.
     @ScaledMetric private var statusRoom: CGFloat = 76
     @ScaledMetric private var rowRoom: CGFloat = 48
@@ -58,16 +63,23 @@ private struct TryOutPage: View {
 
     private var savedID: RecordingID? { if case .saved(let id) = model.phase { id } else { nil } }
 
+    private var transferItems: [TransferItem] {
+        SetupTransfers.speechItems(for: preferences.transcriptionRequest, preferences: preferences)
+    }
+
     var body: some View {
         let phase = model.phase
-        let advance = SetupAdvance(flow: flow, dismiss: dismiss)
         SetupFrame(
             .tryOut, title: String(localized: "Try recording"),
-            action: savedID == nil ? nil : advance.action(from: .tryOut), isLocked: phase == .recording
+            action: savedID.map(primaryAction),
+            quietAction: quietAction(for: phase),
+            secondaryAction: secondaryAction(for: savedID),
+            isLocked: phase == .recording,
+            scrollToTop: savedID == nil ? 0 : 1
         ) {
             if let problem { notice(problem) }
             if let savedID {
-                TryOutResult(id: savedID, model: model).id(savedID)
+                TryOutResult(id: savedID, model: model, opened: $standaloneOpening).id(savedID)
             } else {
                 instruments(phase)
             }
@@ -80,17 +92,50 @@ private struct TryOutPage: View {
             }
         }
         .recordSession(record)
+        .task(id: savedID == nil ? transferItems : []) {
+            await transfers.follow(savedID == nil ? transferItems : [], services: services, speech: dependencies.speech)
+        }
         .onChange(of: model.moment, initial: true) { model.follow() }
         .onChange(of: preferences.tryOutRecording) { model.resultChanged() }
         .languageSheet(isPresented: $isChoosingLanguage, selection: preferences.languages.usual) {
             SetupLanguages.save($0, in: preferences)
         }
         .sheet(item: $setUp) { SpeechAssetSetupSheet(asset: $0.asset, language: $0.language) }
+        .sheet(isPresented: $isShowingDownloads) { TransferSheet(transfers: transfers) }
+        .sheet(item: $standaloneOpening) { TryOutOpeningSheet(opening: $0) }
         // An earlier try-out that was cut off. Before another one takes its place.
         .recoveryOffer(when: flow != nil && phase == .idle && !isShowingRecovery)
         .sheet(isPresented: $isShowingRecovery, onDismiss: { Task { await record.recoveryClosed(unsaved: attention?.unsaved.map(\.id) ?? []) } }) {
             if let attention { RecoverySheet(model: RecoveryModel(attention: attention)) }
         }
+    }
+
+    private func primaryAction(for savedID: RecordingID) -> SetupAction {
+        if let flow {
+            return SetupAction(title: String(localized: "Open in Library")) {
+                flow.finish(opening: .library(HistorySelection(savedID)))
+            }
+        }
+        return SetupAction(title: String(localized: "View in Library")) {
+            standaloneOpening = TryOutOpening(id: savedID)
+        }
+    }
+
+    private func quietAction(for phase: TryOutModel.Phase) -> SetupAction? {
+        guard let flow, TryOutImportOffer.reservesSlot(isFirstSetup: true, phase: phase) else { return nil }
+        return SetupAction(title: String(localized: "Import audio or video")) {
+            flow.finish(opening: .importTab)
+        }
+    }
+
+    private func secondaryAction(for savedID: RecordingID?) -> SetupAction? {
+        if savedID == nil {
+            return flow.map { flow in SetupAction(title: String(localized: "Skip recording")) { flow.finish() } }
+        }
+        if let flow {
+            return SetupAction(title: String(localized: "Done")) { flow.finish() }
+        }
+        return SetupAction(title: String(localized: "Done")) { dismiss() }
     }
 
     // MARK: What went wrong
@@ -108,7 +153,8 @@ private struct TryOutPage: View {
     // MARK: The recorder
 
     private func instruments(_ phase: TryOutModel.Phase) -> some View {
-        VStack(spacing: AvaTheme.inset) {
+        let guidance = guidance(phase)
+        return VStack(spacing: AvaTheme.inset) {
             // Its room stays while a recording is open. The largest text needs it more.
             if phase != .recording || !isLarge {
                 introduction
@@ -117,26 +163,41 @@ private struct TryOutPage: View {
                     .accessibilityHidden(phase == .recording)
             }
             VStack(spacing: AvaTheme.gap) {
-                row(phase).frame(maxWidth: .infinity, minHeight: isLarge ? nil : rowRoom)
                 RecordStatusBlock(line: line(phase)).frame(minHeight: isLarge ? nil : statusRoom, alignment: .bottom)
                 RecordingTimer(seconds: phase == .elsewhere ? 0 : record.shownStatus.capturedDuration)
                 RecordTrace(model: record).frame(height: 64)
                 RecordFacts(model: record)
+                belowFacts(phase, guidance: guidance)
+                    .frame(maxWidth: .infinity, minHeight: isLarge ? nil : rowRoom)
             }
             .multilineTextAlignment(.center)
+            if phase != .recording || !isLarge {
+                Text(verbatim: TryOutBackupCopy.text(choice: preferences.includeRecordingsInDeviceBackup))
+                    .font(.footnote)
+                    .foregroundStyle(AvaTheme.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity)
+                    .opacity(phase == .recording ? 0 : 1)
+                    .accessibilityHidden(phase == .recording)
+            }
         }
     }
 
     private var introduction: some View {
-        VStack(alignment: .leading, spacing: AvaTheme.small) {
-            Text("Tap Record, say a sentence, then tap Stop.").foregroundStyle(AvaTheme.ink)
-            Text("Your recording will appear in Library as ‘\(TryOutLink.title)’.")
-            if preferences.includeRecordingsInDeviceBackup == nil {
-                Text("Device backups include recordings. With iCloud Backup on, they upload to iCloud.").font(.footnote)
-            }
-        }
-        .foregroundStyle(AvaTheme.secondary)
-        .fixedSize(horizontal: false, vertical: true)
+        Text("Tap Record, say a sentence, then tap Stop.")
+            .foregroundStyle(AvaTheme.ink)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func guidance(_ phase: TryOutModel.Phase) -> TryOutGuidance {
+        let isBlocked = phase == .elsewhere || model.isStorageLow || record.microphoneIsDenied
+        let isAudioOnly = model.recordWithoutTranscription || preferences.recordAudioOnly
+        let speechState = isAudioOnly ? nil : texts.flatMap { $0.before(preferences.transcriptionRequest) }
+        return TryOutGuidance(
+            phase: phase, isRecordingBlocked: isBlocked, isAudioOnly: isAudioOnly,
+            speechState: speechState, device: device
+        )
     }
 
     private func line(_ phase: TryOutModel.Phase) -> RecordDisplay.Line {
@@ -147,36 +208,49 @@ private struct TryOutPage: View {
         return record.display.line
     }
 
-    /// One place for what a download is doing, what the text still needs, or the way out of a wait.
-    @ViewBuilder private func row(_ phase: TryOutModel.Phase) -> some View {
+    /// Below `RecordFacts` so variable guidance never shifts the timer or trace.
+    @ViewBuilder private func belowFacts(_ phase: TryOutModel.Phase, guidance: TryOutGuidance) -> some View {
         if phase == .recording, record.shownStatus.phase == .interrupted {
             Button("Try to continue now", systemImage: "arrow.clockwise") { Task { await record.continueAfterInterruption() } }
                 .contentButton(.secondary)
                 .disabled(record.isChangingPause)
         } else if model.isStorageLow {
             Button("Check again") { Task { await record.activate() } }.contentButton(.secondary)
-        } else {
-            VStack(spacing: AvaTheme.gap) {
-                TransferRow(SetupTransfers.items(preferences, on: .tryOut))
-                if phase == .idle, !preferences.recordAudioOnly { textSetup }
-            }
+        } else if phase != .recording || !isLarge {
+            guidanceView(guidance)
+                .opacity(phase == .recording ? 0 : 1)
+                .accessibilityHidden(phase == .recording)
         }
     }
 
-    @ViewBuilder private var textSetup: some View {
-        let request = preferences.transcriptionRequest
-        let state = texts.flatMap { $0.before(request) }
-        switch state {
+    @ViewBuilder private func guidanceView(_ guidance: TryOutGuidance) -> some View {
+        switch guidance {
+        case .none:
+            EmptyView()
+        case .audioOnly:
+            if let text = guidance.text {
+                Text(verbatim: text)
+                    .foregroundStyle(AvaTheme.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        case .downloadPending, .downloadFailed:
+            VStack(spacing: AvaTheme.gap) {
+                if let text = guidance.text {
+                    Text(verbatim: text)
+                        .foregroundStyle(AvaTheme.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Button("Downloads") { isShowingDownloads = true }.contentButton(.quiet)
+            }
         case .chooseLanguage:
             Button("Choose language") { isChoosingLanguage = true }.contentButton(.quiet)
-        case .setUp:
-            if let request, let asset = request.asset, let state {
-                Button { setUp = SetUp(asset: asset, language: request.language) } label: { Text(verbatim: state.line(device: device)) }
+        case .setUp(let label):
+            if let request = preferences.transcriptionRequest, let asset = request.asset {
+                Button { setUp = SetUp(asset: asset, language: request.language) } label: { Text(verbatim: label) }
                     .contentButton(.quiet)
             }
-        case .unsupported:
-            if let state { StatusLine(text: state.line(device: device)).font(.subheadline) }
-        default: EmptyView()
+        case .unsupported(let label):
+            StatusLine(text: label).font(.subheadline)
         }
     }
 
@@ -198,6 +272,7 @@ private struct TryOutPage: View {
 private struct TryOutResult: View {
     let id: RecordingID
     let model: TryOutModel
+    @Binding var opened: TryOutOpening?
 
     @Environment(AppServices.self) private var services
     @Environment(TextSetup.self) private var texts: TextSetup?
@@ -207,7 +282,9 @@ private struct TryOutResult: View {
     var body: some View {
         VStack(alignment: .leading, spacing: AvaTheme.inset) {
             if let result, let actions {
-                TryOutResultContent(model: model, result: result, actions: actions, state: result.textState(texts))
+                TryOutResultContent(
+                    model: model, result: result, actions: actions, state: result.textState(texts), opened: $opened
+                )
                     .recordingActions(actions)
                     .task { await result.run() }
                     .onChange(of: result.phase, initial: true) { _, phase in
@@ -232,48 +309,89 @@ private struct TryOutResultContent: View {
     let result: RecordingDetailModel
     let actions: RecordingActions
     let state: TextState?
+    @Binding var opened: TryOutOpening?
 
     @Environment(SetupFlow.self) private var flow: SetupFlow?
     @Environment(AppPreferences.self) private var preferences
+    @Environment(AppServices.self) private var services
+    @Environment(SettingsDependencies.self) private var dependencies
+    @AccessibilityFocusState private var isSavedFocused: Bool
+    @State private var didFocusSaved = false
+    @State private var announcer = TryOutAnnouncer()
     @State private var isChoosing = false
+    @State private var isShowingDownloads = false
+    @State private var transfers = Transfers()
     /// A language was picked, and its consent follows once the list is closed.
     @State private var isPicked = false
     @State private var isConsentDue = false
-    @State private var opened: TryOutOpening?
 
     private var device: String { model.record.device }
 
+    private var resolution: TryOutTranscriptResolution {
+        TryOutTranscriptResolution(
+            phase: result.phase,
+            state: state,
+            recordingTranscription: result.recording?.transcription,
+            transcript: result.transcript,
+            problem: result.transcriptProblem
+        )
+    }
+
+    private var showsInlineRecordAgain: Bool {
+        if case .status(.noSpeech) = resolution { return true }
+        return false
+    }
+
     var body: some View {
-        let content = state.map(TryOutContent.init)
-        VStack(alignment: .leading, spacing: AvaTheme.small) {
-            // Its own name, should it have been given another one since.
-            Text(verbatim: result.recording?.title ?? TryOutLink.title).font(.headline).foregroundStyle(AvaTheme.ink)
-            StatusLine(text: String(localized: "Saved in Library"), tone: .success)
-            if let early = result.recording?.endReason?.earlyEndText { StatusLine(text: early, tone: .warning) }
-        }
-        .fixedSize(horizontal: false, vertical: true)
-        VStack(alignment: .leading, spacing: AvaTheme.gap) {
-            TransferRow(transfers)
-            if case .failed(let message) = result.phase {
-                StatusLine(text: message, tone: .error)
-                Button("Try again") { Task { await result.load() } }.contentButton(.secondary, maxWidth: .infinity)
-            } else if state == .ready, let problem = result.transcriptProblem {
-                StatusLine(text: String(localized: "Transcript could not be read"), tone: .error)
-                note(problem)
-                button(String(localized: "Try again")) { Task { await result.load() } }
-            } else if let state, let content {
-                status(state, content)
+        let resolved = resolution
+        Group {
+            VStack(alignment: .leading, spacing: AvaTheme.small) {
+                StatusLine(text: String(localized: "Recording saved in Library"), tone: .success)
+                    .accessibilityFocused($isSavedFocused)
+                // Only once metadata loads, in the script-aware recording name face.
+                if let title = result.recording?.title {
+                    Text(verbatim: title)
+                        .font(AvaTheme.recordingName(title))
+                        .foregroundStyle(AvaTheme.secondary)
+                }
+                if let early = result.recording?.endReason?.earlyEndText { StatusLine(text: early, tone: .warning) }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: AvaTheme.gap) {
+                switch resolved {
+                case .loadFailed(let message):
+                    StatusLine(text: message, tone: .error)
+                    quietButton(String(localized: "Try again")) { Task { await result.load() } }
+                case .loading:
+                    Text(verbatim: String(localized: "Transcript pending"))
+                        .font(AvaTheme.heading)
+                        .foregroundStyle(AvaTheme.ink)
+                        .accessibilityAddTraits(.isHeader)
+                case .unreadable(let problem):
+                    StatusLine(text: String(localized: "Transcript could not be read"), tone: .error)
+                    note(problem)
+                    quietButton(String(localized: "Try again")) { Task { await result.load() } }
+                case .ready:
+                    EmptyView()
+                case .status(let state):
+                    status(state, TryOutContent(state, device: device))
+                }
+            }
+            if case .ready(let first) = resolved { transcript(first) }
+            if case .status(let state) = resolved, TryOutContent(state, device: device).isPending {
+                TextNoticeOfferView()
+            }
+            if flow == nil, !showsInlineRecordAgain {
+                quietButton(String(localized: "Record again")) { model.recordAgain() }
             }
         }
-        if state == .ready { transcript }
-        if content?.isPending == true { TextNoticeOfferView() }
-        VStack(spacing: AvaTheme.gap) {
-            Button("View in Library") { opened = TryOutOpening(id: result.id) }.contentButton(.secondary, maxWidth: .infinity)
-            if flow == nil, content?.action != .recordAgain {
-                Button("Record again") { model.recordAgain() }.contentButton(.quiet, maxWidth: .infinity)
-            }
+        .task {
+            guard !didFocusSaved else { return }
+            didFocusSaved = true
+            isSavedFocused = true
         }
-        .sheet(item: $opened) { TryOutOpeningSheet(opening: $0) }
+        .task(id: transferItems) { await transfers.follow(transferItems, services: services, speech: dependencies.speech) }
+        .sheet(isPresented: $isShowingDownloads) { TransferSheet(transfers: transfers) }
         .sheet(isPresented: $isChoosing, onDismiss: {
             isConsentDue = isPicked
             isPicked = false
@@ -281,41 +399,46 @@ private struct TryOutResultContent: View {
         }) {
             NavigationStack { LanguageList(selection: result.recording?.transcriptionRequest?.language, choose: pick) }
         }
-        .onChange(of: state) { offerConsent() }
+        .onChange(of: state, initial: true) { _, _ in offerConsent() }
+        .onChange(of: resolved, initial: true) { _, next in
+            if let message = announcer.observe(next, device: device) {
+                AccessibilityNotification.Announcement(message).post()
+            }
+        }
     }
 
-    /// The recording's own language first: it can be another one than the usual.
-    private var transfers: [TransferItem] {
-        let own = result.recording?.transcriptionRequest.flatMap { request in
-            preferences.withEngine(request).asset.map { TransferItem.speech($0, language: preferences.namedLanguage(of: request)) }
-        }
-        let others = SetupTransfers.items(preferences, on: .tryOut)
-        guard let own else { return others }
-        return [own] + others.filter { item in
-            if case .speech(let asset, _) = item, case .speech(let mine, _) = own { asset != mine } else { true }
-        }
+    /// Only the speech download for this recording (or the default speech request before load).
+    private var transferItems: [TransferItem] {
+        SetupTransfers.speechItems(
+            for: result.recording?.transcriptionRequest ?? preferences.transcriptionRequest,
+            preferences: preferences
+        )
     }
 
     @ViewBuilder private func status(_ state: TextState, _ content: TryOutContent) -> some View {
+        if let heading = content.heading {
+            Text(verbatim: heading)
+                .font(AvaTheme.heading)
+                .foregroundStyle(AvaTheme.ink)
+                .accessibilityAddTraits(.isHeader)
+        }
         if content.showsLine {
-            if case .transcribing(let fraction?) = state {
-                FractionProgress(title: QueueWording.running(.transcription), fraction: fraction)
-            } else {
-                StatusLine(text: state.line(device: device), tone: state == .failed ? .error : state == .ready ? .success : .neutral)
-            }
+            StatusLine(
+                text: content.line ?? state.line(device: device),
+                tone: content.isError ? .error : state == .ready ? .success : .neutral
+            )
         }
         if state == .failed { failure }
-        if content.waitsForDownload, let language = preferences.namedLanguage(of: result.recording?.transcriptionRequest) {
-            note(String(localized: "Your text will appear in Library when \(LanguageNames.name(LanguageNames.base(language))) is ready."))
-        }
+        if let detail = content.detail { note(detail) }
         if content.needsSetup { note(String(localized: "Set up transcription to get the text.")) }
         switch content.action {
-        case .chooseLanguage: button(String(localized: "Choose language")) { isChoosing = true }
-        case .chooseAnotherLanguage: button(String(localized: "Choose another language")) { isChoosing = true }
-        case .setUp: button(state.line(device: device), run: openConsent)
-        case .transcribe: button(String(localized: "Transcribe"), run: transcribe)
-        case .tryAgain: button(String(localized: "Try again"), run: transcribe)
-        case .recordAgain: button(String(localized: "Record again")) { model.recordAgain() }
+        case .chooseLanguage: quietButton(String(localized: "Choose language")) { isChoosing = true }
+        case .chooseAnotherLanguage: quietButton(String(localized: "Choose another language")) { isChoosing = true }
+        case .setUp: quietButton(state.line(device: device), run: openConsent)
+        case .transcribe: quietButton(String(localized: "Transcribe"), run: transcribe)
+        case .tryAgain: quietButton(String(localized: "Try again"), run: transcribe)
+        case .recordAgain: quietButton(String(localized: "Record again")) { model.recordAgain() }
+        case .downloads: quietButton(String(localized: "Downloads")) { isShowingDownloads = true }
         case nil: EmptyView()
         }
     }
@@ -324,8 +447,8 @@ private struct TryOutResultContent: View {
         Text(verbatim: text).foregroundStyle(AvaTheme.secondary).fixedSize(horizontal: false, vertical: true)
     }
 
-    private func button(_ title: String, run: @escaping () -> Void) -> some View {
-        Button(action: run) { Text(verbatim: title) }.contentButton(.secondary, maxWidth: .infinity)
+    private func quietButton(_ title: String, run: @escaping () -> Void) -> some View {
+        Button(action: run) { Text(verbatim: title) }.contentButton(.quiet)
     }
 
     @ViewBuilder private var failure: some View {
@@ -336,12 +459,16 @@ private struct TryOutResultContent: View {
         }
     }
 
-    @ViewBuilder private var transcript: some View {
-        if result.transcriptProblem == nil, let first = result.transcript?.segments.first {
-            VStack(alignment: .leading, spacing: AvaTheme.gap) {
-                if let run = result.recording?.engineRun { EngineBadge(name: String(localized: "\(run.engineLabel) on this \(device)")) }
-                TranscriptLine(segment: first, isRightToLeft: first.text.isRightToLeft, state: .upcoming) {
-                    opened = TryOutOpening(id: result.id, position: first.start)
+    private func transcript(_ first: TranscriptSegment) -> some View {
+        VStack(alignment: .leading, spacing: AvaTheme.gap) {
+            if let run = result.recording?.engineRun { EngineBadge(name: String(localized: "\(run.engineLabel) on this \(device)")) }
+            TryOutTranscriptPreview(
+                segment: first,
+                hint: flow != nil ? String(localized: "Opens in Library") : String(localized: "Views in Library")
+            ) {
+                switch TryOutTranscriptDestination.resolve(id: result.id, start: first.start, isFirstSetup: flow != nil) {
+                case .finishToLibrary(let selection): flow?.finish(opening: .library(selection))
+                case .openSheet(let opening): opened = opening
                 }
             }
         }
@@ -396,6 +523,51 @@ private struct TryOutResultContent: View {
             await actions.transcribe(recording, request)
             await model.record.followSaved(recording.id)
         }
+    }
+}
+
+/// Tappable first-segment preview: tapping anywhere on the pill or text opens Library at `segment.start`.
+private struct TryOutTranscriptPreview: View {
+    let segment: TranscriptSegment
+    let hint: String
+    let open: () -> Void
+    @Environment(\.layoutDirection) private var layout
+
+    private var edge: Alignment {
+        guard let isRightToLeft = segment.text.isRightToLeft else { return .leading }
+        return isRightToLeft == (layout == .rightToLeft) ? .leading : .trailing
+    }
+
+    var body: some View {
+        Button(action: open) {
+            HStack(alignment: .center, spacing: AvaTheme.gap) {
+                VStack(alignment: .leading, spacing: AvaTheme.small) {
+                    DurationText(seconds: segment.start)
+                        .font(AvaTheme.timestamp)
+                        .foregroundStyle(AvaTheme.timestampInk)
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .background(AvaTheme.timestampFill, in: .capsule)
+                        .overlay { Capsule().strokeBorder(AvaTheme.timestampEdge) }
+                    SpokenText(text: segment.text)
+                        .writingDirection(strategy: .contentBased)
+                        .multilineTextAlignment(strategy: .writingDirectionBased)
+                        .foregroundStyle(AvaTheme.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: edge)
+                }
+                Image(systemName: "chevron.forward")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+            .padding(AvaTheme.groupGap)
+            .frame(maxWidth: .infinity, minHeight: AvaTheme.target, alignment: .leading)
+        }
+        .buttonStyle(NoticeButtonStyle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(DurationText.spoken(segment.start)), \(segment.text)")
+        .accessibilityHint(hint)
+        .accessibilityAddTraits(.isButton)
     }
 }
 
@@ -502,7 +674,7 @@ private struct TryOutLinkContent: View {
                 .buttonStyle(NoticeButtonStyle())
                 .sheet(item: $opened) { TryOutOpeningSheet(opening: $0) }
             }
-            if TryOutContent(state).isPending { TextNoticeOfferView() }
+            if TryOutContent(state, device: SettingsDependencies.deviceName).isPending { TextNoticeOfferView() }
         }
     }
 }

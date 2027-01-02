@@ -7,16 +7,17 @@ import SwiftUI
 /// `RecordDebugHost`. No microphone, no permission dialog and no model.
 struct TryOutDebugHost: View {
     enum State: String, CaseIterable {
-        /// Before a recording: a download on its way, no language, one nobody takes, too little room and no microphone.
-        case tryout, tryoutarriving, tryoutnolanguage, tryoutunsupported, tryoutstorage, tryoutdenied, tryoutreminder
+        /// Before a recording: a download on its way, failed download, audio only, no language, one nobody takes, too little room and no microphone.
+        case tryout, tryoutarriving, tryoutidledownloadfailed, tryoutidleaudioonly
+        case tryoutnolanguage, tryoutunsupported, tryoutstorage, tryoutdenied, tryoutreminder
         case tryoutrecording, tryoutpaused, tryoutinterrupted, tryoutnoaudio
         /// Not saved, and saved but cut short.
         case tryoutnotsaved, tryoutearly
-        /// Saved, and the text needs a download: not agreed to, agreed to, failed.
-        case tryoutsetup, tryoutdownload, tryoutdownloadfailed
+        /// Saved, and the text needs a download: not agreed to, agreed to, waiting for Wi-Fi, failed.
+        case tryoutsetup, tryoutdownload, tryoutwaitingwifi, tryoutdownloadfailed
         /// Saved without a language, and as audio only.
         case tryoutsavednolanguage, tryoutaudioonly
-        case tryoutqueued, tryouttranscribing, tryoutready, tryoutpersian, tryoutnospeech, tryoutfailed
+        case tryoutqueued, tryoutsavedpaused, tryouttranscribing, tryoutready, tryoutpersian, tryoutnospeech, tryoutfailed
         /// Notifications were refused.
         case tryoutrefused
         /// From Settings: never tried, and with a result.
@@ -30,7 +31,8 @@ struct TryOutDebugHost: View {
         /// What the recorder does.
         fileprivate var recorder: RecordDebugHost.State {
             switch self {
-            case .tryout, .tryoutarriving, .tryoutnolanguage, .tryoutunsupported, .tryoutstorage, .tryoutdenied, .alonetryout: .idle
+            case .tryout, .tryoutarriving, .tryoutidledownloadfailed, .tryoutidleaudioonly,
+                 .tryoutnolanguage, .tryoutunsupported, .tryoutstorage, .tryoutdenied, .alonetryout: .idle
             case .tryoutreminder: .reminder
             case .tryoutrecording: .recording
             case .tryoutpaused: .paused
@@ -55,16 +57,20 @@ struct TryOutDebugHost: View {
             switch self {
             case .tryoutarriving, .tryoutdownload, .summariestryoutdownload:
                 .downloading(receivedBytes: 187_400_000, totalBytes: 632_169_729, fraction: 0.3)
+            case .tryoutwaitingwifi:
+                .waiting(.waitingForWiFi)
             case .tryoutsetup: .notInstalled
-            case .tryoutdownloadfailed: .failed(code: "MODEL_DOWNLOAD_FAILED", message: "The download stopped.")
+            case .tryoutdownloadfailed, .tryoutidledownloadfailed:
+                .failed(code: "MODEL_DOWNLOAD_FAILED", message: "The download stopped.")
             default: .ready
             }
         }
 
         fileprivate var job: TranscriptionJobState? {
             switch self {
-            case .tryoutsetup, .tryoutdownload, .tryoutdownloadfailed, .summariestryoutdownload: .waiting(.needsModelSetup)
+            case .tryoutsetup, .tryoutdownload, .tryoutwaitingwifi, .tryoutdownloadfailed, .summariestryoutdownload: .waiting(.needsModelSetup)
             case .tryoutqueued, .tryoutrefused: .waiting(.queued)
+            case .tryoutsavedpaused: .waiting(.appNotActive)
             case .tryouttranscribing, .tryoutearly: .running(fraction: 0.38)
             case .tryoutfailed: .failed(code: "ENGINE_FAILED", message: "The model could not read the audio.")
             default: nil
@@ -90,6 +96,7 @@ struct TryOutDebugHost: View {
     let state: State
     @SwiftUI.State private var stage: TryOutDebugStage?
     @SwiftUI.State private var isFinished = false
+    @SwiftUI.State private var finishedDestination: SetupDestination?
 
     /// `nil` without the launch argument, which it shares with `SetupDebugHost`.
     static var requested: TryOutDebugHost? {
@@ -102,9 +109,19 @@ struct TryOutDebugHost: View {
                 if state.isAlone {
                     NavigationStack { SetupStepPage(step: .tryOut) }.environment(stage.record)
                 } else if isFinished {
-                    RecordScreen(model: stage.record)
+                    switch finishedDestination {
+                    case .library(let selection):
+                        HistoryScreen(selection: selection)
+                    case .importTab:
+                        ImportScreen()
+                    case nil:
+                        RecordScreen(model: stage.record)
+                    }
                 } else {
-                    SetupScreen(record: stage.record) { _ in isFinished = true }
+                    SetupScreen(record: stage.record) { _, destination in
+                        finishedDestination = destination
+                        isFinished = true
+                    }
                 }
             }
             .environment(stage.services)
@@ -142,6 +159,7 @@ private struct TryOutDebugStage {
     let texts: TextSetup
     let record: RecordModel
     let system: RecordEnvironment
+    let work: ScriptedWorkQueue
 
     var link: TryOutLink { TryOutLink(preferences: stage.preferences, library: services.library, directories: services.directories) }
 
@@ -152,14 +170,16 @@ private struct TryOutDebugStage {
         var languages = LanguageSettings()
         if let language = state.language { languages.add(language) }
         preferences.languages = languages
-        preferences.recordAudioOnly = state == .tryoutaudioonly
+        preferences.recordAudioOnly = state == .tryoutaudioonly || state == .tryoutidleaudioonly
         if !state.isAlone { preferences.setupStep = state.step }
 
         let script = SettingsScript(models: ScriptedModelStore(separate: [ModelCatalogue.parakeetV3: state.parakeet]))
+        let work = ScriptedWorkQueue()
         let services = AppServices(
             recorder: stage.recorder, library: stage.services.library,
             transcription: ScriptedJob(job: state.job), models: script.models,
-            audioDecoder: stage.services.audioDecoder, directories: stage.services.directories
+            audioDecoder: stage.services.audioDecoder, directories: stage.services.directories,
+            work: work
         )
         var system = RecordDebugStage.system
         if state == .tryoutdenied { system.microphonePermission = { .denied } }
@@ -168,7 +188,8 @@ private struct TryOutDebugStage {
         return TryOutDebugStage(
             stage: stage, script: script, services: services,
             texts: TextSetup(services: services, preferences: preferences, speech: script.speech),
-            record: RecordModel(services: services, preferences: preferences, system: system), system: system
+            record: RecordModel(services: services, preferences: preferences, system: system), system: system,
+            work: work
         )
     }
 
@@ -184,6 +205,13 @@ private struct TryOutDebugStage {
         case .paused: await record.togglePause()
         case .saved, .notsaved: await record.stop()
         default: break
+        }
+        if state == .tryoutsavedpaused, case .saved(let saved)? = record.notice {
+            let job = WorkJob(
+                id: WorkJobID(), recordingID: saved.id, kind: .transcription,
+                state: .waiting(.paused), canPause: false
+            )
+            await work.show(WorkSnapshot(jobs: [job]))
         }
         if let transcript = state.transcript, case .saved(let saved)? = record.notice {
             try await services.library.saveTranscript(transcript, for: saved.id)

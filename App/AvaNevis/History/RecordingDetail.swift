@@ -192,9 +192,11 @@ private struct RecordingDetailContent: View {
     @State private var titleHidden = false
     @State private var mayGoOnAway: Set<WorkKind> = []
     @FocusState private var editingTitle: Bool
+    @Environment(AppPreferences.self) private var preferences: AppPreferences?
     @Environment(SettingsDependencies.self) private var settings: SettingsDependencies?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.isPresented) private var isPresented
+    @Environment(\.scenePhase) private var scenePhase
 
     init(id: RecordingID, position: TimeInterval?, services: AppServices) {
         self.id = id
@@ -266,6 +268,9 @@ private struct RecordingDetailContent: View {
             page = .transcript
         }
         .onChange(of: model.transcript?.language) { summary.language = model.transcript?.language }
+        .onChange(of: scenePhase) {
+            if scenePhase == .active { Task { await summary.refreshAvailability() } }
+        }
         // Back to the list. Beside the list there is nothing to go back to; the page then says it is gone.
         .onChange(of: model.phase) { if model.phase == .gone, isPresented { dismiss() } }
         .recordingActions(actions)
@@ -291,6 +296,25 @@ private struct RecordingDetailContent: View {
     /// Nothing to switch to without a transcript or a summary.
     private var hasPages: Bool { model.transcript?.segments.isEmpty == false || !summary.summaries.isEmpty }
 
+    private var summaryOffer: SummaryDiscovery? {
+        SummaryDiscovery.offer(
+            phase: model.phase,
+            transcriptProblem: model.transcriptProblem,
+            transcription: model.recording?.transcription,
+            segments: model.transcript?.segments ?? [],
+            availability: summary.availability,
+            writer: summary.writer,
+            fit: summary.fit,
+            wayOn: summary.wayOn,
+            hasLoadedSummaries: summary.hasLoadedSummaries,
+            hasSummaries: !summary.summaries.isEmpty,
+            summaryProblem: summary.problem,
+            isWorking: summary.isWorking,
+            hasFailure: summary.failure != nil,
+            offerDismissed: preferences?.summaryOfferDismissed ?? true
+        )
+    }
+
     @ViewBuilder private func content(_ row: HistoryRow) -> some View {
         if page == .summary, hasPages {
             SummaryPage(model: summary, player: player, readTranscript: showTranscript) { header(row) }
@@ -298,7 +322,14 @@ private struct RecordingDetailContent: View {
             TranscriptReader(timeline: model.timeline, player: player, openAt: hasLeftTranscript ? returnsTo : position,
                              seeksOnOpening: !hasLeftTranscript,
                              rename: { label in speakers.canBeNamed(label) ? { speakers.askName(label) } : nil },
-                             news: [speakers.isWorking, speakers.failure != nil, speakers.found?.speakers.isEmpty == false, speakers.outcome != nil]) {
+                             news: [
+                                speakers.isWorking,
+                                speakers.failure != nil,
+                                speakers.found?.speakers.isEmpty == false,
+                                speakers.outcome != nil,
+                                speakers.showsOffer(preferences: preferences),
+                             ],
+                             header: {
                 header(row)
                 TranscriptStatus(row: row, transcript: model.transcript, problem: model.transcriptProblem,
                                  failureDetail: model.failureDetail, actions: actions)
@@ -310,7 +341,21 @@ private struct RecordingDetailContent: View {
                     }
                 }
                 SpeakersSection(model: speakers) { model.timeline.color(of: $0) }
-            }
+            }, footer: {
+                if let offer = summaryOffer, let preferences {
+                    SummaryDiscoveryOffer(
+                        offer: offer,
+                        open: {
+                            preferences.summaryOfferDismissed = true
+                            page = .summary
+                        },
+                        dismiss: {
+                            preferences.summaryOfferDismissed = true
+                        }
+                    )
+                    .padding(.horizontal, AvaTheme.gap)
+                }
+            })
         }
     }
 
@@ -338,6 +383,9 @@ private struct RecordingDetailContent: View {
         .safeAreaBar(edge: .top, spacing: 0) {
             if hasPages {
                 DetailPagePicker(page: Binding { page } set: {
+                    if $0 == .summary, page != .summary {
+                        preferences?.summaryOfferDismissed = true
+                    }
                     if $0 == .transcript, page != .transcript {
                         returnsTo = playingLine
                         hasLeftTranscript = true
@@ -370,6 +418,94 @@ private struct RecordingDetailContent: View {
             if player.isReady, UserDefaults.standard.bool(forKey: "HistoryAutoplay") { player.togglePlayback() }
         }
         #endif
+    }
+}
+
+/// Compact notice row after the last transcript line offering the Summary page.
+/// Mirrors `NoticeView`'s centred two-column geometry with separate sibling buttons.
+private struct SummaryDiscoveryOffer: View {
+    let offer: SummaryDiscovery
+    let open: () -> Void
+    let dismiss: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        Group {
+            if typeSize.isAccessibilitySize {
+                VStack(spacing: 0) {
+                    HStack(spacing: 0) {
+                        dismissButton
+                        Spacer(minLength: 0)
+                        chevron
+                    }
+                    Button(action: open) {
+                        words
+                            .padding([.horizontal, .bottom], AvaTheme.groupGap)
+                            .frame(maxWidth: .infinity, minHeight: AvaTheme.target)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(NoticeOpenButtonStyle())
+                    .accessibilityHint("Opens the Summary page")
+                }
+            } else {
+                HStack(spacing: 0) {
+                    dismissButton
+                    Button(action: open) {
+                        HStack(spacing: 0) {
+                            words.padding(.vertical, AvaTheme.gap)
+                            chevron
+                        }
+                        .frame(maxWidth: .infinity, minHeight: NoticeView.rowHeight)
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(NoticeOpenButtonStyle())
+                    .accessibilityHint("Opens the Summary page")
+                }
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .clipShape(.rect(cornerRadius: AvaTheme.contentRadius))
+        .noticeShell()
+        .frame(maxWidth: typeSize.isAccessibilitySize ? .infinity : NoticeView.rowWidth)
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .contain)
+    }
+
+    private var dismissButton: some View {
+        Button("Dismiss summary suggestion permanently", systemImage: "xmark", action: dismiss)
+            .labelStyle(.iconOnly)
+            .contentButton(.quietest)
+            .font(.footnote)
+            .frame(width: AvaTheme.target, height: AvaTheme.target)
+            .accessibilitySortPriority(-1)
+    }
+
+    private var words: some View {
+        VStack(spacing: 2) {
+            Text(verbatim: offer.title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(AvaTheme.ink)
+            Text(verbatim: offer.line)
+                .font(.footnote)
+                .foregroundStyle(AvaTheme.secondary)
+        }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+    }
+
+    private var chevron: some View {
+        Image(systemName: "chevron.forward")
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(AvaTheme.strong)
+            .frame(width: AvaTheme.target, height: AvaTheme.target)
+            .accessibilityHidden(true)
+    }
+}
+
+private struct NoticeOpenButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(configuration.isPressed ? AvaTheme.elevated : .clear)
     }
 }
 

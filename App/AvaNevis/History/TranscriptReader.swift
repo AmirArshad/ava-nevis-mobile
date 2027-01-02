@@ -4,19 +4,42 @@ import SwiftUI
 /// The transcript as a reading column with gaps and marked moments in place.
 /// While it plays, the current line is kept in view until the user scrolls;
 /// then the reader leaves the page alone until asked to follow again.
-struct TranscriptReader<Header: View>: View {
+struct TranscriptReader<Header: View, Footer: View>: View {
     let timeline: ReadingTimeline
     let player: PlayerModel
     /// From a search hit. Another hit in the same recording changes it.
     let openAt: TimeInterval?
     /// `false` where the player is at that place already.
-    var seeksOnOpening = true
+    var seeksOnOpening: Bool
     /// Of a speaker who can be named, by `ReadingTimeline.voices`.
-    var rename: (String) -> (() -> Void)? = { _ in nil }
+    var rename: (String) -> (() -> Void)?
     /// Changes when something above the lines comes or goes by itself.
     var news: AnyHashable?
-    @State var place = ReadingPlace()
-    @ViewBuilder let header: Header
+    @State var place: ReadingPlace
+    let header: Header
+    let footer: Footer
+
+    init(
+        timeline: ReadingTimeline,
+        player: PlayerModel,
+        openAt: TimeInterval?,
+        seeksOnOpening: Bool = true,
+        rename: @escaping (String) -> (() -> Void)? = { _ in nil },
+        news: AnyHashable? = nil,
+        place: ReadingPlace = ReadingPlace(),
+        @ViewBuilder header: () -> Header,
+        @ViewBuilder footer: () -> Footer
+    ) {
+        self.timeline = timeline
+        self.player = player
+        self.openAt = openAt
+        self.seeksOnOpening = seeksOnOpening
+        self.rename = rename
+        self.news = news
+        _place = State(initialValue: place)
+        self.header = header()
+        self.footer = footer()
+    }
 
     @State private var isFollowing = true
     @State private var hasOpened = false
@@ -53,10 +76,11 @@ struct TranscriptReader<Header: View>: View {
                             }
                         }
                     }
+                    footer
                 }
                 .frame(maxWidth: AvaTheme.readingWidth)
                 .padding(.horizontal, AvaTheme.gap)
-                .padding(.bottom, AvaTheme.section)
+                .padding(.bottom, AvaTheme.section + (player.isPlaying && !isFollowing && player.cursor != nil ? AvaTheme.target + AvaTheme.inset : 0))
                 .frame(maxWidth: .infinity)
             }
             // Between the bar and a line brought to the top.
@@ -143,6 +167,31 @@ struct TranscriptReader<Header: View>: View {
         let room = place.height - frame.height
         let anchor = UnitPoint(x: 0.5, y: room == 0 ? 0 : frame.minY / room)
         place.keep { page.scrollTo(ReadingTimeline.Entry.lineID(line), anchor: anchor) }
+    }
+}
+
+extension TranscriptReader where Footer == EmptyView {
+    init(
+        timeline: ReadingTimeline,
+        player: PlayerModel,
+        openAt: TimeInterval?,
+        seeksOnOpening: Bool = true,
+        rename: @escaping (String) -> (() -> Void)? = { _ in nil },
+        news: AnyHashable? = nil,
+        place: ReadingPlace = ReadingPlace(),
+        @ViewBuilder header: () -> Header
+    ) {
+        self.init(
+            timeline: timeline,
+            player: player,
+            openAt: openAt,
+            seeksOnOpening: seeksOnOpening,
+            rename: rename,
+            news: news,
+            place: place,
+            header: header,
+            footer: { EmptyView() }
+        )
     }
 }
 

@@ -134,6 +134,9 @@ final class Transfers {
     private var arrived: Set<TransferItem> = []
     private var sizes: [ModelID: Int64] = [:]
     private var items: [TransferItem] = []
+    private(set) var hasLoaded = false
+    @ObservationIgnored private var reported: Set<TransferItem> = []
+    @ObservationIgnored private var generation = 0
 
     /// - Parameter forSheet: with the bytes as they are now. Whoever asks for them is drawn
     ///   again with each of them.
@@ -157,8 +160,21 @@ final class Transfers {
 
     /// Until the task is cancelled.
     func follow(_ items: [TransferItem], services: AppServices, speech: (any SpeechLanguageSetup)?) async {
+        generation += 1
+        let turn = generation
         self.items = items
+        let itemSet = Set(items)
+        states = states.filter { itemSet.contains($0.key) }
+        exact = exact.filter { itemSet.contains($0.key) }
+        arrived = arrived.intersection(itemSet)
+        reported = []
+        if items.isEmpty {
+            hasLoaded = true
+            return
+        }
+        hasLoaded = false
         for model in await services.models.models() { sizes[model.id] = model.downloadSize }
+        guard !Task.isCancelled, generation == turn else { return }
         await withTaskGroup(of: Void.self) { group in
             for item in items {
                 group.addTask { [self] in
@@ -166,19 +182,29 @@ final class Transfers {
                     case .speech(let asset, _): await AssetStates.stream(of: asset, services: services, speech: speech)
                     case .model(let model): await services.models.stateStream(of: model)
                     }
-                    guard let updates else { return }
-                    for await state in updates { await receive(state, of: item) }
+                    if let updates {
+                        for await state in updates { await receive(state, of: item, turn: turn) }
+                    }
+                    if !Task.isCancelled { await markReported(item, turn: turn) }
                 }
             }
         }
     }
 
-    private func receive(_ state: ModelSetupState, of item: TransferItem) {
+    private func receive(_ state: ModelSetupState, of item: TransferItem, turn: Int) {
+        guard generation == turn else { return }
         exact[item] = state
         if states[item]?.looksLike(state) != true { states[item] = state }
         if state.isArriving, !arrived.contains(item) { arrived.insert(item) }
         // A cancelled download that comes back later is not this one.
         if state == .notInstalled, arrived.contains(item) { arrived.remove(item) }
+        markReported(item, turn: turn)
+    }
+
+    private func markReported(_ item: TransferItem, turn: Int) {
+        guard generation == turn else { return }
+        reported.insert(item)
+        if !hasLoaded, reported.count >= items.count { hasLoaded = true }
     }
 }
 
@@ -256,9 +282,19 @@ struct TransferSheet: View {
                     page(open[0].item)
                 } else {
                     SetupPage {
-                        ForEach(open.isEmpty ? contents : open) { card($0) }
-                        if open.contains(where: \.canBeControlled) {
-                            MobileDataChoice(isOn: mobileData, bytes: transfers.bytes(of: open))
+                        if contents.isEmpty {
+                            if transfers.hasLoaded {
+                                Text("No active downloads.")
+                                    .foregroundStyle(AvaTheme.secondary)
+                            } else {
+                                ProgressView("Checking downloads")
+                                    .frame(maxWidth: .infinity)
+                            }
+                        } else {
+                            ForEach(open.isEmpty ? contents : open) { card($0) }
+                            if open.contains(where: \.canBeControlled) {
+                                MobileDataChoice(isOn: mobileData, bytes: transfers.bytes(of: open))
+                            }
                         }
                     }
                     .navigationTitle(open.count > 1 ? QueueWording.downloads : String(localized: "Download"))
@@ -267,8 +303,8 @@ struct TransferSheet: View {
             }
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
-        // Cancelled or deleted: there is nothing left to show.
-        .onChange(of: contents.isEmpty) { _, isEmpty in if isEmpty { dismiss() } }
+        // Cancelled or deleted: dismiss when a previously visible download disappears.
+        .onChange(of: contents.isEmpty) { wasEmpty, isEmpty in if !wasEmpty, isEmpty { dismiss() } }
         .confirmationDialog(
             "Cancel download?", isPresented: Binding { cancelling != nil } set: { if !$0 { cancelling = nil } },
             titleVisibility: .visible, presenting: cancelling

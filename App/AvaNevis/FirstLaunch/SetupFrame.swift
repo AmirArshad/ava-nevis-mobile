@@ -5,7 +5,7 @@ import SwiftUI
 struct SetupAction {
     let title: String
     var isEnabled = true
-    /// It only goes on, as "Skip this step" would.
+    /// Whether the button only advances to the next step.
     var onlyGoesOn = false
     let run: @MainActor () -> Void
 }
@@ -19,14 +19,17 @@ enum SetupFooter {
     }
 }
 
-/// One step: a scrolling column, and at the bottom its one main button and the way past it. In
-/// the first setup with the count and "Skip setup"; opened from Settings, alone, with neither.
+/// One step: a scrolling column, and at the bottom its main button and optional secondary exit.
+/// In the first setup with the step count; opened from Settings, alone, without one.
 struct SetupFrame<Content: View, Controls: View>: View {
     private let step: SetupStep
     private let title: String
     private let isOptional: Bool
     private let action: SetupAction?
+    private let quietAction: SetupAction?
+    private let secondaryAction: SetupAction?
     private let isLocked: Bool
+    private let scrollToTop: Int
     private let content: Content
     private let controls: Controls
 
@@ -43,17 +46,23 @@ struct SetupFrame<Content: View, Controls: View>: View {
 
     /// - Parameters:
     ///   - action: `nil` where the page's own button is in its content.
+    ///   - quietAction: quiet accent action between the primary button (or controls) and `secondaryAction`.
+    ///   - secondaryAction: quietest action below the primary button.
     ///   - isLocked: a recording is open. Nothing leads away from the page.
     ///   - controls: stay above the footer and never scroll.
     init(
-        _ step: SetupStep, title: String, isOptional: Bool = false, action: SetupAction? = nil, isLocked: Bool = false,
+        _ step: SetupStep, title: String, isOptional: Bool = false, action: SetupAction? = nil,
+        quietAction: SetupAction? = nil, secondaryAction: SetupAction? = nil, isLocked: Bool = false, scrollToTop: Int = 0,
         @ViewBuilder content: () -> Content, @ViewBuilder controls: () -> Controls
     ) {
         self.step = step
         self.title = title
         self.isOptional = isOptional
         self.action = action
+        self.quietAction = quietAction
+        self.secondaryAction = secondaryAction
         self.isLocked = isLocked
+        self.scrollToTop = scrollToTop
         self.content = content()
         self.controls = controls()
     }
@@ -66,12 +75,12 @@ struct SetupFrame<Content: View, Controls: View>: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: AvaTheme.section) {
                     if flow != nil {
-                        // The bar has no room for them at these sizes.
-                        if isLarge, !isLocked {
-                            ViewThatFits(in: .horizontal) {
-                                HStack { count; Spacer(minLength: AvaTheme.gap); skipSetup.contentButton(.quiet) }
-                                VStack(alignment: .leading, spacing: AvaTheme.gap) { count; skipSetup.contentButton(.quiet) }
-                            }
+                        // The bar has no room for it at accessibility sizes. Keep its layout
+                        // slot while locked so instruments do not shift when recording starts.
+                        if isLarge, step.firstLaunchNumber != nil {
+                            count
+                                .opacity(isLocked ? 0 : 1)
+                                .accessibilityHidden(isLocked)
                         }
                         heading
                     }
@@ -81,10 +90,14 @@ struct SetupFrame<Content: View, Controls: View>: View {
                 .frame(maxWidth: AvaTheme.columnWidth, alignment: .leading)
                 .padding()
                 .frame(maxWidth: .infinity)
+                .id("setup-top")
             }
             .scrollBounceBehavior(.basedOnSize)
             .environment(reveal)
             .environment(download)
+            .onChange(of: scrollToTop) {
+                Task { withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo("setup-top", anchor: .top) } }
+            }
             .onChange(of: reveal.count) {
                 // Otherwise its beginning and the button are in view already, and nothing moves.
                 guard isLarge, let model = reveal.model else { return }
@@ -110,22 +123,26 @@ struct SetupFrame<Content: View, Controls: View>: View {
         .toolbar {
             if flow != nil {
                 ToolbarItem(placement: .principal) {
-                    if isLarge || isLocked { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) } else { count }
+                    if isLarge || isLocked || step.firstLaunchNumber == nil {
+                        Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
+                    } else {
+                        count
+                    }
                 }
-                if !isLarge, !isLocked { ToolbarItem(placement: .primaryAction) { skipSetup } }
             }
         }
         .onAppear { if flow != nil { isTitleFocused = true } }
     }
 
-    private var count: some View {
-        Text("\(step.number) of \(SetupStep.allCases.count)")
-            .font(AvaTheme.metadata)
-            .foregroundStyle(AvaTheme.secondary)
-            .accessibilityLabel("Step \(step.number) of \(SetupStep.allCases.count)")
+    @ViewBuilder private var count: some View {
+        if let number = step.firstLaunchNumber {
+            let total = SetupStep.firstLaunchSteps.count
+            Text("\(number) of \(total)")
+                .font(AvaTheme.metadata)
+                .foregroundStyle(AvaTheme.secondary)
+                .accessibilityLabel("Step \(number) of \(total)")
+        }
     }
-
-    private var skipSetup: some View { Button("Skip setup") { flow?.finish() } }
 
     private var heading: some View {
         VStack(alignment: .leading, spacing: AvaTheme.small) {
@@ -153,13 +170,19 @@ struct SetupFrame<Content: View, Controls: View>: View {
             VStack(spacing: AvaTheme.gap) {
                 if let action = action ?? download.action {
                     main(action, .primary)
-                } else if flow == nil {
+                } else if flow == nil, secondaryAction == nil {
                     // The card above has the main button, or there is nothing left to do.
                     main(SetupAction(title: String(localized: "Done")) { dismiss() }, .secondary)
                 }
-                if let flow, action?.onlyGoesOn != true {
-                    Button("Skip this step") { flow.next(from: step) }
+                if let quietAction {
+                    Button(action: quietAction.run) { Text(verbatim: quietAction.title) }
+                        .contentButton(.quiet, maxWidth: .infinity)
+                        .disabled(!quietAction.isEnabled)
+                }
+                if let secondaryAction {
+                    Button(action: secondaryAction.run) { Text(verbatim: secondaryAction.title) }
                         .contentButton(.quietest, maxWidth: .infinity)
+                        .disabled(!secondaryAction.isEnabled)
                 }
             }
             .opacity(isLocked ? 0 : 1)
@@ -178,14 +201,18 @@ struct SetupFrame<Content: View, Controls: View>: View {
 
 extension SetupFrame where Controls == EmptyView {
     init(
-        _ step: SetupStep, title: String, isOptional: Bool = false, action: SetupAction? = nil, @ViewBuilder content: () -> Content
+        _ step: SetupStep, title: String, isOptional: Bool = false, action: SetupAction? = nil,
+        quietAction: SetupAction? = nil, secondaryAction: SetupAction? = nil, @ViewBuilder content: () -> Content
     ) {
-        self.init(step, title: title, isOptional: isOptional, action: action, content: content) { EmptyView() }
+        self.init(
+            step, title: title, isOptional: isOptional, action: action,
+            quietAction: quietAction, secondaryAction: secondaryAction, content: content
+        ) { EmptyView() }
     }
 }
 
 /// The button of the consent on a step. At the usual text sizes it stands at the page's lower
-/// edge, above "Skip this step", and the card keeps the facts.
+/// edge, above the step's secondary exit, and the card keeps the facts.
 @MainActor
 @Observable
 final class SetupDownload {
@@ -257,7 +284,7 @@ struct SetupAdvance {
 
     /// The button of a step with nothing left to do.
     @MainActor func action(from step: SetupStep) -> SetupAction {
-        let isEnd = flow == nil || step.next == nil
+        let isEnd = flow == nil || step.nextFirstLaunch == nil
         return SetupAction(title: isEnd ? String(localized: "Done") : String(localized: "Continue"), onlyGoesOn: true) { self(from: step) }
     }
 }

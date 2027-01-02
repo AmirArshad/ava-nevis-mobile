@@ -22,6 +22,7 @@ import Testing
             #expect(fresh.languages == LanguageSettings())
             #expect(fresh.transcriptionRequest == nil)
             #expect(fresh.speakerModel == nil && !fresh.hasEarlierSpeakerDefault)
+            #expect(!fresh.speakerOfferDismissed && !fresh.summaryOfferDismissed)
         }
     }
 
@@ -72,11 +73,14 @@ import Testing
             first.recordAudioOnly = true
             first.appLockEnabled = true
             first.allowCellularModelDownloads = true
+            first.speakerOfferDismissed = true
+            first.summaryOfferDismissed = true
             first.lateTags = ["session": "call", "other": ""]
 
             let second = AppPreferences(defaults: defaults)
             #expect(second.firstLaunchDone && second.recordingReminderSeen && second.recordAudioOnly)
             #expect(second.appLockEnabled && second.allowCellularModelDownloads)
+            #expect(second.speakerOfferDismissed && second.summaryOfferDismissed)
             #expect(second.includeRecordingsInDeviceBackup == false)
             #expect(second.lateTags == ["session": "call", "other": ""])
             #expect(second.languages.languages == ["fa", "de"] && second.languages.usual == "fa")

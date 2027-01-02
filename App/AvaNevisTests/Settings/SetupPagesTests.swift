@@ -189,6 +189,7 @@ import Testing
     }
 
     @Test func theTryOutSaysWhereItsTextStands() {
+        #expect(SetupValue.tryOut(nil, hasRecordings: nil, device: "iPhone") == "Checking")
         #expect(SetupValue.tryOut(nil, device: "iPhone") == "Not tried yet")
         #expect(SetupValue.tryOut(nil, hasRecordings: true, device: "iPhone") == "Done", "as the row in Settings counts it")
         #expect(SetupValue.tryOut(.ready, device: "iPhone") == "Transcript ready")
@@ -233,34 +234,27 @@ import Testing
     }
 }
 
-@Suite @MainActor struct SetupProgressTests {
-    private func progress(
-        language: String? = "en", speech: SetupSpeech.Content = .ready(isApple: false), speakers: ModelID? = ModelCatalogue.speakers,
-        speakerState: ModelSetupState? = .ready, hasRecordings: Bool? = true, writer: SummaryWriter = .apple,
-        writerState: ModelSetupState? = nil, apple: SummaryAvailability? = .ready, fits: Bool = true
-    ) -> SetupProgress {
-        SetupProgress(
-            language: language, speech: speech, speakers: speakers, speakerState: speakerState, hasRecordings: hasRecordings,
-            writer: writer, writerState: writerState, apple: apple, summariesFit: fits
-        )
-    }
+@Suite @MainActor struct ConsentStorageTextTests {
+    @Test func formatsCompactStorageSummaryForEveryCombination() {
+        let needed = Int64(1_300_000_000)
+        let free = Int64(48_000_000_000)
+        let neededText = ModelSetupPresentation.bytes(needed)
+        let freeText = ModelSetupPresentation.bytes(free)
 
-    @Test func theRowSaysAtAGlanceWhetherSomethingIsOpen() {
-        #expect(progress().line == "Done")
-        #expect(progress(speakers: nil, hasRecordings: false).line == "3 of 5 done")
-        #expect(progress(language: nil, speech: .chooseLanguage, speakers: nil, hasRecordings: false, apple: .turnedOff).line == "0 of 5 done")
-        #expect(progress(hasRecordings: nil).line == "Checking" && progress(speakerState: nil).line == "Checking")
-    }
+        let both = ConsentStorageText.summary(needed: needed, free: free)
+        #expect(both.primary == "Requires \(neededText) free")
+        #expect(both.secondary == "\(freeText) available")
 
-    @Test func aModelCountsOnceItCanBeUsed() {
-        let bonsai = SummaryWriter.downloaded(ModelCatalogue.summaryBonsai)
-        #expect(progress(speakerState: .notInstalled).line == "4 of 5 done")
-        #expect(progress(writer: bonsai, writerState: .verifying).line == "4 of 5 done")
-        #expect(progress(writer: bonsai, writerState: .ready, apple: .deviceNotEligible).line == "Done")
-    }
+        let noFree = ConsentStorageText.summary(needed: needed, free: nil)
+        #expect(noFree.primary == "Requires \(neededText) free")
+        #expect(noFree.secondary == "Available space not reported by the system.")
 
-    @Test func whatThisDeviceCannotDoIsNotLeftOpen() {
-        #expect(progress(apple: .deviceNotEligible, fits: false).line == "Done")
-        #expect(progress(apple: .deviceNotEligible).line == "4 of 5 done")
+        let onlyFree = ConsentStorageText.summary(needed: nil, free: free)
+        #expect(onlyFree.primary == "\(freeText) available")
+        #expect(onlyFree.secondary == nil)
+
+        let neither = ConsentStorageText.summary(needed: nil, free: nil)
+        #expect(neither.primary == "Available space not reported by the system.")
+        #expect(neither.secondary == nil)
     }
 }
