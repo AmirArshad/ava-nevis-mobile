@@ -219,9 +219,10 @@ extension FileRecordingLibrary: SummaryLibrary {
 
     private func markdown(_ summary: SummaryID, in row: JSONObject) throws -> String {
         guard let stored = Self.storedSummaries(row).first(where: { Self.summaryID($0) == summary }) else { throw SummarySaveError.notFound }
-        let page = Self.files(stored).first { $0.lowercased().hasSuffix(".md") }.flatMap(folder.text)
+        // Written together with its JSON file, which is only needed when this one is not there.
+        if let page = Self.files(stored).first(where: { $0.lowercased().hasSuffix(".md") }).flatMap(folder.text) { return page }
         let made = self.summary(stored, transcriptHash: nil, namesHash: "")
-        guard let text = page ?? made.text.map({
+        guard let text = made.text.map({
             SummaryFile.markdown(
                 $0, format: made.format, tag: Self.tag(stored), language: stored["language"]?.stringValue ?? "en", model: made.model, madeAt: stored["generatedAt"]?.stringValue ?? "", deviceName: made.device?.name ?? "Computer", missing: made.missing
             )
