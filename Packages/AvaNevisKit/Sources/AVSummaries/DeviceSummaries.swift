@@ -120,16 +120,17 @@ public actor DeviceSummaries: SummaryService, WorkPerformer {
 
     public func availability(for id: RecordingID, with writer: SummaryWriter) async -> SummaryAvailability {
         guard let (model, tuning) = self.writer(writer) else { return .needsSetup }
-        return await availability(of: try? await library.summarySource(for: id), model, tuning).0
+        return await availability(model, tuning) { try? await library.summarySource(for: id) }.0
     }
 
-    /// With the language that the summary will be written in.
+    /// With the language that the summary will be written in. The transcript is asked for only when
+    /// the model can be used: reading and hashing a long one takes a while.
     private func availability(
-        of source: SummarySource?, _ model: any SummaryModel, _ tuning: SummaryTuning
+        _ model: any SummaryModel, _ tuning: SummaryTuning, of transcript: () async -> SummarySource?
     ) async -> (SummaryAvailability, String?) {
         let state = await model.availability()
         guard state == .ready else { return (state, nil) }
-        guard let source, hasEnoughSpeech(source, least: tuning.leastSpeech) else { return (.tooLittleSpeech, nil) }
+        guard let source = await transcript(), hasEnoughSpeech(source, least: tuning.leastSpeech) else { return (.tooLittleSpeech, nil) }
         guard let language = SpokenLanguage.of(source) else { return (.unsupportedLanguage(""), nil) }
         return await model.supports(language: language) ? (.ready, language) : (.unsupportedLanguage(language), nil)
     }
@@ -263,7 +264,7 @@ public actor DeviceSummaries: SummaryService, WorkPerformer {
             isFirstLook = false
             if isOther && isCounted && request.once == true { return failed(.transcriptChanged, model) }
             if isOther || hasNewNames && !(isCounted && request.once == true) {
-                let (availability, language) = await availability(of: source, model, writer.tuning)
+                let (availability, language) = await availability(model, writer.tuning) { source }
                 guard let language else {
                     guard let missing = availability.missing(model.id) else { return failed(.unavailable(availability), model) }
                     observe(model)

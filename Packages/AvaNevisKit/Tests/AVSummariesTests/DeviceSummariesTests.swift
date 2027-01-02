@@ -364,6 +364,20 @@ import Testing
         await DeviceSummaries(library: library, gate: gate, device: device, model: model).availability(for: id)
     }
 
+    /// Reading and hashing a long transcript is for nothing while the model cannot be used. What the
+    /// model says goes first, also where there is no transcript to speak of.
+    @Test(arguments: [SummaryAvailability.needsSetup, .turnedOff, .notReady, .deviceNotEligible, .tooLittleMemory])
+    func aModelThatCannotBeUsedReadsNoTranscript(_ state: SummaryAvailability) async {
+        await model.set(state: state)
+        let reads = Mutex(0)
+        let library = StandInLibrary(speech(40))
+        await library.tell { count in reads.withLock { $0 = count } }
+        #expect(await availability(library) == state)
+        #expect(await availability(StandInLibrary(nil)) == state)
+        let count = reads.withLock { $0 }
+        #expect(count == 0)
+    }
+
     @Test func languageAndSpeech() async {
         let persian = ["امروز درباره‌ی برنامه‌ی باغ صحبت کردیم و قرار شد هفته‌ی آینده دوباره همدیگر را ببینیم.", "من فردا به مغازه زنگ می‌زنم و قیمت را می‌پرسم."]
         // The transcript says English, the words are Persian.
