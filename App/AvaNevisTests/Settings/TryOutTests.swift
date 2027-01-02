@@ -256,8 +256,8 @@ import Testing
 
 @Suite @MainActor struct TryOutBackupCopyTests {
     @Test func backupCopyMatchesEveryPreferenceState() {
-        #expect(TryOutBackupCopy.text(choice: nil) == "Saved in Library. With iCloud Backup on, recordings are included by default.")
-        #expect(TryOutBackupCopy.text(choice: true) == "Saved in Library. With iCloud Backup on, recordings are included.")
+        #expect(TryOutBackupCopy.text(choice: nil) == "Included in device backups by default. You can change this in Settings.")
+        #expect(TryOutBackupCopy.text(choice: true) == "Included in device backups. You can change this in Settings.")
         #expect(TryOutBackupCopy.text(choice: false) == "Saved in Library. Recordings are excluded from device backups.")
     }
 }
@@ -330,7 +330,7 @@ import Testing
                 speechState: state, device: "iPhone"
             )
             #expect(guidance == .downloadPending)
-            #expect(guidance.text == "You can record now. Your text comes later.")
+            #expect(guidance.text == "Your text comes after the download.")
             #expect(guidance.showsDownloadsButton)
             #expect(guidance.text?.contains("%") == false)
         }

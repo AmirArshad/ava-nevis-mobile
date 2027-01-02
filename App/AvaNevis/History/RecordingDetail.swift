@@ -479,7 +479,7 @@ private struct SummaryDiscoveryOffer: View {
     }
 
     private var dismissButton: some View {
-        Button("Dismiss summary suggestion permanently", systemImage: "xmark", action: dismiss)
+        Button("Dismiss summary suggestion", systemImage: "xmark", action: dismiss)
             .labelStyle(.iconOnly)
             .contentButton(.quietest)
             .font(.footnote)

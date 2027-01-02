@@ -51,7 +51,7 @@ import Testing
         #expect(model.isWaitedFor, "another one waits")
         await model.perform(.release)
         #expect(await speech.releaseCalls == 0)
-        #expect(model.notice == "Model is transcribing. Wait until it finishes to remove it.")
+        #expect(model.notice == "Language pack is in use. Wait until transcription finishes to remove it.")
 
         // Only another language is being transcribed now.
         await library.set(items: [apple("b", "ja-JP")])

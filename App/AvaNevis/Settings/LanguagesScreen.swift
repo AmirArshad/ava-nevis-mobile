@@ -110,8 +110,8 @@ struct LanguageSections: View {
                 if let notice = deletion.notice { StatusLine(text: notice, tone: .warning) }
                 if !settings.languages.isEmpty {
                     Text(direction == .rightToLeft
-                        ? "Tap a language for its model. Swipe right to delete."
-                        : "Tap a language for its model. Swipe left to delete.")
+                        ? "Tap a language for its model. Swipe right to remove."
+                        : "Tap a language for its model. Swipe left to remove.")
                 }
                 ForEach(facts, id: \.self) { Text(verbatim: $0) }
             }
@@ -132,7 +132,7 @@ struct LanguageSections: View {
         .accessibilityValue(isUsual ? String(localized: "Usual") : "")
         // Not destructive by role: the row would go before a question about it is answered.
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-            Button("Delete \(name)", systemImage: "trash") { Task { await deletion.delete(language, context) } }
+            Button("Remove \(name)", systemImage: "trash") { Task { await deletion.delete(language, context) } }
                 .tint(AvaTheme.recording)
         }
         .deletionQuestion(deletion, for: language, context)

@@ -117,6 +117,7 @@ private struct SettingsForm: View {
     @Environment(SettingsDependencies.self) private var dependencies
     @Environment(AppPreferences.self) private var preferences
     @Environment(AppServices.self) private var services
+    @Environment(\.summaryProbe) private var probe
 
     private var device: String { SettingsDependencies.deviceName }
     private var shown: [ModelSetupModel] { [speakers, nemotron] + summaries }
@@ -228,7 +229,7 @@ private struct SettingsForm: View {
         } else if speakerChoice == .checking {
             statusRow(title, String(localized: "Checking"), symbol: "hourglass")
         } else {
-            statusRow(title, String(localized: "Not set up"), symbol: "arrow.down.circle")
+            statusRow(title, SetupValue.off, symbol: "arrow.down.circle")
         }
     }
 
@@ -239,10 +240,10 @@ private struct SettingsForm: View {
     @ViewBuilder private var summaryRow: some View {
         let writer = preferences.summaryWriter
         if let chosen = chosenSummaryModel {
-            chosenRow(String(localized: "Summary model"), chosen, name: SummaryModels.name(writer), isChosen: true)
+            chosenRow(String(localized: "Summaries"), chosen, name: SummaryModels.name(writer), isChosen: true)
         } else {
-            ModelRow(name: String(localized: "Summary model")) {
-                Text(verbatim: SetupValue.summaryModel(writer, apple: setupFacts.apple)).foregroundStyle(AvaTheme.secondary)
+            ModelRow(name: String(localized: "Summaries")) {
+                Text(verbatim: SetupValue.summaryModel(writer, apple: setupFacts.apple, fit: probe.fit)).foregroundStyle(AvaTheme.secondary)
             }
         }
     }
@@ -256,7 +257,7 @@ private struct SettingsForm: View {
                 MarkLine.downloadNeeded.font(AvaTheme.metadata)
             }
         } else if model.state == .notInstalled, model.presentation?.title == nil {
-            statusRow(title, String(localized: "Not set up"), symbol: "arrow.down.circle")
+            statusRow(title, SetupValue.off, symbol: "arrow.down.circle")
         } else if model.state == .notInstalled {
             markRow(title, .partly)
         } else if let state = model.state {
@@ -450,8 +451,8 @@ enum BackupWording {
 enum PrivacyWording {
     static func lines(device: String) -> [String] {
         [
-            String(localized: "Recording and transcription happen on this \(device). Nothing is processed in the cloud."),
-            String(localized: "No analytics, no telemetry and no background uploads."),
+            String(localized: "Recording, transcription, speakers and summaries run on this \(device)."),
+            String(localized: "No analytics, no tracking and no background uploads."),
             String(localized: "Network is used only for model downloads you start. The system updates installed Apple Speech packs automatically."),
         ]
     }

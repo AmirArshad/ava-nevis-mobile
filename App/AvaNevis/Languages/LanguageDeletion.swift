@@ -39,13 +39,13 @@ final class LanguageDeletion {
 
         var both: String {
             guard let bytes else {
-                return isPack ? String(localized: "Delete language, remove pack") : String(localized: "Delete language, remove model")
+                return isPack ? String(localized: "Remove language and pack") : String(localized: "Remove language and model")
             }
-            return String(localized: "Delete language, remove model (\(ImportWording.size(bytes)))")
+            return String(localized: "Remove language and model (\(ImportWording.size(bytes)))")
         }
 
         var keep: String {
-            isPack ? String(localized: "Delete language, keep pack") : String(localized: "Delete language, keep model")
+            isPack ? String(localized: "Remove language, keep pack") : String(localized: "Remove language, keep model")
         }
     }
 

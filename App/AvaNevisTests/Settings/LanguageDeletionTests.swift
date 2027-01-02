@@ -156,9 +156,9 @@ import Testing
     @Test func theQuestionNamesTheModelTheLanguageAndTheSize() {
         let question = LanguageDeletion.Question(language: "fa", asset: .tinyASR(persian), bytes: 37_800_000)
         #expect(question.title == "Remove TinyASR too?")
-        #expect(question.both == "Delete language, remove model (\(ImportWording.size(37_800_000)))")
+        #expect(question.both == "Remove language and model (\(ImportWording.size(37_800_000)))")
         let apple = LanguageDeletion.Question(language: "ja-JP", asset: .appleSpeech("ja-JP"), bytes: nil)
-        #expect(apple.both == "Delete language, remove pack")
+        #expect(apple.both == "Remove language and pack")
         #expect(apple.message.contains("Apple doesn’t report its size"))
     }
 }

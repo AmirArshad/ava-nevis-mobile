@@ -190,30 +190,33 @@ import Testing
     private let model = ModelCatalogue.summaryBonsai
 
     @Test func aDownloadIsOneShortWord() {
-        #expect(SetupValue.files(.ready) == "On device" && SetupValue.files(.notInstalled) == "Not set up")
+        #expect(SetupValue.files(.ready) == "On device" && SetupValue.files(.notInstalled) == "Off")
         #expect(SetupValue.files(part) == QueueWording.percent(0.3))
         #expect(SetupValue.files(.waiting(.waitingForWiFi)) == "Waiting for Wi-Fi")
         #expect(SetupValue.files(.failed(code: "", message: "")) == "Download failed")
     }
 
     @Test func transcriptionFollowsTheLanguage() {
-        #expect(SetupValue.speech(.chooseLanguage, nil) == "Not set up")
+        #expect(SetupValue.speech(.chooseLanguage, nil) == "Off")
         #expect(SetupValue.speech(.unsupported("zu"), nil) == "Not available")
         #expect(SetupValue.speech(.download(.parakeet, isArriving: true), part) == QueueWording.percent(0.3))
     }
 
-    @Test func speakersWithoutAChoiceAreNotSetUp() {
-        #expect(SetupValue.speakers(nil, nil, isChosen: false) == "Not set up")
+    @Test func speakersWithoutAChoiceAreOff() {
+        #expect(SetupValue.speakers(nil, nil, isChosen: false) == "Off")
         #expect(SetupValue.speakers(ModelCatalogue.speakers, .ready, isChosen: true) == "On device")
-        #expect(SetupValue.speakers(ModelCatalogue.speakers, .ready, isChosen: false) == "Not set up")
+        #expect(SetupValue.speakers(ModelCatalogue.speakers, .ready, isChosen: false) == "Off")
     }
 
     @Test func summariesSayTheSystemsModelOrTheDownload() {
-        #expect(SetupValue.summaries(.apple, wanted: nil, apple: .ready, state: nil) == "On device")
-        #expect(SetupValue.summaries(.apple, wanted: nil, apple: .turnedOff, state: nil) == "Off")
-        #expect(SetupValue.summaries(.apple, wanted: nil, apple: .deviceNotEligible, state: nil) == "Not set up")
-        #expect(SetupValue.summaries(.apple, wanted: model, apple: .ready, state: part) == QueueWording.percent(0.3))
-        #expect(SetupValue.summaries(.downloaded(model), wanted: nil, apple: .turnedOff, state: .ready) == "On device")
+        #expect(SetupValue.summaries(.apple, wanted: nil, apple: .ready, fit: .fits, state: nil) == "On device")
+        #expect(SetupValue.summaries(.apple, wanted: nil, apple: .turnedOff, fit: .fits, state: nil) == "Off")
+        #expect(SetupValue.summaries(.apple, wanted: nil, apple: .deviceNotEligible, fit: .fits, state: nil) == "Off")
+        #expect(SetupValue.summaries(.apple, wanted: model, apple: .ready, fit: .fits, state: part) == QueueWording.percent(0.3))
+        #expect(SetupValue.summaries(.downloaded(model), wanted: nil, apple: .turnedOff, fit: .fits, state: .ready) == "On device")
+        // Nothing can write one here, also not a model that was chosen on another device.
+        #expect(SetupValue.summaries(.apple, wanted: nil, apple: .deviceNotEligible, fit: .tooLittleMemory, state: nil) == "Not available")
+        #expect(SetupValue.summaries(.downloaded(model), wanted: nil, apple: .deviceNotEligible, fit: .unknown, state: .notInstalled) == "Not available")
     }
 
     @Test func theTryOutSaysWhereItsTextStands() {
@@ -253,11 +256,11 @@ import Testing
 
 @Suite @MainActor struct SummaryModelValueTests {
     @Test func settingsNamesApplesModelOnlyWhereItWorks() {
-        #expect(SetupValue.summaryModel(.apple, apple: .ready) == "Apple Intelligence")
-        #expect(SetupValue.summaryModel(.apple, apple: nil) == "Apple Intelligence", "before the system has answered")
+        #expect(SetupValue.summaryModel(.apple, apple: .ready, fit: .fits) == "Apple Intelligence")
+        #expect(SetupValue.summaryModel(.apple, apple: nil, fit: .fits) == "Apple Intelligence", "before the system has answered")
         for problem in [SummaryAvailability.deviceNotEligible, .turnedOff, .unsupportedLanguage("fa"), .notReady] {
-            let steps = SetupValue.summaries(.apple, wanted: nil, apple: problem, state: nil)
-            #expect(SetupValue.summaryModel(.apple, apple: problem) == steps && steps != "Apple Intelligence")
+            let steps = SetupValue.summaries(.apple, wanted: nil, apple: problem, fit: .fits, state: nil)
+            #expect(SetupValue.summaryModel(.apple, apple: problem, fit: .fits) == steps && steps != "Apple Intelligence")
         }
     }
 }
@@ -270,11 +273,11 @@ import Testing
         let freeText = ModelSetupPresentation.bytes(free)
 
         let both = ConsentStorageText.summary(needed: needed, free: free)
-        #expect(both.primary == "Requires \(neededText) free")
+        #expect(both.primary == "Needs \(neededText) free to install")
         #expect(both.secondary == "\(freeText) available")
 
         let noFree = ConsentStorageText.summary(needed: needed, free: nil)
-        #expect(noFree.primary == "Requires \(neededText) free")
+        #expect(noFree.primary == "Needs \(neededText) free to install")
         #expect(noFree.secondary == "Available space not reported by the system.")
 
         let onlyFree = ConsentStorageText.summary(needed: nil, free: free)

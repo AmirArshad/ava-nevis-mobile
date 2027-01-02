@@ -121,7 +121,7 @@ final class SpeechLanguageModel {
         guard !Task.isCancelled else { return }
         if var found {
             // The system's sentence repeats what the card says about the size.
-            found.purpose = ConsentWords.purpose(languages: [language], device: deviceName)
+            found.purpose = ConsentWords.purpose(languages: [language], device: deviceName, isOneDownload: false)
             if state == nil {
                 for await first in await speech.stateStream(for: language) {
                     state = first
@@ -192,7 +192,7 @@ final class SpeechLanguageModel {
             await speech.cancel(language: language)
         case .release:
             if await use(of: language).isWorking {
-                notice = String(localized: "Model is transcribing. Wait until it finishes to remove it.")
+                notice = String(localized: "Language pack is in use. Wait until transcription finishes to remove it.")
                 return
             }
             await speech.release(language: language)

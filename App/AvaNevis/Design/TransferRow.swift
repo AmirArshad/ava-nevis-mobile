@@ -50,7 +50,7 @@ struct TransferContent: Hashable, Identifiable {
             purpose = nil
             language = code.map { LanguageNames.name(LanguageNames.base($0)) }
         case .model(let model):
-            purpose = SpeakerModels.all.contains(model) ? String(localized: "Speaker model") : String(localized: "Summary model")
+            purpose = SpeakerModels.all.contains(model) ? String(localized: "Speaker labels") : String(localized: "Summaries")
             language = nil
         }
         /// A model that is not speech is named by its purpose first.
@@ -62,9 +62,7 @@ struct TransferContent: Hashable, Identifiable {
         case .downloading(let received, let total, let fraction):
             let plain: String = switch item {
             case .speech: language.map { String(localized: "Downloading \($0)") } ?? QueueWording.downloading
-            case .model(let model):
-                SpeakerModels.all.contains(model)
-                    ? String(localized: "Downloading speaker model") : String(localized: "Downloading summary model")
+            case .model: said(QueueWording.downloading)
             }
             announcement = plain
             guard fraction > 0 else { line = plain; break }

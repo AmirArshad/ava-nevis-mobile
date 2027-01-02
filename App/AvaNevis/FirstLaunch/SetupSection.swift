@@ -4,7 +4,8 @@ import SwiftUI
 
 /// The short value of a step in Settings. Pure.
 enum SetupValue {
-    static var notSetUp: String { String(localized: "Not set up") }
+    static var off: String { String(localized: "Off") }
+    static var notAvailable: String { String(localized: "Not available") }
     static var onDevice: String { String(localized: "On device") }
 
     /// - Parameter state: `nil`: not known yet.
@@ -12,7 +13,7 @@ enum SetupValue {
         switch state {
         case nil: String(localized: "Checking")
         case .ready?, .preparing?: onDevice
-        case .notInstalled?, .removing?: notSetUp
+        case .notInstalled?, .removing?: off
         case .updateRequired?: String(localized: "Update required")
         case .waiting(let reason)?: QueueWording.download(reason)
         case .downloading(_, _, let fraction)?: QueueWording.percent(fraction)
@@ -23,9 +24,9 @@ enum SetupValue {
 
     static func speech(_ content: SetupSpeech.Content, _ state: ModelSetupState?) -> String {
         switch content {
-        case .chooseLanguage: notSetUp
+        case .chooseLanguage: off
         case .checking: files(nil)
-        case .unsupported: String(localized: "Not available")
+        case .unsupported: notAvailable
         case .download, .ready: files(state)
         }
     }
@@ -34,27 +35,34 @@ enum SetupValue {
     ///   - state: of the wanted or chosen model.
     ///   - isChosen: one is in use. Files alone do not find speakers.
     static func speakers(_ model: ModelID?, _ state: ModelSetupState?, isChosen: Bool) -> String {
-        guard model != nil, isChosen || state?.isUsable != true else { return notSetUp }
+        guard model != nil, isChosen || state?.isUsable != true else { return off }
         return files(state)
     }
 
-    static func summaries(_ writer: SummaryWriter, wanted: ModelID?, apple: SummaryAvailability?, state: ModelSetupState?) -> String {
+    /// - Parameter fit: whether this device can run a downloaded model.
+    static func summaries(
+        _ writer: SummaryWriter, wanted: ModelID?, apple: SummaryAvailability?, fit: SummaryModelFit, state: ModelSetupState?
+    ) -> String {
+        // Neither the system's model nor a downloaded one.
+        switch apple {
+        case .deviceNotEligible?, .unsupportedLanguage?: if fit != .fits { return notAvailable }
+        default: break
+        }
         // The state is that of the download, where there is one.
         if wanted != nil || writer.downloadedModel != nil { return files(state) }
         return switch apple {
         case nil: files(nil)
         case .ready: onDevice
-        case .turnedOff: String(localized: "Off")
-        case .deviceNotEligible, .unsupportedLanguage: notSetUp
+        case .turnedOff, .deviceNotEligible, .unsupportedLanguage: off
         default: String(localized: "Getting ready")
         }
     }
 
     /// The chosen model in Settings. Apple's is not named as if it worked where it does not: the
     /// steps of the setup say the same.
-    static func summaryModel(_ writer: SummaryWriter, apple: SummaryAvailability?) -> String {
+    static func summaryModel(_ writer: SummaryWriter, apple: SummaryAvailability?, fit: SummaryModelFit) -> String {
         guard writer.downloadedModel == nil, let apple, apple != .ready else { return SummaryModels.name(writer) }
-        return summaries(writer, wanted: nil, apple: apple, state: nil)
+        return summaries(writer, wanted: nil, apple: apple, fit: fit, state: nil)
     }
 
     /// - Parameter hasRecordings: `nil` while the library has not answered yet; who has recorded
@@ -119,6 +127,7 @@ struct SetupOverview: View {
     @Environment(AppPreferences.self) private var preferences
     @Environment(AppServices.self) private var services
     @Environment(SettingsDependencies.self) private var dependencies
+    @Environment(\.summaryProbe) private var probe
 
     var body: some View {
         Form {
@@ -177,7 +186,8 @@ struct SetupOverview: View {
     private var summaries: String {
         let model = preferences.wantedSummaryModel ?? preferences.summaryWriter.downloadedModel
         return SetupValue.summaries(
-            preferences.summaryWriter, wanted: preferences.wantedSummaryModel, apple: facts.apple, state: models.state(of: model)
+            preferences.summaryWriter, wanted: preferences.wantedSummaryModel, apple: facts.apple, fit: probe.fit,
+            state: models.state(of: model)
         )
     }
 }

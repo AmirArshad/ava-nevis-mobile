@@ -77,7 +77,7 @@ struct SummaryWayOnView: View {
             if let id = way.model { offer(id) }
             if way.offersOtherOptions {
                 Button("Other options") { model.isChoosing = true }.contentButton(.quiet)
-                    .accessibilityHint("Opens summary model choices in AvaNevis")
+                    .accessibilityHint("Opens the other ways to write summaries")
             }
             if way.offersTranscript {
                 Button("Read transcript", action: readTranscript).contentButton(.secondary, maxWidth: .infinity)

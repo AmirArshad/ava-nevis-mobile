@@ -113,6 +113,9 @@ struct QueueJobRow: View {
     private var name: String {
         switch item {
         case .job(let job): model.name(of: job)
+        // What the download is for. The names of these models say nothing here.
+        case .download(let download) where SpeakerModels.all.contains(download.id): String(localized: "Speaker labels")
+        case .download(let download) where SummaryModels.ordered(for: nil).contains(download.id): String(localized: "Summaries")
         case .download(let download): download.name
         }
     }

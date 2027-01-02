@@ -157,7 +157,7 @@ private struct SpeakerOffer: View {
         }
         .buttonStyle(NoticeButtonStyle())
         .overlay(alignment: .topTrailing) {
-            Button("Dismiss speaker suggestion permanently", systemImage: "xmark", action: dismiss)
+            Button("Dismiss speaker suggestion", systemImage: "xmark", action: dismiss)
                 .labelStyle(.iconOnly)
                 .contentButton(.quietest)
                 .font(.footnote)

@@ -53,7 +53,7 @@ private struct SummaryModelList: View {
             .listRowBackground(AvaTheme.surface)
         }
         .settingsForm()
-        .navigationTitle("Summary model")
+        .navigationTitle("Summaries")
         .navigationBarTitleDisplayMode(.inline)
         .task { await ModelChoices.adopt(preferences, models: services.models) }
         // Again after a visit to Settings.

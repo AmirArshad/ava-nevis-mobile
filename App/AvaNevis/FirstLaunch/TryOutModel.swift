@@ -155,8 +155,8 @@ final class TryOutModel {
 enum TryOutBackupCopy {
     static func text(choice: Bool?) -> String {
         switch choice {
-        case nil: String(localized: "Saved in Library. With iCloud Backup on, recordings are included by default.")
-        case true: String(localized: "Saved in Library. With iCloud Backup on, recordings are included.")
+        case nil: String(localized: "Included in device backups by default. You can change this in Settings.")
+        case true: String(localized: "Included in device backups. You can change this in Settings.")
         case false: String(localized: "Saved in Library. Recordings are excluded from device backups.")
         }
     }
@@ -192,7 +192,7 @@ enum TryOutGuidance: Equatable {
     var text: String? {
         switch self {
         case .audioOnly: String(localized: "Audio only. You can transcribe later in Library.")
-        case .downloadPending: String(localized: "You can record now. Your text comes later.")
+        case .downloadPending: String(localized: "Your text comes after the download.")
         case .downloadFailed: String(localized: "You can record now. The transcription download failed.")
         case .none, .chooseLanguage, .setUp, .unsupported: nil
         }

@@ -8,8 +8,8 @@ import SwiftUI
 struct SettingsDebugHost: View {
     enum Page: String, CaseIterable {
         case settings, languages, persian, licences
-        /// The page behind "Set up AvaNevis".
-        case setupsteps
+        /// The page behind "Set up AvaNevis", and where nothing can write summaries.
+        case setupsteps, setupstepslow
         /// The Languages page with several languages, and with a choice kept from before.
         case languagesmany, languageskept
         /// The consent for the download of one language.
@@ -63,7 +63,8 @@ struct SettingsDebugHost: View {
             .environment(script.services)
             .environment(script.dependencies)
             .environment(attention)
-            .environment(\.summaryProbe, SummaryProbe(fit: .fits, apple: { .ready }))
+            .environment(\.summaryProbe, page == .setupstepslow
+                ? SummaryProbe(fit: .tooLittleMemory, apple: { .deviceNotEligible }) : SummaryProbe(fit: .fits, apple: { .ready }))
             .tint(AvaTheme.accent)
     }
 
@@ -80,7 +81,7 @@ struct SettingsDebugHost: View {
                 if page == .settingsmiddle { await Self.scroll(to: 0.5) }
                 if page == .settingsend || page == .settingsopen { await Self.scroll(to: 1) }
             }
-        case .setupsteps: NavigationStack { SetupStepsPreview() }
+        case .setupsteps, .setupstepslow: NavigationStack { SetupStepsPreview() }
         case .languages, .languagesmany, .languageskept: NavigationStack { LanguagesScreen() }
         case .tinyasr:
             NavigationStack {
@@ -125,7 +126,7 @@ struct SettingsDebugHost: View {
         let total: Int64 = 632_169_729
         let received: Int64 = 187_400_000
         switch page {
-        case .settings, .setupsteps, .settingsmiddle, .settingsend, .settingsopen, .languages, .licences, .tinyasr:
+        case .settings, .setupsteps, .setupstepslow, .settingsmiddle, .settingsend, .settingsopen, .languages, .licences, .tinyasr:
             return SettingsScript()
         case .languagepage, .allmodels:
             return SettingsScript(models: ScriptedModelStore(.ready)) {

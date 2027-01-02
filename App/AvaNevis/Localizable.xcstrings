@@ -943,9 +943,6 @@
     "Choose a format for this summary only. The recording tag stays the same." : {
 
     },
-    "Choose a model" : {
-
-    },
     "Choose a recording to read or listen." : {
 
     },
@@ -974,9 +971,6 @@
 
     },
     "Choose language" : {
-
-    },
-    "Choose summary model" : {
 
     },
     "Choose the file again to import it." : {
@@ -1138,9 +1132,6 @@
     "Delete “%@”?" : {
 
     },
-    "Delete %@" : {
-
-    },
     "Delete all" : {
 
     },
@@ -1151,21 +1142,6 @@
 
     },
     "Delete exported files?" : {
-
-    },
-    "Delete language, keep model" : {
-
-    },
-    "Delete language, keep pack" : {
-
-    },
-    "Delete language, remove model" : {
-
-    },
-    "Delete language, remove model (%@)" : {
-
-    },
-    "Delete language, remove pack" : {
 
     },
     "Delete now" : {
@@ -1345,9 +1321,6 @@
     "Dismiss" : {
 
     },
-    "Dismiss speaker suggestion permanently" : {
-
-    },
     "Do next" : {
 
     },
@@ -1406,12 +1379,6 @@
 
     },
     "Downloading %@" : {
-
-    },
-    "Downloading speaker model" : {
-
-    },
-    "Downloading summary model" : {
 
     },
     "Downloads" : {
@@ -1647,12 +1614,6 @@
 
     },
     "Importing" : {
-
-    },
-    "In our tests it did about as well as Gemma in English. Its Persian often read unnaturally." : {
-
-    },
-    "In our tests its Persian was clearly better than Bonsai’s. It needs more memory." : {
 
     },
     "In progress" : {
@@ -2059,9 +2020,6 @@
     "More" : {
 
     },
-    "More accurate in our tests" : {
-
-    },
     "More recording actions" : {
 
     },
@@ -2123,9 +2081,6 @@
 
     },
     "Next takes" : {
-
-    },
-    "No analytics, no telemetry and no background uploads." : {
 
     },
     "No audio arrived." : {
@@ -2198,12 +2153,6 @@
 
     },
     "No recoverable audio was found." : {
-
-    },
-    "No set limit on speakers. In our tests with real meetings of 5 to 7 people, Nemotron 3 counted them correctly more often." : {
-
-    },
-    "No speaker limit" : {
 
     },
     "No speakers found" : {
@@ -2305,9 +2254,6 @@
 
     },
     "Not saved. Their audio is still on this %@." : {
-
-    },
-    "Not set up" : {
 
     },
     "Not the current transcript" : {
@@ -2466,9 +2412,6 @@
     "Opens in any app" : {
 
     },
-    "Opens summary model choices in AvaNevis" : {
-
-    },
     "Opens in your browser" : {
 
     },
@@ -2595,9 +2538,6 @@
     "Prep and instructions" : {
 
     },
-    "Preparing model" : {
-
-    },
     "Preparing summary" : {
 
     },
@@ -2689,9 +2629,6 @@
 
     },
     "Recording" : {
-
-    },
-    "Recording and transcription happen on this %@. Nothing is processed in the cloud." : {
 
     },
     "Recording continues" : {
@@ -2896,9 +2833,6 @@
 
     },
     "Removing" : {
-
-    },
-    "Removing model" : {
 
     },
     "Rename" : {
@@ -3154,9 +3088,6 @@
     "Speaker actions" : {
 
     },
-    "Speaker model" : {
-
-    },
     "Speaker names won’t be carried over: %@." : {
 
     },
@@ -3331,12 +3262,6 @@
 
     },
     "Tag" : {
-
-    },
-    "Tap a language for its model. Swipe left to delete." : {
-
-    },
-    "Tap a language for its model. Swipe right to delete." : {
 
     },
     "Tap Record, say a sentence, then tap Stop." : {
@@ -3931,9 +3856,6 @@
     "Up to %@ of mobile data." : {
 
     },
-    "Up to 8 speakers" : {
-
-    },
     "Upcoming" : {
 
     },
@@ -3950,9 +3872,6 @@
 
     },
     "Updated by the system" : {
-
-    },
-    "Use %@" : {
 
     },
     "Use %lld characters or fewer." : {
@@ -4003,13 +3922,7 @@
     "Video" : {
 
     },
-    "View in Library" : {
-
-    },
     "View recording" : {
-
-    },
-    "Wait for Wi-Fi · %@" : {
 
     },
     "Waiting" : {
@@ -4115,9 +4028,6 @@
     "You can keep the old transcript as an older version. Replacing deletes it and these edits permanently (not moved to Recently Deleted)." : {
 
     },
-    "You can record while this downloads." : {
-
-    },
     "You can remove these copies." : {
 
     },
@@ -4149,6 +4059,118 @@
 
     },
     "Your usual language" : {
+
+    },
+    "Also for groups of more than 8 people" : {
+
+    },
+    "Dismiss speaker suggestion" : {
+
+    },
+    "Dismiss summary suggestion" : {
+
+    },
+    "Download on Wi-Fi · %@" : {
+
+    },
+    "For up to 8 people" : {
+
+    },
+    "In our tests it did about as well as the larger model in English. Its Persian often read unnaturally." : {
+
+    },
+    "In our tests its Persian was clearly better than the smaller model’s. It needs more memory." : {
+
+    },
+    "Included in device backups by default. You can change this in Settings." : {
+
+    },
+    "Included in device backups. You can change this in Settings." : {
+
+    },
+    "Language pack is in use. Wait until transcription finishes to remove it." : {
+
+    },
+    "Needs %@ free to install" : {
+
+    },
+    "No analytics, no tracking and no background uploads." : {
+
+    },
+    "No set limit on speakers. In our tests with real meetings of 5 to 7 people, the recommended model counted them correctly more often." : {
+
+    },
+    "One-time download" : {
+
+    },
+    "One-time download to turn %@ speech into text on this %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "One-time download to turn %1$@ speech into text on this %2$@."
+          }
+        }
+      }
+    },
+    "One-time download to turn speech into text on this %@." : {
+
+    },
+    "Open notification settings" : {
+
+    },
+    "Opens the other ways to write summaries" : {
+
+    },
+    "Opens the setup of summaries" : {
+
+    },
+    "Preparing" : {
+
+    },
+    "Recommended" : {
+
+    },
+    "Recording, transcription, speakers and summaries run on this %@." : {
+
+    },
+    "Remove language and model" : {
+
+    },
+    "Remove language and model (%@)" : {
+
+    },
+    "Remove language and pack" : {
+
+    },
+    "Remove language, keep model" : {
+
+    },
+    "Remove language, keep pack" : {
+
+    },
+    "Speaker labels" : {
+
+    },
+    "Speaker labels come after the download" : {
+
+    },
+    "Tap a language for its model. Swipe left to remove." : {
+
+    },
+    "Tap a language for its model. Swipe right to remove." : {
+
+    },
+    "This recording gets speaker labels too, as soon as setup is done." : {
+
+    },
+    "Waiting for download" : {
+
+    },
+    "You can record while it downloads." : {
+
+    },
+    "Your text comes after the download." : {
 
     }
   },

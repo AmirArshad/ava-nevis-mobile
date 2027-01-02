@@ -63,12 +63,12 @@ enum ConsentStorageText {
         switch (needed, free) {
         case let (needed?, free?):
             (
-                String(localized: "Requires \(ModelSetupPresentation.bytes(needed)) free"),
+                String(localized: "Needs \(ModelSetupPresentation.bytes(needed)) free to install"),
                 String(localized: "\(ModelSetupPresentation.bytes(free)) available")
             )
         case let (needed?, nil):
             (
-                String(localized: "Requires \(ModelSetupPresentation.bytes(needed)) free"),
+                String(localized: "Needs \(ModelSetupPresentation.bytes(needed)) free to install"),
                 String(localized: "Available space not reported by the system.")
             )
         case let (nil, free?):
@@ -407,7 +407,7 @@ struct ModelStatus: View {
             case .downloading(_, nil, let fraction) where fraction <= 0: StatusLine(text: QueueWording.downloading, symbol: "arrow.down.circle")
             case .downloading(_, _, let fraction): FractionProgress(title: String(localized: "Downloading"), fraction: fraction)
             case .verifying: StatusLine(text: String(localized: "Checking download…"), symbol: "checkmark.shield")
-            case .preparing: StatusLine(text: String(localized: "Preparing model"), symbol: "hourglass")
+            case .preparing: StatusLine(text: String(localized: "Preparing"), symbol: "hourglass")
             case .ready:
                 if justFinished {
                     StatusLine(text: String(localized: "Ready"), tone: .success)
@@ -415,7 +415,7 @@ struct ModelStatus: View {
                     MarkLine.onDevice(spoken: String(localized: "Installed on this \(SettingsDependencies.deviceName)"))
                 }
             case .updateRequired: StatusLine(text: String(localized: "Update required"), tone: .warning)
-            case .removing: StatusLine(text: String(localized: "Removing model"), symbol: "trash")
+            case .removing: StatusLine(text: String(localized: "Removing"), symbol: "trash")
             case .failed(_, let message): StatusLine(text: message, tone: .error)
             }
         }

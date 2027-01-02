@@ -113,12 +113,12 @@ struct SpeechStep: View {
             case .download(let asset, let isArriving):
                 if let prepared, prepared.asset == asset {
                     if flow == nil {
-                        Text("You can record while this downloads.").foregroundStyle(AvaTheme.secondary)
+                        Text("You can record while it downloads.").foregroundStyle(AvaTheme.secondary)
                     }
                     if let language = speech.language { LanguageLimits(language: language) }
                     consent(prepared, speech).consentInFooter().id(asset)
                     if flow != nil, !isArriving {
-                        Text("You can record while you wait.")
+                        Text("You can record while it downloads.")
                             .font(.subheadline)
                             .foregroundStyle(AvaTheme.secondary)
                     }

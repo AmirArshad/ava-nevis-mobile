@@ -58,7 +58,7 @@ struct LanguagePage: View {
                 if !models.others.isEmpty { others(models.others) }
             }
             if let notice = deletion.notice { StatusLine(text: notice, tone: .warning) }
-            Button("Delete \(name)", role: .destructive) { Task { await deletion.delete(language, context) } }
+            Button("Remove \(name)", role: .destructive) { Task { await deletion.delete(language, context) } }
                 .contentButton(.destructive, maxWidth: .infinity)
                 .deletionQuestion(deletion, for: language, context)
         }

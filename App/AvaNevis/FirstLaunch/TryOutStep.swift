@@ -116,7 +116,7 @@ private struct TryOutPage: View {
                 flow.finish(opening: .library(HistorySelection(savedID)))
             }
         }
-        return SetupAction(title: String(localized: "View in Library")) {
+        return SetupAction(title: String(localized: "Open in Library")) {
             standaloneOpening = TryOutOpening(id: savedID)
         }
     }
@@ -469,7 +469,7 @@ private struct TryOutResultContent: View {
             if let run = result.recording?.engineRun { EngineBadge(name: String(localized: "\(run.engineLabel) on this \(device)")) }
             TryOutTranscriptPreview(
                 segment: first,
-                hint: flow != nil ? String(localized: "Opens in Library") : String(localized: "Views in Library")
+                hint: String(localized: "Opens in Library")
             ) {
                 switch TryOutTranscriptDestination.resolve(id: result.id, start: first.start, isFirstSetup: flow != nil) {
                 case .finishToLibrary(let selection): flow?.finish(opening: .library(selection))
@@ -611,7 +611,7 @@ struct TextNoticeOfferView: View {
             case .on: words(Text("Notifications are on."))
             case .off:
                 words(Text("Notifications are off. Check Library for your transcript."))
-                Button("Open AvaNevis settings") {
+                Button("Open notification settings") {
                     if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
                 }
                 .contentButton(.quiet)

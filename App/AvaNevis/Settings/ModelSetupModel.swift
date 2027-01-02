@@ -61,9 +61,16 @@ enum ConsentWords {
         spoken(languages).map { String(localized: "\($0) transcription") } ?? String(localized: "Transcription")
     }
 
-    static func purpose(languages: [String], device: String) -> String {
-        spoken(languages).map { String(localized: "Turns \($0) speech into text on this \(device).") }
-            ?? String(localized: "Turns speech into text on this \(device).")
+    /// - Parameter isOneDownload: the app downloads it once. Not so for what is here already, for
+    ///   an update, and for the system's packs, which the system goes on updating.
+    static func purpose(languages: [String], device: String, isOneDownload: Bool) -> String {
+        let names = spoken(languages)
+        guard isOneDownload else {
+            return names.map { String(localized: "Turns \($0) speech into text on this \(device).") }
+                ?? String(localized: "Turns speech into text on this \(device).")
+        }
+        return names.map { String(localized: "One-time download to turn \($0) speech into text on this \(device).") }
+            ?? String(localized: "One-time download to turn speech into text on this \(device).")
     }
 
     /// The button says the size, and says when nothing will move until there is Wi-Fi.
@@ -71,7 +78,7 @@ enum ConsentWords {
     static func button(_ title: String, bytes: Int64?, waitsForWiFi: Bool) -> String {
         guard let bytes else { return title }
         let size = ModelSetupPresentation.bytes(bytes)
-        if waitsForWiFi { return String(localized: "Wait for Wi-Fi · \(size)") }
+        if waitsForWiFi { return String(localized: "Download on Wi-Fi · \(size)") }
         if title == ModelSetupPresentation.Action.download.title { return String(localized: "Download \(size)") }
         return String(localized: "\(title) · \(size)")
     }
@@ -410,7 +417,10 @@ final class ModelSetupModel {
     func purpose(languages: [String] = []) -> String {
         if findsSpeakers { return String(localized: "Labels each speaker in new transcripts on this \(deviceName).") }
         if writesSummaries { return String(localized: "Makes summaries on this \(deviceName).") }
-        return ConsentWords.purpose(languages: languages.isEmpty ? chosenLanguages : languages, device: deviceName)
+        return ConsentWords.purpose(
+            languages: languages.isEmpty ? chosenLanguages : languages, device: deviceName,
+            isOneDownload: state?.isUsable != true && state != .updateRequired
+        )
     }
 
     /// What leads this speaker model's row. The size is what a tap would still download.

@@ -245,7 +245,7 @@ private struct SummaryOffer: View {
         case .settings:
             Button("Set up summaries") { model.isSettingUp = true }
                 .contentButton(.secondary, maxWidth: .infinity)
-                .accessibilityHint("Opens summary model choices in AvaNevis")
+                .accessibilityHint("Opens the setup of summaries")
         case .models(let ids):
             if let only = ids.first, ids.count == 1 {
                 Button("Summarise with \(SummaryModels.name(.downloaded(only)))") { choose(only) }

@@ -108,7 +108,7 @@ Built, for the first release in the App Store:
 
 - Import of an audio or video file from Files, Photos or another app's share button. Of a video, only the sound is kept.
 - Transcription in about 50 languages. You choose the languages you speak, the app picks the engine, and you can change the model of each. Quiet speech is evened out in memory; the recording stays as it is.
-- Finding speakers, with two models to choose from.
+- Finding speakers, with one recommended model and a second one to choose.
 - Summaries with Apple's on-device model, or with a downloaded one on iPhones with enough memory. The format follows the recording's tag, or you pick one.
 - One list of what is running and waiting. Downloads go on after you leave the app; transcription and summaries do so with iOS 27, where the device allows it, and that can be switched off.
 
