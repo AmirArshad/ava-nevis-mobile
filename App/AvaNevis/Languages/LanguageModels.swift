@@ -67,18 +67,25 @@ struct LanguageModels: Equatable {
 final class LanguageSwitches {
     static let shared = LanguageSwitches()
 
-    private var waiting: [String: Task<Void, Never>] = [:]
+    /// The `id` keeps a wait that ends late from taking the newer one off.
+    private var waiting: [String: (id: UUID, task: Task<Void, Never>)] = [:]
+
+    func isWaiting(for language: String) -> Bool { waiting[language] != nil }
 
     /// Call when the person agreed to the download.
     /// - Parameters:
     ///   - states: of the files waited for, starting with the current state.
     ///   - use: takes the model. Called at most once.
+    /// - Returns: the wait, which a test sees end.
+    @discardableResult
     func wait(
         for language: String, states: @escaping @MainActor () async -> AsyncStream<ModelSetupState>?,
         use: @escaping @MainActor () -> Void
-    ) {
+    ) -> Task<Void, Never> {
         end(language)
-        waiting[language] = Task {
+        let id = UUID()
+        let task = Task {
+            defer { if waiting[language]?.id == id { waiting[language] = nil } }
             guard let updates = await states() else { return }
             var hasStarted = false
             var isFirst = true
@@ -101,7 +108,9 @@ final class LanguageSwitches {
                 isFirst = false
             }
         }
+        waiting[language] = (id, task)
+        return task
     }
 
-    func end(_ language: String) { waiting.removeValue(forKey: language)?.cancel() }
+    func end(_ language: String) { waiting.removeValue(forKey: language)?.task.cancel() }
 }
