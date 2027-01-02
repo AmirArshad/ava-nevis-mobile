@@ -339,6 +339,7 @@ private struct SpeakerQuestions: ViewModifier {
                         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { model.isSettingUp = false } } }
                 }
                 .environment(\.recordingToLabel, model.recordingToLabel)
+                .environment(\.labelsAreAskedFor, model.isWorking)
             }
             // Not when the page appears: `run` asks then.
             .onChange(of: SpeakerChoiceKey(chosen: preferences?.speakerModel, wanted: preferences?.wantedSpeakerModel)) {

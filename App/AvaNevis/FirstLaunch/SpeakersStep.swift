@@ -18,13 +18,17 @@ enum SetupSpeakers {
         case nothing
         /// It is in use or on its way.
         case goOn
+        /// It is on its way for another transcript, and the one the page was opened from was not asked for.
+        case label
         case use
     }
 
-    static func next(_ model: ModelID, state: ModelSetupState?, chosen: ModelID?) -> Next {
+    /// - Parameter canLabel: the page was opened from a transcript that waits for no labels yet.
+    static func next(_ model: ModelID, state: ModelSetupState?, chosen: ModelID?, canLabel: Bool = false) -> Next {
         guard let state else { return .nothing }
         if state.isUsable { return model == chosen ? .goOn : .use }
-        return state.isArriving ? .goOn : .nothing
+        guard state.isArriving else { return .nothing }
+        return canLabel ? .label : .goOn
     }
 }
 
@@ -48,6 +52,7 @@ private struct SpeakersPage: View {
     @Environment(AppPreferences.self) private var preferences
     @Environment(AppServices.self) private var services
     @Environment(\.recordingToLabel) private var recordingToLabel
+    @Environment(\.labelsAreAskedFor) private var labelsAreAskedFor
     @Environment(\.dismiss) private var dismiss
 
     private var advance: SetupAdvance { SetupAdvance(flow: flow, dismiss: dismiss) }
@@ -66,7 +71,7 @@ private struct SpeakersPage: View {
             // Closer than sections, because the row is often not there.
             VStack(alignment: .leading, spacing: AvaTheme.gap) {
                 Text("Label each speaker in new transcripts on this \(SettingsDependencies.deviceName).").foregroundStyle(AvaTheme.secondary)
-                LabellingNote()
+                LabellingNote(state: shown?.state)
                 if flow != nil { TransferRow(SetupTransfers.items(preferences, on: .speakers)) }
             }
             if let shown {
@@ -113,9 +118,16 @@ private struct SpeakersPage: View {
     }
 
     private func action(_ model: ModelSetupModel) -> SetupAction? {
-        switch SetupSpeakers.next(model.model, state: model.state, chosen: preferences.speakerModel) {
+        switch SetupSpeakers.next(model.model, state: model.state, chosen: preferences.speakerModel,
+                                   canLabel: recordingToLabel != nil && !labelsAreAskedFor) {
         case .nothing: nil
         case .goOn: advance.action(from: .speakers)
+        case .label:
+            // The page stays: it then says what happens, and its button is Done.
+            SetupAction(title: String(localized: "Label this recording too")) {
+                guard let recordingToLabel else { return }
+                ModelChoices.label(recordingToLabel, after: model.model, preferences, services.speakerService)
+            }
         case .use:
             SetupAction(title: String(localized: "Use to find speakers")) {
                 ModelChoices.useSpeakers(model.model, labelling: recordingToLabel, preferences, services.speakerService)

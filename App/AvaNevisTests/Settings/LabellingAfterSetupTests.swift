@@ -116,6 +116,22 @@ import Testing
         #expect(await service.calls == ["a after the setup", "drop", "b after the setup"])
     }
 
+    /// The second transcript waits like the first, and goes with the same download.
+    @Test func aSecondTranscriptJoinsTheDownloadThatRuns() async {
+        await store.set(.ready, of: community)
+        await store.setHoldsInstall(true)
+        let model = await setup(nemotron)
+        let download = Task { await model.perform(.download, labelling: a) }
+        #expect(await eventually { await store.installed == [nemotron] })
+        ModelChoices.label(b, after: nemotron, preferences, service)
+        #expect(await eventually { await service.waiting == [a: nemotron, b: nemotron] })
+        #expect(preferences.wantedSpeakerModel == nemotron)
+        await store.script(install: [.failed(code: "X", message: "No.")], error: .downloadFailed("No."))
+        await store.setHoldsInstall(false)
+        await download.value
+        #expect(await service.waiting.isEmpty)
+    }
+
     /// The download for a transcript runs, and one more is set up in Settings.
     @Test func anotherSetupMeanwhileLeavesIt() async {
         await store.set(.ready, of: community)

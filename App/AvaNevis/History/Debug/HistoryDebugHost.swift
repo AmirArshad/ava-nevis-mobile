@@ -113,7 +113,7 @@ struct HistoryDebugHost: View {
         let summary = UserDefaults.standard.string(forKey: "HistoryPreview").flatMap(SummaryFixture.State.init)
             ?? UserDefaults.standard.string(forKey: "HistoryPreview").flatMap(Page.init)?.summaryOfferState
         let speakers = UserDefaults.standard.string(forKey: "HistoryPreview").flatMap(SpeakerFixture.State.init)
-        if speakers == .speakersfollow {
+        if speakers == .speakersfollow || speakers == .speakerssecond {
             let part = ModelSetupState.downloading(receivedBytes: 42_000_000, totalBytes: 100_000_000, fraction: 0.42)
             return SettingsScript(models: ScriptedModelStore(separate: [ModelCatalogue.speakers: .ready, ModelCatalogue.speakersNemotron: part])) {
                 $0.wantedSpeakerModel = ModelCatalogue.speakersNemotron

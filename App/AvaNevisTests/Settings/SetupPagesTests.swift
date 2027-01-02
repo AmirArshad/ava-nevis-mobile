@@ -98,6 +98,17 @@ import Testing
         #expect(SetupSpeakers.next(nemotron, state: .ready, chosen: nemotron) == .goOn)
         #expect(SetupSpeakers.next(nemotron, state: failure, chosen: nil) == .nothing)
     }
+
+    /// The download runs for one transcript, and the page is opened from another.
+    @Test func aSecondTranscriptIsAskedForByTheMainButton() {
+        #expect(SetupSpeakers.next(nemotron, state: part, chosen: nil, canLabel: true) == .label)
+        #expect(SetupSpeakers.next(nemotron, state: .notInstalled, chosen: nil, canLabel: true) == .nothing, "the download asks for it")
+        #expect(SetupSpeakers.next(nemotron, state: .ready, chosen: nil, canLabel: true) == .use)
+        #expect(!LabellingNote.isTrue(part, isAskedFor: false), "nothing has asked for its labels")
+        #expect(!LabellingNote.isTrue(nil, isAskedFor: false))
+        #expect(LabellingNote.isTrue(part, isAskedFor: true))
+        for state in [ModelSetupState.notInstalled, failure, .ready] { #expect(LabellingNote.isTrue(state, isAskedFor: false)) }
+    }
 }
 
 @Suite @MainActor struct SetupTransfersTests {

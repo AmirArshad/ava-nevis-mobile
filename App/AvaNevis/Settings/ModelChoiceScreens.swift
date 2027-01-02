@@ -150,13 +150,21 @@ struct ModelChoicePage: View {
 
     var body: some View {
         SetupPage {
-            if SpeakerModels.all.contains(model) { LabellingNote() }
             if let dependencies, let preferences {
-                DownloadSetup(model: ModelSetupModel(model: model, services: services, dependencies: dependencies, preferences: preferences))
+                ChoiceSetup(model: ModelSetupModel(model: model, services: services, dependencies: dependencies, preferences: preferences))
             }
         }
         .navigationTitle(title ?? (SpeakerModels.all.contains(model) ? SpeakerModels.name(model) : SummaryModels.name(.downloaded(model))))
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct ChoiceSetup: View {
+    @State var model: ModelSetupModel
+
+    var body: some View {
+        if model.findsSpeakers { LabellingNote(state: model.state) }
+        DownloadSetup(model: model)
     }
 }
 
@@ -194,7 +202,8 @@ private struct SpeakerModelList: View {
                     VStack(alignment: .leading, spacing: AvaTheme.gap) {
                         Text("Once set up, speakers are found on this \(SettingsDependencies.deviceName) after each new transcription.")
                             .foregroundStyle(AvaTheme.secondary)
-                        LabellingNote()
+                        // One on its way counts: nothing asks for the labels then but its own page.
+                        LabellingNote(state: rows.first { $0.state?.isArriving == true }?.state ?? rows.first?.state)
                     }
                     .textCase(nil)
                 }

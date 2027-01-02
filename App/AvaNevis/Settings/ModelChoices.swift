@@ -330,6 +330,14 @@ enum ModelChoices {
         preferences.wantedSpeakerModel = nil
     }
 
+    /// Asks for the speakers of one more transcript while the model is on its way.
+    @MainActor
+    static func label(_ recording: RecordingID, after model: ModelID, _ preferences: AppPreferences, _ service: any SpeakerService) {
+        // Without the wish it would arrive and not be taken, and the transcript would wait on.
+        if preferences.speakerModel != model { preferences.wantedSpeakerModel = model }
+        Task { await service.start(recording, SpeakerRequest(isAfterSetup: true, setupOf: model)) }
+    }
+
     /// Takes a speaker model that is here.
     /// - Parameter recording: the transcript the setup was opened from, which gets its speakers now.
     @MainActor
@@ -343,14 +351,25 @@ extension EnvironmentValues {
     /// The transcript the setup of the speakers was opened from, which has none yet. It gets them
     /// when the setup is done. `nil`: opened from somewhere else.
     @Entry var recordingToLabel: RecordingID?
+    /// That transcript waits for its labels already.
+    @Entry var labelsAreAskedFor = false
 }
 
 /// Says before the download what happens after it.
 struct LabellingNote: View {
+    /// Of the model on the page. `nil`: not known yet.
+    let state: ModelSetupState?
     @Environment(\.recordingToLabel) private var recording
+    @Environment(\.labelsAreAskedFor) private var isAskedFor
+
+    /// A download that runs already was begun for something else. Every other state has a button
+    /// that asks for the labels too.
+    static func isTrue(_ state: ModelSetupState?, isAskedFor: Bool) -> Bool {
+        isAskedFor || state.map { !$0.isArriving } ?? false
+    }
 
     var body: some View {
-        if recording != nil {
+        if recording != nil, Self.isTrue(state, isAskedFor: isAskedFor) {
             Text("This recording gets speaker labels too, as soon as setup is done.").foregroundStyle(AvaTheme.secondary)
         }
     }
