@@ -107,6 +107,28 @@ private final class Page {
         }
     }
 
+    /// The page makes its model when it appears, and that one has to know whom to ask about downloads.
+    @Test func theQueuePageAsksAboutTheDownloadsOfItsJobs() async throws {
+        var job = ScriptedWorkQueue.Scene.job(1, .transcription, .waiting(.turn))
+        job.recordingID = RecordingID("a")
+        let request = TranscriptionRequest(engine: .parakeetV3)
+        let services = AppServices(
+            recorder: RecorderDouble(), library: LibraryDouble([sample("a", request: request)]), transcription: TranscriptionDouble(),
+            models: ScriptedModelStore(separate: [:]), audioDecoder: NoAudioDecoder(), directories: .temporary(),
+            work: ScriptedWorkQueue(WorkSnapshot(jobs: [job]))
+        )
+        let preferences = AppPreferences(defaults: UserDefaults(suiteName: "queue-page-\(UUID().uuidString)")!)
+        let texts = TextSetup(services: services, preferences: preferences, speech: nil)
+        // Otherwise the download would be followed without the page.
+        #expect(!preferences.languages.downloads(preferences.table).contains { $0.asset == .parakeet })
+        let following = Task { await texts.follow() }
+        defer { following.cancel() }
+        let hosted = try Hosted(NavigationStack { QueuePage() }.environment(services).environment(texts).environment(preferences),
+                                takesFocus: false)
+        #expect(await eventually { texts.download(for: request) != nil })
+        withExtendedLifetime(hosted) {}
+    }
+
     @Test func aSecondSearchHitInTheSameRecordingIsOpened() async throws {
         let page = Page()
         page.position = 10

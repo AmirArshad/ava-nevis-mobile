@@ -4,20 +4,21 @@ import SwiftUI
 /// Everything that waits for a model or a download, in the order in which it runs.
 struct QueuePage: View {
     @Environment(AppServices.self) private var services
-    @Environment(TextSetup.self) private var textSetup: TextSetup?
+    /// Made once, when the page appears: not with each redraw.
+    @State private var model: QueueModel?
 
     var body: some View {
-        let model = QueueModel(services: services)
-        model.textSetup = textSetup
-        return QueuePageContent(model: model)
+        Group {
+            if let model { QueuePageContent(model: model) } else { Color.clear }
+        }
+        .onAppear { if model == nil { model = QueueModel(services: services) } }
     }
 }
 
 private struct QueuePageContent: View {
-    @State private var model: QueueModel
+    @Bindable var model: QueueModel
+    @Environment(TextSetup.self) private var textSetup: TextSetup?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    init(model: QueueModel) { _model = State(initialValue: model) }
 
     var body: some View {
         List {
@@ -54,7 +55,10 @@ private struct QueuePageContent: View {
         .transaction { if reduceMotion { $0.animation = nil } }
         .navigationTitle(QueueWording.title)
         .navigationBarTitleDisplayMode(.inline)
-        .task { await model.run() }
+        .task {
+            model.textSetup = textSetup
+            await model.run()
+        }
         .alert(
             model.question.flatMap(model.ask)?.title ?? "",
             isPresented: Binding { model.question.flatMap(model.ask) != nil } set: { if !$0 { model.question = nil } },
