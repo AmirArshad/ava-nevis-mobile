@@ -30,6 +30,7 @@ actor ScriptedRecorder: Recorder {
     private var recoverResult: Result<StoppedRecording, RecorderError> = .failure(.noAudio)
     private var markersAreKept = true
     private var holdsStart = false
+    private var holdsRecentLevels = false
     private var holdsStop = false
     private var holdsWork = false
     private var held: CheckedContinuation<Void, Never>?
@@ -58,6 +59,8 @@ actor ScriptedRecorder: Recorder {
         await withCheckedContinuation { held = $0 }
     }
     func holdStart() { holdsStart = true }
+    /// The next question about the recent levels waits for `release()`.
+    func holdRecentLevels() { holdsRecentLevels = true }
     func holdStop() { holdsStop = true }
     func losesMarkers() { markersAreKept = false }
     private var markOfAnother: TimeInterval?
@@ -81,7 +84,13 @@ actor ScriptedRecorder: Recorder {
         return statuses.stream(initial: current)
     }
     func levelStream() -> AsyncStream<AudioLevel> { levels.follow().stream }
-    func recentLevels() -> RecentAudioLevels { levels.recent() }
+    func recentLevels() async -> RecentAudioLevels {
+        if holdsRecentLevels {
+            holdsRecentLevels = false
+            await withCheckedContinuation { held = $0 }
+        }
+        return levels.recent()
+    }
     func followLevels() -> (recent: RecentAudioLevels, stream: AsyncStream<AudioLevel>) { levels.follow() }
     func eventStream() -> AsyncStream<RecorderEvent> {
         eventStreams += 1

@@ -577,14 +577,21 @@ final class RecordModel {
 
     /// "Audio only" asked for by the start in progress, when it differs from the setting.
     private var audioOnlyOverride: Bool?
+    /// The start that has not asked the recorder yet. `cancelStart()` takes it away.
+    @ObservationIgnored private var unasked: UUID?
 
     private func start() async {
         guard request == nil else { return }
         subscribe()
         request = .starting
         cancelRequested = false
+        let me = UUID()
+        unasked = me
         clearWaveform()
         _ = await waveformBegin.value
+        // Cancelled meanwhile: the microphone is not opened. A later start can be under way.
+        guard unasked == me else { return }
+        unasked = nil
         let audioOnly = audioOnlyOverride ?? preferences.recordAudioOnly
         audioOnlyOverride = nil
         // With what is known of the languages now: a start waits for no answer about them, and
@@ -622,6 +629,13 @@ final class RecordModel {
     /// Gives up a start whose microphone has not opened yet.
     func cancelStart() async {
         guard shownStatus.phase == .starting else { return }
+        // The recorder has not been asked yet: there is nothing to tell it or to wait for.
+        if unasked != nil {
+            unasked = nil
+            request = nil
+            audioOnlyOverride = nil
+            return
+        }
         cancelRequested = true
         // The recorder may not have begun yet, or may have just opened. `start()`
         // looks at `cancelRequested` for both.

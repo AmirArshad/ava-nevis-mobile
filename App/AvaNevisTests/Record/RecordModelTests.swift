@@ -122,6 +122,44 @@ import os
         #expect(await bench.queue.enqueued.isEmpty)
     }
 
+    /// Cancel is there already while the waveform is made ready for the new recording.
+    @Test func aStartCancelledBeforeTheRecorderIsAskedNeverAsksIt() async {
+        let bench = RecordBench()
+        await bench.follow()
+        await bench.recorder.holdRecentLevels()
+        let start = Task { await bench.model.startTapped(audioOnly: true) }
+        #expect(await eventually { await bench.recorder.isHolding })
+        #expect(bench.model.display.controls == .starting)
+        await bench.model.cancelStart()
+        #expect(bench.model.display.controls == .start && !bench.model.isStarting)
+        await bench.recorder.release()
+        await start.value
+        #expect(await bench.recorder.calls.isEmpty)
+        #expect(bench.model.notice == nil)
+        // What the cancelled start asked for is gone with it.
+        await bench.model.startTapped()
+        #expect(await bench.recorder.calls == ["start"])
+        #expect(await bench.recorder.startOptions.last?.audioOnly == false)
+        #expect(bench.model.display.controls == .session)
+    }
+
+    @Test func aSecondTapRightAfterTheCancelRecords() async {
+        let bench = RecordBench()
+        await bench.follow()
+        await bench.recorder.holdRecentLevels()
+        let first = Task { await bench.model.startTapped(audioOnly: true) }
+        #expect(await eventually { await bench.recorder.isHolding })
+        await bench.model.cancelStart()
+        // The cancelled one still waits.
+        await bench.model.startTapped()
+        #expect(await bench.recorder.calls == ["start"])
+        await bench.recorder.release()
+        await first.value
+        #expect(await bench.recorder.calls == ["start"])
+        #expect(await bench.recorder.startOptions.last?.audioOnly == false)
+        #expect(bench.model.display.controls == .session)
+    }
+
     @Test(arguments: [
         (RecorderError.storageFull, "Not enough storage to record"),
         (.startFailed("The microphone is busy."), "Recording did not start"),
