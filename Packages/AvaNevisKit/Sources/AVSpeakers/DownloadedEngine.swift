@@ -38,7 +38,15 @@ struct DownloadedEngine: SpeakerEngine {
             await withTaskGroup(of: Void.self) { group in
                 for download in downloads {
                     let states = await setup.stateStream(of: download)
-                    group.addTask { for await _ in states { sender.yield(await readiness()) } }
+                    group.addTask {
+                        var wasDownloading = false
+                        for await state in states {
+                            // Progress comes ten times a second and makes nothing ready.
+                            let isDownloading = if case .downloading = state { true } else { false }
+                            if !(isDownloading && wasDownloading) { sender.yield(await readiness()) }
+                            wasDownloading = isDownloading
+                        }
+                    }
                 }
             }
             sender.finish()

@@ -32,6 +32,8 @@ import Testing
         func state(of model: ModelID) -> ModelSetupState { states[model] ?? current }
         private var streams: [ModelID: [AsyncStream<ModelSetupState>.Continuation]] = [:]
         func followers(of model: ModelID) -> Int { streams[model]?.count ?? 0 }
+        /// Nothing more is told.
+        func finish() { for sender in streams.values.joined() { sender.finish() } }
         func stateStream(of model: ModelID) -> AsyncStream<ModelSetupState> {
             let (stream, sender) = AsyncStream.makeStream(of: ModelSetupState.self)
             sender.yield(state(of: model))
@@ -110,6 +112,26 @@ import Testing
         while await setup.followers(of: ModelCatalogue.speakers) == 0 { await Task.yield() }
         await setup.set(outcome, for: ModelCatalogue.speakers)
         #expect(await answer.value == (outcome == .ready ? .ready : .missing(ModelCatalogue.speakersNemotron)))
+    }
+
+    /// A download tells ten times a second how far it is, which changes nothing for a job that waits.
+    @Test(.timeLimit(.minutes(1)), arguments: [ModelSetupState.ready, .failed(code: "x", message: "No.")]) func aRunningDownloadIsToldOnce(_ end: ModelSetupState) async {
+        let setup = FakeSetup(folder: nil), engine = DownloadedEngine.nemotron(setup: setup, decoder: Decoder())
+        for model in Self.both { await setup.set(.notInstalled, for: model) }
+        let changes = await engine.changes()
+        for model in Self.both { while await setup.followers(of: model) == 0 { await Task.yield() } }
+        for bytes in 1...50 {
+            for model in Self.both {
+                await setup.set(.downloading(receivedBytes: Int64(bytes), totalBytes: 50, fraction: Double(bytes) / 50), for: model)
+            }
+        }
+        for model in Self.both { await setup.set(end, for: model) }
+        await setup.finish()
+        var answers: [WorkReadiness] = []
+        for await answer in changes { answers.append(answer) }
+        // For each of the two: as it was, that the download began, and how it ended.
+        #expect(answers.count == 6)
+        #expect(answers.last == (end == .ready ? .ready : .missing(ModelCatalogue.speakersNemotron)))
     }
 
     @Test func aLoadThatFailsHoldsNothing() async {
