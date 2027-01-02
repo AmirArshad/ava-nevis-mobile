@@ -177,6 +177,10 @@ public protocol SpeakerLibrary: Sendable {
     /// not be put on this transcript.
     func speakerSource(for id: RecordingID) async throws -> SpeakerSource?
 
+    /// The hash of `speakerSource`, with the same answers and errors, for who needs nothing else
+    /// of it. The timings of a long recording take a while to read.
+    func speakerSourceHash(for id: RecordingID) async throws -> String?
+
     /// Labels the lines, and splits a line where the speaker changes. Labels of an earlier run
     /// are replaced. Words nobody can be sure about get no label, and a transcript with one
     /// speaker gets none at all.
@@ -200,6 +204,12 @@ public protocol SpeakerLibrary: Sendable {
     /// Takes labels and names off the transcript. The words, the times and the audio stay.
     /// - Parameter stamp: of the `handwork` the user agreed to lose.
     func removeSpeakers(from id: RecordingID, stamp: String) async throws
+}
+
+extension SpeakerLibrary {
+    public func speakerSourceHash(for id: RecordingID) async throws -> String? {
+        try await speakerSource(for: id)?.hash
+    }
 }
 
 // MARK: - The work
