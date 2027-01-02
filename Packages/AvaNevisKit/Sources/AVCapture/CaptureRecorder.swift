@@ -275,21 +275,16 @@ public actor CaptureRecorder: Recorder {
         s.storage = estimate
         updateStorageWarnings(s)
         current = s
+        s.ticker = makeTicker()
         s.tasks = [
-            Task { [weak self, clock, interval = configuration.tickInterval] in
-                while !Task.isCancelled {
-                    do { try await clock.sleep(for: interval) } catch { return }
-                    await self?.tick()
-                }
-            },
             Task { [weak self, signals = s.inbox.signals] in
                 for await _ in signals { await self?.drain() }
             },
             // Detached: on the recorder's queue it would wait for the write it watches.
             Task.detached { [board, clock, configuration] in
                 while !Task.isCancelled {
-                    do { try await clock.sleep(for: configuration.tickInterval) } catch { return }
-                    board.check(at: clock.seconds(), limit: configuration.watchdogInterval)
+                    let delay = board.check(at: clock.seconds(), limit: configuration.watchdogInterval)
+                    do { try await clock.sleep(for: max(configuration.tickInterval, delay)) } catch { return }
                 }
             },
         ]
@@ -1280,6 +1275,7 @@ public actor CaptureRecorder: Recorder {
     private func requestOpen(_ s: Session) {
         guard !s.isOpening else { return }
         s.isOpening = true
+        retime()
         enqueue(.open(s.id, epoch: s.epoch))
     }
 
@@ -1345,6 +1341,8 @@ public actor CaptureRecorder: Recorder {
     private func drain() {
         guard let s = current, s.phase != .starting, s.phase != .cancelling, !s.isInsideOpen else { return }
         while let item = s.inbox.next() {
+            // Whatever it is can move the next tick.
+            retime()
             if item.dropped > 0 { markDropped(item.dropped, s) }
             switch item.event {
             case .audio(let samples): take(samples, arrival: item.arrival, s)
@@ -1479,13 +1477,17 @@ public actor CaptureRecorder: Recorder {
     private func checkOutage(_ s: Session) {
         guard s.phase == .interrupted, let outage = s.outage else { return }
         let now = clock.seconds()
-        switch outage.kind {
-        case .interruption where now - outage.since >= configuration.interruptionLimit:
-            endEarly(s, .interruptionNotResumed)
-        case .inputLost where now - outage.since >= configuration.inputLossLimit:
-            endEarly(s, .inputLost)
-        default:
-            if outage.mayReopen, now >= outage.nextAttempt { requestOpen(s) }
+        if now - outage.since >= limit(outage.kind) {
+            endEarly(s, outage.kind == .interruption ? .interruptionNotResumed : .inputLost)
+        } else if outage.mayReopen, now >= outage.nextAttempt {
+            requestOpen(s)
+        }
+    }
+
+    private func limit(_ kind: Outage.Kind) -> TimeInterval {
+        switch kind {
+        case .interruption: configuration.interruptionLimit
+        case .inputLost: configuration.inputLossLimit
         }
     }
 
@@ -1617,7 +1619,61 @@ public actor CaptureRecorder: Recorder {
 
     // MARK: - Watching
 
-    /// Called a few times per second during a session.
+    /// One `tick` after the other. While recording, and while anything is under way, that is
+    /// every `tickInterval`. A pause or an interruption with nothing under way sleeps until
+    /// there is something to do, and whatever changes that before then calls `retime`.
+    private func makeTicker() -> Task<Void, Never> {
+        Task { [weak self, clock] in
+            while !Task.isCancelled {
+                guard let delay = await self?.nextTickDelay() else { return }
+                do { try await clock.sleep(for: delay) } catch { return }
+                await self?.timerFired()
+            }
+        }
+    }
+
+    /// A ticker in a long sleep does not see what has changed since, so a new one takes its
+    /// place. It looks only when the step that called this has ended or waits.
+    private func retime() {
+        guard let s = current, s.isTickingSlowly else { return }
+        s.isTickingSlowly = false
+        s.ticker?.cancel()
+        s.ticker = makeTicker()
+    }
+
+    private func nextTickDelay() -> TimeInterval? {
+        // A replaced ticker must not have a say in how the new one is seen.
+        guard !Task.isCancelled, let s = current else { return nil }
+        let oneTick = configuration.tickInterval
+        // Recording has its watchdog. The others wait for something that is on its way: an
+        // announcement, an answer to Resume, the microphone, audio or an event not taken yet.
+        guard s.phase == .paused || s.phase == .interrupted, !s.phaseIsUnannounced,
+              s.resumeAskedAt == nil, !s.isOpening, s.pending.isEmpty, s.inbox.isEmpty
+        else { return oneTick }
+        var due = s.storageCheckedAt + configuration.storageCheckInterval
+        if owesRepetition(s) { due = min(due, s.publishedAt + 1) }
+        if s.phase == .interrupted, let outage = s.outage {
+            due = min(due, outage.since + limit(outage.kind))
+            if outage.mayReopen { due = min(due, outage.nextAttempt) }
+        }
+        let delay = max(oneTick, due - clock.seconds())
+        s.isTickingSlowly = delay > oneTick
+        return delay
+    }
+
+    private func timerFired() {
+        // One that was replaced while it waited for its turn leaves this to the new one.
+        guard !Task.isCancelled else { return }
+        current?.isTickingSlowly = false
+        tick()
+    }
+
+    /// A pause can last for hours, and each word wakes everybody who listens: when nothing
+    /// changes, one repetition is enough, for somebody whom an older answer to `status()`
+    /// reached after the news.
+    private func owesRepetition(_ s: Session) -> Bool { !s.isRepeated || !board.isLast(currentStatus()) }
+
+    /// Called by the ticker. Tests call it themselves.
     func tick() {
         drain()
         guard let s = current else { return }
@@ -1649,10 +1705,8 @@ public actor CaptureRecorder: Recorder {
             updateStorageWarnings(s)
             if before != (s.storage, s.warnings) { publish() }
         }
-        // While recording once per second in any case. A pause can last for hours, and each word
-        // wakes everybody who listens: when nothing changes, one repetition is enough, for
-        // somebody whom an older answer to `status()` reached after the news.
-        if now - s.publishedAt >= 1, s.phase == .recording || !s.isRepeated || !board.isLast(currentStatus()) { publish() }
+        // While recording once per second in any case.
+        if now - s.publishedAt >= 1, s.phase == .recording || owesRepetition(s) { publish() }
     }
 
     private func storageEstimate() -> StorageEstimate? {
@@ -1674,6 +1728,8 @@ public actor CaptureRecorder: Recorder {
     /// Says nothing while a pause or an interruption is not announced yet: that phase
     /// promises that the last audio is on disk. `announcePhase` publishes then.
     private func publish() {
+        // What is said now is repeated in a second.
+        retime()
         if current?.phaseIsUnannounced == true { return }
         let status = currentStatus()
         current?.publishedAt = clock.seconds()
@@ -1702,6 +1758,7 @@ public actor CaptureRecorder: Recorder {
         s.phaseIsUnannounced = false
         tellInterruption(s)
         answerResume(s, .failure(.superseded))
+        retime()
     }
 
     private func answerResume(_ s: Session, _ answer: Result<Void, RecorderError>) {
@@ -1712,6 +1769,7 @@ public actor CaptureRecorder: Recorder {
     }
 
     private func end(_ s: Session) {
+        s.ticker?.cancel()
         for task in s.tasks { task.cancel() }
         locks.release(s.id)
         guard current === s else { return }
@@ -1780,6 +1838,10 @@ private final class Session {
     var saving: Task<Result<StoppedRecording, RecorderError>, Never>?
     var discarding: Task<Result<Void, RecorderError>, Never>?
     var tasks: [Task<Void, Never>] = []
+    /// Calls `tick`.
+    var ticker: Task<Void, Never>?
+    /// It sleeps for more than one tick. See `retime`.
+    var isTickingSlowly = false
 
     var startedAt: Date?
     var openedAt: TimeInterval

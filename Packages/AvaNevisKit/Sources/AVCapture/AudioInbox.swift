@@ -57,6 +57,9 @@ final class AudioInbox: @unchecked Sendable {
         return true
     }
 
+    /// Whether every event has been read.
+    var isEmpty: Bool { lock.withLock { items.isEmpty } }
+
     func next() -> Item? {
         lock.lock()
         defer { lock.unlock() }

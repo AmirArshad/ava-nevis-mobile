@@ -35,11 +35,16 @@ final class StatusBoard: @unchecked Sendable {
         }
     }
 
-    func check(at time: TimeInterval, limit: TimeInterval) {
+    /// Reports a write that has taken `limit` as hung. Answers how long the next look can
+    /// wait: until the write in flight is that old, and with none the whole limit, because a
+    /// write that begins after this look is not that old any sooner.
+    func check(at time: TimeInterval, limit: TimeInterval) -> TimeInterval {
         lock.withLock {
-            guard let since = writingSince, !isStalled, time - since >= limit else { return }
+            guard let since = writingSince, !isStalled else { return limit }
+            guard time - since >= limit else { return since + limit - time }
             isStalled = true
             subscribers.send(shown)
+            return limit
         }
     }
 

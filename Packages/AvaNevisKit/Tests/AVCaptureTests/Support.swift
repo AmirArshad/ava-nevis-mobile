@@ -8,14 +8,28 @@ import Testing
 final class ManualClock: CaptureClock, @unchecked Sendable {
     private let lock = NSLock()
     private var now: TimeInterval = 0
+    private var sleepers: [UUID: TimeInterval] = [:]
     static let start = Date(timeIntervalSince1970: 1_790_000_000)
 
     func date() -> Date { Self.start.addingTimeInterval(seconds()) }
     func seconds() -> TimeInterval { lock.withLock { now } }
     func advance(_ seconds: TimeInterval) { lock.withLock { now += seconds } }
+    /// How far ahead each of those who sleep wakes, the nearest first.
+    var wakes: [TimeInterval] { lock.withLock { sleepers.values.map { $0 - now }.sorted() } }
     func sleep(for seconds: TimeInterval) async throws {
-        let end = self.seconds() + seconds
-        while self.seconds() < end { try await Task.sleep(for: .milliseconds(2)) }
+        let id = UUID()
+        let end = lock.withLock {
+            sleepers[id] = now + seconds
+            return now + seconds
+        }
+        let remove = { @Sendable [self] in lock.withLock { sleepers[id] = nil } }
+        defer { remove() }
+        // A cancelled sleep is gone at once, not when its task gets to run.
+        try await withTaskCancellationHandler {
+            while self.seconds() < end { try await Task.sleep(for: .milliseconds(2)) }
+        } onCancel: {
+            remove()
+        }
     }
 }
 

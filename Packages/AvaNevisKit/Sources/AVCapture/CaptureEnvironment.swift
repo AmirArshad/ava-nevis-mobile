@@ -41,7 +41,8 @@ public struct CaptureConfiguration: Hashable, Sendable {
     /// No audio for this long means `audioArriving` is false. So does a write that
     /// takes this long.
     public var watchdogInterval: TimeInterval = 2
-    /// The recorder looks at its watchdog and limits this often.
+    /// The recorder looks at its watchdog and limits this often while recording and while
+    /// anything is under way. Otherwise it sleeps until there is something to do.
     public var tickInterval: TimeInterval = 0.25
     /// This much audio is held in memory while the storage hangs (5.8 MB a minute).
     /// What comes after that is dropped and marked as a gap.
