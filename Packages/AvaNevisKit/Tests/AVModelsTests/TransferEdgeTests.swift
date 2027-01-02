@@ -81,6 +81,23 @@ import Testing
         #expect(rest(nil) == 0 && rest(.ready, copied: true) == 0 && rest(.failed(code: "x", message: "")) == 0)
     }
 
+    /// Looking at what is staged reads the disk, and there are dozens of other models.
+    @Test func theDiskIsLookedAtOnlyForADownloadThatWaits() {
+        var looks = 0
+        func staged() -> Int64 {
+            looks += 1
+            return 40
+        }
+        let states: [ModelSetupState?] = [
+            nil, .ready, .verifying, .preparing, .failed(code: "x", message: ""),
+            .downloading(receivedBytes: 70, totalBytes: 100, fraction: 0.7),
+        ]
+        for state in states { _ = PinnedModelStore.stillToCome(state, total: 100, staged: staged(), isCopied: true) }
+        #expect(looks == 0)
+        _ = PinnedModelStore.stillToCome(.waiting(.waitingForWiFi), total: 100, staged: staged(), isCopied: true)
+        #expect(looks == 1)
+    }
+
     @Test func sizesNearTheLimitDoNotOverflow() {
         let transfer = Transfer(partial: temporaryFile(), offset: 0, size: .max, onProgress: { _ in })
         transfer.position = .max - 1

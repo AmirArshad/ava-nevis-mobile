@@ -1053,11 +1053,12 @@ public actor PinnedModelStore: ModelSetupService {
         }
     }
 
-    static func stillToCome(_ state: ModelSetupState?, total: Int64, staged: Int64, isCopied: Bool) -> Int64 {
+    /// - Parameter staged: Read from disk, so it is asked for only where it counts: for one that waits.
+    static func stillToCome(_ state: ModelSetupState?, total: Int64, staged: @autoclosure () -> Int64, isCopied: Bool) -> Int64 {
         let copy = isCopied ? total : 0
         return switch state {
         case .downloading(let received, _, _): sum(max(0, total - received), copy)
-        case .waiting: sum(max(0, total - staged), copy)
+        case .waiting: sum(max(0, total - staged()), copy)
         case .verifying, .preparing: copy
         default: 0
         }
