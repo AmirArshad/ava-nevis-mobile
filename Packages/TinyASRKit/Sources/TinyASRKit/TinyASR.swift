@@ -94,21 +94,33 @@ public final class TinyASR: Sendable {
                     words += try JSONDecoder().decode([TinyASRWord].self, from: data)
                 }
             }
-            // A second at a time: the library then holds little, and a cancelled call ends soon.
             try samples.withUnsafeBufferPointer { buffer in
-                var position = 0
-                while position < buffer.count {
-                    if isCancelled() { throw CancellationError() }
-                    let count = min(Self.sampleRate, buffer.count - position)
+                try Self.feed(buffer.count, isCancelled: { isCancelled() }) { position, count in
                     tinyasr_file_push(file, buffer.baseAddress! + position, count)
-                    position += count
+                    try take()
+                } finish: {
+                    tinyasr_file_finish(file)
                     try take()
                 }
             }
-            tinyasr_file_finish(file)
-            try take()
             return words
         }
+    }
+
+    /// Gives `count` samples a second at a time: the library then holds little, and a cancelled call ends
+    /// soon. At the end it works through what it still holds, which nothing stops: not begun after a cancel.
+    static func feed(
+        _ count: Int, isCancelled: () -> Bool, push: (_ position: Int, _ count: Int) throws -> Void, finish: () throws -> Void
+    ) throws {
+        var position = 0
+        while position < count {
+            if isCancelled() { throw CancellationError() }
+            let length = min(sampleRate, count - position)
+            try push(position, length)
+            position += length
+        }
+        if isCancelled() { throw CancellationError() }
+        try finish()
     }
 
     /// Where the library says why it did not do something.

@@ -305,4 +305,21 @@ import Testing
         call.cancel()
         await #expect(throws: CancellationError.self) { try await call.value }
     }
+
+    /// The library works through the end in one piece: a call that was cancelled does not begin it.
+    @Test(arguments: [false, true]) func theEndIsWorkedThroughUnlessTheCallWasCancelled(isCancelled: Bool) {
+        var pushed: [Int] = [], cancelled = false, isFinished = false
+        let result = Result {
+            try TinyASR.feed(40_000, isCancelled: { cancelled }) { _, count in
+                pushed.append(count)
+                // With the last piece of sound: too late for the look before a piece.
+                if pushed.count == 3 { cancelled = isCancelled }
+            } finish: {
+                isFinished = true
+            }
+        }
+        #expect(pushed == [16_000, 16_000, 8_000])
+        #expect(isFinished != isCancelled)
+        if isCancelled { #expect(throws: CancellationError.self) { try result.get() } } else { #expect(throws: Never.self) { try result.get() } }
+    }
 }
