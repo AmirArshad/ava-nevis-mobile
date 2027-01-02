@@ -118,33 +118,43 @@ private struct SpeakerOffer: View {
 
     var body: some View {
         Button(action: open) {
-            VStack(alignment: .leading, spacing: AvaTheme.gap) {
-                VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: AvaTheme.groupGap) {
+                VStack(alignment: .leading, spacing: AvaTheme.small) {
                     HStack(alignment: .firstTextBaseline, spacing: AvaTheme.gap) {
                         RowSymbol(name: "person.2").foregroundStyle(AvaTheme.secondary)
                         Text("Find speakers").fontWeight(.semibold).foregroundStyle(AvaTheme.ink)
                     }
                     .font(.subheadline)
                     // Only the title makes room for the cross.
-                    .padding(.trailing, AvaTheme.target - AvaTheme.groupGap)
+                    .padding(.trailing, AvaTheme.target - AvaTheme.inset)
                     Text("See who spoke when. Runs on this \(HistoryText.device).")
                         .foregroundStyle(AvaTheme.secondary)
                         .besideRowSymbol()
                 }
-                example.besideRowSymbol()
+                example
+                    .padding(.horizontal, AvaTheme.groupGap)
+                    .padding(.vertical, AvaTheme.gap)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(AvaTheme.elevated, in: .rect(cornerRadius: AvaTheme.buttonRadius))
+                    .besideRowSymbol()
                 if !options.isEmpty {
                     VStack(alignment: .leading, spacing: AvaTheme.small) {
                         ForEach(options) { option in optionRow(option) }
                     }
                     .besideRowSymbol()
                 }
-                Text("Set up")
-                    .font(.subheadline.weight(.medium)).foregroundStyle(AvaTheme.strong).besideRowSymbol()
+                VStack(alignment: .leading, spacing: AvaTheme.gap) {
+                    Hairline()
+                    Text("Set up")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(AvaTheme.strong)
+                }
+                .besideRowSymbol()
             }
             .font(.footnote)
             .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
-            .padding(AvaTheme.groupGap)
+            .padding(AvaTheme.inset)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .buttonStyle(NoticeButtonStyle())

@@ -354,6 +354,7 @@ private struct RecordingDetailContent: View {
                         }
                     )
                     .padding(.horizontal, AvaTheme.gap)
+                    .padding(.top, AvaTheme.gap)
                 }
             })
         }
@@ -452,7 +453,7 @@ private struct SummaryDiscoveryOffer: View {
                     dismissButton
                     Button(action: open) {
                         HStack(spacing: 0) {
-                            words.padding(.vertical, AvaTheme.gap)
+                            words.padding(.vertical, AvaTheme.groupGap)
                             chevron
                         }
                         .frame(maxWidth: .infinity, minHeight: NoticeView.rowHeight)
@@ -481,7 +482,7 @@ private struct SummaryDiscoveryOffer: View {
     }
 
     private var words: some View {
-        VStack(spacing: 2) {
+        VStack(spacing: AvaTheme.small) {
             Text(verbatim: offer.title)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(AvaTheme.ink)

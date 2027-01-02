@@ -154,7 +154,7 @@ private struct TryOutPage: View {
 
     private func instruments(_ phase: TryOutModel.Phase) -> some View {
         let guidance = guidance(phase)
-        return VStack(spacing: AvaTheme.inset) {
+        return VStack(spacing: AvaTheme.section) {
             // Its room stays while a recording is open. The largest text needs it more.
             if phase != .recording || !isLarge {
                 introduction
@@ -167,20 +167,23 @@ private struct TryOutPage: View {
                 RecordingTimer(seconds: phase == .elsewhere ? 0 : record.shownStatus.capturedDuration)
                 RecordTrace(model: record).frame(height: 64)
                 RecordFacts(model: record)
-                belowFacts(phase, guidance: guidance)
-                    .frame(maxWidth: .infinity, minHeight: isLarge ? nil : rowRoom)
             }
             .multilineTextAlignment(.center)
-            if phase != .recording || !isLarge {
-                Text(verbatim: TryOutBackupCopy.text(choice: preferences.includeRecordingsInDeviceBackup))
-                    .font(.footnote)
-                    .foregroundStyle(AvaTheme.secondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity)
-                    .opacity(phase == .recording ? 0 : 1)
-                    .accessibilityHidden(phase == .recording)
+            VStack(spacing: AvaTheme.inset) {
+                belowFacts(phase, guidance: guidance)
+                    .frame(maxWidth: .infinity, minHeight: isLarge ? nil : rowRoom)
+                if phase != .recording || !isLarge {
+                    Text(verbatim: TryOutBackupCopy.text(choice: preferences.includeRecordingsInDeviceBackup))
+                        .font(.footnote)
+                        .foregroundStyle(AvaTheme.secondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity)
+                        .opacity(phase == .recording ? 0 : 1)
+                        .accessibilityHidden(phase == .recording)
+                }
             }
+            .multilineTextAlignment(.center)
         }
     }
 
@@ -234,9 +237,10 @@ private struct TryOutPage: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         case .downloadPending, .downloadFailed:
-            VStack(spacing: AvaTheme.gap) {
+            VStack(spacing: AvaTheme.small) {
                 if let text = guidance.text {
                     Text(verbatim: text)
+                        .font(.subheadline)
                         .foregroundStyle(AvaTheme.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -280,7 +284,7 @@ private struct TryOutResult: View {
     @State private var actions: RecordingActions?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: AvaTheme.inset) {
+        VStack(alignment: .leading, spacing: AvaTheme.section) {
             if let result, let actions {
                 TryOutResultContent(
                     model: model, result: result, actions: actions, state: result.textState(texts), opened: $opened
@@ -353,6 +357,7 @@ private struct TryOutResultContent: View {
                     Text(verbatim: title)
                         .font(AvaTheme.recordingName(title))
                         .foregroundStyle(AvaTheme.secondary)
+                        .besideRowSymbol()
                 }
                 if let early = result.recording?.endReason?.earlyEndText { StatusLine(text: early, tone: .warning) }
             }
@@ -460,7 +465,7 @@ private struct TryOutResultContent: View {
     }
 
     private func transcript(_ first: TranscriptSegment) -> some View {
-        VStack(alignment: .leading, spacing: AvaTheme.gap) {
+        VStack(alignment: .leading, spacing: AvaTheme.groupGap) {
             if let run = result.recording?.engineRun { EngineBadge(name: String(localized: "\(run.engineLabel) on this \(device)")) }
             TryOutTranscriptPreview(
                 segment: first,
@@ -540,8 +545,8 @@ private struct TryOutTranscriptPreview: View {
 
     var body: some View {
         Button(action: open) {
-            HStack(alignment: .center, spacing: AvaTheme.gap) {
-                VStack(alignment: .leading, spacing: AvaTheme.small) {
+            HStack(alignment: .center, spacing: AvaTheme.groupGap) {
+                VStack(alignment: .leading, spacing: AvaTheme.gap) {
                     DurationText(seconds: segment.start)
                         .font(AvaTheme.timestamp)
                         .foregroundStyle(AvaTheme.timestampInk)
@@ -560,7 +565,7 @@ private struct TryOutTranscriptPreview: View {
                     .foregroundStyle(.tertiary)
                     .accessibilityHidden(true)
             }
-            .padding(AvaTheme.groupGap)
+            .padding(AvaTheme.inset)
             .frame(maxWidth: .infinity, minHeight: AvaTheme.target, alignment: .leading)
         }
         .buttonStyle(NoticeButtonStyle())

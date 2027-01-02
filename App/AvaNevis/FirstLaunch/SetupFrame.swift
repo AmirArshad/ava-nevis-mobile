@@ -174,15 +174,19 @@ struct SetupFrame<Content: View, Controls: View>: View {
                     // The card above has the main button, or there is nothing left to do.
                     main(SetupAction(title: String(localized: "Done")) { dismiss() }, .secondary)
                 }
-                if let quietAction {
-                    Button(action: quietAction.run) { Text(verbatim: quietAction.title) }
-                        .contentButton(.quiet, maxWidth: .infinity)
-                        .disabled(!quietAction.isEnabled)
-                }
-                if let secondaryAction {
-                    Button(action: secondaryAction.run) { Text(verbatim: secondaryAction.title) }
-                        .contentButton(.quietest, maxWidth: .infinity)
-                        .disabled(!secondaryAction.isEnabled)
+                if quietAction != nil || secondaryAction != nil {
+                    VStack(spacing: AvaTheme.small) {
+                        if let quietAction {
+                            Button(action: quietAction.run) { Text(verbatim: quietAction.title) }
+                                .contentButton(.quiet, maxWidth: .infinity)
+                                .disabled(!quietAction.isEnabled)
+                        }
+                        if let secondaryAction {
+                            Button(action: secondaryAction.run) { Text(verbatim: secondaryAction.title) }
+                                .contentButton(.quietest, maxWidth: .infinity)
+                                .disabled(!secondaryAction.isEnabled)
+                        }
+                    }
                 }
             }
             .opacity(isLocked ? 0 : 1)

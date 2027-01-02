@@ -57,12 +57,21 @@ struct LanguageStep: View {
                             .foregroundStyle(AvaTheme.secondary)
                     }
                 }
+                if flow != nil {
+                    Text("You can switch languages for each recording and add more in Settings.")
+                        .font(.footnote)
+                        .foregroundStyle(AvaTheme.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             if flow != nil {
                 VStack(alignment: .leading, spacing: AvaTheme.gap) {
-                    Text("You can switch languages for each recording and add more in Settings.")
-                    Text("AvaNevis records from the microphone. It can’t record calls or other apps.")
-                    Text("Device backups can include your recordings and text.")
+                    Hairline()
+                    VStack(alignment: .leading, spacing: AvaTheme.gap) {
+                        Text("AvaNevis records from the microphone. It can’t record calls or other apps.")
+                        Text("Device backups can include your recordings and text.")
+                    }
+                    .padding(.top, AvaTheme.small)
                 }
                 .font(.footnote)
                 .foregroundStyle(AvaTheme.secondary)

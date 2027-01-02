@@ -119,7 +119,7 @@ struct ConsentCard<Facts: View>: View {
             purpose: isOnboarding ? model.purpose : (showsPurpose ? model.purpose : "")
         ) {
             if let status { ProgressRow(state: status) }
-            VStack(alignment: .leading, spacing: AvaTheme.gap) {
+            VStack(alignment: .leading, spacing: isOnboarding ? AvaTheme.small : AvaTheme.gap) {
                 if let bytes = model.downloadSize {
                     FactRow("Download size", ModelSetupPresentation.bytes(bytes)).font(.headline)
                 } else if model.kind != .systemAsset {
@@ -144,7 +144,11 @@ struct ConsentCard<Facts: View>: View {
             .font(.subheadline.monospacedDigit())
             facts()
             if isOnboarding {
-                if let mobileData { MobileDataChoice(isOn: mobileData, bytes: model.downloadSize) }
+                if let mobileData {
+                    Hairline()
+                    MobileDataChoice(isOn: mobileData, bytes: model.downloadSize)
+                }
+                Hairline()
                 DownloadDetails(model: model)
             } else {
                 DownloadDetails(model: model)
@@ -152,6 +156,8 @@ struct ConsentCard<Facts: View>: View {
             }
             if model.kind == .systemAsset {
                 Text("Apple doesn’t report the download size.")
+                    .font(.subheadline)
+                    .foregroundStyle(AvaTheme.secondary)
             }
             if let block {
                 StatusLine(text: block.reason, tone: .warning)
