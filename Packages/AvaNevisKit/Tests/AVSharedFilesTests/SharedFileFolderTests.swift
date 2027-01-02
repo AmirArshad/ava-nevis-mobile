@@ -777,6 +777,22 @@ struct SharedFileFolderTests {
         try await Task.sleep(for: .milliseconds(100))
     }
 
+    @Test func abandonedCopyIsNotMovedIntoALinkInPlaceOfRemoving() async throws {
+        let box = try TempBox()
+        let victim = box.root.appendingPathComponent("victim", isDirectory: true)
+        try FileManager.default.createDirectory(at: victim, withIntermediateDirectories: true)
+        let item = box.shelfRoot.appendingPathComponent("incoming/cut-off")
+        try FileManager.default.createDirectory(at: item, withIntermediateDirectories: true)
+        try Data([1]).write(to: item.appendingPathComponent("Call.m4a"))
+        try FileManager.default.createSymbolicLink(
+            at: box.shelfRoot.appendingPathComponent("removing"), withDestinationURL: victim
+        )
+
+        await SharedFileFolder(root: box.shelfRoot, now: { Date().addingTimeInterval(7200) }).removeUnfinished()
+        #expect(FileManager.default.fileExists(atPath: item.appendingPathComponent("Call.m4a").path))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: victim.path).isEmpty)
+    }
+
     @Test func remainsOfALockedOriginalAreCleared() async throws {
         let box = try TempBox()
         let shelf = SharedFileFolder(root: box.shelfRoot)

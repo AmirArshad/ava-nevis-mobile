@@ -470,7 +470,11 @@ public final class SharedFileFolder: SharedFileShelf, @unchecked Sendable {
                     // Out of the way in one step first: a suspended extension that wakes up now
                     // must not put a half deleted copy into the list.
                     let claimed = removingURL.appendingPathComponent("\(entry)-\(UUID().uuidString.lowercased())", isDirectory: false)
-                    guard (try? DurableFile.createDirectory(removingURL)) != nil, rename(item.path, claimed.path) == 0 else { continue }
+                    // A link in place of removing/ would take the copy elsewhere, to be deleted there.
+                    guard (try? Self.assertNotSymlink(removingURL)) != nil,
+                          (try? DurableFile.createDirectory(removingURL)) != nil,
+                          rename(item.path, claimed.path) == 0
+                    else { continue }
                     Self.removeTreeWithoutFollowingSymlinks(at: claimed)
                     removedAny = true
                 }
