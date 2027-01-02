@@ -141,16 +141,20 @@ struct SummaryWork: Sendable {
     /// order that one person gives to another.
     static func linesForModel(_ passages: [Passage]) -> Set<Int> {
         var marked: Set<Int> = []
-        func line(_ index: Int) -> String { "\(passages[index].speaker ?? "") \(passages[index].text)" }
+        /// As the model reads it, with the name before it.
+        func line(_ index: Int) -> String { passages[index].speaker.map { "\($0): \(passages[index].text)" } ?? passages[index].text }
         // A long transcript takes a while. Whoever cancelled does not use the answer.
         for index in passages.indices {
             if Task.isCancelled { return marked }
             if addressesModel(line(index)) { marked.insert(index) }
         }
-        // A sentence can go on in the next line, which the model gets joined.
+        // A sentence can go on in the next line, which the model gets joined: with the name again
+        // where another one speaks or a paragraph begins, and without it otherwise.
         for index in passages.indices.dropLast() where !marked.contains(index) && !marked.contains(index + 1) {
             if Task.isCancelled { break }
-            if addressesModel(passages[index].text + " " + passages[index + 1].text) { marked.formUnion([index, index + 1]) }
+            if [passages[index + 1].text, line(index + 1)].contains(where: { addressesModel(line(index) + " " + $0) }) {
+                marked.formUnion([index, index + 1])
+            }
         }
         return marked
     }
