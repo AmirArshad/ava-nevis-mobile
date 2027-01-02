@@ -140,26 +140,27 @@ private struct TraceDrawing {
             guard distance >= Self.barWidth, x + Self.barWidth / 2 >= inside.minX,
                   let bar = bar(at: x, height: trace.bar(age), in: inside) else { continue }
             if distance >= LevelTrace.pitch {
-                bars.addPath(bar)
+                // Into the one path of all bars: a path of its own for each would be made 60 times a second.
+                bars.addRoundedRect(in: bar.rect, cornerSize: CGSize(width: bar.radius, height: bar.radius))
             } else {
                 var emerging = context
                 emerging.opacity = (distance - Self.barWidth) / (LevelTrace.pitch - Self.barWidth)
-                emerging.fill(bar, with: past)
+                emerging.fill(Path(roundedRect: bar.rect, cornerRadius: bar.radius), with: past)
             }
         }
-        context.fill(bars, with: past)
+        if !bars.isEmpty { context.fill(bars, with: past) }
         if let bar = bar(at: head, height: trace.envelope(lag: lag), in: inside) {
-            context.fill(bar, with: .color(paint(AvaTheme.Trace.head)))
+            context.fill(Path(roundedRect: bar.rect, cornerRadius: bar.radius), with: .color(paint(AvaTheme.Trace.head)))
         }
     }
 
     /// `nil` when it would be too low to be seen as anything but noise.
-    private func bar(at x: CGFloat, height: Double, in inside: CGRect) -> Path? {
+    private func bar(at x: CGFloat, height: Double, in inside: CGRect) -> (rect: CGRect, radius: CGFloat)? {
         let height = height * max(0, inside.height)
         guard height >= Self.lowestBar else { return nil }
-        return Path(
-            roundedRect: CGRect(x: x - Self.barWidth / 2, y: inside.midY - height / 2, width: Self.barWidth, height: height),
-            cornerRadius: min(Self.barWidth, height) / 2
+        return (
+            CGRect(x: x - Self.barWidth / 2, y: inside.midY - height / 2, width: Self.barWidth, height: height),
+            min(Self.barWidth, height) / 2
         )
     }
 
