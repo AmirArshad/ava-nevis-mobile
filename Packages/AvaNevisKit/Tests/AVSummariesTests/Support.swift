@@ -89,6 +89,15 @@ actor StandInModel: SummaryModel {
     func supports(language: String) -> Bool { languages.contains(language) }
     func contextTokens() -> Int { context }
     func pieceOverhead(language: String, as format: SummaryFormat) -> Int { 700 }
+    /// How many texts each call for many got.
+    private(set) var batches: [Int] = []
+    /// As the protocol does it, and notes the call.
+    func tokens(in texts: [String]) async -> [Int] {
+        batches.append(texts.count)
+        var counts: [Int] = []
+        for text in texts { counts.append(Task.isCancelled ? 0 : await tokens(in: text)) }
+        return counts
+    }
     func tokens(in text: String) async -> Int {
         if text.hasSuffix(" came.") {
             overviewCounts += 1

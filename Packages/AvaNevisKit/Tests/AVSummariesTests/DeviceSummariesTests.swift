@@ -226,6 +226,51 @@ import Testing
         #expect(saved.text == expected.text && saved.facts.merges == expected.rounds)
     }
 
+    /// All overviews of a round in one call: each call waits for the model.
+    @Test func theOverviewsOfARoundAreCountedInOneCall() async throws {
+        var tuning = SummaryTuning()
+        tuning.mergedAtOnce = 3
+        var work = SummaryWork(source: speech(720), language: "en", model: model, tuning: tuning)
+        while try await work.step() {}
+        // The lines of the transcript, then the overviews of each round.
+        var expected = [720], overviews = await model.pieces.count
+        while overviews > 1 {
+            expected.append(overviews)
+            overviews = (overviews + 2) / 3
+        }
+        #expect(expected.count > 2)
+        #expect(await model.batches == expected)
+    }
+
+    /// Two at least are brought together. Where two leave no room for the answer, the model is not
+    /// asked, and each still has its first sentence in the overview.
+    @Test(.timeLimit(.minutes(1)), arguments: [(1_500, false), (1_750, true)]) func longOverviews(_ tokens: Int, _ isTooMuch: Bool) async throws {
+        await model.answer { text throws(SummaryModelError) in
+            var draft = StandInModel.honest(text)
+            // One sentence without an end, as a model writes none.
+            draft.overview = "Line \(text.firstMatch(of: /number (\d+)/)?.1 ?? "") came" + String(repeating: " and on", count: tokens * 4 / 7)
+            return draft
+        }
+        var work = SummaryWork(source: speech(720), language: "en", model: model)
+        var steps = 0
+        while try await work.step() {
+            steps += 1
+            try #require(steps < 100, "It does not end")
+        }
+        // The first round holds all that the model was ever asked about.
+        let pieces = await model.pieces.count, merges = await model.merges
+        #expect(pieces > 3)
+        if isTooMuch {
+            #expect(merges.isEmpty)
+            let overview = try #require(work.result?.overview)
+            #expect(overview.components(separatedBy: " came ").count == pieces + 1)
+        } else {
+            // Past what is meant for them, and still with room for the answer.
+            #expect(merges.first?.count == 2)
+            #expect(work.result?.overview == "All of it.")
+        }
+    }
+
     /// Off screen it can be the system's doing, so it must not look like an answer without sense.
     @Test func anErrorWithoutAnExplanationIsKeptApart() async {
         #expect(AppleSummaryModel.reason(NSError(domain: "x", code: 1)) == .unknown)

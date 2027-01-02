@@ -300,22 +300,28 @@ struct SummaryWork: Sendable {
     }
 
     /// Which overviews are brought together, in their order.
-    private func groups(of overviews: [String]) async -> [[String]] {
-        let limit = await model.contextTokens() - tuning.overviewTokens - tuning.reserveTokens * 2
-        var groups: [[String]] = [[]]
-        var used = 0
-        // The caller sees that it was cancelled.
-        for overview in overviews where !Task.isCancelled {
-            let size = await model.tokens(in: overview) + 4
+    private mutating func groups(of overviews: [String]) async -> [[String]] {
+        let context = await model.contextTokens()
+        let limit = context - tuning.overviewTokens - tuning.reserveTokens * 2
+        // All in one call: each one waits for the model. The caller sees that it was cancelled.
+        let sizes = await model.tokens(in: overviews).map { $0 + 4 }
+        var groups: [(overviews: [String], tokens: Int)] = [([], 0)]
+        for (overview, size) in zip(overviews, sizes) {
+            let last = groups[groups.count - 1]
             // Two at least, or it would never end.
-            if used + size > limit || groups[groups.count - 1].count == tuning.mergedAtOnce, groups[groups.count - 1].count > 1 {
-                groups.append([])
-                used = 0
+            if last.tokens + size > limit || last.overviews.count == tuning.mergedAtOnce, last.overviews.count > 1 {
+                groups.append(([], 0))
             }
-            groups[groups.count - 1].append(overview)
-            used += size
+            groups[groups.count - 1].overviews.append(overview)
+            groups[groups.count - 1].tokens += size
         }
-        return groups
+        // Two long ones can leave no room for the answer. The model is not asked then: their first
+        // sentences stand for them, as when it does not take them.
+        return groups.map { group in
+            guard group.overviews.count > 1, group.tokens > context - tuning.overviewTokens else { return group.overviews }
+            unmerged += 1
+            return [Self.openings(group.overviews)]
+        }
     }
 
     private static func openings(_ overviews: [String]) -> String {
